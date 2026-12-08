@@ -1,0 +1,20 @@
+import { CreateTicketInput, createTicketSchema } from './tickets.types';
+import { TicketsService } from './tickets.service';
+import HttpStatusCodes from 'http-status-codes';
+import { Context } from 'koa';
+
+export class TicketsController {
+  constructor(private readonly ticketsService: TicketsService) {}
+
+  async createTicket(ctx: Context): Promise<void> {
+    const input: CreateTicketInput = createTicketSchema.parse(ctx.request.body);
+
+    ctx.body = await this.ticketsService.createTicket(ctx, input);
+    ctx.status = HttpStatusCodes.CREATED;
+  }
+
+  getTicketById(ctx: Context): void {
+    ctx.body = ctx.state.ticket;
+    ctx.status = HttpStatusCodes.OK;
+  }
+}
