@@ -225,7 +225,7 @@ components:
 
     TicketOrigin:
       type: string
-      enum: [ui, api, mcp, monitoring, import, chat]
+      enum: [ui, api, mcp, monitoring, import]
       description: How the ticket came in
       example: ui
 
