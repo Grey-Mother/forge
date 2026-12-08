@@ -1,0 +1,84 @@
+import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { StationRequested } from '../../src/servers/tickets/tickets.types';
+import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { Headers } from '../../src/helpers/constants';
+import { env } from '../../src/helpers/env';
+import { Context } from 'koa';
+import { vi } from 'vitest';
+
+// env.ts hard-exits when a var is missing (no .env in CI).
+vi.mock('../../src/helpers/env', () => ({
+  env: { KAFKA_ACKS: -1, KAFKA_STATION_REQUESTED_TOPIC: 'station.requested' },
+}));
+vi.mock('../../src/helpers/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+describe('When publishing station.requested', function () {
+  const requestId: string = '2f6d1a0e-7b1c-4f0e-9d3a-5c8e2b7a4f10';
+  const input: Omit<StationRequested, 'run_id'> = {
+    ticket_key: 'FAC-123',
+    station: 'build',
+    attempt: 2,
+    repositories: ['ludeo/forge'],
+  };
+  const send = vi.fn();
+  const producer = { send } as unknown as KafkaProducer;
+  const ticketsService: TicketsService = new TicketsService({} as TicketsModel, producer);
+  let ctx: Context;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    ctx = { context: { [Headers.X_REQUEST_ID]: requestId } } as Context;
+  });
+
+  it('should send the event keyed by ticket_key with the request id and the configured acks', async function () {
+    const event: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+
+    expect(event).toEqual({ ...input, run_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({
+      topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+      acks: env.KAFKA_ACKS,
+      messages: [
+        {
+          key: input.ticket_key,
+          value: JSON.stringify(event),
+          headers: { [Headers.X_REQUEST_ID]: requestId },
+        },
+      ],
+    });
+  });
+
+  it('should generate a new run_id on every call', async function () {
+    const first: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+    const second: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+
+    expect(second.run_id).not.toEqual(first.run_id);
+  });
+
+  it('should send without the header when the request has no id', async function () {
+    ctx = { context: {} } as Context;
+
+    await ticketsService.publishStationRequested(ctx, input);
+
+    expect(send.mock.calls[0][0].messages[0].headers).toEqual({});
+  });
+
+  it('should throw before sending an invalid event', async function () {
+    const invalid = { ...input, attempt: 0 };
+
+    await expect(ticketsService.publishStationRequested(ctx, invalid)).rejects.toThrow();
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('should let a send error reach the caller', async function () {
+    const err: Error = new Error('broker unavailable');
+    send.mockRejectedValue(err);
+
+    await expect(ticketsService.publishStationRequested(ctx, input)).rejects.toBe(err);
+  });
+});
