@@ -1,4 +1,5 @@
 import { bigint, boolean, integer, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { pgSequence } from 'drizzle-orm/pg-core';
 
 // NOTE: project_id, pipeline_id and config_version carry no foreign keys until those tables exist.
 // Enum-like columns are text; the allowed values are enforced by the OpenAPI contract.
@@ -25,6 +26,9 @@ export const tickets = pgTable('tickets', {
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
+
+// The number in a ticket key. A failed insert still uses its number, so keys can have gaps.
+export const ticketsKeySeq = pgSequence('tickets_key_seq');
 
 // One row per attempt of a station on a ticket. Repository, model and cost belong to its runs.
 // NOTE: a run starts at `created` and ends at `modified` once its status is terminal, so nothing may

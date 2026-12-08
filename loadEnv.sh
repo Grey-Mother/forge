@@ -238,6 +238,7 @@ esac
 
 setv APP_URL="$(get_app_url)"
 setv KAFKA_STATION_REQUESTED_TOPIC="forge.station.requested" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
+setv TICKET_KEY_PREFIX=GM # Ticket keys are <prefix>-<number>, e.g. GM-123
 
 echo
 echo "🎉  .env file created successfully for $ENV environment!"
