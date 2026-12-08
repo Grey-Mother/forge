@@ -82,3 +82,16 @@ export const createTicketSchema = ticketSchema
   .required({ title: true });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
+
+// NOTE: the Kafka event that makes forge-controller deploy an agent; intake never runs as an agent
+export const stationRequestedSchema = z
+  .object({
+    run_id: z.uuid(),
+    ticket_key: z.string().min(1),
+    station: z.enum(STATIONS).exclude(['intake']),
+    attempt: z.number().int().min(1),
+    repositories: z.array(z.string().regex(/^[\w.-]+\/[\w.-]+$/)),
+  })
+  .strict();
+
+export type StationRequested = z.infer<typeof stationRequestedSchema>;
