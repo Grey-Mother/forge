@@ -96,6 +96,7 @@ components:
       required: true
       schema:
         type: string
+        minLength: 1
       description: The ticket owner
 
   responses:
@@ -171,6 +172,7 @@ components:
       required:
         - title
         - description
+        - origin
         - repositories
         - dod
       properties:
@@ -186,6 +188,8 @@ components:
           example: The flag has been fully rolled out since March.
         type:
           $ref: '#/components/schemas/TicketType'
+        origin:
+          $ref: '#/components/schemas/TicketOrigin'
         risk:
           $ref: '#/components/schemas/Risk'
         repositories:
@@ -218,6 +222,12 @@ components:
       type: string
       enum: [feature, bug, chore, triage]
       example: chore
+
+    TicketOrigin:
+      type: string
+      enum: [ui, api, mcp, monitoring, import, chat]
+      description: How the ticket came in
+      example: ui
 
     TicketPriority:
       type: string
@@ -271,10 +281,7 @@ components:
           enum: [ready, in_progress, waiting, done, cancelled, failed, rolled_back]
           example: ready
         origin:
-          type: string
-          enum: [ui, api, mcp, monitoring, import, chat]
-          description: How the ticket came in. Set by Forge.
-          example: ui
+          $ref: '#/components/schemas/TicketOrigin'
         risk:
           $ref: '#/components/schemas/Risk'
         repositories:

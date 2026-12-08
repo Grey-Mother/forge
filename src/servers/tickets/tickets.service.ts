@@ -1,7 +1,6 @@
 import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { stationRequestedSchema } from './tickets.types';
-import { BadRequestError } from '../../helpers/errors';
 import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
@@ -16,11 +15,7 @@ export class TicketsService {
   ) {}
 
   async createTicket(ctx: Context, input: CreateTicketInput): Promise<Ticket> {
-    const userId: string | undefined = ctx.context[Headers.X_USER_ID];
-
-    // NOTE: the swagger requires the header, but an empty value passes it and never reaches the context
-    if (!userId) throw new BadRequestError(`The '${Headers.X_USER_ID}' header should not be empty`);
-
+    const userId: string = ctx.get(Headers.X_USER_ID);
     const ticket: Ticket = await this.ticketsModel.create(input, userId);
 
     return ticket;

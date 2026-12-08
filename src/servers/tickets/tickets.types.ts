@@ -70,6 +70,7 @@ export const createTicketSchema = ticketSchema
     title: true,
     description: true,
     type: true,
+    origin: true,
     risk: true,
     repositories: true,
     tags: true,
@@ -78,7 +79,7 @@ export const createTicketSchema = ticketSchema
     project_id: true,
   })
   .partial()
-  .required({ title: true, description: true, repositories: true, dod: true });
+  .required({ title: true, description: true, origin: true, repositories: true, dod: true });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 

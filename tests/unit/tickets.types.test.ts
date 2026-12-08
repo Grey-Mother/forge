@@ -75,6 +75,7 @@ describe('createTicketSchema', function () {
   const input = {
     title: valid.title,
     description: valid.description,
+    origin: valid.origin,
     repositories: ['Grey-Mother/forge'],
     dod: ['The flag is removed'],
   };
@@ -86,6 +87,7 @@ describe('createTicketSchema', function () {
   it.each([
     ['a missing title', { ...input, title: undefined }],
     ['a missing description', { ...input, description: undefined }],
+    ['a missing origin', { ...input, origin: undefined }],
     ['missing repositories', { ...input, repositories: undefined }],
     ['a missing dod', { ...input, dod: undefined }],
     ['a read-only field', { ...input, pipeline_id: valid.pipeline_id }],

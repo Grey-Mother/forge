@@ -13,33 +13,46 @@ export class TicketsModel {
    * Saves a submitted ticket as ready at intake. The key number is taken from the sequence inside
    * the insert itself, so a failed insert saves nothing and only leaves a gap in the numbers.
    */
-  async create(input: CreateTicketInput, userId: string): Promise<Ticket> {
-    const now: number = Date.now();
+  async create(input: CreateTicketInput, user_id: string): Promise<Ticket> {
+    const { title, description, origin, risk, repositories, priority, dod, project_id } = input;
+    const { type: type_, tags: tags_ } = input;
+    const id: string = randomUUID();
+    const type: Ticket['type'] = type_ ?? 'triage';
+    const status: Ticket['status'] = 'ready';
+    const risk_level: string | undefined = risk?.level;
+    const risk_reason: string | undefined = risk?.reason;
+    const tags: string[] = tags_ ?? [];
+    const pipeline_id: string = randomUUID();
+    const station: Ticket['station'] = 'intake';
+    const auto_approve: boolean = false;
+    const config_version: number = 1;
+    const created: number = Date.now();
+    const modified: number = created;
 
     const [row]: TicketRow[] = await this.db
       .insert(tickets)
       .values({
-        id: randomUUID(),
+        id,
         key: sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`,
-        title: input.title,
-        description: input.description,
-        type: input.type ?? 'triage',
-        status: 'ready',
-        origin: 'api',
-        risk_level: input.risk?.level,
-        risk_reason: input.risk?.reason,
-        repositories: input.repositories,
-        tags: input.tags ?? [],
-        priority: input.priority,
-        dod: input.dod,
-        project_id: input.project_id,
-        pipeline_id: randomUUID(),
-        user_id: userId,
-        station: 'intake',
-        auto_approve: false,
-        config_version: null,
-        created: now,
-        modified: now,
+        title,
+        description,
+        type,
+        status,
+        origin,
+        risk_level,
+        risk_reason,
+        repositories,
+        tags,
+        priority,
+        dod,
+        project_id,
+        pipeline_id,
+        user_id,
+        station,
+        auto_approve,
+        config_version,
+        created,
+        modified,
       })
       .returning();
 
@@ -64,7 +77,6 @@ export class TicketsModel {
     return ticket;
   }
 
-  // NOTE: Postgres stores risk as two columns and timestamps as epoch ms; unset columns are left out
   private toTicket(row: TicketRow, stationRows: StationRow[]): Ticket {
     const { risk_level, risk_reason, priority, project_id, created, modified, ...rest } = row;
 

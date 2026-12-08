@@ -41,13 +41,14 @@ A check that returns `false` or throws counts as `unhealthy`. To add a dependenc
 The contract lives in `src/docs/swagger.yaml` (`Ticket`, `CreateTicket`, `StationRecord`) and is
 mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 
-- **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, at least one
-  repository and at least one `dod` item are required; a miss is a `400` and nothing is saved.
-  A ticket is saved as `ready` at the `intake` station, with `type` `triage` and no `tags` unless sent.
-  Submitting deploys no agent, so no Kafka event is sent and `stations` is empty.
+- **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, `origin`, at
+  least one repository and at least one `dod` item are required; a miss is a `400` and nothing is
+  saved. A ticket is saved as `ready` at the `intake` station with `config_version` `1`, and with
+  `type` `triage` and no `tags` unless sent. Submitting deploys no agent, so no Kafka event is sent
+  and `stations` is empty.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
-- **Read-only:** fields such as `key`, `status`, `origin`, `pipeline_id`, `station` and `stations` are
-  set by Forge; sending one is a `400`.
+- **Read-only:** fields such as `key`, `status`, `pipeline_id`, `station` and `stations` are set by
+  Forge; sending one is a `400`.
 - **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
   `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
