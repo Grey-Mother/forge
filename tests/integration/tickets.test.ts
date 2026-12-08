@@ -17,7 +17,7 @@ describe('POST /v1/tickets', function () {
       title: 'Remove the legacy checkout flag',
       description: 'The flag has been fully rolled out since March.',
       origin: 'api',
-      repositories: ['EdgeGamingGG/ludeo-campaign'],
+      repositories: ['Grey-Mother/forge'],
       dod: ['The flag is removed from the code and the config'],
     };
   });
@@ -203,7 +203,7 @@ describe('GET /v1/tickets/:id', function () {
       description: 'The flag has been fully rolled out since March.',
       origin: 'api',
       risk: { level: 'R1', reason: 'Copy change only' },
-      repositories: ['EdgeGamingGG/ludeo-campaign'],
+      repositories: ['Grey-Mother/forge'],
       dod: ['The flag is removed from the code and the config'],
     };
   });

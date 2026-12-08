@@ -197,7 +197,7 @@ components:
           minItems: 1
           items:
             type: string
-          example: [EdgeGamingGG/ludeo-campaign]
+          example: [Grey-Mother/forge]
         tags:
           type: array
           items:
@@ -288,7 +288,7 @@ components:
           type: array
           items:
             type: string
-          example: [EdgeGamingGG/ludeo-campaign]
+          example: [Grey-Mother/forge]
         tags:
           type: array
           items:
