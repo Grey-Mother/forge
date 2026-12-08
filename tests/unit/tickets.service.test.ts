@@ -3,9 +3,11 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Headers } from '../../src/helpers/constants';
+import { logger } from '../../src/helpers/logger';
 import { env } from '../../src/helpers/env';
 import { Context } from 'koa';
 import { vi } from 'vitest';
+import { ZodError } from 'zod';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/env', () => ({
@@ -50,6 +52,16 @@ describe('When publishing station.requested', function () {
         },
       ],
     });
+    expect(logger.info).toHaveBeenCalledWith(
+      {
+        context: ctx.context,
+        run_id: event.run_id,
+        ticket_key: input.ticket_key,
+        station: input.station,
+        attempt: input.attempt,
+      },
+      expect.any(String),
+    );
   });
 
   it('should generate a new run_id on every call', async function () {
@@ -57,6 +69,16 @@ describe('When publishing station.requested', function () {
     const second: StationRequested = await ticketsService.publishStationRequested(ctx, input);
 
     expect(second.run_id).not.toEqual(first.run_id);
+  });
+
+  it('should share one producer between concurrent calls', async function () {
+    const calls: number = 5;
+    const events: StationRequested[] = await Promise.all(
+      Array.from({ length: calls }, () => ticketsService.publishStationRequested(ctx, input)),
+    );
+
+    expect(send).toHaveBeenCalledTimes(calls);
+    expect(new Set(events.map((event) => event.run_id)).size).toBe(calls);
   });
 
   it('should send without the header when the request has no id', async function () {
@@ -70,7 +92,9 @@ describe('When publishing station.requested', function () {
   it('should throw before sending an invalid event', async function () {
     const invalid = { ...input, attempt: 0 };
 
-    await expect(ticketsService.publishStationRequested(ctx, invalid)).rejects.toThrow();
+    await expect(ticketsService.publishStationRequested(ctx, invalid)).rejects.toBeInstanceOf(
+      ZodError,
+    );
 
     expect(send).not.toHaveBeenCalled();
   });
@@ -80,5 +104,11 @@ describe('When publishing station.requested', function () {
     send.mockRejectedValue(err);
 
     await expect(ticketsService.publishStationRequested(ctx, input)).rejects.toBe(err);
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err, ticket_key: input.ticket_key, station: input.station }),
+      expect.any(String),
+    );
+    expect(logger.info).not.toHaveBeenCalled();
   });
 });

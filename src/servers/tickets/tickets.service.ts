@@ -6,6 +6,7 @@ import {
 } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { Headers } from '../../helpers/constants';
+import { logger } from '../../helpers/logger';
 import { AppError } from '../../helpers/errors';
 import HttpStatusCodes from 'http-status-codes';
 import { TicketsModel } from './tickets.model';
@@ -40,17 +41,28 @@ export class TicketsService {
     });
     const requestId: string | undefined = ctx.context[Headers.X_REQUEST_ID];
 
-    await this.producer.send({
-      topic: env.KAFKA_STATION_REQUESTED_TOPIC,
-      acks: env.KAFKA_ACKS,
-      messages: [
-        {
-          key: event.ticket_key,
-          value: JSON.stringify(event),
-          headers: requestId === undefined ? {} : { [Headers.X_REQUEST_ID]: requestId },
-        },
-      ],
-    });
+    const { run_id, ticket_key, station, attempt } = event;
+    const log = { context: ctx.context, run_id, ticket_key, station, attempt };
+
+    try {
+      await this.producer.send({
+        topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+        acks: env.KAFKA_ACKS,
+        messages: [
+          {
+            key: ticket_key,
+            value: JSON.stringify(event),
+            headers: requestId === undefined ? {} : { [Headers.X_REQUEST_ID]: requestId },
+          },
+        ],
+      });
+    } catch (err) {
+      logger.error({ err, ...log }, 'Failed to publish station.requested');
+
+      throw err;
+    }
+
+    logger.info(log, 'Published station.requested');
 
     return event;
   }
