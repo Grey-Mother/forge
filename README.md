@@ -75,7 +75,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.     |
 | `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.     |
 | `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                   |
-| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.       |
+| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
 | `KAFKA_STATION_REQUESTED_TOPIC` | string | `station.requested`                                 | Topic of the `station.requested` event. The app fails to start without it. |
 
 Notes:

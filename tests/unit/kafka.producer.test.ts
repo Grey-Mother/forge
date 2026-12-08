@@ -1,15 +1,17 @@
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { logger } from '../../src/helpers/logger';
 import { vi } from 'vitest';
 
 const topic: string = 'station.requested';
 
 const admin = { connect: vi.fn(), fetchTopicMetadata: vi.fn(), disconnect: vi.fn() };
 const producer = { connect: vi.fn(), disconnect: vi.fn() };
+const createProducer = vi.fn();
 
 // function, not an arrow: the producer calls it with `new`.
 vi.mock('kafkajs', () => ({
   Kafka: vi.fn(function () {
-    return { admin: () => admin, producer: () => producer };
+    return { admin: () => admin, producer: createProducer };
   }),
   logLevel: { INFO: 4 },
 }));
@@ -30,8 +32,13 @@ describe('KafkaProducer', function () {
 
   beforeEach(function () {
     vi.resetAllMocks();
+    createProducer.mockReturnValue(producer);
 
     kafkaProducer = new KafkaProducer();
+  });
+
+  it('should create a producer that cannot auto-create topics', function () {
+    expect(createProducer).toHaveBeenCalledWith({ allowAutoTopicCreation: false });
   });
 
   describe('When connecting', function () {
@@ -49,6 +56,7 @@ describe('KafkaProducer', function () {
       await expect(kafkaProducer.connect()).rejects.toBe(err);
 
       expect(producer.connect).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledWith({ err, topic }, expect.any(String));
     });
 
     it('should fail when the broker cannot be reached', async function () {

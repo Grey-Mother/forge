@@ -52,7 +52,7 @@ describe('When loading the environment', function () {
     await expect(loadEnv({})).resolves.toMatchObject(expected);
   });
 
-  it.each([-1, 0, 1])('should accept KAFKA_ACKS=%d', async function (acks) {
+  it.each([-1, 1])('should accept KAFKA_ACKS=%d', async function (acks) {
     await expect(loadEnv({ KAFKA_ACKS: String(acks) })).resolves.toMatchObject({
       KAFKA_ACKS: acks,
     });
@@ -63,6 +63,7 @@ describe('When loading the environment', function () {
     ['a missing KAFKA_ACKS', { KAFKA_ACKS: undefined }],
     ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
     ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
+    ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],
   ])('should exit with code 1 on %s', async function (_label, overrides) {
     await expect(loadEnv(overrides)).rejects.toBe(exitError);
 

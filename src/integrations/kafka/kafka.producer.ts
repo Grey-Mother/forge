@@ -27,7 +27,7 @@ export class KafkaProducer {
       logger.info(`Initialized '${env.APP_NAME}' Kafka producer...`);
     } catch (e) {
       logger.error(
-        { err: e },
+        { err: e, topic: env.KAFKA_STATION_REQUESTED_TOPIC },
         `Encountered an unexpected error initializing '${env.APP_NAME}' producer...`,
       );
 
@@ -68,7 +68,8 @@ export class KafkaProducer {
     });
 
     return {
-      producer: kafka.producer(),
+      // The boot check guards the topic; a send must not recreate it.
+      producer: kafka.producer({ allowAutoTopicCreation: false }),
       admin: kafka.admin(),
     };
   }
