@@ -1,0 +1,211 @@
+openapi: 3.0.0
+info:
+  title: Koa.js Backend Template API
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+
+paths:
+  /health:
+    get:
+      summary: Health endpoint
+      tags:
+        - Health
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/pets:
+    post:
+      summary: Create pet
+      tags:
+        - Pets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BasePet'
+      responses:
+        '201':
+          description: Created pet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/pets/{id}:
+    get:
+      summary: Get pet by ID
+      tags:
+        - Pets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Pet ID
+      responses:
+        '200':
+          description: Retrieved pet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  parameters:
+    RequestId:
+      in: header
+      name: X-Request-Id
+      required: true
+      schema:
+        type: string
+      description: Correlation ID for request tracing
+
+  responses:
+    BadRequest:
+      description: Bad Request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotFound:
+      description: Not Found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    InternalServerError:
+      description: Internal Server Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - dependencies
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+          example: ok
+        dependencies:
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - status
+            properties:
+              name:
+                type: string
+                example: postgres
+              status:
+                type: string
+                enum: [healthy, unhealthy]
+                example: healthy
+          example:
+            - name: postgres
+              status: healthy
+
+    BasePet:
+      type: object
+      required:
+        - name
+        - type
+      properties:
+        name:
+          type: string
+          minLength: 1
+          example: Buddy
+        type:
+          type: string
+          minLength: 1
+          example: Dog
+        breed:
+          type: string
+          minLength: 1
+          example: Golden Retriever
+        age:
+          type: integer
+          minimum: 0
+          example: 3
+      additionalProperties: false
+      description: Common fields for pet creation and representation
+
+    Pet:
+      type: object
+      required:
+        - id
+        - name
+        - type
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        name:
+          type: string
+          minLength: 1
+          example: Buddy
+        type:
+          type: string
+          minLength: 1
+          example: Dog
+        breed:
+          type: string
+          minLength: 1
+          example: Golden Retriever
+        age:
+          type: integer
+          minimum: 0
+          example: 3
+        created:
+          type: number
+          description: Unix epoch timestamp in milliseconds
+          example: 1716206400000
+        modified:
+          type: number
+          description: Unix epoch timestamp in milliseconds
+          example: 1716206400000
+
+    ErrorResponse:
+      type: object
+      required:
+        - description
+      properties:
+        description:
+          type: string

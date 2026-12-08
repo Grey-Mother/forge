@@ -1,2 +1,350 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/koajs/koa/HEAD/docs/logo.png" alt="Koa Logo" width="480"/>
+</p>
+
 # forge
-Forge is a software factory that turns tickets into shipped code using headless Claude agents.
+
+Ready-to-go Koa.js backend template showcasing best practices, featuring typed configuration with validation, centralized logging using Pino, request validation via OpenAPI schema, health and example pet routes, integrated Prometheus metrics, graceful shutdown handling, and clear environment management through `loadEnv.sh`.
+
+## Endpoints
+
+- `GET /health`: Health check (pings Postgres, see below)
+- `POST /v1/pets/`: Create a pet (request validated by OpenAPI middleware)
+- `GET /v1/pets/:id`: Retrieve a pet by ID (request validated by OpenAPI middleware)
+- `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
+
+### Health check
+
+`GET /health` runs every dependency check in `src/servers/health/health.service.ts` (currently
+Postgres, via `Pg.health()`) and returns `200` when all are healthy, `500` otherwise:
+
+```json
+{ "status": "ok", "dependencies": [{ "name": "postgres", "status": "healthy" }] }
+{ "status": "degraded", "dependencies": [{ "name": "postgres", "status": "unhealthy" }] }
+```
+
+A check that returns `false` or throws counts as `unhealthy`. To add a dependency, append
+`{ name, check }` to the service's `checks`.
+
+> **Note:** if your orchestrator uses `/health` for both liveness and readiness, a Postgres outage
+> fails liveness and restarts the instances. Use a shallow liveness endpoint if that is not wanted.
+
+## Environment variables
+
+Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
+object is inferred directly from the validators, so there is no separate interface to keep in sync.
+
+**All variables are required.** There are no schema defaults — a missing or invalid value makes the
+process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
+generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
+
+| Variable                        | Type   | Local                                              | Description                                                             |
+| ------------------------------- | ------ | -------------------------------------------------- | ----------------------------------------------------------------------- |
+| `CLUSTER`                       | string | `local`                                            | Deployment environment. One of: `local`, `staging`, `production`.       |
+| `APP_NAME`                      | string | `forge`                                            | Logical service name, used in logs/metrics.                             |
+| `LOG_LEVEL`                     | string | `debug`                                            | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
+| `PORT`                          | int    | `4500`                                             | HTTP server port (`3000` in staging/production).                        |
+| `HTTP_TIMEOUT`                  | number | `30000`                                            | Default HTTP timeout for outbound requests (ms).                        |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                            | Node server keep-alive timeout (ms).                                    |
+| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                | Max time to wait for graceful shutdown (ms).                            |
+| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                | Delay before starting graceful shutdown (ms).                           |
+| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
+| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/pets` | Postgres connection string. Provided by your deployment outside local.  |
+| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                   | Kafka broker. Provided by your deployment outside local.                |
+| `KAFKA_ACKS`                    | number | `1`                                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
+| `KAFKA_BASE_GROUP_ID`           | string | `forge-local`                                      | Consumer group prefix; CI appends the branch slug.                      |
+| `KAFKA_SESSION_TIMEOUT`         | number | `9000`                                             | Kafka consumer session timeout (ms).                                    |
+| `KAFKA_IDLE_HEARTBEAT_INTERVAL` | number | `3000`                                             | Kafka consumer heartbeat interval (ms).                                 |
+| `KAFKA_PETS_TOPIC`              | string | `pets`                                             | Topic the pets consumer reads from.                                     |
+| `KAFKA_PETS_PASSTHROUGH_TOPIC`  | string | `pets.passthrough`                                 | Topic the pets consumer republishes to.                                 |
+
+Notes:
+
+- `int` fields reject non-integers (e.g. `PORT=4500.5` fails); `number` fields accept any numeric value.
+- Unknown environment variables are ignored rather than rejected, so `loadEnv.sh` can write extras
+  such as `HOST_IP`, `APP_URL`, and `KAFKAJS_NO_PARTITIONER_WARNING` without touching the schema.
+
+## Working with loadEnv.sh
+
+The repository includes `loadEnv.sh` to make environment setup explicit and reproducible.
+
+What it does:
+
+- Defaults to `local` when no argument is provided
+- Deletes the old `.env` and writes a fresh file with a generated header
+- Sets common variables and environment-specific overrides
+- Provides `setv KEY=VALUE` to export, echo, and upsert a variable into `.env`
+
+Supported environments: `local`, `staging`, `production`.
+
+Examples:
+
+```bash
+# Generate .env for local (default)
+./loadEnv.sh
+
+# or explicitly
+./loadEnv.sh local
+
+# Staging
+./loadEnv.sh staging
+
+# Production
+./loadEnv.sh production
+```
+
+Important:
+
+- `setv` accepts only `KEY=VALUE` form.
+- Running `./loadEnv.sh ...` in a subshell will create `.env` but not export variables to your current interactive shell. Use `source ./loadEnv.sh <env>` when you also want exports in the current shell.
+
+## Using this template
+
+Click **Use this template** on GitHub, then rename `forge` in `package.json` and
+`loadEnv.sh` (`APP_NAME`) to your service name. The workflows under `.github/workflows` work as they
+are (see [CI and releases](#ci-and-releases)); add your own deploy pipeline next to them.
+
+## Getting started
+
+Prerequisites:
+
+- Node.js 26+
+- pnpm (this repo uses pnpm as its package manager). Node 26 no longer ships Corepack, so install it first: `npm install -g corepack && corepack enable` — it picks up the pinned version from `package.json` (`packageManager`). Alternatively install pnpm globally: `npm install -g pnpm`.
+
+Install:
+
+```bash
+pnpm install --frozen-lockfile
+```
+
+Generate environment and run (debug/dev):
+
+```bash
+# Create .env for local and export vars into this shell
+source ./loadEnv.sh local
+
+# Start in dev (tsx watch)
+pnpm start:debug
+```
+
+## Developer experience
+
+### Local dependencies (devstack)
+
+This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
+
+- Kafka (broker) on `localhost:9092`
+- Kafka UI on `http://localhost:8080`
+- Postgres on `localhost:5432` (db `pets`, user/password `postgres`)
+
+Prerequisites:
+
+- Docker Desktop or Docker Engine + docker compose plugin
+
+Usage:
+
+```bash
+# Start all services
+pnpm devstack
+```
+
+Notes:
+
+- The compose file lives at `scripts/dependencies/docker-compose.yaml`.
+- `pnpm devstack` also applies the database migrations once Postgres is ready.
+- If your app don't need some of the services, remove them from `scripts/dependencies/docker-compose.yaml`
+
+### Testing:
+
+```bash
+# Unit tests
+pnpm unit-tests
+
+# Integration tests: need the devstack and a running app, since they go through the API, Kafka and Postgres
+./loadEnv.sh local
+pnpm devstack
+pnpm start # in another terminal
+pnpm integration-tests
+```
+
+### Linting & formatting:
+
+```bash
+pnpm lint
+pnpm lint:fix
+pnpm prettier:check
+pnpm prettier:write
+```
+
+`pnpm install` also installs git hooks ([lefthook](https://lefthook.dev), see `lefthook.yml`): pre-commit runs eslint/prettier with auto-fix on staged files, pre-push runs `pnpm type-check`. Skip once with `--no-verify`, or for a shell session with `LEFTHOOK=0`.
+
+## CI and releases
+
+Everything runs on GitHub-hosted runners and needs no secrets: images go to the GitHub Container
+Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
+
+| Workflow           | File            | Runs on                    | What it does                                             |
+| ------------------ | --------------- | -------------------------- | -------------------------------------------------------- |
+| `🌱 deploy:branch` | `branches.yaml` | every branch push          | lint, outdated, tests, image build, integration tests    |
+| `📦 release:tag`   | `tags.yaml`     | manual run on `main`       | picks the next version, tags it, releases the main image |
+| `🗑️ delete:branch` | `cleanup.yaml`  | a branch is deleted/merged | removes that branch's image from the registry            |
+
+### deploy:branch
+
+| Job                          | Branches       | Notes                                                                  |
+| ---------------------------- | -------------- | ---------------------------------------------------------------------- |
+| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                            |
+| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges |
+| `tests:unit`                 | all            | `pnpm unit-tests`                                                      |
+| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture            |
+| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms    |
+| `tests:integration`          | all            | Starts the devstack and the image just built, then runs the tests      |
+
+`lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
+only for the builds, so it still runs when one of those three fails; the run as a whole is red either
+way.
+
+Only one run per branch is active at a time, so an older build can never finish last and overwrite a
+newer image: a new push cancels the branch's running one, and on `main` runs queue instead.
+`tests:integration` runs the image by digest, so it always tests the image its own run built.
+
+Images are named after the branch that built them:
+
+- a branch: `ghcr.io/<owner>/<repo>/branches:<branch-slug>`. The slug is the lowercased name plus a
+  hash of the original, so two branches never share a tag: `feat/Add_Thing` becomes
+  `feat-add-thing-cd12a21d`
+- `main`: `ghcr.io/<owner>/<repo>/main:main`
+- a release: `ghcr.io/<owner>/<repo>/tags:<version>`
+
+They are listed under **Packages** in the repository sidebar; each tag's "OS / Arch" tab shows
+`linux/amd64` and `linux/arm64`. The end of the `build:merge` log shows the same, or check from a
+terminal:
+
+```bash
+docker buildx imagetools inspect ghcr.io/<owner>/<repo>/branches:<branch-slug>
+```
+
+### delete:branch
+
+Runs when a branch is deleted, which includes the automatic deletion after a merged PR. It removes
+`branches:<branch-slug>` and any untagged leftovers of earlier pushes that are more than an hour old.
+GitHub runs it from the copy of the workflow on `main`.
+
+### release:tag
+
+Run it from the Actions tab on `main`, once the `main` build has finished. It needs no input:
+[semantic-release](https://semantic-release.gitbook.io) reads the commits since the last tag and picks
+the next version (`fix:` → patch, `feat:` → minor, breaking change → major), creates the git tag and a
+GitHub release with notes, then tags the current `main` image as `tags:<version>`. With no `feat:` or
+`fix:` commit since the last tag the run fails and releases nothing, so PR titles must follow
+[Conventional Commits](https://www.conventionalcommits.org).
+
+### Repository settings
+
+The workflows expect a few things that live in the GitHub settings, not in this repo:
+
+- **Automatically delete head branches** (General), so merged branches trigger `delete:branch`.
+- **Required status checks** on `main` (Rules → Rulesets): `lint`, `tests:unit`, `tests:integration`,
+  `build:amd64`, `build:arm64`, `build:merge`.
+- **Dependabot security updates** off (Advanced Security): Dependabot pushes get a read-only token, so
+  their `build` jobs cannot push an image. Alerts can stay on.
+- The workflows run on pushes to this repository only, so a pull request from a fork runs no checks.
+
+## Docker image
+
+The `Dockerfile` builds on `node:26-slim` in two stages: a builder that installs and compiles, and a
+runtime that carries only production dependencies, `dist/` and the SQL migrations.
+
+Node 25+ images no longer ship Corepack, so the builder installs it with npm before `corepack enable`.
+
+## Database and migrations
+
+Postgres via [drizzle](https://orm.drizzle.team) (`src/integrations/postgres`). Import the client and
+its type from the folder: `import { Pg, Postgres } from './integrations/postgres'`. Models receive
+the `Postgres` instance through their constructor. Timestamps are stored as epoch ms.
+
+Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
+
+To change the schema:
+
+1. Add or change tables in `src/integrations/postgres/postgres.definitions.ts`.
+2. Generate the SQL migration (written to `src/integrations/postgres/migrations`):
+
+   ```bash
+   pnpm db:generate --name <what_changed>
+   ```
+
+3. Review the generated SQL and commit it together with `migrations/meta/`. Never edit a migration
+   that has already been deployed; add a new one instead.
+4. Apply it locally:
+
+   ```bash
+   pnpm migrate
+   ```
+
+How migrations run:
+
+- **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready.
+- **Deployments:** run `node dist/integrations/postgres/migrate.js` from the app image before each
+  rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails.
+- Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
+
+## OpenAPI validation
+
+Requests to pet routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. Update the schema to evolve your API; the validator will enforce it at runtime.
+
+## Graceful shutdown
+
+The server installs SIGINT/SIGTERM handlers and will:
+
+- Delay shutdown by `SERVER_SHUTDOWN_DELAY` ms
+- Stop receiving connections
+- Ask clients to close connections
+- Force-exit after `SERVER_SHUTDOWN_TIMEOUT` ms if needed
+
+## Process-level errors
+
+`src/app.ts` installs handlers for the two events Node raises when an error escapes the app —
+`unhandledRejection` and `uncaughtException`. Both log at `fatal`; `EXIT_ON_PROCESS_ERROR` decides
+what happens next.
+
+- `false` (default) — log and keep running. A lone rejected promise, such as a kafkajs heartbeat
+  rejecting mid-rebalance, leaves the rest of the process intact, and taking the whole service down
+  for one is worse than logging it.
+- `true` — log, then exit with code `1` so the orchestrator restarts on clean state. Worth
+  considering because of `uncaughtException`: a throw can unwind out of the middle of a library's
+  synchronous state transition, leaving a long-lived client in a state its author never planned for.
+
+Either way, alert on the `fatal` log line.
+
+## Metrics
+
+`GET /metrics` exposes Prometheus metrics. The latency histograms can't read above the largest
+bucket, which is 0.5s by default. If routes regularly take longer, pass `durationBuckets` to the
+metrics middleware in `src/app.ts`.
+
+## Project structure
+
+```
+src/
+  app.ts                 # Build Koa app, register middlewares & routes
+  index.ts               # Bootstrap server & graceful shutdown
+  helpers/
+    env.ts               # Typed env loader/validator
+    logger.ts            # Pino logger
+    graceful-shutdown.ts # Graceful shutdown handler
+  integrations/
+    postgres/            # Pg client, table definitions, migrate script, SQL migrations
+    kafka/               # Kafka consumer & producer
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator
+  servers/
+    health/              # /health
+    pets/                # /v1/pets (create, getById) + Kafka consumer
+  docs/swagger.yaml      # OpenAPI spec
+drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
+loadEnv.sh               # .env generator (with setv)
+```
+
+---
+
+This template is meant to be a solid starting point for Koa services: small, opinionated, and focused on good defaults you can keep or replace as your needs grow.
