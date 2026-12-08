@@ -1,0 +1,61 @@
+import { closeClients, register } from '../../src/helpers/graceful-shutdown';
+import { exit } from '../../src/helpers/utils';
+import { vi } from 'vitest';
+
+const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };
+const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
+const server = { on: vi.fn(), listen: vi.fn() };
+
+// function, not an arrow: index.ts calls it with `new`.
+vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
+  KafkaProducer: vi.fn(function () {
+    return producer;
+  }),
+}));
+vi.mock('../../src/integrations/postgres', () => ({ Pg }));
+vi.mock('../../src/servers/tickets/tickets.model', () => ({ TicketsModel: vi.fn() }));
+vi.mock('../../src/app', () => ({ createApplication: vi.fn(() => ({ callback: vi.fn() })) }));
+vi.mock('../../src/helpers/graceful-shutdown', () => ({
+  register: vi.fn(),
+  closeClients: vi.fn(),
+}));
+vi.mock('../../src/helpers/utils', () => ({ exit: vi.fn() }));
+vi.mock('../../src/helpers/env', () => ({ env: { PORT: 4500 } }));
+vi.mock('../../src/helpers/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+vi.mock('http', () => ({ default: { createServer: () => server } }));
+
+// index.ts boots on import, so each test imports a fresh copy.
+async function boot(): Promise<void> {
+  vi.resetModules();
+
+  await vi.importActual('../../src/index');
+}
+
+describe('When booting the server', function () {
+  beforeEach(function () {
+    vi.clearAllMocks();
+  });
+
+  it('should register the producer for shutdown once it is connected', async function () {
+    await boot();
+
+    await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
+
+    expect(producer.connect).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ clients: [Pg, producer] }));
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('should close the clients and exit with code 1 when the producer cannot connect', async function () {
+    producer.connect.mockRejectedValueOnce(new Error('This server does not host this topic'));
+
+    await boot();
+
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+    expect(closeClients).toHaveBeenCalledWith([Pg, producer]);
+    expect(server.listen).not.toHaveBeenCalled();
+  });
+});
