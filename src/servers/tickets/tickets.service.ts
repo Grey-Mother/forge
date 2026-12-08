@@ -29,7 +29,7 @@ export class TicketsService {
 
   /**
    * Asks forge-controller to deploy an agent for a station. Every call is a new run with its own
-   * run_id. Keyed by ticket_key, so the events of one ticket stay in order.
+   * run_id. Keyed by ticket_key, so the events of one ticket go to the same partition.
    */
   async publishStationRequested(
     ctx: Context,

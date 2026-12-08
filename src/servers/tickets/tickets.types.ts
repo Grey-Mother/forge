@@ -87,10 +87,10 @@ export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 export const stationRequestedSchema = z
   .object({
     run_id: z.uuid(),
-    ticket_key: z.string().min(1),
+    ticket_key: ticketSchema.shape.key,
     station: z.enum(STATIONS).exclude(['intake']),
     attempt: z.number().int().min(1),
-    repositories: z.array(z.string().regex(/^[\w.-]+\/[\w.-]+$/)),
+    repositories: z.array(z.string().regex(/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/)),
   })
   .strict();
 

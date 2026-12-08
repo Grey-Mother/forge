@@ -91,7 +91,7 @@ describe('stationRequestedSchema', function () {
     ticket_key: valid.key,
     station: 'build',
     attempt: 1,
-    repositories: ['ludeo/forge', 'ludeo/forge-controller'],
+    repositories: ['Grey-Mother/forge', 'owner/repo.js'],
   };
 
   it('should accept a valid event', function () {
@@ -120,6 +120,8 @@ describe('stationRequestedSchema', function () {
   it.each([
     ['a run_id that is not a UUID', { ...event, run_id: 'run-1' }],
     ['an empty ticket_key', { ...event, ticket_key: '' }],
+    ['a lowercase ticket_key', { ...event, ticket_key: 'fac-123' }],
+    ['a ticket_key without a number', { ...event, ticket_key: 'FAC' }],
     ['a numeric ticket_key', { ...event, ticket_key: 123 }],
     ['an unknown station', { ...event, station: 'verify' }],
     ['the intake station', { ...event, station: 'intake' }],
@@ -132,6 +134,11 @@ describe('stationRequestedSchema', function () {
     ['a repository with three parts', { ...event, repositories: ['a/b/c'] }],
     ['a repository with an empty owner', { ...event, repositories: ['/repo'] }],
     ['a repository with an empty name', { ...event, repositories: ['owner/'] }],
+    ['a repository made of parent paths', { ...event, repositories: ['../..'] }],
+    ['a repository made of dots', { ...event, repositories: ['./.'] }],
+    ['an owner starting with a dot', { ...event, repositories: ['.git/x'] }],
+    ['an owner starting with a dash', { ...event, repositories: ['-o/x'] }],
+    ['a repository name starting with a dash', { ...event, repositories: ['owner/-x'] }],
     ['an unknown field', { ...event, revision: 1 }],
   ])('should reject %s', function (_label, input) {
     expect(stationRequestedSchema.safeParse(input).success).toBe(false);
