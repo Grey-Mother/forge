@@ -62,21 +62,21 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                    | Type   | Local                                               | Description                                                             |
-| --------------------------- | ------ | --------------------------------------------------- | ----------------------------------------------------------------------- |
-| `CLUSTER`                   | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.       |
-| `APP_NAME`                  | string | `forge`                                             | Logical service name, used in logs/metrics.                             |
-| `LOG_LEVEL`                 | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
-| `PORT`                      | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                        |
-| `HTTP_TIMEOUT`              | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                        |
-| `SERVER_KEEP_ALIVE_TIMEOUT` | int    | `60000`                                             | Node server keep-alive timeout (ms).                                    |
-| `SERVER_SHUTDOWN_TIMEOUT`   | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                            |
-| `SERVER_SHUTDOWN_DELAY`     | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                           |
-| `EXIT_ON_PROCESS_ERROR`     | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
-| `DATABASE_URL`              | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.  |
-| `KAFKA_HOST`                | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                |
-| `KAFKA_ACKS`                | number | `1`                                                 | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
-| `KAFKA_TICKETS_TOPIC`       | string | `tickets`                                           | Topic the producer checks for at connect.                               |
+| Variable                        | Type   | Local                                               | Description                                                                |
+| ------------------------------- | ------ | --------------------------------------------------- | -------------------------------------------------------------------------- |
+| `CLUSTER`                       | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.          |
+| `APP_NAME`                      | string | `forge`                                             | Logical service name, used in logs/metrics.                                |
+| `LOG_LEVEL`                     | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.    |
+| `PORT`                          | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                           |
+| `HTTP_TIMEOUT`                  | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                           |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                             | Node server keep-alive timeout (ms).                                       |
+| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                               |
+| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                              |
+| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.     |
+| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.     |
+| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                   |
+| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
+| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
 
 Notes:
 
@@ -147,7 +147,7 @@ pnpm start:debug
 
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
-- Kafka (broker) on `localhost:9092`, with the `tickets` topic created. The app does not connect to it yet.
+- Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
 - Kafka UI on `http://localhost:8080`
 - Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 
@@ -355,7 +355,7 @@ src/
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
-    kafka/               # Kafka producer (not wired into index.ts yet)
+    kafka/               # Kafka producer
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id
   servers/
     health/              # /health

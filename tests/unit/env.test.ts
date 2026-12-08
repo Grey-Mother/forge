@@ -1,0 +1,72 @@
+import { vi } from 'vitest';
+
+// No .env on disk: every value comes from the stubs below.
+vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+
+const valid: Record<string, string> = {
+  CLUSTER: 'local',
+  LOG_LEVEL: 'debug',
+  APP_NAME: 'forge',
+  PORT: '4500',
+  HTTP_TIMEOUT: '30000',
+  SERVER_KEEP_ALIVE_TIMEOUT: '60000',
+  SERVER_SHUTDOWN_TIMEOUT: '1',
+  SERVER_SHUTDOWN_DELAY: '1',
+  EXIT_ON_PROCESS_ERROR: 'false',
+  DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/forge',
+  KAFKA_HOST: 'localhost:9092',
+  KAFKA_ACKS: '1',
+  KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+};
+
+async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
+  vi.resetModules();
+
+  Object.entries({ ...valid, ...overrides }).forEach(([key, value]) => vi.stubEnv(key, value));
+
+  // importActual: a dynamic import() of a relative path needs a file extension under nodenext.
+  const { env } = await vi.importActual<{ env: unknown }>('../../src/helpers/env');
+
+  return env;
+}
+
+describe('When loading the environment', function () {
+  const exitError: Error = new Error('process.exit');
+
+  beforeEach(function () {
+    // envalid reports to console.error and then exits the process.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw exitError;
+    });
+  });
+
+  afterEach(function () {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('should load when every variable is valid', async function () {
+    const expected = { KAFKA_ACKS: 1, KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested' };
+
+    await expect(loadEnv({})).resolves.toMatchObject(expected);
+  });
+
+  it.each([-1, 1])('should accept KAFKA_ACKS=%d', async function (acks) {
+    await expect(loadEnv({ KAFKA_ACKS: String(acks) })).resolves.toMatchObject({
+      KAFKA_ACKS: acks,
+    });
+  });
+
+  it.each([
+    ['a missing KAFKA_STATION_REQUESTED_TOPIC', { KAFKA_STATION_REQUESTED_TOPIC: undefined }],
+    ['a missing KAFKA_ACKS', { KAFKA_ACKS: undefined }],
+    ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
+    ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
+    ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],
+  ])('should exit with code 1 on %s', async function (_label, overrides) {
+    await expect(loadEnv(overrides)).rejects.toBe(exitError);
+
+    expect(process.exit).toHaveBeenCalledWith(1);
+  });
+});

@@ -187,7 +187,7 @@ setv SERVER_KEEP_ALIVE_TIMEOUT=60000
 setv HOST_IP="$(get_ip)"
 setv KAFKAJS_NO_PARTITIONER_WARNING=1
 setv EXIT_ON_PROCESS_ERROR=false # true exits on an unhandledRejection or uncaughtException; see src/app.ts
-setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
+setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 1 = only waits for the leader to acknowledge. 0 (no acknowledgments) is rejected by src/helpers/env.ts
 
 # Env-specific blocks (only what differs)
 case "$ENV" in
@@ -237,7 +237,7 @@ case "$ENV" in
 esac
 
 setv APP_URL="$(get_app_url)"
-setv KAFKA_TICKETS_TOPIC="tickets" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
+setv KAFKA_STATION_REQUESTED_TOPIC="forge.station.requested" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
 
 echo
 echo "🎉  .env file created successfully for $ENV environment!"

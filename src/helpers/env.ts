@@ -26,8 +26,9 @@ const env = cleanEnv(process.env, {
   EXIT_ON_PROCESS_ERROR: bool(),
   DATABASE_URL: str(),
   KAFKA_HOST: str(),
-  KAFKA_ACKS: num(),
-  KAFKA_TICKETS_TOPIC: str(),
+  // 0 is rejected: the broker confirms nothing, so a lost send would look like a success.
+  KAFKA_ACKS: num({ choices: [-1, 1] }),
+  KAFKA_STATION_REQUESTED_TOPIC: str(),
 });
 
 export { env };

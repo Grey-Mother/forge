@@ -1,8 +1,15 @@
-import { Ticket, createTicketSchema, ticketSchema } from '../../src/servers/tickets/tickets.types';
+import {
+  StationRequested,
+  Ticket,
+  createTicketSchema,
+  stationRequestedSchema,
+  ticketSchema,
+} from '../../src/servers/tickets/tickets.types';
+import { randomUUID } from 'crypto';
 
 const now: string = '2026-12-08T10:15:00.000Z';
 const valid: Ticket = {
-  id: '35c396a1-bff2-46c2-9354-3b5216996597',
+  id: randomUUID(),
   key: 'FAC-123',
   title: 'Remove the legacy checkout flag',
   description: 'The flag has been fully rolled out since March.',
@@ -12,7 +19,7 @@ const valid: Ticket = {
   repositories: [],
   tags: [],
   dod: [],
-  pipeline_id: '0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44',
+  pipeline_id: randomUUID(),
   user_id: 'user-123',
   station: 'plan',
   stations: [],
@@ -32,10 +39,10 @@ describe('ticketSchema', function () {
       ...valid,
       risk: { level: 'R1', reason: 'Copy change only' },
       priority: 'medium',
-      project_id: '7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10',
+      project_id: randomUUID(),
       stations: [
         {
-          id: '5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30',
+          id: randomUUID(),
           name: 'build',
           status: 'done',
           attempt: 1,
@@ -76,5 +83,54 @@ describe('createTicketSchema', function () {
     ['a read-only field', { title: valid.title, pipeline_id: valid.pipeline_id }],
   ])('should reject %s', function (_label, input) {
     expect(createTicketSchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe('stationRequestedSchema', function () {
+  const event: StationRequested = {
+    run_id: randomUUID(),
+    ticket_key: valid.key,
+    station: 'build',
+    attempt: 1,
+    repositories: ['Grey-Mother/forge', 'owner/repo.js'],
+  };
+
+  it('should accept a valid event', function () {
+    expect(stationRequestedSchema.parse(event)).toEqual(event);
+  });
+
+  it('should accept an event without repositories', function () {
+    const withoutRepositories: StationRequested = { ...event, repositories: [] };
+
+    expect(stationRequestedSchema.parse(withoutRepositories)).toEqual(withoutRepositories);
+  });
+
+  it.each(['plan', 'build', 'review', 'deploy'])(
+    'should accept the %s station',
+    function (station) {
+      expect(stationRequestedSchema.safeParse({ ...event, station }).success).toBe(true);
+    },
+  );
+
+  it.each(Object.keys(event))('should reject an event without %s', function (field) {
+    const input = Object.fromEntries(Object.entries(event).filter(([key]) => key !== field));
+
+    expect(stationRequestedSchema.safeParse(input).success).toBe(false);
+  });
+
+  it.each([
+    ['a run_id that is not a UUID', { ...event, run_id: 'run-1' }],
+    ['a numeric ticket_key', { ...event, ticket_key: 123 }],
+    ['a numeric repository', { ...event, repositories: [123] }],
+    ['an unknown station', { ...event, station: 'verify' }],
+    ['the intake station', { ...event, station: 'intake' }],
+    ['attempt 0', { ...event, attempt: 0 }],
+    ['a negative attempt', { ...event, attempt: -1 }],
+    ['a fractional attempt', { ...event, attempt: 1.5 }],
+    ['a string attempt', { ...event, attempt: '1' }],
+    ['repositories that is not a list', { ...event, repositories: 'ludeo/forge' }],
+    ['an unknown field', { ...event, revision: 1 }],
+  ])('should reject %s', function (_label, input) {
+    expect(stationRequestedSchema.safeParse(input).success).toBe(false);
   });
 });

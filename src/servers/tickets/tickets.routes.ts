@@ -1,3 +1,4 @@
+import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
 import { validate } from '../../middlewares/swagger';
@@ -6,9 +7,9 @@ import { TicketsModel } from './tickets.model';
 import { Context, Middleware } from 'koa';
 import Router from '@koa/router';
 
-export function ticketsRouter(ticketsModel: TicketsModel): Middleware {
+export function ticketsRouter(ticketsModel: TicketsModel, producer: KafkaProducer): Middleware {
   const router = new Router({ prefix: '/v1/tickets' });
-  const ticketsService: TicketsService = new TicketsService(ticketsModel);
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, producer);
   const ticketsController: TicketsController = new TicketsController(ticketsService);
   const ticketById: Middleware = TicketById(ticketsModel);
 

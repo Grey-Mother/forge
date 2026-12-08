@@ -1,4 +1,5 @@
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
+import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { Pg, Postgres } from './integrations/postgres';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { createApplication } from './app';
@@ -7,11 +8,13 @@ import { Callback, exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
 
-async function startServer(clients: Client[]): Promise<void> {
+async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
   const pg: Postgres = await Pg.init();
+  await producer.connect();
+
   const ticketsModel: TicketsModel = new TicketsModel(pg);
 
-  const app = await createApplication(ticketsModel);
+  const app = await createApplication(ticketsModel, producer);
   const server: Server = http.createServer();
   const callback: Callback = app.callback();
 
@@ -37,12 +40,13 @@ async function startServer(clients: Client[]): Promise<void> {
 
 void (async function run(): Promise<void> {
   // Add clients here. Each must implement close() for graceful-shutdown.
-  const clients: Client[] = [Pg];
+  const producer: KafkaProducer = new KafkaProducer();
+  const clients: Client[] = [Pg, producer];
 
   try {
     logger.info('Starting server...');
 
-    await startServer(clients);
+    await startServer(clients, producer);
   } catch (err) {
     logger.error({ err }, `An error occurred during server initialization...`);
 

@@ -148,6 +148,6 @@ run_app_if_needed() {
 parse_args "$@"
 load_env_file "$ENV_FILE"
 spin_devstack "$COMPOSE_FILE"
-create_kafka_topic "$KAFKA_TICKETS_TOPIC"
+create_kafka_topic "$KAFKA_STATION_REQUESTED_TOPIC"
 migrate_db
 run_app_if_needed

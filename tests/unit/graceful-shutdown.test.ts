@@ -1,4 +1,4 @@
-import { shutdown, Client } from '../../src/helpers/graceful-shutdown';
+import { closeClients, shutdown, Client } from '../../src/helpers/graceful-shutdown';
 import { Server } from 'http';
 import { vi } from 'vitest';
 
@@ -27,5 +27,20 @@ describe('When the HTTP server closes before the force-shutdown timeout', functi
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(client.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('When a client fails to close', function () {
+  it('should still close the clients after it', async function () {
+    const failing: Client = {
+      shutdownPriority: 1,
+      close: vi.fn().mockRejectedValue(new Error('disconnect failed')),
+    };
+    const next: Client = { shutdownPriority: 2, close: vi.fn() };
+
+    await closeClients([next, failing]);
+
+    expect(failing.close).toHaveBeenCalledTimes(1);
+    expect(next.close).toHaveBeenCalledTimes(1);
   });
 });

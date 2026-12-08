@@ -1,4 +1,5 @@
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
+import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { ticketsRouter } from './servers/tickets/tickets.routes';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
@@ -25,7 +26,10 @@ import Koa from 'koa';
   });
 });
 
-async function createApplication(ticketsModel: TicketsModel): Promise<Koa> {
+async function createApplication(
+  ticketsModel: TicketsModel,
+  producer: KafkaProducer,
+): Promise<Koa> {
   logger.info('Starting application...');
 
   const app = new Koa();
@@ -37,7 +41,7 @@ async function createApplication(ticketsModel: TicketsModel): Promise<Koa> {
   app.use(contextMiddleware());
 
   app.use(healthRouter());
-  app.use(ticketsRouter(ticketsModel));
+  app.use(ticketsRouter(ticketsModel, producer));
 
   return app;
 }

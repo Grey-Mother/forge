@@ -1,0 +1,116 @@
+import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { StationRequested } from '../../src/servers/tickets/tickets.types';
+import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { Headers } from '../../src/helpers/constants';
+import { logger } from '../../src/helpers/logger';
+import { env } from '../../src/helpers/env';
+import { randomUUID } from 'crypto';
+import { ZodError } from 'zod';
+import { Context } from 'koa';
+import { vi } from 'vitest';
+
+// env.ts hard-exits when a var is missing (no .env in CI).
+vi.mock('../../src/helpers/env', () => ({
+  env: { KAFKA_ACKS: -1, KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested' },
+}));
+vi.mock('../../src/helpers/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+describe('When publishing station.requested', function () {
+  const input: Omit<StationRequested, 'run_id'> = {
+    ticket_key: 'FAC-123',
+    station: 'build',
+    attempt: 2,
+    repositories: ['ludeo/forge'],
+  };
+  const send = vi.fn();
+  const producer = { send } as unknown as KafkaProducer;
+  const ticketsService: TicketsService = new TicketsService({} as TicketsModel, producer);
+  let requestId: string;
+  let ctx: Context;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    requestId = randomUUID();
+    ctx = { context: { [Headers.X_REQUEST_ID]: requestId } } as Context;
+  });
+
+  it('should send the event keyed by ticket_key with the request id and the configured acks', async function () {
+    const event: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+
+    expect(event).toEqual({ ...input, run_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({
+      topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+      acks: env.KAFKA_ACKS,
+      messages: [
+        {
+          key: input.ticket_key,
+          value: JSON.stringify(event),
+          headers: { [Headers.X_REQUEST_ID]: requestId },
+        },
+      ],
+    });
+    expect(logger.info).toHaveBeenCalledWith(
+      {
+        context: ctx.context,
+        run_id: event.run_id,
+        ticket_key: input.ticket_key,
+        station: input.station,
+        attempt: input.attempt,
+      },
+      expect.any(String),
+    );
+  });
+
+  it('should generate a new run_id on every call', async function () {
+    const first: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+    const second: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+
+    expect(second.run_id).not.toEqual(first.run_id);
+  });
+
+  it('should share one producer between concurrent calls', async function () {
+    const calls: number = 5;
+    const events: StationRequested[] = await Promise.all(
+      Array.from({ length: calls }, () => ticketsService.publishStationRequested(ctx, input)),
+    );
+
+    expect(send).toHaveBeenCalledTimes(calls);
+    expect(new Set(events.map((event) => event.run_id)).size).toBe(calls);
+  });
+
+  it('should send without the header when the request has no id', async function () {
+    ctx = { context: {} } as Context;
+
+    await ticketsService.publishStationRequested(ctx, input);
+
+    expect(send.mock.calls[0][0].messages[0].headers).toEqual({});
+  });
+
+  it('should throw before sending an invalid event', async function () {
+    const invalid = { ...input, attempt: 0 };
+
+    await expect(ticketsService.publishStationRequested(ctx, invalid)).rejects.toBeInstanceOf(
+      ZodError,
+    );
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('should let a send error reach the caller', async function () {
+    const err: Error = new Error('broker unavailable');
+    send.mockRejectedValue(err);
+
+    await expect(ticketsService.publishStationRequested(ctx, input)).rejects.toBe(err);
+
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err, ticket_key: input.ticket_key, station: input.station }),
+      expect.any(String),
+    );
+    expect(logger.info).not.toHaveBeenCalled();
+  });
+});
