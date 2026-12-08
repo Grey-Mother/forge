@@ -11,14 +11,13 @@ It is a Koa.js service with typed, validated configuration, Pino logging, reques
 OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
 `loadEnv.sh`.
 
-> **Status:** the ticket contract, types and tables are in place. The two ticket routes validate
-> their requests and answer `501 Not Implemented` until the handlers are written.
+> **Status:** a ticket can be submitted and read back by ID. Nothing moves a ticket past `intake` yet.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
-- `POST /v1/tickets/`: Submit a ticket (validated, then `501` until implemented)
-- `GET /v1/tickets/:id`: Retrieve a ticket by ID (validated, then `501` until implemented)
+- `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
+- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -42,16 +41,21 @@ A check that returns `false` or throws counts as `unhealthy`. To add a dependenc
 The contract lives in `src/docs/swagger.yaml` (`Ticket`, `CreateTicket`, `StationRecord`) and is
 mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 
-- **Submit:** `title` is the only field the request schema requires. Read-only fields such as `key`,
-  `status`, `origin`, `pipeline_id`, `station` and `stations` are set by Forge; sending one is a `400`.
-- **Key:** a readable key such as `FAC-123`, the project key plus a number.
+- **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, at least one
+  repository and at least one `dod` item are required; a miss is a `400` and nothing is saved.
+  A ticket is saved as `ready` at the `intake` station, with `type` `triage` and no `tags` unless sent.
+  Submitting deploys no agent, so no Kafka event is sent and `stations` is empty.
+- **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
+- **Read-only:** fields such as `key`, `status`, `origin`, `pipeline_id`, `station` and `stations` are
+  set by Forge; sending one is a `400`.
+- **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
+  `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
 - **Stations:** one record per attempt of a station on the ticket: `id`, `name`, `status`, `attempt`.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
-Not built yet: the intake gate (`422` with a `missing` list), key allocation from a project counter,
-artifacts, and the runs that carry repository, model and cost for a station.
+Not built yet: artifacts, and the runs that carry repository, model and cost for a station.
 
 ## Environment variables
 
@@ -77,6 +81,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                   |
 | `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
 | `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
+| `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.  |
 
 Notes:
 
@@ -282,6 +287,8 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | ---------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
 | `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                |
 | `stations` | One row per attempt of a station on a ticket | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
+
+The `tickets_key_seq` sequence gives each ticket key its number.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names) are `text`; the
 allowed values are enforced by the OpenAPI contract.

@@ -76,10 +76,9 @@ export const createTicketSchema = ticketSchema
     priority: true,
     dod: true,
     project_id: true,
-    user_id: true,
   })
   .partial()
-  .required({ title: true });
+  .required({ title: true, description: true, repositories: true, dod: true });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 
