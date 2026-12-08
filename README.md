@@ -76,7 +76,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.     |
 | `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                   |
 | `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
-| `KAFKA_STATION_REQUESTED_TOPIC` | string | `station.requested`                                 | Topic of the `station.requested` event. The app fails to start without it. |
+| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
 
 Notes:
 
@@ -147,7 +147,7 @@ pnpm start:debug
 
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
-- Kafka (broker) on `localhost:9092`, with the `station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
+- Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
 - Kafka UI on `http://localhost:8080`
 - Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 

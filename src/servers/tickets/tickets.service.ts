@@ -1,17 +1,13 @@
-import {
-  CreateTicketInput,
-  StationRequested,
-  Ticket,
-  stationRequestedSchema,
-} from './tickets.types';
+import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { stationRequestedSchema } from './tickets.types';
 import { Headers } from '../../helpers/constants';
-import { logger } from '../../helpers/logger';
 import { AppError } from '../../helpers/errors';
 import HttpStatusCodes from 'http-status-codes';
 import { TicketsModel } from './tickets.model';
-import { randomUUID } from 'node:crypto';
+import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
+import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 
 export class TicketsService {
@@ -39,8 +35,8 @@ export class TicketsService {
       ...input,
       run_id: randomUUID(),
     });
-    const requestId: string | undefined = ctx.context[Headers.X_REQUEST_ID];
 
+    const requestId: string | undefined = ctx.context[Headers.X_REQUEST_ID];
     const { run_id, ticket_key, station, attempt } = event;
     const log = { context: ctx.context, run_id, ticket_key, station, attempt };
 
@@ -52,7 +48,7 @@ export class TicketsService {
           {
             key: ticket_key,
             value: JSON.stringify(event),
-            headers: requestId === undefined ? {} : { [Headers.X_REQUEST_ID]: requestId },
+            headers: requestId ? { [Headers.X_REQUEST_ID]: requestId } : {},
           },
         ],
       });

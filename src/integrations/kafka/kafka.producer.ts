@@ -27,7 +27,7 @@ export class KafkaProducer {
       logger.info(`Initialized '${env.APP_NAME}' Kafka producer...`);
     } catch (e) {
       logger.error(
-        { err: e, topic: env.KAFKA_STATION_REQUESTED_TOPIC },
+        { err: e },
         `Encountered an unexpected error initializing '${env.APP_NAME}' producer...`,
       );
 

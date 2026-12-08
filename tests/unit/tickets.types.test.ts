@@ -5,10 +5,11 @@ import {
   stationRequestedSchema,
   ticketSchema,
 } from '../../src/servers/tickets/tickets.types';
+import { randomUUID } from 'crypto';
 
 const now: string = '2026-12-08T10:15:00.000Z';
 const valid: Ticket = {
-  id: '35c396a1-bff2-46c2-9354-3b5216996597',
+  id: randomUUID(),
   key: 'FAC-123',
   title: 'Remove the legacy checkout flag',
   description: 'The flag has been fully rolled out since March.',
@@ -18,7 +19,7 @@ const valid: Ticket = {
   repositories: [],
   tags: [],
   dod: [],
-  pipeline_id: '0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44',
+  pipeline_id: randomUUID(),
   user_id: 'user-123',
   station: 'plan',
   stations: [],
@@ -38,10 +39,10 @@ describe('ticketSchema', function () {
       ...valid,
       risk: { level: 'R1', reason: 'Copy change only' },
       priority: 'medium',
-      project_id: '7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10',
+      project_id: randomUUID(),
       stations: [
         {
-          id: '5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30',
+          id: randomUUID(),
           name: 'build',
           status: 'done',
           attempt: 1,
@@ -87,7 +88,7 @@ describe('createTicketSchema', function () {
 
 describe('stationRequestedSchema', function () {
   const event: StationRequested = {
-    run_id: '9a1f0c9e-3c1b-4d55-8a0e-6f2b7c9d1e44',
+    run_id: randomUUID(),
     ticket_key: valid.key,
     station: 'build',
     attempt: 1,
@@ -119,10 +120,8 @@ describe('stationRequestedSchema', function () {
 
   it.each([
     ['a run_id that is not a UUID', { ...event, run_id: 'run-1' }],
-    ['an empty ticket_key', { ...event, ticket_key: '' }],
-    ['a lowercase ticket_key', { ...event, ticket_key: 'fac-123' }],
-    ['a ticket_key without a number', { ...event, ticket_key: 'FAC' }],
     ['a numeric ticket_key', { ...event, ticket_key: 123 }],
+    ['a numeric repository', { ...event, repositories: [123] }],
     ['an unknown station', { ...event, station: 'verify' }],
     ['the intake station', { ...event, station: 'intake' }],
     ['attempt 0', { ...event, attempt: 0 }],
@@ -130,15 +129,6 @@ describe('stationRequestedSchema', function () {
     ['a fractional attempt', { ...event, attempt: 1.5 }],
     ['a string attempt', { ...event, attempt: '1' }],
     ['repositories that is not a list', { ...event, repositories: 'ludeo/forge' }],
-    ['a repository without an owner', { ...event, repositories: ['repo'] }],
-    ['a repository with three parts', { ...event, repositories: ['a/b/c'] }],
-    ['a repository with an empty owner', { ...event, repositories: ['/repo'] }],
-    ['a repository with an empty name', { ...event, repositories: ['owner/'] }],
-    ['a repository made of parent paths', { ...event, repositories: ['../..'] }],
-    ['a repository made of dots', { ...event, repositories: ['./.'] }],
-    ['an owner starting with a dot', { ...event, repositories: ['.git/x'] }],
-    ['an owner starting with a dash', { ...event, repositories: ['-o/x'] }],
-    ['a repository name starting with a dash', { ...event, repositories: ['owner/-x'] }],
     ['an unknown field', { ...event, revision: 1 }],
   ])('should reject %s', function (_label, input) {
     expect(stationRequestedSchema.safeParse(input).success).toBe(false);

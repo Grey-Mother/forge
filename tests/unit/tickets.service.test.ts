@@ -5,20 +5,20 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import { env } from '../../src/helpers/env';
+import { randomUUID } from 'crypto';
+import { ZodError } from 'zod';
 import { Context } from 'koa';
 import { vi } from 'vitest';
-import { ZodError } from 'zod';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/env', () => ({
-  env: { KAFKA_ACKS: -1, KAFKA_STATION_REQUESTED_TOPIC: 'station.requested' },
+  env: { KAFKA_ACKS: -1, KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested' },
 }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 describe('When publishing station.requested', function () {
-  const requestId: string = '2f6d1a0e-7b1c-4f0e-9d3a-5c8e2b7a4f10';
   const input: Omit<StationRequested, 'run_id'> = {
     ticket_key: 'FAC-123',
     station: 'build',
@@ -28,11 +28,13 @@ describe('When publishing station.requested', function () {
   const send = vi.fn();
   const producer = { send } as unknown as KafkaProducer;
   const ticketsService: TicketsService = new TicketsService({} as TicketsModel, producer);
+  let requestId: string;
   let ctx: Context;
 
   beforeEach(function () {
     vi.resetAllMocks();
 
+    requestId = randomUUID();
     ctx = { context: { [Headers.X_REQUEST_ID]: requestId } } as Context;
   });
 

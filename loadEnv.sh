@@ -237,7 +237,7 @@ case "$ENV" in
 esac
 
 setv APP_URL="$(get_app_url)"
-setv KAFKA_STATION_REQUESTED_TOPIC="station.requested" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
+setv KAFKA_STATION_REQUESTED_TOPIC="forge.station.requested" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
 
 echo
 echo "🎉  .env file created successfully for $ENV environment!"

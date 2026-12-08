@@ -2,7 +2,7 @@ import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { logger } from '../../src/helpers/logger';
 import { vi } from 'vitest';
 
-const topic: string = 'station.requested';
+const topic: string = 'forge.station.requested';
 
 const admin = { connect: vi.fn(), fetchTopicMetadata: vi.fn(), disconnect: vi.fn() };
 const producer = { connect: vi.fn(), disconnect: vi.fn() };
@@ -20,7 +20,7 @@ vi.mock('../../src/helpers/env', () => ({
   env: {
     APP_NAME: 'forge',
     KAFKA_HOST: 'localhost:9092',
-    KAFKA_STATION_REQUESTED_TOPIC: 'station.requested',
+    KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   },
 }));
 vi.mock('../../src/helpers/logger', () => ({
@@ -56,7 +56,7 @@ describe('KafkaProducer', function () {
       await expect(kafkaProducer.connect()).rejects.toBe(err);
 
       expect(producer.connect).not.toHaveBeenCalled();
-      expect(logger.error).toHaveBeenCalledWith({ err, topic }, expect.any(String));
+      expect(logger.error).toHaveBeenCalledWith({ err }, expect.any(String));
     });
 
     it('should fail when the broker cannot be reached', async function () {

@@ -16,7 +16,7 @@ const valid: Record<string, string> = {
   DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/forge',
   KAFKA_HOST: 'localhost:9092',
   KAFKA_ACKS: '1',
-  KAFKA_STATION_REQUESTED_TOPIC: 'station.requested',
+  KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
 };
 
 async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
@@ -47,7 +47,7 @@ describe('When loading the environment', function () {
   });
 
   it('should load when every variable is valid', async function () {
-    const expected = { KAFKA_ACKS: 1, KAFKA_STATION_REQUESTED_TOPIC: 'station.requested' };
+    const expected = { KAFKA_ACKS: 1, KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested' };
 
     await expect(loadEnv({})).resolves.toMatchObject(expected);
   });
