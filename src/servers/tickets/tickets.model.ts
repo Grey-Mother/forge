@@ -16,43 +16,36 @@ export class TicketsModel {
   async create(input: CreateTicketInput, user_id: string): Promise<Ticket> {
     const { title, description, origin, risk, repositories, priority, dod, project_id } = input;
     const { type: type_, tags: tags_ } = input;
-    const id: string = randomUUID();
+
     const type: Ticket['type'] = type_ ?? 'triage';
-    const status: Ticket['status'] = 'ready';
-    const risk_level: string | undefined = risk?.level;
-    const risk_reason: string | undefined = risk?.reason;
     const tags: string[] = tags_ ?? [];
-    const pipeline_id: string = randomUUID();
-    const station: Ticket['station'] = 'intake';
-    const auto_approve: boolean = false;
-    const config_version: number = 1;
     const created: number = Date.now();
-    const modified: number = created;
+    const key = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
 
     const [row]: TicketRow[] = await this.db
       .insert(tickets)
       .values({
-        id,
-        key: sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`,
+        id: randomUUID(),
+        key,
         title,
         description,
         type,
-        status,
+        status: 'ready',
         origin,
-        risk_level,
-        risk_reason,
+        risk_level: risk?.level,
+        risk_reason: risk?.reason,
         repositories,
         tags,
         priority,
         dod,
         project_id,
-        pipeline_id,
+        pipeline_id: randomUUID(),
         user_id,
-        station,
-        auto_approve,
-        config_version,
+        station: 'intake',
+        auto_approve: false,
+        config_version: 1,
         created,
-        modified,
+        modified: created,
       })
       .returning();
 
