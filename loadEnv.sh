@@ -77,19 +77,6 @@ get_app_url() {
   fi
 }
 
-get_consumer_group_id() {
-  if [ "${CI:-}" = "true" ]; then
-    if [ "$GITHUB_REF_TYPE" = "tag" ] || [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
-      BASE_GROUP_ID="$APP_NAME"
-    else
-      BASE_GROUP_ID="$APP_NAME-$CI_BRANCH_SLUG"
-    fi
-    echo "$BASE_GROUP_ID"
-  else
-    echo "$APP_NAME-local"
-  fi
-}
-
 create_dotenv() {
   # Backup and DELETE existing .env
   if [ -f "$FILE" ]; then
@@ -199,7 +186,6 @@ setv HTTP_TIMEOUT=30000
 setv SERVER_KEEP_ALIVE_TIMEOUT=60000
 setv HOST_IP="$(get_ip)"
 setv KAFKAJS_NO_PARTITIONER_WARNING=1
-setv KAFKA_BASE_GROUP_ID="$(get_consumer_group_id)"
 setv EXIT_ON_PROCESS_ERROR=false # true exits on an unhandledRejection or uncaughtException; see src/app.ts
 setv KAFKA_ACKS=1 # Control the number of required acks. -1 = all insync replicas must acknowledge (default), 0 = no acknowledgments, 1 = only waits for the leader to acknowledge
 
@@ -213,9 +199,7 @@ case "$ENV" in
     setv CLUSTER=local
     setv PORT=4500
     setv KAFKA_HOST="$HOST_IP:9092" # Used only for local runs, since KAFKA_HOST is provided by your deployment
-    setv KAFKA_SESSION_TIMEOUT=9000
-    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=3000
-    setv DATABASE_URL="postgres://postgres:postgres@localhost:5432/pets" # pnpm devstack; staging/production get it from your deployment
+    setv DATABASE_URL="postgres://postgres:postgres@localhost:5432/forge" # pnpm devstack; staging/production get it from your deployment
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
@@ -228,8 +212,6 @@ case "$ENV" in
     } >> "$FILE"
     setv CLUSTER=staging
     setv PORT=3000
-    setv KAFKA_SESSION_TIMEOUT=30000
-    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=10000
     setv SERVER_SHUTDOWN_TIMEOUT=30000
     setv SERVER_SHUTDOWN_DELAY=5000
     setv LOG_LEVEL=info
@@ -242,8 +224,6 @@ case "$ENV" in
     } >> "$FILE"
     setv CLUSTER=production
     setv PORT=3000
-    setv KAFKA_SESSION_TIMEOUT=30000
-    setv KAFKA_IDLE_HEARTBEAT_INTERVAL=10000
     setv SERVER_SHUTDOWN_TIMEOUT=30000
     setv SERVER_SHUTDOWN_DELAY=5000
     setv LOG_LEVEL=info
@@ -257,8 +237,7 @@ case "$ENV" in
 esac
 
 setv APP_URL="$(get_app_url)"
-setv KAFKA_PETS_TOPIC="pets" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
-setv KAFKA_PETS_PASSTHROUGH_TOPIC="pets.passthrough"
+setv KAFKA_TICKETS_TOPIC="tickets" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
 
 echo
 echo "🎉  .env file created successfully for $ENV environment!"

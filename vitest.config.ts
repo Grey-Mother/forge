@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 /**
  * One config, two projects (run a single suite with `vitest run --project <name>`):
  *  - unit:        fast, isolated; parallel. `pnpm unit-tests`.
- *  - integration: hits a running app (tests/utils/api) and the real Kafka and Postgres from
+ *  - integration: hits a running app (tests/utils/api) and the real Postgres from
  *                 `pnpm devstack`; serial (containers/brokers shouldn't contend).
  *                 `pnpm integration-tests`.
  *

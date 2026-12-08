@@ -27,11 +27,7 @@ const env = cleanEnv(process.env, {
   DATABASE_URL: str(),
   KAFKA_HOST: str(),
   KAFKA_ACKS: num(),
-  KAFKA_BASE_GROUP_ID: str(),
-  KAFKA_SESSION_TIMEOUT: num(),
-  KAFKA_IDLE_HEARTBEAT_INTERVAL: num(),
-  KAFKA_PETS_TOPIC: str(),
-  KAFKA_PETS_PASSTHROUGH_TOPIC: str(),
+  KAFKA_TICKETS_TOPIC: str(),
 });
 
 export { env };

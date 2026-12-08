@@ -26,12 +26,12 @@ class API {
     return this.client.get('metrics', { headers, responseType: 'text' });
   }
 
-  async createPet(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
-    return this.client.post('v1/pets', body, { headers });
+  async createTicket(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.post('v1/tickets', body, { headers });
   }
 
-  async getPetById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
-    return this.client.get(`v1/pets/${id}`, { headers });
+  async getTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get(`v1/tickets/${id}`, { headers });
   }
 }
 

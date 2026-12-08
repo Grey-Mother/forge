@@ -40,9 +40,9 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: pets
+      POSTGRES_DB: forge
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d pets']
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d forge']
       interval: 2s
       timeout: 3s
       retries: 15

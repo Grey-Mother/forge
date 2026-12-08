@@ -4,13 +4,21 @@
 
 # forge
 
-Ready-to-go Koa.js backend template showcasing best practices, featuring typed configuration with validation, centralized logging using Pino, request validation via OpenAPI schema, health and example pet routes, integrated Prometheus metrics, graceful shutdown handling, and clear environment management through `loadEnv.sh`.
+Forge is the API of the software factory. It owns tickets and the stations they pass through, and is
+the only service that writes them to Postgres.
+
+It is a Koa.js service with typed, validated configuration, Pino logging, request validation from an
+OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
+`loadEnv.sh`.
+
+> **Status:** the ticket contract, types and tables are in place. The two ticket routes validate
+> their requests and answer `501 Not Implemented` until the handlers are written.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
-- `POST /v1/pets/`: Create a pet (request validated by OpenAPI middleware)
-- `GET /v1/pets/:id`: Retrieve a pet by ID (request validated by OpenAPI middleware)
+- `POST /v1/tickets/`: Submit a ticket (validated, then `501` until implemented)
+- `GET /v1/tickets/:id`: Retrieve a ticket by ID (validated, then `501` until implemented)
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -29,6 +37,22 @@ A check that returns `false` or throws counts as `unhealthy`. To add a dependenc
 > **Note:** if your orchestrator uses `/health` for both liveness and readiness, a Postgres outage
 > fails liveness and restarts the instances. Use a shallow liveness endpoint if that is not wanted.
 
+## Tickets
+
+The contract lives in `src/docs/swagger.yaml` (`Ticket`, `CreateTicket`, `StationRecord`) and is
+mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
+
+- **Submit:** `title` is the only field the request schema requires. Read-only fields such as `key`,
+  `status`, `origin`, `pipeline_id`, `station` and `stations` are set by Forge; sending one is a `400`.
+- **Key:** a readable key such as `FAC-123`, the project key plus a number.
+- **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
+- **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
+- **Stations:** one record per attempt of a station on the ticket: `id`, `name`, `status`, `attempt`.
+- **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
+
+Not built yet: the intake gate (`422` with a `missing` list), key allocation from a project counter,
+artifacts, and the runs that carry repository, model and cost for a station.
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -38,25 +62,21 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                        | Type   | Local                                              | Description                                                             |
-| ------------------------------- | ------ | -------------------------------------------------- | ----------------------------------------------------------------------- |
-| `CLUSTER`                       | string | `local`                                            | Deployment environment. One of: `local`, `staging`, `production`.       |
-| `APP_NAME`                      | string | `forge`                                            | Logical service name, used in logs/metrics.                             |
-| `LOG_LEVEL`                     | string | `debug`                                            | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
-| `PORT`                          | int    | `4500`                                             | HTTP server port (`3000` in staging/production).                        |
-| `HTTP_TIMEOUT`                  | number | `30000`                                            | Default HTTP timeout for outbound requests (ms).                        |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                            | Node server keep-alive timeout (ms).                                    |
-| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                | Max time to wait for graceful shutdown (ms).                            |
-| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                | Delay before starting graceful shutdown (ms).                           |
-| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
-| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/pets` | Postgres connection string. Provided by your deployment outside local.  |
-| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                   | Kafka broker. Provided by your deployment outside local.                |
-| `KAFKA_ACKS`                    | number | `1`                                                | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
-| `KAFKA_BASE_GROUP_ID`           | string | `forge-local`                                      | Consumer group prefix; CI appends the branch slug.                      |
-| `KAFKA_SESSION_TIMEOUT`         | number | `9000`                                             | Kafka consumer session timeout (ms).                                    |
-| `KAFKA_IDLE_HEARTBEAT_INTERVAL` | number | `3000`                                             | Kafka consumer heartbeat interval (ms).                                 |
-| `KAFKA_PETS_TOPIC`              | string | `pets`                                             | Topic the pets consumer reads from.                                     |
-| `KAFKA_PETS_PASSTHROUGH_TOPIC`  | string | `pets.passthrough`                                 | Topic the pets consumer republishes to.                                 |
+| Variable                    | Type   | Local                                               | Description                                                             |
+| --------------------------- | ------ | --------------------------------------------------- | ----------------------------------------------------------------------- |
+| `CLUSTER`                   | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.       |
+| `APP_NAME`                  | string | `forge`                                             | Logical service name, used in logs/metrics.                             |
+| `LOG_LEVEL`                 | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. |
+| `PORT`                      | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                        |
+| `HTTP_TIMEOUT`              | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                        |
+| `SERVER_KEEP_ALIVE_TIMEOUT` | int    | `60000`                                             | Node server keep-alive timeout (ms).                                    |
+| `SERVER_SHUTDOWN_TIMEOUT`   | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                            |
+| `SERVER_SHUTDOWN_DELAY`     | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                           |
+| `EXIT_ON_PROCESS_ERROR`     | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.  |
+| `DATABASE_URL`              | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.  |
+| `KAFKA_HOST`                | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                |
+| `KAFKA_ACKS`                | number | `1`                                                 | Required acks: `-1` all in-sync replicas, `0` none, `1` leader only.    |
+| `KAFKA_TICKETS_TOPIC`       | string | `tickets`                                           | Topic the producer checks for at connect.                               |
 
 Notes:
 
@@ -98,12 +118,6 @@ Important:
 - `setv` accepts only `KEY=VALUE` form.
 - Running `./loadEnv.sh ...` in a subshell will create `.env` but not export variables to your current interactive shell. Use `source ./loadEnv.sh <env>` when you also want exports in the current shell.
 
-## Using this template
-
-Click **Use this template** on GitHub, then rename `forge` in `package.json` and
-`loadEnv.sh` (`APP_NAME`) to your service name. The workflows under `.github/workflows` work as they
-are (see [CI and releases](#ci-and-releases)); add your own deploy pipeline next to them.
-
 ## Getting started
 
 Prerequisites:
@@ -133,9 +147,9 @@ pnpm start:debug
 
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
-- Kafka (broker) on `localhost:9092`
+- Kafka (broker) on `localhost:9092`, with the `tickets` topic created. The app does not connect to it yet.
 - Kafka UI on `http://localhost:8080`
-- Postgres on `localhost:5432` (db `pets`, user/password `postgres`)
+- Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 
 Prerequisites:
 
@@ -152,7 +166,6 @@ Notes:
 
 - The compose file lives at `scripts/dependencies/docker-compose.yaml`.
 - `pnpm devstack` also applies the database migrations once Postgres is ready.
-- If your app don't need some of the services, remove them from `scripts/dependencies/docker-compose.yaml`
 
 ### Testing:
 
@@ -160,7 +173,7 @@ Notes:
 # Unit tests
 pnpm unit-tests
 
-# Integration tests: need the devstack and a running app, since they go through the API, Kafka and Postgres
+# Integration tests: need the devstack and a running app, since they go through the API and Postgres
 ./loadEnv.sh local
 pnpm devstack
 pnpm start # in another terminal
@@ -265,6 +278,14 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
+| Table      | Holds                                        | Notes                                                                            |
+| ---------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
+| `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                |
+| `stations` | One row per attempt of a station on a ticket | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
+
+Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names) are `text`; the
+allowed values are enforced by the OpenAPI contract.
+
 To change the schema:
 
 1. Add or change tables in `src/integrations/postgres/postgres.definitions.ts`.
@@ -291,7 +312,7 @@ How migrations run:
 
 ## OpenAPI validation
 
-Requests to pet routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. Update the schema to evolve your API; the validator will enforce it at runtime.
+Requests to ticket routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. The file is hand-written and is the source of truth for the HTTP contract: change it first, then the types and handlers.
 
 ## Graceful shutdown
 
@@ -308,9 +329,8 @@ The server installs SIGINT/SIGTERM handlers and will:
 `unhandledRejection` and `uncaughtException`. Both log at `fatal`; `EXIT_ON_PROCESS_ERROR` decides
 what happens next.
 
-- `false` (default) — log and keep running. A lone rejected promise, such as a kafkajs heartbeat
-  rejecting mid-rebalance, leaves the rest of the process intact, and taking the whole service down
-  for one is worse than logging it.
+- `false` (default) — log and keep running. A lone rejected promise leaves the rest of the process
+  intact, and taking the whole service down for one is worse than logging it.
 - `true` — log, then exit with code `1` so the orchestrator restarts on clean state. Worth
   considering because of `uncaughtException`: a throw can unwind out of the middle of a library's
   synchronous state transition, leaving a long-lived client in a state its author never planned for.
@@ -335,16 +355,12 @@ src/
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
-    kafka/               # Kafka consumer & producer
-  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator
+    kafka/               # Kafka producer (not wired into index.ts yet)
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id
   servers/
     health/              # /health
-    pets/                # /v1/pets (create, getById) + Kafka consumer
+    tickets/             # /v1/tickets (create, getById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)
 ```
-
----
-
-This template is meant to be a solid starting point for Koa services: small, opinionated, and focused on good defaults you can keep or replace as your needs grow.

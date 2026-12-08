@@ -89,7 +89,7 @@ spin_devstack() {
   echo "+--------------------+--------------------------------------+----------------------------------+"
   echo "| Kafka              | localhost:9092                       | Main Kafka broker endpoint       |"
   echo "| Kafka UI           | localhost:8080                       | Web UI for managing Kafka topics |"
-  echo "| Postgres           | localhost:5432                       | Postgres (db: pets)              |"
+  echo "| Postgres           | localhost:5432                       | Postgres (db: forge)             |"
   echo "+--------------------+--------------------------------------+----------------------------------+"
   echo ""
   echo "💡 Tip: Use 'docker compose logs -f' to watch logs or 'docker compose ps' to check status."
@@ -137,10 +137,6 @@ run_app_if_needed() {
     "$DOCKER_IMAGE"
 
   if [ $? -eq 0 ]; then
-    echo "💤  Sleeping for 15 seconds to ensure consumers have joined their consumer group…"
-
-    sleep 15
-
     echo "🐳  App started successfully as '$APP_NAME'..."
     echo
   else
@@ -152,7 +148,6 @@ run_app_if_needed() {
 parse_args "$@"
 load_env_file "$ENV_FILE"
 spin_devstack "$COMPOSE_FILE"
-create_kafka_topic "$KAFKA_PETS_TOPIC"
-create_kafka_topic "$KAFKA_PETS_PASSTHROUGH_TOPIC"
+create_kafka_topic "$KAFKA_TICKETS_TOPIC"
 migrate_db
 run_app_if_needed

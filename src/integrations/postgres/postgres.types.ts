@@ -1,5 +1,5 @@
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { pets } from './postgres.definitions';
+import { tickets } from './postgres.definitions';
 
 export type Postgres = NodePgDatabase;
-export type PetRow = typeof pets.$inferSelect;
+export type TicketRow = typeof tickets.$inferSelect;

@@ -1,0 +1,22 @@
+import { TicketsController } from './tickets.controller';
+import TicketById from '../../middlewares/ticket-by-id';
+import { validate } from '../../middlewares/swagger';
+import { TicketsService } from './tickets.service';
+import { TicketsModel } from './tickets.model';
+import { Context, Middleware } from 'koa';
+import Router from '@koa/router';
+
+export function ticketsRouter(ticketsModel: TicketsModel): Middleware {
+  const router = new Router({ prefix: '/v1/tickets' });
+  const ticketsService: TicketsService = new TicketsService(ticketsModel);
+  const ticketsController: TicketsController = new TicketsController(ticketsService);
+  const ticketById: Middleware = TicketById(ticketsModel);
+
+  router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));
+
+  router.get('/:id', validate, ticketById, async (ctx: Context): Promise<void> =>
+    ticketsController.getTicketById(ctx),
+  );
+
+  return router.routes() as Middleware;
+}

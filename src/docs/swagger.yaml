@@ -1,7 +1,7 @@
 openapi: 3.0.0
 info:
-  title: Koa.js Backend Template API
-  version: 1.0.0
+  title: Forge API
+  version: 0.1.0
 servers:
   - url: http://localhost:3000
 
@@ -23,11 +23,13 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /v1/pets:
+  /v1/tickets:
     post:
-      summary: Create pet
+      operationId: createTicket
+      summary: Submit a ticket
+      description: Runs the intake gate. A ticket is saved as ready or not saved at all; there are no drafts.
       tags:
-        - Pets
+        - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
       requestBody:
@@ -35,26 +37,29 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BasePet'
+              $ref: '#/components/schemas/CreateTicket'
       responses:
         '201':
-          description: Created pet
+          description: Created ticket
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Pet'
+                $ref: '#/components/schemas/Ticket'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/TicketIncomplete'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
 
-  /v1/pets/{id}:
+  /v1/tickets/{id}:
     get:
-      summary: Get pet by ID
+      operationId: getTicketById
+      summary: Get a ticket by ID
       tags:
-        - Pets
+        - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
         - in: path
@@ -63,20 +68,22 @@ paths:
           schema:
             type: string
             format: uuid
-          description: Pet ID
+          description: Ticket ID
       responses:
         '200':
-          description: Retrieved pet
+          description: Retrieved ticket
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Pet'
+                $ref: '#/components/schemas/Ticket'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '501':
+          $ref: '#/components/responses/NotImplemented'
 
 components:
   parameters:
@@ -103,8 +110,22 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
+    TicketIncomplete:
+      description: The ticket did not pass the intake gate; nothing was saved
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TicketIncompleteResponse'
+
     InternalServerError:
       description: Internal Server Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotImplemented:
+      description: Not Implemented
       content:
         application/json:
           schema:
@@ -140,67 +161,234 @@ components:
             - name: postgres
               status: healthy
 
-    BasePet:
+    Risk:
       type: object
       required:
-        - name
-        - type
+        - level
       properties:
-        name:
+        level:
           type: string
-          minLength: 1
-          example: Buddy
-        type:
+          enum: [R0, R1, R2, R3]
+          example: R1
+        reason:
           type: string
-          minLength: 1
-          example: Dog
-        breed:
-          type: string
-          minLength: 1
-          example: Golden Retriever
-        age:
-          type: integer
-          minimum: 0
-          example: 3
+          description: Why this level was chosen. Required when lowering the risk after submit.
+          example: Copy change only
       additionalProperties: false
-      description: Common fields for pet creation and representation
 
-    Pet:
+    CreateTicket:
+      type: object
+      description: The fields a person can set when submitting a ticket
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Remove the legacy checkout flag
+        description:
+          type: string
+          description: Markdown
+          example: The flag has been fully rolled out since March.
+        type:
+          $ref: '#/components/schemas/TicketType'
+        risk:
+          $ref: '#/components/schemas/Risk'
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [EdgeGamingGG/ludeo-campaign]
+        tags:
+          type: array
+          items:
+            type: string
+          example: [cleanup]
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        dod:
+          type: array
+          description: Definition of done, one pass/fail item per entry
+          items:
+            type: string
+          example: [The flag is removed from the code and the config]
+        project_id:
+          type: string
+          format: uuid
+          example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
+        user_id:
+          type: string
+          description: The ticket owner
+          example: user-123
+      additionalProperties: false
+
+    TicketType:
+      type: string
+      enum: [feature, bug, chore, triage]
+      example: chore
+
+    TicketPriority:
+      type: string
+      enum: [low, medium, high, critical]
+      example: medium
+
+    Ticket:
       type: object
       required:
         - id
-        - name
+        - key
+        - title
+        - description
         - type
+        - status
+        - origin
+        - repositories
+        - tags
+        - dod
+        - pipeline_id
+        - user_id
+        - station
+        - stations
+        - auto_approve
+        - config_version
         - created
         - modified
       properties:
         id:
           type: string
+          format: uuid
           example: 35c396a1-bff2-46c2-9354-3b5216996597
-        name:
+        key:
+          type: string
+          pattern: '^[A-Z]{2,10}-[0-9]+$'
+          description: The project key plus a number
+          example: FAC-123
+        title:
           type: string
           minLength: 1
-          example: Buddy
+          maxLength: 300
+          example: Remove the legacy checkout flag
+        description:
+          type: string
+          description: Markdown
+          example: The flag has been fully rolled out since March.
         type:
+          $ref: '#/components/schemas/TicketType'
+        status:
           type: string
-          minLength: 1
-          example: Dog
-        breed:
+          enum: [ready, in_progress, waiting, done, cancelled, failed, rolled_back]
+          example: ready
+        origin:
           type: string
-          minLength: 1
-          example: Golden Retriever
-        age:
+          enum: [ui, api, mcp, monitoring, import, chat]
+          description: How the ticket came in. Set by Forge.
+          example: ui
+        risk:
+          $ref: '#/components/schemas/Risk'
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [EdgeGamingGG/ludeo-campaign]
+        tags:
+          type: array
+          items:
+            type: string
+          example: [cleanup]
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        dod:
+          type: array
+          description: Definition of done, one pass/fail item per entry
+          items:
+            type: string
+          example: [The flag is removed from the code and the config]
+        project_id:
+          type: string
+          format: uuid
+          example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
+        pipeline_id:
+          type: string
+          format: uuid
+          description: The ticket's pipeline, created with the ticket
+          example: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+        user_id:
+          type: string
+          description: The ticket owner
+          example: user-123
+        station:
+          $ref: '#/components/schemas/Station'
+        stations:
+          type: array
+          description: One record per station run
+          items:
+            $ref: '#/components/schemas/StationRecord'
+        # TODO: add `artifacts` once the Artifact shape is agreed
+        auto_approve:
+          type: boolean
+          description: Whether gates can pass without a person
+          example: false
+        config_version:
           type: integer
-          minimum: 0
+          nullable: true
+          description: The config version pinned at submit, or null until the factory starts
           example: 3
         created:
-          type: number
-          description: Unix epoch timestamp in milliseconds
-          example: 1716206400000
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
         modified:
-          type: number
-          description: Unix epoch timestamp in milliseconds
-          example: 1716206400000
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+
+    Station:
+      type: string
+      enum: [intake, plan, build, review, deploy]
+      example: plan
+
+    StationRecord:
+      type: object
+      description: One attempt of a station on the ticket. Written by the Run API, never by the tickets endpoints.
+      required:
+        - id
+        - name
+        - status
+        - attempt
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        name:
+          $ref: '#/components/schemas/Station'
+        status:
+          type: string
+          # TODO: the run statuses are not agreed yet
+          example: done
+        attempt:
+          type: integer
+          minimum: 1
+          description: Counts up each time the ticket loops back to this station
+          example: 1
+      additionalProperties: false
+
+    TicketIncompleteResponse:
+      type: object
+      required:
+        - description
+        - missing
+      properties:
+        description:
+          type: string
+          example: The ticket is incomplete
+        missing:
+          type: array
+          description: One message per missing intake item
+          items:
+            type: string
+          example: [At least one definition-of-done item is required]
 
     ErrorResponse:
       type: object

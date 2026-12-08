@@ -1,11 +1,48 @@
-import { bigint, integer, pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, integer, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-export const pets = pgTable('pets', {
+// NOTE: project_id, pipeline_id and config_version carry no foreign keys until those tables exist.
+// Enum-like columns are text; the allowed values are enforced by the OpenAPI contract.
+export const tickets = pgTable('tickets', {
   id: uuid('id').primaryKey(),
-  name: text('name').notNull(),
+  key: text('key').notNull().unique(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
   type: text('type').notNull(),
-  breed: text('breed'),
-  age: integer('age'),
+  status: text('status').notNull(),
+  origin: text('origin').notNull(),
+  risk_level: text('risk_level'),
+  risk_reason: text('risk_reason'),
+  repositories: text('repositories').array().notNull(),
+  tags: text('tags').array().notNull(),
+  priority: text('priority'),
+  dod: text('dod').array().notNull(),
+  project_id: uuid('project_id'),
+  pipeline_id: uuid('pipeline_id').notNull(),
+  user_id: text('user_id').notNull(),
+  station: text('station').notNull(),
+  auto_approve: boolean('auto_approve').notNull(),
+  config_version: integer('config_version'),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
+
+// One row per attempt of a station on a ticket. Repository, model and cost belong to its runs.
+// NOTE: a run starts at `created` and ends at `modified` once its status is terminal, so nothing may
+// update a finished row. Add an `ended` column if that stops holding.
+export const stations = pgTable(
+  'stations',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id),
+    name: text('name').notNull(),
+    status: text('status').notNull(),
+    attempt: integer('attempt').notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  (table) => [unique().on(table.ticket_id, table.name, table.attempt)],
+);
+
+// TODO: add the artifacts table (and the Ticket `artifacts` field) once its shape is agreed.

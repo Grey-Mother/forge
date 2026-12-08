@@ -6,7 +6,7 @@ export interface RequestContext {
   [Headers.X_REQUEST_ID]?: string;
   [Headers.IDEMPOTENCY_KEY]?: string;
   [Headers.X_USER_ID]?: string;
-  pet_id?: string;
+  ticket_id?: string;
 }
 
 declare module 'koa' {

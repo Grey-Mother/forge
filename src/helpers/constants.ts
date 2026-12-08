@@ -6,14 +6,6 @@ export const Headers = {
 };
 
 export const Common = {
-  CONSUMER_NAMES: {
-    PETS: 'pets',
-  },
-  CUSTOM_METRICS: {
-    PROCESSED_EVENTS_TOTAL_COUNTER: 'processed_events_total',
-    EVENT_PROCESSING_DURATION_SECONDS_HISTOGRAM: 'event_processing_duration_seconds',
-    CONSUMER_MESSAGE_SIZE_BYTES: 'consumer_message_size_bytes',
-  },
   CLUSTER: {
     LOCAL: 'local',
   },

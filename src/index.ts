@@ -1,27 +1,22 @@
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
-import { PetsConsumer } from './servers/pets/pets.consumer';
 import { Pg, Postgres } from './integrations/postgres';
-import { PetsModel } from './servers/pets/pets.model';
+import { TicketsModel } from './servers/tickets/tickets.model';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';
-import { exit } from './helpers/utils';
+import { Callback, exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
 
 async function startServer(clients: Client[]): Promise<void> {
   const pg: Postgres = await Pg.init();
-  const petsModel: PetsModel = new PetsModel(pg);
-  const petsConsumer: PetsConsumer = new PetsConsumer();
+  const ticketsModel: TicketsModel = new TicketsModel(pg);
 
-  clients.push(petsConsumer);
-
-  await petsConsumer.runConsumer();
-
-  const app = await createApplication(petsModel);
+  const app = await createApplication(ticketsModel);
   const server: Server = http.createServer();
-  const callback = app.callback();
+  const callback: Callback = app.callback();
 
   server.keepAliveTimeout = env.SERVER_KEEP_ALIVE_TIMEOUT;
+
   // Koa's callback resolves a promise per request; the 'request' listener is void, so fire-and-forget.
   server.on('request', (req, res): void => {
     void callback(req, res);

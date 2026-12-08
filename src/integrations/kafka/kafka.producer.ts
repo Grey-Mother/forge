@@ -19,7 +19,7 @@ export class KafkaProducer {
     try {
       await this.admin.connect();
       await this.admin.fetchTopicMetadata({
-        topics: [env.KAFKA_PETS_TOPIC],
+        topics: [env.KAFKA_TICKETS_TOPIC],
       }); // Throws an error if one of the topics does not exist
 
       await this.producer.connect();
