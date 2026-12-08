@@ -1,5 +1,13 @@
-import { bigint, boolean, integer, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
-import { pgSequence } from 'drizzle-orm/pg-core';
+import {
+  pgSequence,
+  pgTable,
+  boolean,
+  integer,
+  bigint,
+  unique,
+  text,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 // NOTE: project_id, pipeline_id and config_version carry no foreign keys until those tables exist.
 // Enum-like columns are text; the allowed values are enforced by the OpenAPI contract.

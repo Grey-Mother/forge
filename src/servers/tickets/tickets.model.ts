@@ -15,10 +15,8 @@ export class TicketsModel {
    */
   async create(input: CreateTicketInput, user_id: string): Promise<Ticket> {
     const { title, description, origin, risk, repositories, priority, dod, project_id } = input;
-    const { type: type_, tags: tags_ } = input;
+    const { type = 'triage', tags = [] } = input;
 
-    const type: Ticket['type'] = type_ ?? 'triage';
-    const tags: string[] = tags_ ?? [];
     const created: number = Date.now();
     const key = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
 

@@ -29,7 +29,14 @@ describe('POST /v1/tickets', function () {
 
   describe('2xx', function () {
     it('should create a ticket with only the required fields and return 201', async function () {
+      const before: number = Date.now();
       const { status, data: body } = await API.createTicket(ticketInput, headers);
+
+      const created: number = new Date(body.created).getTime();
+      const after: number = Date.now();
+
+      expect(created).toBeGreaterThanOrEqual(before);
+      expect(created).toBeLessThanOrEqual(after);
 
       const expected: Ticket = {
         ...ticketInput,
@@ -44,8 +51,8 @@ describe('POST /v1/tickets', function () {
         stations: [],
         auto_approve: false,
         config_version: 1,
-        created: body.modified,
-        modified: new Date(body.created).toISOString(),
+        created: expect.any(String),
+        modified: expect.any(String),
       };
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
