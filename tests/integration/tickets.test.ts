@@ -311,12 +311,12 @@ describe('DELETE /v1/tickets/:id', function () {
     });
 
     it('should delete the ticket once when two deletes run in parallel', async function () {
-      const responses = await Promise.all([
+      const [first, second] = await Promise.all([
         API.deleteTicketById(ticket.id, headers),
         API.deleteTicketById(ticket.id, headers),
       ]);
 
-      const statuses: number[] = responses.map(({ status }) => status).sort();
+      const statuses: number[] = [first.status, second.status].sort();
 
       expect(statuses).toEqual([HttpStatusCodes.NO_CONTENT, HttpStatusCodes.NOT_FOUND]);
     });
@@ -325,7 +325,6 @@ describe('DELETE /v1/tickets/:id', function () {
   describe('4xx', function () {
     it('should return 404 for a ticket that does not exist', async function () {
       const ticketId: string = uuid();
-
       const { status, data: body } = await API.deleteTicketById(ticketId, headers);
 
       expect({ status, body }).toEqual({
