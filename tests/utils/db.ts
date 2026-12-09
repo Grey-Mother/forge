@@ -17,15 +17,17 @@ class DB {
     await this.db.update(tickets).set({ status }).where(eq(tickets.id, ticketId));
   }
 
-  // Makes a run look `ms` older, as if it was created and last moved that long ago.
-  async backdateRun(runId: string, ms: number): Promise<void> {
-    await this.db
-      .update(stations)
-      .set({
-        created: sql`${stations.created} - ${ms}`,
-        modified: sql`${stations.modified} - ${ms}`,
-      })
-      .where(eq(stations.id, runId));
+  // Moves a run's `created` and/or `modified` (when it last moved, e.g. started) `ms` back.
+  async backdateRun(
+    runId: string,
+    ms: number,
+    columns: ('created' | 'modified')[] = ['created', 'modified'],
+  ): Promise<void> {
+    const changes = Object.fromEntries(
+      columns.map((column) => [column, sql`${stations[column]} - ${ms}`]),
+    );
+
+    await this.db.update(stations).set(changes).where(eq(stations.id, runId));
   }
 
   async getRun(runId: string): Promise<StationRow> {
