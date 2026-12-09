@@ -155,16 +155,22 @@ bearer token:
 - `GET .../runs/:run_id/input`: a plan run gets a task built from the ticket's title, description
   and done criteria (plus the comment of a plan approval that asked for changes); a code run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a review run the latest succeeded code run's output document. A run that ended is `404`.
+  (`R0`); a review run the latest succeeded code run's output document. A run that ended, or a run
+  of a cancelled ticket, is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
-  Only `requested` -> `running` -> ended moves change anything; a run may end without running. The
+  Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
+  without running. The
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
   nothing; the last two are logged at `warn`. A run of another ticket is `404`. A succeeded review
   without a known verdict on every PR is recorded as `failed` with reason `invalid review output`
   and its output kept, so it is retried like any failed run. The agent's `error` is stored as the
-  run's reason, cut to 2,000 characters. The body may be up to 10 MB (other routes keep 1 MB).
+  reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
+  document and the reason, since Postgres cannot store it. The body may be up to 10 MB (other routes
+  keep 1 MB), and is parsed only after the token check. A lock or statement timeout answers `503`,
+  so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
-  documents.
+  documents, and a failed query is logged without its params. These routes do not need
+  `X-Request-Id`; forge makes one up when it is missing.
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
@@ -173,13 +179,15 @@ for the retry rules, so it never fails the ticket. This covers pods killed befor
 and `station.requested` events that never reached Kafka. It looks only at runs of the station an
 `in_progress` ticket is at. It locks each ticket with `SKIP LOCKED`, so a ticket a live report holds
 waits for the next tick, and under that lock it skips a run that ended or started since it was
-listed, so several replicas can sweep at once. A tick is skipped while the last sweep still runs,
-and shutdown waits for it. The bounds below are checked at startup.
+listed, so several replicas can sweep at once. One sweep fails at most 100 runs; the next takes the
+rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
+between runs. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
+cannot hold a request or the sweep for minutes. The bounds below are checked at startup.
 
 Every orchestrator transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
-`info`, or at `warn` when the ticket fails or waits for a person without a gate, and when an `R0`
-ticket reaches the merge, which is not built yet.
+`info`, or at `warn` when the ticket fails or waits for a person without a gate, and when a ticket
+reaches the merge, which is not built yet.
 
 ## Environment variables
 
@@ -190,27 +198,27 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                        | Type   | Local                                               | Description                                                                |
-| ------------------------------- | ------ | --------------------------------------------------- | -------------------------------------------------------------------------- |
-| `CLUSTER`                       | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.          |
-| `APP_NAME`                      | string | `forge`                                             | Logical service name, used in logs/metrics.                                |
-| `LOG_LEVEL`                     | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.    |
-| `PORT`                          | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                           |
-| `HTTP_TIMEOUT`                  | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                           |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                             | Node server keep-alive timeout (ms).                                       |
-| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                               |
-| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                              |
-| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.     |
-| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.     |
-| `DATABASE_STATEMENT_TIMEOUT`    | int    | `10000`                                             | Postgres cancels a statement that runs longer (ms). App pool only.         |
-| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                   |
-| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
-| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
-| `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.  |
-| `STATE_API_TOKEN`               | string | `local-state-api-token`                             | The agent pod's bearer token for the run endpoints. Secret outside local.  |
-| `RUN_SWEEP_INTERVAL`            | int    | `60000`                                             | How often the run timeout sweep runs (ms). At least `1000`.                |
-| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long is failed (ms). At least `60000`.        |
-| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). At least `3300000`.        |
+| Variable                        | Type   | Local                                               | Description                                                                                                                      |
+| ------------------------------- | ------ | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `CLUSTER`                       | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.                                                                |
+| `APP_NAME`                      | string | `forge`                                             | Logical service name, used in logs/metrics.                                                                                      |
+| `LOG_LEVEL`                     | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                          |
+| `PORT`                          | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                                                                                 |
+| `HTTP_TIMEOUT`                  | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                                                                                 |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                             | Node server keep-alive timeout (ms).                                                                                             |
+| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                                                                                     |
+| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                                                                                    |
+| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                           |
+| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.                                                           |
+| `DATABASE_STATEMENT_TIMEOUT`    | int    | `10000`                                             | Postgres cancels a statement that runs longer (ms). App pool only.                                                               |
+| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                                                                         |
+| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.                                                          |
+| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it.                                                       |
+| `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.                                                        |
+| `STATE_API_TOKEN`               | string | `local-state-api-token`                             | The agent pod's bearer token for the run endpoints. Outside local, a secret of at least 32 characters that is not the local one. |
+| `RUN_SWEEP_INTERVAL`            | int    | `1000`                                              | How often the run timeout sweep runs (ms): `60000` in staging/production. `1000` to `2147483647`.                                |
+| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long is failed (ms). `60000` to `2147483647`.                                                       |
+| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). `3300000` to `2147483647`.                                                       |
 
 Notes:
 

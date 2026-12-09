@@ -10,7 +10,9 @@ info:
     done. Use this API to manage tickets.
 
     Every ticket request needs an `X-Request-Id` header, which is used to follow the request in the
-    logs. Some requests also need `X-User-Id`, the user who makes the request.
+    logs. Some requests also need `X-User-Id`, the user who makes the request. The agent pod's run
+    routes (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and
+    forge makes one up when it is not.
 servers:
   - url: http://localhost:3000
 
@@ -230,7 +232,9 @@ paths:
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
         A code run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded code run, and 404 when there is none. A run that has ended has no input: 404.
+        succeeded code run, and 404 when there is none. A run that has ended, or a run of a cancelled
+        ticket, has no input: 404, so a stale pod does not start work. `X-Request-Id` is optional
+        here.
       tags:
         - Runs
       security:
@@ -253,20 +257,25 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/runs/{run_id}:
     patch:
       operationId: reportRun
       summary: Report a run's progress
       description: >-
-        Called by the agent pod. Only requested -> running -> succeeded | incomplete | failed moves
-        change anything, and a run may end without running first. The run_id is the idempotency key:
-        the same status again, a report on a run that already ended and a report for a cancelled ticket
-        answer 200 and change nothing. A run that ends moves the ticket on; 409 when the ticket's state
-        cannot take it. A succeeded review run without a known verdict on every pull request is
-        recorded as failed with reason `invalid review output`, its output kept, and is retried like
-        any failed run. `error` is stored as the run's reason, cut to 2,000 characters. The body may be
-        up to 10 MB; a larger one is 413.
+        Called by the agent pod. Only requested -> running, and requested or running -> succeeded |
+        incomplete | failed, change anything: a run may end without running first. The run_id is the
+        idempotency key: the same status again, a report on a run that already ended and a report for a
+        cancelled ticket answer 200 and change nothing. A run that ends moves the ticket on; 409 when
+        the ticket's state cannot take it. A succeeded review run without a known verdict on every pull
+        request is recorded as failed with reason `invalid review output`, its output kept, and is
+        retried like any failed run. The `error` of a run that did not succeed is stored as its reason,
+        cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
+        the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
+        503 when the ticket stays locked or the database is too slow; the report can be sent again.
+        `X-Request-Id` is optional here.
       tags:
         - Runs
       security:
@@ -296,13 +305,11 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '413':
-          description: The body is over 10 MB
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+          $ref: '#/components/responses/PayloadTooLarge'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
 components:
   securitySchemes:
@@ -396,8 +403,22 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
+    PayloadTooLarge:
+      description: The body is over the route's limit
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
     InternalServerError:
       description: Internal Server Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    ServiceUnavailable:
+      description: A lock or statement timeout; the request can be sent again
       content:
         application/json:
           schema:
@@ -754,6 +775,16 @@ components:
         - type: object
           description: An output document
           additionalProperties: true
+      example:
+        version: 1
+        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
+        agent_type: plan
+        status: succeeded
+        error: null
+        result:
+          title: Remove the legacy checkout flag
+          plan_md: "## Goal\n\nRemove the flag and its config."
 
     PlanRunInput:
       type: object
