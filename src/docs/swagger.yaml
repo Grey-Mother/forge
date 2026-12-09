@@ -51,39 +51,35 @@ paths:
         - $ref: '#/components/parameters/UserId'
         - in: query
           name: status
-          required: false
           description: Only tickets with this status
           schema:
             $ref: '#/components/schemas/TicketStatus'
         - in: query
           name: station
-          required: false
           description: Only tickets that are at this station now
           schema:
             $ref: '#/components/schemas/Station'
         - in: query
           name: risk
-          required: false
           description: Only tickets with this risk level. A ticket with no risk never matches.
           schema:
             $ref: '#/components/schemas/RiskLevel'
         - in: query
           name: tag
-          required: false
           description: Only tickets whose `tags` contain this exact value
           schema:
             type: string
+            minLength: 1
           example: cleanup
         - in: query
           name: user_id
-          required: false
           description: Only tickets owned by this user
           schema:
             type: string
+            minLength: 1
           example: user-123
         - in: query
           name: project_id
-          required: false
           description: Only tickets of this project. A ticket with no project never matches.
           schema:
             type: string
@@ -91,7 +87,6 @@ paths:
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
         - in: query
           name: sort
-          required: false
           description: Order by `created` or `modified`. A leading `-` means newest first.
           schema:
             type: string
@@ -243,7 +238,6 @@ components:
     Page:
       in: query
       name: page
-      required: false
       description: Page number, 1-based
       schema:
         type: integer
@@ -253,7 +247,6 @@ components:
     Limit:
       in: query
       name: limit
-      required: false
       description: Results per page
       schema:
         type: integer

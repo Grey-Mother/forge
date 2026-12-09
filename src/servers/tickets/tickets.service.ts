@@ -1,5 +1,5 @@
-import { TicketList, TicketPaging, TicketSummary, ListTicketsQuery } from './tickets.types';
 import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
+import { TicketList, TicketSummary, ListTicketsQuery } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { Common, Headers } from '../../helpers/constants';
 import { stationRequestedSchema } from './tickets.types';
@@ -24,16 +24,16 @@ export class TicketsService {
   }
 
   async listTickets(query: ListTicketsQuery): Promise<TicketList> {
-    const { sort = '-created', page = 1, limit = Common.DEFAULT_PAGE_SIZE, ...filters } = query;
-    const paging: TicketPaging = { sort, page, limit: Math.min(limit, Common.MAX_PAGE_SIZE) };
+    const { page } = query;
+    const limit: number = Math.min(query.limit, Common.MAX_PAGE_SIZE);
 
     // NOTE: the page and the count are two queries, so a ticket created between them can skew total
     const [data, total]: [TicketSummary[], number] = await Promise.all([
-      this.ticketsModel.list(filters, paging),
-      this.ticketsModel.count(filters),
+      this.ticketsModel.list({ ...query, limit }),
+      this.ticketsModel.count(query),
     ]);
 
-    const list: TicketList = { metadata: { limit: paging.limit, page, total }, data };
+    const list: TicketList = { metadata: { limit, page, total }, data };
 
     return list;
   }

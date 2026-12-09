@@ -1,3 +1,4 @@
+import { Common } from '../../helpers/constants';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -78,20 +79,12 @@ export const listTicketsQuerySchema = z.object({
   tag: z.string().optional(),
   user_id: z.string().optional(),
   project_id: z.string().optional(),
-  sort: z.enum(TICKET_SORTS).optional(),
-  page: z.coerce.number().optional(),
-  limit: z.coerce.number().optional(),
+  sort: z.enum(TICKET_SORTS).default('-created'),
+  page: z.coerce.number().default(1),
+  limit: z.coerce.number().default(Common.DEFAULT_PAGE_SIZE),
 });
 
 export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
-export type TicketSort = (typeof TICKET_SORTS)[number];
-export type TicketFilters = Omit<ListTicketsQuery, 'sort' | 'page' | 'limit'>;
-
-export interface TicketPaging {
-  sort: TicketSort;
-  page: number;
-  limit: number;
-}
 
 export interface TicketList {
   metadata: {

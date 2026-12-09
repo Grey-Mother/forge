@@ -1,5 +1,5 @@
 import { stations, tickets, ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
-import { TicketFilters, TicketPaging, TicketSummary, ticketSummarySchema } from './tickets.types';
+import { ListTicketsQuery, TicketSummary, ticketSummarySchema } from './tickets.types';
 import { StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { CreateTicketInput, Ticket, ticketSchema } from './tickets.types';
 import { and, arrayContains, asc, desc, eq, SQL, sql } from 'drizzle-orm';
@@ -74,17 +74,15 @@ export class TicketsModel {
    * One page of tickets without their station records, so there is no query per ticket.
    * Ties are ordered by id, so rows with the same timestamp keep a stable order between pages.
    */
-  async list(
-    filters: TicketFilters,
-    { sort, page, limit }: TicketPaging,
-  ): Promise<TicketSummary[]> {
+  async list(query: ListTicketsQuery): Promise<TicketSummary[]> {
+    const { sort, page, limit } = query;
     const column: PgColumn = sort.endsWith('created') ? tickets.created : tickets.modified;
     const order: typeof asc = sort.startsWith('-') ? desc : asc;
 
     const rows: TicketRow[] = await this.db
       .select()
       .from(tickets)
-      .where(this.toWhere(filters))
+      .where(this.toWhere(query))
       .orderBy(order(column), order(tickets.id))
       .limit(limit)
       .offset((page - 1) * limit);
@@ -94,23 +92,23 @@ export class TicketsModel {
     return summaries;
   }
 
-  async count(filters: TicketFilters): Promise<number> {
-    const total: number = await this.db.$count(tickets, this.toWhere(filters));
+  async count(query: ListTicketsQuery): Promise<number> {
+    const total: number = await this.db.$count(tickets, this.toWhere(query));
 
     return total;
   }
 
   // The WHERE of both list and count, so a page and its total match the same tickets
-  private toWhere(filters: TicketFilters): SQL | undefined {
-    const { status, station, risk, tag, user_id, project_id } = filters;
+  private toWhere(query: ListTicketsQuery): SQL | undefined {
+    const { status, station, risk, tag, user_id, project_id } = query;
 
     const where: SQL | undefined = and(
-      status ? eq(tickets.status, status) : undefined,
-      station ? eq(tickets.station, station) : undefined,
-      risk ? eq(tickets.risk_level, risk) : undefined,
-      tag ? arrayContains(tickets.tags, [tag]) : undefined,
-      user_id ? eq(tickets.user_id, user_id) : undefined,
-      project_id ? eq(tickets.project_id, project_id) : undefined,
+      status !== undefined ? eq(tickets.status, status) : undefined,
+      station !== undefined ? eq(tickets.station, station) : undefined,
+      risk !== undefined ? eq(tickets.risk_level, risk) : undefined,
+      tag !== undefined ? arrayContains(tickets.tags, [tag]) : undefined,
+      user_id !== undefined ? eq(tickets.user_id, user_id) : undefined,
+      project_id !== undefined ? eq(tickets.project_id, project_id) : undefined,
     );
 
     return where;
