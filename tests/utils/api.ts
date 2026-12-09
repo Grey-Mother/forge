@@ -1,4 +1,6 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import HttpStatusCodes from 'http-status-codes';
+import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -9,6 +11,8 @@ const agentHeaders: Record<string, string> = { Authorization: `Bearer ${STATE_AP
 
 class API {
   private client: AxiosInstance;
+  // NOTE: every ticket this file created, so afterAll can delete them
+  private readonly created: string[] = [];
 
   constructor() {
     this.client = axios.create({
@@ -29,7 +33,27 @@ class API {
   }
 
   async createTicket(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
-    return this.client.post('v1/tickets', body, { headers });
+    const response: AxiosResponse<any> = await this.client.post('v1/tickets', body, { headers });
+    const isCreated: boolean = response.status === HttpStatusCodes.CREATED;
+
+    if (isCreated) this.created.push(response.data.id);
+
+    return response;
+  }
+
+  /**
+   * Deletes every ticket this file created. Each one published a real station.requested, and a run
+   * left behind would be failed and retried by the sweep, so a stack with forge-controller would
+   * start agent Jobs for it.
+   */
+  async deleteCreatedTickets(): Promise<void> {
+    const headers: Record<string, string> = {
+      'x-request-id': randomUUID(),
+      'x-user-id': randomUUID(),
+    };
+    const ids: string[] = this.created.splice(0);
+
+    await Promise.all(ids.map((id: string) => this.deleteTicketById(id, headers)));
   }
 
   async listTickets(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
