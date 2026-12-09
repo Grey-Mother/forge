@@ -1,5 +1,5 @@
 {
-  "id": "bb5d9f19-df3b-4849-b241-bfc46503116b",
+  "id": "c9e6e7c6-3e4d-403b-8df7-987c69c67f21",
   "prevId": "738e7542-6cfa-44e3-8ab8-21a8e7ed6327",
   "version": "7",
   "dialect": "postgresql",
@@ -38,8 +38,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "decided_at": {
-          "name": "decided_at",
+        "decided": {
+          "name": "decided",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
@@ -179,17 +179,17 @@
         }
       },
       "indexes": {
-        "stations_open_status_idx": {
-          "name": "stations_open_status_idx",
+        "stations_open_run_idx": {
+          "name": "stations_open_run_idx",
           "columns": [
             {
-              "expression": "status",
+              "expression": "ticket_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "where": "\"stations\".\"status\" in ('requested', 'running')",
           "concurrently": false,
           "method": "btree",

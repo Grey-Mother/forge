@@ -1,5 +1,5 @@
-import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import { gates, stations, tickets } from './postgres.definitions';
+import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import { PgDatabase } from 'drizzle-orm/pg-core';
 
 // NOTE: the client or a transaction, so a model can run inside one.

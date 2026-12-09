@@ -6,6 +6,7 @@ import {
   integer,
   bigint,
   unique,
+  uniqueIndex,
   jsonb,
   text,
   uuid,
@@ -64,15 +65,16 @@ export const stations = pgTable(
   },
   (table) => [
     unique().on(table.ticket_id, table.name, table.attempt),
-    // The sweep's lookup of open runs.
-    index('stations_open_status_idx')
-      .on(table.status)
+    // NOTE: one open run per ticket; also the sweep's lookup of open runs. The planner uses a partial
+    // index only with a custom plan, so a named prepared statement (.prepare) would not use it.
+    uniqueIndex('stations_open_run_idx')
+      .on(table.ticket_id)
       .where(sql`${table.status} in ('requested', 'running')`),
   ],
 );
 
 // A human decision point on a ticket: kind plan_approval | code_review, status open | approved |
-// rejected | changes_requested. decided_by, decided_at and comment are set once it is decided.
+// rejected | changes_requested. decided_by, decided and comment are set once it is decided.
 export const gates = pgTable(
   'gates',
   {
@@ -83,12 +85,12 @@ export const gates = pgTable(
     kind: text('kind').notNull(),
     status: text('status').notNull(),
     decided_by: text('decided_by'),
-    decided_at: bigint('decided_at', { mode: 'number' }),
+    decided: bigint('decided', { mode: 'number' }),
     comment: text('comment'),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  // getLatestGate's lookup.
+  // NOTE: getLatestGate's lookup
   (table) => [
     index('gates_ticket_kind_status_created_idx').on(
       table.ticket_id,
