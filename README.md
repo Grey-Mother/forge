@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/koajs/koa/HEAD/docs/logo.png" alt="Koa Logo" width="480"/>
+  <img src="scripts/dependencies/forge.png" alt="Koa Logo" width="480"/>
 </p>
 
-# forge
+# Forge
 
 Forge is the API of the software factory. It owns tickets and the stations they pass through, and is
 the only service that writes them to Postgres.
