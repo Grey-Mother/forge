@@ -13,7 +13,12 @@ class _PostgresClient {
 
   async init(): Promise<Postgres> {
     try {
-      this.pool = new Pool({ connectionString: env.DATABASE_URL, application_name: env.APP_NAME });
+      this.pool = new Pool({
+        connectionString: env.DATABASE_URL,
+        application_name: env.APP_NAME,
+        statement_timeout: env.DATABASE_STATEMENT_TIMEOUT,
+      });
+
       this.db = drizzle(this.pool);
 
       await this.ping();
