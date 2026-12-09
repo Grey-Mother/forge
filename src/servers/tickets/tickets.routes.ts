@@ -1,6 +1,7 @@
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
+import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { TicketsService } from './tickets.service';
 import { TicketsModel } from './tickets.model';
@@ -15,7 +16,9 @@ export function ticketsRouter(ticketsModel: TicketsModel, producer: KafkaProduce
 
   router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));
 
-  router.get('/', validate, (ctx: Context): Promise<void> => ticketsController.listTickets(ctx));
+  router.get('/', validate, paginate, (ctx: Context): Promise<void> =>
+    ticketsController.listTickets(ctx),
+  );
 
   router.get('/:id', validate, ticketById, async (ctx: Context): Promise<void> =>
     ticketsController.getTicketById(ctx),

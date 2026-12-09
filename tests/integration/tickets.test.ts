@@ -1,5 +1,5 @@
-import { ListTicketsQuery, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
+import { TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -220,11 +220,8 @@ describe('GET /v1/tickets', function () {
 
   const toSummary = ({ stations: _stations, ...summary }: Ticket): TicketSummary => summary;
 
-  // NOTE: the order the API should return for a sort: by the field, then by id
-  const sortBy = (
-    summaries: TicketSummary[],
-    sort: ListTicketsQuery['sort'] = '-created',
-  ): TicketSummary[] => {
+  // NOTE: in the order the API should return for a sort: by the field, then by id
+  const sortBy = (summaries: TicketSummary[], sort: string = '-created'): TicketSummary[] => {
     const field: 'created' | 'modified' = sort.endsWith('created') ? 'created' : 'modified';
     const direction: number = sort.startsWith('-') ? -1 : 1;
 

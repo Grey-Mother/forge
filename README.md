@@ -373,7 +373,7 @@ src/
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
     kafka/               # Kafka producer
-  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById): routes, controller, service, model, types

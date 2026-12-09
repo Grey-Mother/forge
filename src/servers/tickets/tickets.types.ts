@@ -1,4 +1,3 @@
-import { Common } from '../../helpers/constants';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -6,7 +5,6 @@ export const TICKET_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export const RISK_LEVELS = ['R0', 'R1', 'R2', 'R3'] as const;
 export const TICKET_ORIGINS = ['ui', 'api', 'mcp', 'monitoring', 'import'] as const;
 export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const;
-export const TICKET_SORTS = ['-created', 'created', '-modified', 'modified'] as const;
 export const TICKET_STATUSES = [
   'ready',
   'in_progress',
@@ -71,21 +69,17 @@ export const ticketSummarySchema = ticketSchema.omit({ stations: true });
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
-// NOTE: mirrors the listTickets query in swagger.yaml, which already validated it; parsing narrows
-// the type, turns page and limit into numbers and applies the defaults
-export const listTicketsQuerySchema = z.object({
+// NOTE: only narrows the type; swagger validated the filters, paginate reads page, limit and sort
+export const ticketFiltersSchema = z.object({
   status: z.enum(TICKET_STATUSES).optional(),
   station: z.enum(STATIONS).optional(),
   risk: z.enum(RISK_LEVELS).optional(),
   tag: z.string().optional(),
   user_id: z.string().optional(),
   project_id: z.string().optional(),
-  sort: z.enum(TICKET_SORTS).default('-created'),
-  page: z.coerce.number().default(1),
-  limit: z.coerce.number().default(Common.DEFAULT_PAGE_SIZE),
 });
 
-export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
+export type TicketFilters = z.infer<typeof ticketFiltersSchema>;
 
 export interface TicketList {
   metadata: {
