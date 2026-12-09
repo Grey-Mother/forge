@@ -120,6 +120,11 @@ describe('POST /v1/tickets', function () {
         description: '["body/title should be string"]',
       },
       {
+        name: 'a tag longer than 100 characters',
+        change: { tags: ['a'.repeat(101)] },
+        description: '["body/tags[0] should NOT be longer than 100 characters"]',
+      },
+      {
         name: 'a missing description',
         change: { description: undefined },
         description: `["body should have required property 'description'"]`,
@@ -486,8 +491,8 @@ describe('GET /v1/tickets', function () {
       ],
       ['tag', '', '["query/tag should NOT be shorter than 1 characters"]'],
       ['tag', 'a'.repeat(101), '["query/tag should NOT be longer than 100 characters"]'],
-      ['user_id', '', '["query/user_id should match format \\"uuid\\""]'],
-      ['user_id', '__not_a_uuid__', '["query/user_id should match format \\"uuid\\""]'],
+      ['user_id', '', '["query/user_id should NOT be shorter than 1 characters"]'],
+      ['user_id', 'a'.repeat(101), '["query/user_id should NOT be longer than 100 characters"]'],
       ['page', 0, '["query/page should be >= 1"]'],
       ['page', 10001, '["query/page should be <= 10000"]'],
       ['page', 'Infinity', '["query/page should be <= 10000"]'],

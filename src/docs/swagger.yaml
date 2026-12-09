@@ -77,7 +77,8 @@ paths:
           description: Only tickets owned by this user
           schema:
             type: string
-            format: uuid
+            minLength: 1
+            maxLength: 100
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         - in: query
           name: project_id
@@ -124,7 +125,7 @@ paths:
                     dod: [The flag is removed from the code and the config]
                     project_id: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
                     pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
-                    user_id: user-123
+                    user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: intake
                     auto_approve: false
                     config_version: 1
@@ -362,6 +363,7 @@ components:
           type: array
           items:
             type: string
+            maxLength: 100
           example: [cleanup]
         priority:
           $ref: '#/components/schemas/TicketPriority'
@@ -491,7 +493,7 @@ components:
         user_id:
           type: string
           description: The ticket owner
-          example: user-123
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         station:
           $ref: '#/components/schemas/Station'
         # TODO: add `artifacts` once the Artifact shape is agreed

@@ -25,7 +25,7 @@ declare module 'koa' {
 function toPositive(value: unknown, fallback: number): number {
   const parsed: number = Number(value);
 
-  return parsed > 0 ? parsed : fallback;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 // NOTE: reads page, limit and sort from the query; a leading "-" in sort means descending

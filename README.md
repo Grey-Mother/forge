@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="scripts/dependencies/forge.png" alt="Koa Logo" width="480"/>
+  <img src="scripts/dependencies/forge.png" alt="Forge logo" width="480"/>
 </p>
 
 # Forge

@@ -62,6 +62,7 @@ describe('paginate', function () {
     ['repeated', ['10', '20']],
     ['negative', '-5'],
     ['zero', '0'],
+    ['a fraction', '1.5'],
   ])('should fall back to the defaults when page and limit are %s', async function (_label, value) {
     const expected: Partial<Pagination> = { page: 1, limit: Common.DEFAULT_PAGE_SIZE, offset: 0 };
 
