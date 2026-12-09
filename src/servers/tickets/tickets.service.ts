@@ -2,8 +2,6 @@ import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { stationRequestedSchema } from './tickets.types';
 import { Headers } from '../../helpers/constants';
-import { AppError } from '../../helpers/errors';
-import HttpStatusCodes from 'http-status-codes';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
@@ -16,11 +14,11 @@ export class TicketsService {
     private readonly producer: KafkaProducer,
   ) {}
 
-  // TODO: run the intake gate (422 with a missing list), take the key from the project counter, insert as ready
-  async createTicket(_ctx: Context, _input: CreateTicketInput): Promise<Ticket> {
-    void this.ticketsModel;
+  async createTicket(ctx: Context, input: CreateTicketInput): Promise<Ticket> {
+    const userId: string = ctx.get(Headers.X_USER_ID);
+    const ticket: Ticket = await this.ticketsModel.create(input, userId);
 
-    throw new AppError(HttpStatusCodes.NOT_IMPLEMENTED, 'Create ticket is not implemented');
+    return ticket;
   }
 
   /**

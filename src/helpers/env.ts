@@ -29,6 +29,7 @@ const env = cleanEnv(process.env, {
   // 0 is rejected: the broker confirms nothing, so a lost send would look like a success.
   KAFKA_ACKS: num({ choices: [-1, 1] }),
   KAFKA_STATION_REQUESTED_TOPIC: str(),
+  TICKET_KEY_PREFIX: str(),
 });
 
 export { env };

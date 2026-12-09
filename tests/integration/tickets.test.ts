@@ -1,63 +1,181 @@
-import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import API from '../utils/api';
 
 describe('POST /v1/tickets', function () {
-  const ticketInput: CreateTicketInput = { title: 'Remove the legacy checkout flag' };
+  const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
+  const KEY_PATTERN: RegExp = new RegExp(`^${process.env.TICKET_KEY_PREFIX}-\\d+$`);
 
+  let ticketInput: CreateTicketInput;
   let headers: Record<string, string>;
+  let userId: string;
+
+  beforeAll(function () {
+    ticketInput = {
+      title: 'Remove the legacy checkout flag',
+      description: 'The flag has been fully rolled out since March.',
+      origin: 'api',
+      repositories: ['Grey-Mother/forge'],
+      dod: ['The flag is removed from the code and the config'],
+    };
+  });
 
   beforeEach(function () {
-    headers = { [Headers.X_REQUEST_ID]: uuid() };
+    userId = uuid();
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: userId };
   });
 
   describe('2xx', function () {
-    it.todo('should create a ticket with only the required fields and return 201');
-    it.todo('should create a ticket with every field and return 201');
+    it('should create a ticket with only the required fields and return 201', async function () {
+      const before: number = Date.now();
+      const { status, data: body } = await API.createTicket(ticketInput, headers);
+
+      const created: number = new Date(body.created).getTime();
+      const after: number = Date.now();
+
+      expect(created).toBeGreaterThanOrEqual(before);
+      expect(created).toBeLessThanOrEqual(after);
+
+      const expected: Ticket = {
+        ...ticketInput,
+        id: expect.stringMatching(UUID_PATTERN),
+        key: expect.stringMatching(KEY_PATTERN),
+        type: 'triage',
+        status: 'ready',
+        tags: [],
+        pipeline_id: expect.stringMatching(UUID_PATTERN),
+        user_id: userId,
+        station: 'intake',
+        stations: [],
+        auto_approve: false,
+        config_version: 1,
+        created: expect.any(String),
+        modified: expect.any(String),
+      };
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+    });
+
+    it('should create a ticket with every field and return 201', async function () {
+      const input: CreateTicketInput = {
+        ...ticketInput,
+        type: 'chore',
+        risk: { level: 'R1', reason: 'Copy change only' },
+        tags: ['cleanup'],
+        priority: 'medium',
+        project_id: uuid(),
+      };
+
+      const { status, data: body } = await API.createTicket(input, headers);
+
+      expect({ status, body }).toMatchObject({ status: HttpStatusCodes.CREATED, body: input });
+    });
+
+    it('should give parallel creates unique keys', async function () {
+      const creates: number = 10;
+      const responses = await Promise.all(
+        Array.from({ length: creates }, () => API.createTicket(ticketInput, headers)),
+      );
+
+      const keys: Set<string> = new Set(responses.map(({ data: body }) => body.key));
+
+      expect(responses.map(({ status }) => status)).toEqual(
+        Array.from({ length: creates }, () => HttpStatusCodes.CREATED),
+      );
+      expect(keys.size).toBe(creates);
+    });
   });
 
   describe('4xx', function () {
+    it('should reject a body without the required fields with 400', async function () {
+      const { status, data: body } = await API.createTicket({}, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description: `["body should have required property 'title'","body should have required property 'description'","body should have required property 'origin'","body should have required property 'repositories'","body should have required property 'dod'"]`,
+        },
+      });
+    });
+
     it.each([
       {
-        name: 'a body without the required fields',
-        request: {},
-        description: `["body should have required property 'title'"]`,
-      },
-      {
         name: 'an empty title',
-        request: { ...ticketInput, title: '' },
+        change: { title: '' },
         description: '["body/title should NOT be shorter than 1 characters"]',
       },
       {
         name: 'a title longer than 300 characters',
-        request: { ...ticketInput, title: 'a'.repeat(301) },
+        change: { title: 'a'.repeat(301) },
         description: '["body/title should NOT be longer than 300 characters"]',
       },
       {
         name: 'a title that is not a string',
-        request: { ...ticketInput, title: 1 },
+        change: { title: 1 },
         description: '["body/title should be string"]',
       },
       {
+        name: 'a missing description',
+        change: { description: undefined },
+        description: `["body should have required property 'description'"]`,
+      },
+      {
+        name: 'an empty description',
+        change: { description: '' },
+        description: '["body/description should NOT be shorter than 1 characters"]',
+      },
+      {
+        name: 'a missing origin',
+        change: { origin: undefined },
+        description: `["body should have required property 'origin'"]`,
+      },
+      {
+        name: 'missing repositories',
+        change: { repositories: undefined },
+        description: `["body should have required property 'repositories'"]`,
+      },
+      {
+        name: 'empty repositories',
+        change: { repositories: [] },
+        description: '["body/repositories should NOT have fewer than 1 items"]',
+      },
+      {
+        name: 'a missing dod',
+        change: { dod: undefined },
+        description: `["body should have required property 'dod'"]`,
+      },
+      {
+        name: 'an empty dod',
+        change: { dod: [] },
+        description: '["body/dod should NOT have fewer than 1 items"]',
+      },
+      {
         name: 'an unknown type',
-        request: { ...ticketInput, type: 'epic' },
+        change: { type: 'epic' },
         description:
           '["body/type should be equal to one of the allowed values [feature,bug,chore,triage]"]',
       },
       {
         name: 'an unknown risk level',
-        request: { ...ticketInput, risk: { level: 'R4' } },
+        change: { risk: { level: 'R4' } },
         description:
           '["body/risk.level should be equal to one of the allowed values [R0,R1,R2,R3]"]',
       },
       {
         name: 'a read-only field',
-        request: { ...ticketInput, pipeline_id: uuid() },
+        change: { pipeline_id: uuid() },
         description: `["body should NOT have additional properties 'pipeline_id'"]`,
       },
-    ])('should reject $name with 400', async function ({ request, description }) {
+      {
+        name: 'a user_id in the body',
+        change: { user_id: uuid() },
+        description: `["body should NOT have additional properties 'user_id'"]`,
+      },
+    ])('should reject $name with 400', async function ({ change, description }) {
+      const request = { ...ticketInput, ...change };
+
       const { status, data: body } = await API.createTicket(request, headers);
 
       expect({ status, body }).toEqual({
@@ -66,41 +184,62 @@ describe('POST /v1/tickets', function () {
       });
     });
 
-    it('should reject a missing X-Request-Id with 400', async function () {
-      const { status, data: body } = await API.createTicket(ticketInput);
+    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
+      'should reject a missing %s with 400',
+      async function (header) {
+        const { [header]: _missing, ...rest } = headers;
 
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers should have required property 'x-request-id'"]` },
-      });
-    });
-  });
+        const { status, data: body } = await API.createTicket(ticketInput, rest);
 
-  describe('5xx', function () {
-    it('should answer 501 for a valid ticket until create is implemented', async function () {
-      const { status, data: body } = await API.createTicket(ticketInput, headers);
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.NOT_IMPLEMENTED,
-        body: { description: 'Internal Server Error' },
-      });
-    });
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: `["headers should have required property '${header}'"]` },
+        });
+      },
+    );
   });
 });
 
 describe('GET /v1/tickets/:id', function () {
+  let ticketInput: CreateTicketInput;
   let headers: Record<string, string>;
 
+  beforeAll(function () {
+    ticketInput = {
+      title: 'Remove the legacy checkout flag',
+      description: 'The flag has been fully rolled out since March.',
+      origin: 'api',
+      risk: { level: 'R1', reason: 'Copy change only' },
+      repositories: ['Grey-Mother/forge'],
+      dod: ['The flag is removed from the code and the config'],
+    };
+  });
+
   beforeEach(function () {
-    headers = { [Headers.X_REQUEST_ID]: uuid() };
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
   });
 
   describe('2xx', function () {
-    it.todo('should return the created ticket');
+    it('should return the created ticket', async function () {
+      const { data: ticket } = await API.createTicket(ticketInput, headers);
+
+      const { status, data: body } = await API.getTicketById(ticket.id, headers);
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: ticket });
+    });
   });
 
   describe('4xx', function () {
-    it.todo('should return 404 for a ticket that does not exist');
+    it('should return 404 for a ticket that does not exist', async function () {
+      const ticketId: string = uuid();
+
+      const { status, data: body } = await API.getTicketById(ticketId, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Ticket '${ticketId}' does not exist` },
+      });
+    });
 
     it('should reject a non-uuid id with 400', async function () {
       const { status, data: body } = await API.getTicketById('__not_a_uuid__', headers);
@@ -117,17 +256,6 @@ describe('GET /v1/tickets/:id', function () {
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
         body: { description: `["headers should have required property 'x-request-id'"]` },
-      });
-    });
-  });
-
-  describe('5xx', function () {
-    it('should answer 501 for a valid id until get is implemented', async function () {
-      const { status, data: body } = await API.getTicketById(uuid(), headers);
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.NOT_IMPLEMENTED,
-        body: { description: 'Internal Server Error' },
       });
     });
   });

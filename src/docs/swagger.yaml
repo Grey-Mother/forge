@@ -32,6 +32,7 @@ paths:
         - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
       requestBody:
         required: true
         content:
@@ -47,12 +48,8 @@ paths:
                 $ref: '#/components/schemas/Ticket'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '422':
-          $ref: '#/components/responses/TicketIncomplete'
         '500':
           $ref: '#/components/responses/InternalServerError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
 
   /v1/tickets/{id}:
     get:
@@ -82,8 +79,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
 
 components:
   parameters:
@@ -94,6 +89,15 @@ components:
       schema:
         type: string
       description: Correlation ID for request tracing
+
+    UserId:
+      in: header
+      name: X-User-Id
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: The ticket owner
 
   responses:
     BadRequest:
@@ -110,22 +114,8 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
-    TicketIncomplete:
-      description: The ticket did not pass the intake gate; nothing was saved
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/TicketIncompleteResponse'
-
     InternalServerError:
       description: Internal Server Error
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
-    NotImplemented:
-      description: Not Implemented
       content:
         application/json:
           schema:
@@ -181,6 +171,10 @@ components:
       description: The fields a person can set when submitting a ticket
       required:
         - title
+        - description
+        - origin
+        - repositories
+        - dod
       properties:
         title:
           type: string
@@ -189,17 +183,21 @@ components:
           example: Remove the legacy checkout flag
         description:
           type: string
+          minLength: 1
           description: Markdown
           example: The flag has been fully rolled out since March.
         type:
           $ref: '#/components/schemas/TicketType'
+        origin:
+          $ref: '#/components/schemas/TicketOrigin'
         risk:
           $ref: '#/components/schemas/Risk'
         repositories:
           type: array
+          minItems: 1
           items:
             type: string
-          example: [EdgeGamingGG/ludeo-campaign]
+          example: [Grey-Mother/forge]
         tags:
           type: array
           items:
@@ -209,6 +207,7 @@ components:
           $ref: '#/components/schemas/TicketPriority'
         dod:
           type: array
+          minItems: 1
           description: Definition of done, one pass/fail item per entry
           items:
             type: string
@@ -217,16 +216,18 @@ components:
           type: string
           format: uuid
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
-        user_id:
-          type: string
-          description: The ticket owner
-          example: user-123
       additionalProperties: false
 
     TicketType:
       type: string
       enum: [feature, bug, chore, triage]
       example: chore
+
+    TicketOrigin:
+      type: string
+      enum: [ui, api, mcp, monitoring, import]
+      description: How the ticket came in
+      example: ui
 
     TicketPriority:
       type: string
@@ -262,8 +263,8 @@ components:
         key:
           type: string
           pattern: '^[A-Z]{2,10}-[0-9]+$'
-          description: The project key plus a number
-          example: FAC-123
+          description: The key prefix plus a number
+          example: GM-123
         title:
           type: string
           minLength: 1
@@ -280,17 +281,14 @@ components:
           enum: [ready, in_progress, waiting, done, cancelled, failed, rolled_back]
           example: ready
         origin:
-          type: string
-          enum: [ui, api, mcp, monitoring, import, chat]
-          description: How the ticket came in. Set by Forge.
-          example: ui
+          $ref: '#/components/schemas/TicketOrigin'
         risk:
           $ref: '#/components/schemas/Risk'
         repositories:
           type: array
           items:
             type: string
-          example: [EdgeGamingGG/ludeo-campaign]
+          example: [Grey-Mother/forge]
         tags:
           type: array
           items:
@@ -373,22 +371,6 @@ components:
           description: Counts up each time the ticket loops back to this station
           example: 1
       additionalProperties: false
-
-    TicketIncompleteResponse:
-      type: object
-      required:
-        - description
-        - missing
-      properties:
-        description:
-          type: string
-          example: The ticket is incomplete
-        missing:
-          type: array
-          description: One message per missing intake item
-          items:
-            type: string
-          example: [At least one definition-of-done item is required]
 
     ErrorResponse:
       type: object

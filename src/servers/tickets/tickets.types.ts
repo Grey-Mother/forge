@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
 export const TICKET_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export const RISK_LEVELS = ['R0', 'R1', 'R2', 'R3'] as const;
-export const TICKET_ORIGINS = ['ui', 'api', 'mcp', 'monitoring', 'import', 'chat'] as const;
+export const TICKET_ORIGINS = ['ui', 'api', 'mcp', 'monitoring', 'import'] as const;
 export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const;
 export const TICKET_STATUSES = [
   'ready',
@@ -70,16 +70,16 @@ export const createTicketSchema = ticketSchema
     title: true,
     description: true,
     type: true,
+    origin: true,
     risk: true,
     repositories: true,
     tags: true,
     priority: true,
     dod: true,
     project_id: true,
-    user_id: true,
   })
   .partial()
-  .required({ title: true });
+  .required({ title: true, description: true, origin: true, repositories: true, dod: true });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 

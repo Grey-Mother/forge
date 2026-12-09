@@ -17,6 +17,7 @@ const valid: Record<string, string> = {
   KAFKA_HOST: 'localhost:9092',
   KAFKA_ACKS: '1',
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+  TICKET_KEY_PREFIX: 'GM',
 };
 
 async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
@@ -47,7 +48,11 @@ describe('When loading the environment', function () {
   });
 
   it('should load when every variable is valid', async function () {
-    const expected = { KAFKA_ACKS: 1, KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested' };
+    const expected = {
+      KAFKA_ACKS: 1,
+      KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+      TICKET_KEY_PREFIX: 'GM',
+    };
 
     await expect(loadEnv({})).resolves.toMatchObject(expected);
   });
@@ -61,6 +66,7 @@ describe('When loading the environment', function () {
   it.each([
     ['a missing KAFKA_STATION_REQUESTED_TOPIC', { KAFKA_STATION_REQUESTED_TOPIC: undefined }],
     ['a missing KAFKA_ACKS', { KAFKA_ACKS: undefined }],
+    ['a missing TICKET_KEY_PREFIX', { TICKET_KEY_PREFIX: undefined }],
     ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
     ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
     ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],

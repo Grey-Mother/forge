@@ -72,15 +72,26 @@ describe('ticketSchema', function () {
 });
 
 describe('createTicketSchema', function () {
-  it('should accept a title alone', function () {
-    const input = { title: valid.title };
+  const input = {
+    title: valid.title,
+    description: valid.description,
+    origin: valid.origin,
+    repositories: ['Grey-Mother/forge'],
+    dod: ['The flag is removed'],
+  };
 
+  it('should accept the required fields alone', function () {
     expect(createTicketSchema.parse(input)).toEqual(input);
   });
 
   it.each([
-    ['a missing title', {}],
-    ['a read-only field', { title: valid.title, pipeline_id: valid.pipeline_id }],
+    ['a missing title', { ...input, title: undefined }],
+    ['a missing description', { ...input, description: undefined }],
+    ['a missing origin', { ...input, origin: undefined }],
+    ['missing repositories', { ...input, repositories: undefined }],
+    ['a missing dod', { ...input, dod: undefined }],
+    ['a read-only field', { ...input, pipeline_id: valid.pipeline_id }],
+    ['a user_id', { ...input, user_id: valid.user_id }],
   ])('should reject %s', function (_label, input) {
     expect(createTicketSchema.safeParse(input).success).toBe(false);
   });
