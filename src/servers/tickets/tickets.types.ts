@@ -6,6 +6,7 @@ export const RISK_LEVELS = ['R0', 'R1', 'R2', 'R3'] as const;
 export const TICKET_ORIGINS = ['ui', 'api', 'mcp', 'monitoring', 'import'] as const;
 export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const;
 export const RUN_STATUSES = ['requested', 'running', 'succeeded', 'incomplete', 'failed'] as const;
+export const OPEN_RUN_STATUSES = ['requested', 'running'] as const;
 export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
 export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
 export const GATE_KINDS = ['plan_approval', 'code_review'] as const;
@@ -38,7 +39,16 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
-// The stations an agent runs, and the agent type that runs each. Forge owns this mapping.
+/*
+  NOTE: glossary
+  - A run is one attempt of a station on a ticket. It is a row of the `stations` table, a
+    `StationRecord` on the ticket, and its id is the run_id the agent pod reports on.
+  - A station is where a ticket is (`Station`); an agent station is one an agent runs
+    (`AgentStation`: plan, build, review). The agent type is the kind of agent the pod deploys for
+    it (`AgentType`: plan, code, review), so the build station runs the code agent.
+ */
+
+// NOTE: the stations an agent runs, and the agent type that runs each; forge owns this mapping
 export const STATION_AGENT_TYPES = {
   plan: 'plan',
   build: 'code',
@@ -47,11 +57,24 @@ export const STATION_AGENT_TYPES = {
 
 export type AgentStation = keyof typeof STATION_AGENT_TYPES;
 
-// The station whose latest succeeded output a run of this station starts from.
+// NOTE: the station whose latest succeeded output a run of this station starts from
 export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
   build: 'plan',
   review: 'build',
 };
+
+// NOTE: the station a ticket waits at while a gate of this kind is open
+export const GATE_STATIONS: Record<GateKind, Station> = {
+  plan_approval: 'plan',
+  code_review: 'review',
+};
+
+export function isEnded(status: RunStatus): status is EndedRunStatus {
+  const endedStatuses: readonly RunStatus[] = ENDED_RUN_STATUSES;
+  const ended: boolean = endedStatuses.includes(status);
+
+  return ended;
+}
 
 // NOTE: one record per run, that is one attempt of a station on the ticket; its id is the run_id
 export const stationRecordSchema = z
@@ -166,14 +189,14 @@ export const runReportSchema = z
 
 export type RunReportBody = z.infer<typeof runReportSchema>;
 
-// What a run report changes: `output` is the agent's output document, `reason` why it did not succeed.
+// NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not succeed
 export interface RunReport {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
 }
 
-// The part of a review run's output forge reads: one verdict per pull request.
+// NOTE: the part of a review run's output forge reads: one verdict per pull request
 export const reviewOutputSchema = z
   .object({
     result: z
@@ -182,10 +205,104 @@ export const reviewOutputSchema = z
   })
   .loose();
 
-// The input of a plan run: what to do, built from the ticket.
+// NOTE: the input of a plan run: what to do, built from the ticket
 export interface PlanRunInput {
   task: string;
 }
 
-// What a run starts from: a task, or the output document of the run it continues from.
+// NOTE: what a run starts from: a task, or the output document of the run it continues from
 export type RunInput = PlanRunInput | Record<string, unknown>;
+
+export type TicketState = Pick<Ticket, 'status' | 'station'>;
+
+// NOTE: a run with its times, as the orchestrator reads it: it starts at `created`, and `modified` is
+// when its status last moved
+export interface Run extends StationRecord {
+  created: number;
+  modified: number;
+}
+
+// NOTE: a ticket inside an orchestrator transaction, locked or just created, with its runs' times
+export interface PipelineTicket extends Omit<Ticket, 'stations'> {
+  stations: Run[];
+}
+
+export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
+
+// NOTE: what the pipeline turns on for a risk level; every level must decide every step
+export interface RiskPipeline {
+  skipPlan: boolean;
+  planApproval: boolean;
+  codeReview: boolean;
+}
+
+export interface PipelineDefaults {
+  MAX_ATTEMPTS: number;
+  UNSET_RISK: RiskLevel;
+  RISKS: Record<RiskLevel, RiskPipeline>;
+}
+
+export interface PipelineState {
+  status: TicketStatus;
+  station: Station;
+  risk?: RiskLevel;
+}
+
+export type GateDecision = Exclude<GateStatus, 'open'>;
+
+// NOTE: failures are the station's unsuccessful runs in a row, this one included
+export interface RunEndedInput {
+  type: 'run_ended';
+  station: Station;
+  status: EndedRunStatus;
+  failures: number;
+  verdicts?: readonly ReviewVerdict[];
+}
+
+export interface GateDecidedInput {
+  type: 'gate_decided';
+  kind: GateKind;
+  decision: GateDecision;
+}
+
+export type PipelineInput =
+  { type: 'created' } | RunEndedInput | GateDecidedInput | { type: 'merged' };
+
+export type PipelineAction =
+  | { type: 'request_run'; station: AgentStation }
+  | { type: 'open_gate'; kind: GateKind }
+  | { type: 'merge' };
+
+export interface Transition {
+  state: PipelineState;
+  actions: PipelineAction[];
+}
+
+// NOTE: a run just requested, with the agent station it was requested for
+export interface RequestedRun extends Run {
+  name: AgentStation;
+}
+
+export interface Applied {
+  ticket: Ticket;
+  requested: RequestedRun[];
+}
+
+export interface Recorded {
+  run: StationRecord;
+  // NOTE: false when the report was a no-op: a repeat, an ended run or a cancelled ticket
+  changed: boolean;
+  applied?: Applied;
+}
+
+// NOTE: a report checked against the run's agent type, with the verdicts of a succeeded review
+export interface CheckedReport {
+  report: RunReport;
+  verdicts?: ReviewVerdict[];
+}
+
+// NOTE: runs created (requested) or started (running) before these times are overdue
+export interface Cutoffs {
+  requested: number;
+  running: number;
+}

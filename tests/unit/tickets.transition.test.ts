@@ -1,10 +1,7 @@
-import {
-  PipelineInput,
-  PipelineState,
-  Transition,
-  transition,
-} from '../../src/servers/tickets/tickets.orchestrator';
+import { PipelineInput, PipelineState, Transition } from '../../src/servers/tickets/tickets.types';
 import { AgentStation, GateKind, RiskLevel } from '../../src/servers/tickets/tickets.types';
+import { transition } from '../../src/servers/tickets/tickets.transition';
+import { ReviewVerdict } from '../../src/servers/tickets/tickets.types';
 import { vi } from 'vitest';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
@@ -14,6 +11,12 @@ vi.mock('../../src/helpers/logger', () => ({
 }));
 
 const RISKS: (RiskLevel | undefined)[] = ['R0', 'R1', 'R2', 'R3', undefined];
+const NOT_APPROVED: ReviewVerdict[][] = [
+  ['approve', 'request_changes'],
+  ['approve', 'comment'],
+  ['comment'],
+  [],
+];
 
 function at(
   station: PipelineState['station'],
@@ -162,20 +165,18 @@ describe('When moving a ticket through the pipeline', function () {
         } as const,
         expected: risk === 'R0' ? merging(review(risk)) : waiting(review(risk), 'code_review'),
       })),
-      ...[['approve', 'request_changes'], ['approve', 'comment'], ['comment'], []].map(
-        (verdicts) => ({
-          name: `verdicts [${verdicts.join(', ')}] on R0 count as changes requested and wait`,
-          state: review('R0'),
-          input: {
-            type: 'run_ended',
-            station: 'review',
-            status: 'succeeded',
-            failures: 0,
-            verdicts,
-          } as PipelineInput,
-          expected: waiting(review('R0')),
-        }),
-      ),
+      ...NOT_APPROVED.map((verdicts) => ({
+        name: `verdicts [${verdicts.join(', ')}] on R0 count as changes requested and wait`,
+        state: review('R0'),
+        input: {
+          type: 'run_ended',
+          station: 'review',
+          status: 'succeeded',
+          failures: 0,
+          verdicts,
+        } as const,
+        expected: waiting(review('R0')),
+      })),
       ...(['incomplete', 'failed'] as const).flatMap((status) => [
         {
           name: `a first ${status} retries review`,
