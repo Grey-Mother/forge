@@ -66,6 +66,20 @@ describe('When loading the environment', function () {
     await expect(loadEnv({})).resolves.toMatchObject(expected);
   });
 
+  it('should accept the run sweep values at their lower bounds', async function () {
+    const bounds = {
+      RUN_SWEEP_INTERVAL: '1000',
+      RUN_REQUESTED_TIMEOUT: '60000',
+      RUN_RUNNING_TIMEOUT: '3300000',
+    };
+
+    await expect(loadEnv(bounds)).resolves.toMatchObject({
+      RUN_SWEEP_INTERVAL: 1_000,
+      RUN_REQUESTED_TIMEOUT: 60_000,
+      RUN_RUNNING_TIMEOUT: 3_300_000,
+    });
+  });
+
   it.each([-1, 1])('should accept KAFKA_ACKS=%d', async function (acks) {
     await expect(loadEnv({ KAFKA_ACKS: String(acks) })).resolves.toMatchObject({
       KAFKA_ACKS: acks,
@@ -81,6 +95,9 @@ describe('When loading the environment', function () {
     ['a missing RUN_REQUESTED_TIMEOUT', { RUN_REQUESTED_TIMEOUT: undefined }],
     ['a missing RUN_RUNNING_TIMEOUT', { RUN_RUNNING_TIMEOUT: undefined }],
     ['a RUN_RUNNING_TIMEOUT that is not a whole number', { RUN_RUNNING_TIMEOUT: '1.5' }],
+    ['a RUN_SWEEP_INTERVAL under 1s', { RUN_SWEEP_INTERVAL: '999' }],
+    ['a RUN_REQUESTED_TIMEOUT under a minute', { RUN_REQUESTED_TIMEOUT: '59999' }],
+    ['a RUN_RUNNING_TIMEOUT under the Job deadline', { RUN_RUNNING_TIMEOUT: '3299999' }],
     ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
     ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
     ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],

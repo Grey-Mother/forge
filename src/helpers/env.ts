@@ -3,12 +3,23 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-// envalid's num() accepts floats; ports and timeouts must be whole numbers.
-const int = makeValidator<number>((input: string): number => {
+function toInt(input: string): number {
   const coerced = Number(input);
   if (!Number.isInteger(coerced)) throw new Error(`Expected an integer, got "${input}"`);
   return coerced;
-});
+}
+
+// envalid's num() accepts floats; ports and timeouts must be whole numbers.
+const int = makeValidator<number>(toInt);
+
+// A whole number of at least `min`, for values that break things when set too low.
+function intAtLeast(min: number) {
+  return makeValidator<number>((input: string): number => {
+    const coerced: number = toInt(input);
+    if (coerced < min) throw new Error(`Expected at least ${min}, got "${input}"`);
+    return coerced;
+  })();
+}
 
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
@@ -34,11 +45,12 @@ const env = cleanEnv(process.env, {
   // The agent pod's bearer token for the run endpoints (the agent chart's stateApi.tokenSecret).
   STATE_API_TOKEN: str(),
   // How often the timeout sweep looks for stuck runs (ms).
-  RUN_SWEEP_INTERVAL: int(),
+  RUN_SWEEP_INTERVAL: intAtLeast(1_000),
   // A run still requested this long after it was created is failed (ms).
-  RUN_REQUESTED_TIMEOUT: int(),
-  // A run still running this long after it started is failed (ms). At least the Job's deadline.
-  RUN_RUNNING_TIMEOUT: int(),
+  RUN_REQUESTED_TIMEOUT: intAtLeast(60_000),
+  // A run still running this long after it started is failed (ms). At least the Job's 55-minute
+  // deadline, or the sweep would fail runs the pod is still working on.
+  RUN_RUNNING_TIMEOUT: intAtLeast(3_300_000),
 });
 
 export { env };

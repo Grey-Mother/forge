@@ -143,7 +143,7 @@ export type RunReportBody = z.infer<typeof runReportSchema>;
 // What a run report changes: `output` is the agent's output document, `reason` why it did not succeed.
 export interface RunReport {
   status: Exclude<RunStatus, 'requested'>;
-  output?: object;
+  output?: Record<string, unknown>;
   reason?: string;
 }
 
@@ -160,3 +160,6 @@ export const reviewOutputSchema = z
 export interface PlanRunInput {
   task: string;
 }
+
+// What a run starts from: a task, or the output document of the run it continues from.
+export type RunInput = PlanRunInput | Record<string, unknown>;

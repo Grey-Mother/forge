@@ -1,6 +1,6 @@
 import { gates, stations, tickets } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
-import { TicketStatus } from '../../src/servers/tickets/tickets.types';
+import { Station, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, sql } from 'drizzle-orm';
 import dotenv from 'dotenv';
@@ -34,6 +34,19 @@ class DB {
     const [row]: StationRow[] = await this.db.select().from(stations).where(eq(stations.id, runId));
 
     return row;
+  }
+
+  async listRuns(ticketId: string): Promise<StationRow[]> {
+    const rows: StationRow[] = await this.db
+      .select()
+      .from(stations)
+      .where(eq(stations.ticket_id, ticketId));
+
+    return rows;
+  }
+
+  async setTicketStation(ticketId: string, station: Station): Promise<void> {
+    await this.db.update(tickets).set({ station }).where(eq(tickets.id, ticketId));
   }
 
   async listGates(ticketId: string): Promise<GateRow[]> {

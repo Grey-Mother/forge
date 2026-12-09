@@ -129,6 +129,7 @@ describe('TicketsOrchestrator', function () {
       });
 
       expect(reported).toEqual({ run: { id: run.id, status: 'running' }, changed: true });
+      expect(model.getById).toHaveBeenCalledWith(ticket.id, 'wait');
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'running' });
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
@@ -265,6 +266,36 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it('should store the reason cut to 2,000 characters and log it cut to 200', async function () {
+      const run: StationRecord = buildRun({ name: 'plan', status: 'running', attempt: 1 });
+      const ticket: Ticket = buildTicket({ station: 'plan', stations: [run] });
+      const reason: string = 'x'.repeat(2_500);
+      reads(ticket);
+
+      await orchestrator.reportRun(context, ticket.id, run.id, { status: 'failed', reason });
+
+      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
+        status: 'failed',
+        reason: reason.slice(0, 2_000),
+      });
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: reason.slice(0, 200) }),
+        'Ticket moved',
+      );
+    });
+
+    it('should fail with not found when the ticket is gone after the move', async function () {
+      const run: StationRecord = buildRun({ name: 'plan', status: 'running' });
+      const ticket: Ticket = buildTicket({ station: 'plan', stations: [run] });
+      model.getById.mockResolvedValueOnce(ticket).mockResolvedValueOnce(undefined);
+
+      await expect(
+        orchestrator.reportRun(context, ticket.id, run.id, { status: 'failed' }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
     it('should count failures only since the last success', async function () {
       const runs: StationRecord[] = [
         buildRun({ name: 'plan', status: 'failed', attempt: 1 }),
@@ -337,12 +368,20 @@ describe('TicketsOrchestrator', function () {
         station: 'review',
       });
       expect(publishStationRequested).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id, ticket_key: ticket.key }),
+        'R0 ticket waits for merge (GM-025)',
+      );
     });
 
     it.each([
       ['no result', {}],
       ['no reviews', { result: {} }],
       ['an empty reviews list', { result: { reviews: [] } }],
+      [
+        'an unknown verdict',
+        { result: { reviews: [{ verdict: 'approve' }, { verdict: 'lgtm' }] } },
+      ],
     ])(
       'should record a succeeded review with %s as failed and retry it',
       async function (_label, output) {
@@ -427,12 +466,42 @@ describe('TicketsOrchestrator', function () {
           status: 'failed',
           reason: 'timeout',
         });
+        expect(model.getById).toHaveBeenCalledWith(ticket.id, 'skip_locked');
         expect(logger.warn).toHaveBeenCalledWith(
           expect.objectContaining({ run_id: run.id }),
           'Failed a run that timed out',
         );
       },
     );
+
+    it('should skip a ticket another transaction holds, and log nothing', async function () {
+      overdue('running');
+      model.getById.mockReset().mockResolvedValue(undefined);
+
+      await orchestrator.sweep();
+
+      expect(model.updateRun).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('should wait rather than fail the ticket when a second plan run times out', async function () {
+      const first: StationRecord = buildRun({ name: 'plan', status: 'failed', attempt: 1 });
+      const second: StationRecord = buildRun({ name: 'plan', status: 'running', attempt: 2 });
+      const ticket: Ticket = buildTicket({ station: 'plan', stations: [first, second] });
+      const late: number = NOW - 2 * RUNNING_TIMEOUT;
+      model.listOverdueRuns.mockResolvedValue([{ id: second.id, ticket_id: ticket.id }]);
+      model.getRun.mockResolvedValue({ status: 'running', created: late, modified: late });
+      reads(ticket);
+
+      await orchestrator.sweep();
+
+      expect(model.updateState).toHaveBeenCalledWith(ticket.id, {
+        status: 'waiting',
+        station: 'plan',
+      });
+      expect(model.createRun).not.toHaveBeenCalled();
+    });
 
     it.each([
       [

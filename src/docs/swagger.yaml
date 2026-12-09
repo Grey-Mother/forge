@@ -127,7 +127,7 @@ paths:
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
         A code run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded code run, and 404 when there is none.
+        succeeded code run, and 404 when there is none. A run that has ended has no input: 404.
       tags:
         - Runs
       security:
@@ -160,8 +160,10 @@ paths:
         change anything, and a run may end without running first. The run_id is the idempotency key:
         the same status again, a report on a run that already ended and a report for a cancelled ticket
         answer 200 and change nothing. A run that ends moves the ticket on; 409 when the ticket's state
-        cannot take it. A succeeded review run without verdicts is recorded as failed with reason
-        `invalid review output`, its output kept, and is retried like any failed run.
+        cannot take it. A succeeded review run without a known verdict on every pull request is
+        recorded as failed with reason `invalid review output`, its output kept, and is retried like
+        any failed run. `error` is stored as the run's reason, cut to 2,000 characters. The body may be
+        up to 10 MB; a larger one is 413.
       tags:
         - Runs
       security:
@@ -190,6 +192,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          description: The body is over 10 MB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -534,8 +542,9 @@ components:
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
         which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
-        result.reviews[].verdict (at least one; an unknown verdict is a 400). The rest is stored as it
-        is, so the agent can add fields.
+        result.reviews[].verdict (at least one, each approve, request_changes or comment; otherwise
+        the run is recorded as failed). Only status is checked here. The whole document is stored as
+        it is, so the agent can add fields. Up to 10 MB.
       required:
         - status
       properties:
@@ -547,20 +556,6 @@ components:
           type: string
           nullable: true
           example: null
-        result:
-          type: object
-          description: Differs per agent type. A review run's has one verdict per pull request.
-          properties:
-            reviews:
-              type: array
-              items:
-                type: object
-                required:
-                  - verdict
-                properties:
-                  verdict:
-                    type: string
-                    enum: [approve, request_changes, comment]
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -580,7 +575,7 @@ components:
       description: >-
         A task built from the ticket (plan runs, and code runs of a ticket that skipped plan), or the
         output document of the run this run continues from, as that run reported it.
-      oneOf:
+      anyOf:
         - $ref: '#/components/schemas/PlanRunInput'
         - type: object
           description: An output document

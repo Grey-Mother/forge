@@ -1,7 +1,10 @@
 import {
   AgentStation,
+  ENDED_RUN_STATUSES,
   INPUT_STATIONS,
   PlanRunInput,
+  RunInput,
+  RunStatus,
   StationRecord,
   StationRequested,
   Ticket,
@@ -25,17 +28,21 @@ export class TicketsService {
   /**
    * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
    * succeeded plan run's output document, or the task when the ticket skipped plan (R0); a review
-   * run the latest succeeded code run's output document.
+   * run the latest succeeded code run's output document. A run that has ended has no input.
    */
-  async getRunInput(ticket: Ticket, runId: string): Promise<object> {
+  async getRunInput(ticket: Ticket, runId: string): Promise<RunInput> {
     const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
 
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
+    if ((ENDED_RUN_STATUSES as readonly RunStatus[]).includes(run.status)) {
+      throw new NotFoundError(`Run '${runId}' has ended`);
+    }
+
     if (run.name === 'plan') return this.getPlanRunInput(ticket);
 
     const from: AgentStation | undefined = INPUT_STATIONS[run.name];
-    const output: unknown =
+    const output: Record<string, unknown> | undefined =
       from && (await this.ticketsModel.getLatestSucceededOutput(ticket.id, from));
 
     if (output) return output;

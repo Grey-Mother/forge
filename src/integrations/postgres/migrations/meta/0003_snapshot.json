@@ -1,5 +1,5 @@
 {
-  "id": "1ac0505d-0468-4e2c-b5f8-ed367f1f6917",
+  "id": "bb5d9f19-df3b-4849-b241-bfc46503116b",
   "prevId": "738e7542-6cfa-44e3-8ab8-21a8e7ed6327",
   "version": "7",
   "dialect": "postgresql",
@@ -63,7 +63,41 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "gates_ticket_kind_status_created_idx": {
+          "name": "gates_ticket_kind_status_created_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "gates_ticket_id_tickets_id_fk": {
           "name": "gates_ticket_id_tickets_id_fk",
@@ -144,7 +178,24 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "stations_open_status_idx": {
+          "name": "stations_open_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"stations\".\"status\" in ('requested', 'running')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "stations_ticket_id_tickets_id_fk": {
           "name": "stations_ticket_id_tickets_id_fk",

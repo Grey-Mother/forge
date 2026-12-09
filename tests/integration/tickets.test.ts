@@ -8,6 +8,11 @@ import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import API from '../utils/api';
+import DB from '../utils/db';
+
+afterAll(async function () {
+  await DB.close();
+});
 
 describe('POST /v1/tickets', function () {
   const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
@@ -342,6 +347,23 @@ describe('DELETE /v1/tickets/:id', function () {
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Ticket '${ticket.id}' does not exist` },
       });
+    });
+
+    it('should delete the station and gate rows of a ticket that has runs', async function () {
+      // R2: a succeeded plan opens a plan_approval gate, so the ticket has a run and a gate.
+      const { data: r2 } = await API.createTicket(
+        { ...ticketInput, risk: { level: 'R2' } },
+        headers,
+      );
+      await API.reportRun(r2.id, r2.stations[0].id, { status: 'succeeded' });
+      expect((await DB.listRuns(r2.id)).length).toBe(1);
+      expect((await DB.listGates(r2.id)).length).toBe(1);
+
+      const { status } = await API.deleteTicketById(r2.id, headers);
+
+      expect(status).toBe(HttpStatusCodes.NO_CONTENT);
+      expect(await DB.listRuns(r2.id)).toEqual([]);
+      expect(await DB.listGates(r2.id)).toEqual([]);
     });
 
     it('should not reuse the key number of a deleted ticket', async function () {

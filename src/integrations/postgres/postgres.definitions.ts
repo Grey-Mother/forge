@@ -2,6 +2,7 @@ import {
   pgSequence,
   pgTable,
   boolean,
+  index,
   integer,
   bigint,
   unique,
@@ -9,6 +10,7 @@ import {
   text,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 // NOTE: project_id, pipeline_id and config_version carry no foreign keys until those tables exist.
 // Enum-like columns are text; the allowed values are enforced by the OpenAPI contract.
@@ -55,28 +57,46 @@ export const stations = pgTable(
     name: text('name').notNull(),
     status: text('status').notNull(),
     attempt: integer('attempt').notNull(),
-    output: jsonb('output'),
+    output: jsonb('output').$type<Record<string, unknown>>(),
     reason: text('reason'),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  (table) => [unique().on(table.ticket_id, table.name, table.attempt)],
+  (table) => [
+    unique().on(table.ticket_id, table.name, table.attempt),
+    // The sweep's lookup of open runs.
+    index('stations_open_status_idx')
+      .on(table.status)
+      .where(sql`${table.status} in ('requested', 'running')`),
+  ],
 );
 
 // A human decision point on a ticket: kind plan_approval | code_review, status open | approved |
 // rejected | changes_requested. decided_by, decided_at and comment are set once it is decided.
-export const gates = pgTable('gates', {
-  id: uuid('id').primaryKey(),
-  ticket_id: uuid('ticket_id')
-    .notNull()
-    .references(() => tickets.id, { onDelete: 'cascade' }),
-  kind: text('kind').notNull(),
-  status: text('status').notNull(),
-  decided_by: text('decided_by'),
-  decided_at: bigint('decided_at', { mode: 'number' }),
-  comment: text('comment'),
-  created: bigint('created', { mode: 'number' }).notNull(),
-  modified: bigint('modified', { mode: 'number' }).notNull(),
-});
+export const gates = pgTable(
+  'gates',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    status: text('status').notNull(),
+    decided_by: text('decided_by'),
+    decided_at: bigint('decided_at', { mode: 'number' }),
+    comment: text('comment'),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  // getLatestGate's lookup.
+  (table) => [
+    index('gates_ticket_kind_status_created_idx').on(
+      table.ticket_id,
+      table.kind,
+      table.status,
+      table.created,
+    ),
+  ],
+);
 
 // TODO: add the artifacts table (and the Ticket `artifacts` field) once its shape is agreed.

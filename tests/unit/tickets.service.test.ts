@@ -241,6 +241,17 @@ describe('When getting the input of a run', function () {
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it.each(['succeeded', 'incomplete', 'failed'] as const)(
+    'should answer not found for a run that %s',
+    async function (status) {
+      const run: StationRecord = buildRun({ name: 'plan', status });
+
+      await expect(
+        ticketsService.getRunInput({ ...ticket, stations: [run] }, run.id),
+      ).rejects.toEqual(new NotFoundError(`Run '${run.id}' has ended`));
+    },
+  );
+
   it('should answer not found for a run of another ticket', async function () {
     await expect(
       ticketsService.getRunInput({ ...ticket, stations: [buildRun()] }, randomUUID()),

@@ -27,6 +27,8 @@ import Koa from 'koa';
   });
 });
 
+const runReportPath: RegExp = /^\/v1\/tickets\/[^/]+\/runs\/[^/]+$/;
+
 async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
@@ -39,7 +41,14 @@ async function createApplication(
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
-  app.use(bodyParser());
+  // Run reports carry whole output documents, so they may be up to 10mb; other bodies keep 1mb.
+  const parseBody: Koa.Middleware = bodyParser();
+  const parseRunReport: Koa.Middleware = bodyParser({ jsonLimit: '10mb' });
+  app.use((ctx, next) =>
+    ctx.method === 'PATCH' && runReportPath.test(ctx.path)
+      ? parseRunReport(ctx, next)
+      : parseBody(ctx, next),
+  );
   app.use(contextMiddleware());
 
   app.use(healthRouter());

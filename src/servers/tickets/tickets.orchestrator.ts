@@ -18,8 +18,7 @@ import {
 } from './tickets.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { RequestContext } from '../../middlewares/context';
-import { OverdueRun, TicketsModel } from './tickets.model';
-import { StationRow } from '../../integrations/postgres/postgres.types';
+import { OverdueRun, RunTimes, TicketsModel } from './tickets.model';
 import { TicketsService } from './tickets.service';
 import { Headers } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
@@ -206,15 +205,17 @@ function onMerged(state: PipelineState): Transition | undefined {
   return end(state, 'done');
 }
 
+// A run just requested, with the agent station it was requested for.
+type RequestedRun = StationRecord & { name: AgentStation };
+
 interface Applied {
   ticket: Ticket;
-  requested: StationRecord[];
+  requested: RequestedRun[];
 }
 
 export interface Recorded {
   run: StationRecord;
-  // False when the report was a no-op: a repeat, an ended run, a cancelled ticket or a run that is
-  // no longer overdue.
+  // False when the report was a no-op: a repeat, an ended run or a cancelled ticket.
   changed: boolean;
   applied?: Applied;
 }
@@ -235,10 +236,15 @@ interface Cutoffs {
  * The only code that moves a ticket past ready. Each change runs in one transaction with the ticket
  * row locked: it records the change, asks `transition` for the next step and writes the ticket, run
  * and gate rows. station.requested is published after the commit, so nothing is called from inside
- * the transaction. A publish that fails leaves the run requested for the timeout sweep.
+ * the transaction. A publish that fails leaves the run requested: the timeout sweep fails it and
+ * the normal retry follows.
  */
 export class TicketsOrchestrator {
   readonly shutdownPriority: number = 1;
+  // The agent's error is stored up to this long, and logged up to LOGGED_REASON_LENGTH.
+  private readonly MAX_REASON_LENGTH: number = 2_000;
+  private readonly LOGGED_REASON_LENGTH: number = 200;
+  private readonly TIMEOUT_REPORT: RunReport = { status: 'failed', reason: 'timeout' };
 
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
@@ -280,13 +286,7 @@ export class TicketsOrchestrator {
 
       try {
         // Sequential on purpose: each run takes its ticket's lock.
-        const { changed }: Recorded = await this.reportRun(
-          context,
-          ticket_id,
-          id,
-          { status: 'failed', reason: 'timeout' },
-          cutoffs,
-        );
+        const changed: boolean = await this.timeOut(context, { id, ticket_id }, cutoffs);
 
         if (changed) logger.warn({ context, run_id: id }, 'Failed a run that timed out');
       } catch (err) {
@@ -320,64 +320,104 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * Records a run's report. Only requested -> running -> ended moves change anything. The flow,
-   * under the ticket lock: with `cutoffs` (the sweep), a run that started or ended since it was
-   * listed is skipped; a repeat is a quiet no-op; a report on an ended run or a cancelled ticket is a
-   * logged no-op. Otherwise the run is updated, and a run that ended moves the ticket on.
+   * Records a run's report from its pod, under the ticket's lock. Only requested -> running -> ended
+   * moves change anything: a repeat is a quiet no-op, a report on an ended run or a cancelled ticket
+   * a logged no-op. Otherwise the run is updated, and a run that ended moves the ticket on.
    */
   async reportRun(
     context: RequestContext,
     ticketId: string,
     runId: string,
     reported: RunReport,
-    cutoffs?: Cutoffs,
   ): Promise<Recorded> {
     const recorded: Recorded = await this.ticketsModel.transaction(async (model) => {
-      const ticket: Ticket | undefined = await model.getById(ticketId, { forUpdate: true });
+      const ticket: Ticket | undefined = await model.getById(ticketId, 'wait');
       const run: StationRecord | undefined = ticket?.stations.find(({ id }) => id === runId);
 
       if (!ticket || !run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
-      const unchanged: Recorded = { run, changed: false };
-      const log = {
-        context,
-        ticket_id: ticket.id,
-        ticket_key: ticket.key,
-        run_id: run.id,
-        stored: run.status,
-        reported: reported.status,
-      };
-
-      if (cutoffs && !(await this.isStillOverdue(model, runId, cutoffs))) return unchanged;
-
-      if (run.status === reported.status) return unchanged;
-
-      if (ticket.status === 'cancelled' || this.hasEnded(run.status)) {
-        logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
-
-        return unchanged;
-      }
-
-      const { report, verdicts }: CheckedReport = this.checkReport(run, reported, log);
-      const updated: StationRecord = await model.updateRun(runId, report);
-
-      if (report.status === 'running') return { run: updated, changed: true };
-
-      const input: PipelineInput = {
-        type: 'run_ended',
-        station: run.name,
-        status: report.status,
-        failures: this.countFailures(ticket.stations, { ...run, status: report.status }),
-        verdicts,
-      };
-      const applied: Applied = await this.apply(model, context, ticket, input, report.reason);
-
-      return { run: updated, changed: true, applied };
+      return this.record(model, context, ticket, run, reported);
     });
 
     if (recorded.applied) await this.publish(context, recorded.applied);
 
     return recorded;
+  }
+
+  /**
+   * Fails a run that is still overdue when read again under the ticket's lock, and answers whether
+   * it did. A ticket another transaction holds is skipped (SKIP LOCKED) until the next sweep, so a
+   * live report never waits on the sweep. A timeout counts as incomplete for the retry rules, so it
+   * never fails the ticket.
+   */
+  private async timeOut(
+    context: RequestContext,
+    { id, ticket_id }: OverdueRun,
+    cutoffs: Cutoffs,
+  ): Promise<boolean> {
+    const recorded: Recorded | undefined = await this.ticketsModel.transaction(async (model) => {
+      const ticket: Ticket | undefined = await model.getById(ticket_id, 'skip_locked');
+      const run: StationRecord | undefined = ticket?.stations.find((r) => r.id === id);
+
+      if (!ticket || !run || !(await this.isStillOverdue(model, id, cutoffs))) return undefined;
+
+      return this.record(model, context, ticket, run, this.TIMEOUT_REPORT, 'incomplete');
+    });
+
+    if (recorded?.applied) await this.publish(context, recorded.applied);
+
+    return recorded?.changed ?? false;
+  }
+
+  /**
+   * Records a report on a run of a ticket that is locked. `countsAs` overrides the ended status the
+   * retry rules see, for a timeout.
+   */
+  private async record(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: Ticket,
+    run: StationRecord,
+    reported: RunReport,
+    countsAs?: EndedRunStatus,
+  ): Promise<Recorded> {
+    const unchanged: Recorded = { run, changed: false };
+    const log = {
+      context,
+      ticket_id: ticket.id,
+      ticket_key: ticket.key,
+      run_id: run.id,
+      stored: run.status,
+      reported: reported.status,
+    };
+
+    if (run.status === reported.status) return unchanged;
+
+    if (ticket.status === 'cancelled' || this.hasEnded(run.status)) {
+      logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
+
+      return unchanged;
+    }
+
+    const kept: RunReport = {
+      ...reported,
+      ...(reported.reason && { reason: reported.reason.slice(0, this.MAX_REASON_LENGTH) }),
+    };
+    const { report, verdicts }: CheckedReport = this.checkReport(run, kept, log);
+    const updated: StationRecord = await model.updateRun(run.id, report);
+
+    if (report.status === 'running') return { run: updated, changed: true };
+
+    const input: PipelineInput = {
+      type: 'run_ended',
+      station: run.name,
+      status: countsAs ?? report.status,
+      failures: this.countFailures(ticket.stations, { ...run, status: report.status }),
+      verdicts,
+    };
+    const applied: Applied = await this.apply(model, context, ticket, input, report.reason);
+
+    return { run: updated, changed: true, applied };
   }
 
   // The run, read again under the lock, is still requested or running past its timeout.
@@ -386,11 +426,11 @@ export class TicketsOrchestrator {
     runId: string,
     cutoffs: Cutoffs,
   ): Promise<boolean> {
-    const row: StationRow = await model.getRun(runId);
+    const row: RunTimes | undefined = await model.getRun(runId);
 
-    return row.status === 'requested'
+    return row?.status === 'requested'
       ? row.created < cutoffs.requested
-      : row.status === 'running' && row.modified < cutoffs.running;
+      : row?.status === 'running' && row.modified < cutoffs.running;
   }
 
   private async apply(
@@ -404,7 +444,12 @@ export class TicketsOrchestrator {
     if (ticket.risk) state.risk = ticket.risk.level;
 
     const next: Transition | undefined = transition(state, input);
-    const log = { context, ticket_id: ticket.id, ticket_key: ticket.key, reason };
+    const log = {
+      context,
+      ticket_id: ticket.id,
+      ticket_key: ticket.key,
+      reason: reason?.slice(0, this.LOGGED_REASON_LENGTH),
+    };
 
     if (!next) {
       logger.warn({ ...log, state, input }, 'Refused an input that does not fit');
@@ -417,17 +462,20 @@ export class TicketsOrchestrator {
     const { status, station } = next.state;
     await model.updateState(ticket.id, { status, station });
 
-    const requested: StationRecord[] = [];
+    const requested: RequestedRun[] = [];
 
     for (const action of next.actions) {
       if (action.type === 'request_run') {
         const attempt: number = this.nextAttempt(ticket.stations, action.station);
-        requested.push(await model.createRun(ticket.id, action.station, attempt));
+        const run: StationRecord = await model.createRun(ticket.id, action.station, attempt);
+        requested.push({ ...run, name: action.station });
       } else if (action.type === 'open_gate') {
         await model.createGate(ticket.id, action.kind);
+      } else {
+        // TODO: perform the merge action: merge the run's pull requests through GitHub, whose merge
+        // hook then moves the ticket to done.
+        logger.warn(log, 'R0 ticket waits for merge (GM-025)');
       }
-      // TODO: perform the merge action: merge the run's pull requests through GitHub, whose merge
-      // hook then moves the ticket to done.
     }
 
     const moved = {
@@ -444,27 +492,28 @@ export class TicketsOrchestrator {
       logger.info(moved, 'Ticket moved');
     }
 
-    const updated: Ticket = (await model.getById(ticket.id)) as Ticket;
+    const updated: Ticket | undefined = await model.getById(ticket.id);
+
+    if (!updated) throw new NotFoundError(`Ticket '${ticket.id}' does not exist`);
 
     return { ticket: updated, requested };
   }
 
   private async publish(context: RequestContext, { ticket, requested }: Applied): Promise<void> {
     for (const run of requested) {
-      const station: AgentStation = run.name as AgentStation;
-
       try {
         await this.ticketsService.publishStationRequested(context, {
           run_id: run.id,
           ticket_id: ticket.id,
           ticket_key: ticket.key,
-          station,
-          agent_type: STATION_AGENT_TYPES[station],
+          station: run.name,
+          agent_type: STATION_AGENT_TYPES[run.name],
           attempt: run.attempt,
           repositories: ticket.repositories,
         });
       } catch {
-        // Logged by publishStationRequested. The run stays requested, so the sweep retries it.
+        // Logged by publishStationRequested. The run stays requested until the sweep fails it, and
+        // the normal retry follows.
       }
     }
   }

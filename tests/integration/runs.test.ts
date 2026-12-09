@@ -258,35 +258,59 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       );
     });
 
-    it('should record a succeeded review without verdicts as failed and retry it', async function () {
-      const r0: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
-      const [buildRun] = r0.stations;
-      await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', codeResult));
-      const reviewRun: StationRecord = (await getTicket(r0.id)).stations[1];
-      const output = outputOf(r0, reviewRun, 'review', {});
+    it.each([
+      ['without verdicts', {}],
+      ['with an unknown verdict', { reviews: [{ repo: 'Grey-Mother/forge', verdict: 'lgtm' }] }],
+    ])(
+      'should record a succeeded review %s as failed and retry it',
+      async function (_label, result) {
+        const r0: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
+        const [buildRun] = r0.stations;
+        await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', codeResult));
+        const reviewRun: StationRecord = (await getTicket(r0.id)).stations[1];
+        const output = outputOf(r0, reviewRun, 'review', result);
 
-      const { status, data: body } = await API.reportRun(r0.id, reviewRun.id, output);
+        const { status, data: body } = await API.reportRun(r0.id, reviewRun.id, output);
 
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { ...reviewRun, status: 'failed' },
-      });
-      expect(await DB.getRun(reviewRun.id)).toMatchObject({
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: { ...reviewRun, status: 'failed' },
+        });
+        expect(await DB.getRun(reviewRun.id)).toMatchObject({
+          status: 'failed',
+          reason: 'invalid review output',
+          output,
+        });
+        expect(
+          (await getTicket(r0.id)).stations.map(({ name, status, attempt }) => ({
+            name,
+            status,
+            attempt,
+          })),
+        ).toEqual([
+          { name: 'build', status: 'succeeded', attempt: 1 },
+          { name: 'review', status: 'failed', attempt: 1 },
+          { name: 'review', status: 'requested', attempt: 2 },
+        ]);
+      },
+    );
+
+    it('should take a report over 1 MB, and store a long error cut to 2,000 characters', async function () {
+      const ticket: Ticket = await createTicket();
+      const [planRun] = ticket.stations;
+      const output = {
+        ...outputOf(ticket, planRun, 'plan', { log: 'x'.repeat(2_000_000) }, 'failed'),
+        error: 'e'.repeat(3_000),
+      };
+
+      const { status } = await API.reportRun(ticket.id, planRun.id, output);
+
+      expect(status).toBe(HttpStatusCodes.OK);
+      expect(await DB.getRun(planRun.id)).toMatchObject({
         status: 'failed',
-        reason: 'invalid review output',
+        reason: 'e'.repeat(2_000),
         output,
       });
-      expect(
-        (await getTicket(r0.id)).stations.map(({ name, status, attempt }) => ({
-          name,
-          status,
-          attempt,
-        })),
-      ).toEqual([
-        { name: 'build', status: 'succeeded', attempt: 1 },
-        { name: 'review', status: 'failed', attempt: 1 },
-        { name: 'review', status: 'requested', attempt: 2 },
-      ]);
     });
 
     it('should change nothing for a cancelled ticket', async function () {
@@ -378,11 +402,6 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         '["body/status should be equal to one of the allowed values [running,succeeded,incomplete,failed]"]',
       ],
       ['a missing status', {}, `["body should have required property 'status'"]`],
-      [
-        'an unknown verdict',
-        { status: 'succeeded', result: { reviews: [{ verdict: 'lgtm' }] } },
-        '["body/result.reviews[0].verdict should be equal to one of the allowed values [approve,request_changes,comment]"]',
-      ],
     ])('should reject %s with 400', async function (_label, report, description) {
       const { status, data: body } = await API.reportRun(ticket.id, planRun.id, report);
 
@@ -390,6 +409,15 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         status: HttpStatusCodes.BAD_REQUEST,
         body: { description },
       });
+    });
+
+    it('should reject a report over 10 MB with 413', async function () {
+      const report = { status: 'succeeded', log: 'x'.repeat(11_000_000) };
+
+      const { status } = await API.reportRun(ticket.id, planRun.id, report);
+
+      expect(status).toBe(HttpStatusCodes.REQUEST_TOO_LONG);
+      expect(await DB.getRun(planRun.id)).toMatchObject({ status: 'requested' });
     });
 
     it('should reject a report the ticket state cannot take with 409', async function () {
@@ -442,6 +470,19 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Run '${runId}' does not exist` },
+      });
+    });
+
+    it('should return 404 for a run that has ended', async function () {
+      const ticket: Ticket = await createTicket();
+      const [planRun] = ticket.stations;
+      await API.reportRun(ticket.id, planRun.id, { status: 'failed' });
+
+      const { status, data: body } = await API.getRunInput(ticket.id, planRun.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Run '${planRun.id}' has ended` },
       });
     });
 
@@ -499,6 +540,23 @@ describe('When runs time out', function () {
     ]);
   });
 
+  it('should leave a ticket waiting, not failed, when its plan run times out twice', async function () {
+    const ticket: Ticket = await createTicket();
+    await DB.backdateRun(ticket.stations[0].id, REQUESTED_OVERDUE);
+    await orchestrator.sweep();
+    const retry: StationRecord = (await getTicket(ticket.id)).stations[1];
+    await DB.backdateRun(retry.id, REQUESTED_OVERDUE);
+
+    await orchestrator.sweep();
+
+    const after: Ticket = await getTicket(ticket.id);
+    expect({ status: after.status, station: after.station }).toEqual({
+      status: 'waiting',
+      station: 'plan',
+    });
+    expect(after.stations.map(({ status }) => status)).toEqual(['failed', 'failed']);
+  });
+
   it('should time a running run from when it started, not from when it was created', async function () {
     const ticket: Ticket = await createTicket();
     const [planRun] = ticket.stations;
@@ -526,6 +584,44 @@ describe('When runs time out', function () {
 
     expect(overdue.map(({ id }) => id)).not.toContain(planRun.id);
     expect(await DB.getRun(planRun.id)).toMatchObject({ status: 'requested', reason: null });
+  });
+
+  it('should leave out the runs of a station the ticket has left', async function () {
+    const ticket: Ticket = await createTicket();
+    const [planRun] = ticket.stations;
+    await DB.backdateRun(planRun.id, REQUESTED_OVERDUE);
+    await DB.setTicketStation(ticket.id, 'build');
+
+    const overdue = await model.listOverdueRuns(Date.now(), Date.now());
+    await orchestrator.sweep();
+
+    expect(overdue.map(({ id }) => id)).not.toContain(planRun.id);
+    expect(await DB.getRun(planRun.id)).toMatchObject({ status: 'requested', reason: null });
+  });
+
+  it('should skip a ticket a report holds, without waiting, and fail its run on the next sweep', async function () {
+    const ticket: Ticket = await createTicket();
+    const [planRun] = ticket.stations;
+    await DB.backdateRun(planRun.id, REQUESTED_OVERDUE);
+    const client = await DB.pool.connect();
+
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM tickets WHERE id = $1 FOR UPDATE', [ticket.id]);
+
+      const started: number = Date.now();
+      await orchestrator.sweep();
+
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(await DB.getRun(planRun.id)).toMatchObject({ status: 'requested' });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+
+    await orchestrator.sweep();
+
+    expect(await DB.getRun(planRun.id)).toMatchObject({ status: 'failed', reason: 'timeout' });
   });
 
   it('should give up on a ticket lock held too long instead of waiting forever', async function () {

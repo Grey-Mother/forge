@@ -74,7 +74,8 @@ two parts:
   (request a run, open a gate, merge), or nothing for an input that does not fit the state (`409`).
 - **The runner**: each change runs in one transaction with the ticket row locked
   (`SELECT ... FOR UPDATE`). It writes the ticket, run and gate rows, then publishes
-  `station.requested` after the commit. A failed publish leaves the run `requested` for the sweep.
+  `station.requested` after the commit. A failed publish leaves the run `requested`; the sweep then
+  fails it and the normal retry follows.
 
 The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
@@ -85,7 +86,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Build succeeded                     | Request review                                                           |
 | Review succeeded, every PR approved | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
 | Review succeeded, changes requested | Wait for a person (`comment` counts as changes requested)                |
-| A run incomplete or failed          | Retry once; then wait, except a plan that failed twice fails the ticket  |
+| A run incomplete, failed, timed out | Retry once; then wait, except a plan the agent failed twice fails it     |
 
 The table also holds the gate decisions and the merge, which the next tickets wire to endpoints.
 
@@ -97,26 +98,31 @@ bearer token:
 - `GET .../runs/:run_id/input`: a plan run gets a task built from the ticket's title, description
   and done criteria (plus the comment of a plan approval that asked for changes); a code run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a review run the latest succeeded code run's output document.
+  (`R0`); a review run the latest succeeded code run's output document. A run that ended is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` -> ended moves change anything; a run may end without running. The
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
   nothing; the last two are logged at `warn`. A run of another ticket is `404`. A succeeded review
-  without verdicts is recorded as `failed` with reason `invalid review output` and its output kept,
-  so it is retried like any failed run. Requests and responses on these routes are logged without
-  their bodies, which hold whole output documents.
+  without a known verdict on every PR is recorded as `failed` with reason `invalid review output`
+  and its output kept, so it is retried like any failed run. The agent's `error` is stored as the
+  run's reason, cut to 2,000 characters. The body may be up to 10 MB (other routes keep 1 MB).
+  Requests and responses on these routes are logged without their bodies, which hold whole output
+  documents.
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
-they started, with reason `timeout`; the retry rules then apply. It catches pods killed before they
-could report and `station.requested` events that never reached Kafka. It looks only at runs of
-`in_progress` tickets. Under the ticket's lock it skips a run that moved, ended or started since it
-was listed, so several replicas can sweep at once. A tick is skipped while the last sweep still runs,
-and shutdown waits for it.
+they started, with reason `timeout`, and the normal retry follows. A timeout counts as `incomplete`
+for the retry rules, so it never fails the ticket. This covers pods killed before they could report
+and `station.requested` events that never reached Kafka. It looks only at runs of the station an
+`in_progress` ticket is at. It locks each ticket with `SKIP LOCKED`, so a ticket a live report holds
+waits for the next tick, and under that lock it skips a run that ended or started since it was
+listed, so several replicas can sweep at once. A tick is skipped while the last sweep still runs,
+and shutdown waits for it. The bounds below are checked at startup.
 
-Every orchestrator transaction sets `lock_timeout` (5s) and `statement_timeout` (15s), so a stuck lock
-fails a request or a sweep instead of hanging it. Each ticket move is logged at `info`, or at `warn`
-when the ticket fails or waits for a person without a gate.
+Every orchestrator transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
+hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
+`info`, or at `warn` when the ticket fails or waits for a person without a gate, and when an `R0`
+ticket reaches the merge, which is not built yet.
 
 ## Environment variables
 
@@ -145,9 +151,9 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
 | `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.  |
 | `STATE_API_TOKEN`               | string | `local-state-api-token`                             | The agent pod's bearer token for the run endpoints. Secret outside local.  |
-| `RUN_SWEEP_INTERVAL`            | int    | `60000`                                             | How often the run timeout sweep runs (ms).                                 |
-| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long after it was created is failed (ms).     |
-| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). At least the Job deadline. |
+| `RUN_SWEEP_INTERVAL`            | int    | `60000`                                             | How often the run timeout sweep runs (ms). At least `1000`.                |
+| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long is failed (ms). At least `60000`.        |
+| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). At least `3300000`.        |
 
 Notes:
 
@@ -349,11 +355,11 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table      | Holds                                        | Notes                                                                            |
-| ---------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
-| `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                |
-| `stations` | One row per run (attempt of a station)       | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
-| `gates`    | One row per human decision point on a ticket | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`.                        |
+| Table      | Holds                                        | Notes                                                                                                                  |
+| ---------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                                                      |
+| `stations` | One row per run (attempt of a station)       | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`. |
+| `gates`    | One row per human decision point on a ticket | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).       |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
