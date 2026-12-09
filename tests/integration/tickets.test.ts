@@ -296,9 +296,14 @@ describe('DELETE /v1/tickets/:id', function () {
     });
 
     it('should not reuse the key number of a deleted ticket', async function () {
-      await API.deleteTicketById(ticket.id, headers);
+      const { status: deleteStatus } = await API.deleteTicketById(ticket.id, headers);
+      const { status: createStatus, data: next } = await API.createTicket(ticketInput, headers);
 
-      const { data: next } = await API.createTicket(ticketInput, headers);
+      expect({ deleteStatus, createStatus }).toEqual({
+        deleteStatus: HttpStatusCodes.NO_CONTENT,
+        createStatus: HttpStatusCodes.CREATED,
+      });
+
       const deletedNumber: number = Number(ticket.key.split('-')[1]);
       const nextNumber: number = Number(next.key.split('-')[1]);
 
@@ -330,7 +335,9 @@ describe('DELETE /v1/tickets/:id', function () {
     });
 
     it('should return 404 when deleting a ticket a second time', async function () {
-      await API.deleteTicketById(ticket.id, headers);
+      const { status: firstStatus } = await API.deleteTicketById(ticket.id, headers);
+
+      expect(firstStatus).toBe(HttpStatusCodes.NO_CONTENT);
 
       const { status, data: body } = await API.deleteTicketById(ticket.id, headers);
 
