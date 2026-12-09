@@ -1,10 +1,5 @@
-import {
-  StationRequested,
-  Ticket,
-  createTicketSchema,
-  stationRequestedSchema,
-  ticketSchema,
-} from '../../src/servers/tickets/tickets.types';
+import { StationRequested, stationRequestedSchema } from '../../src/servers/tickets/tickets.types';
+import { Ticket, createTicketSchema, ticketSchema } from '../../src/servers/tickets/tickets.types';
 import { randomUUID } from 'crypto';
 
 const now: string = '2026-12-08T10:15:00.000Z';

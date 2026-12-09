@@ -3,11 +3,15 @@ import {
   StationRecord,
   StationRequested,
   Ticket,
+  TicketFilters,
+  TicketList,
+  TicketSummary,
 } from '../../src/servers/tickets/tickets.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { RequestContext } from '../../src/middlewares/context';
+import { Pagination } from '../../src/middlewares/paginate';
 import { buildRun, buildTicket } from '../utils/builders';
 import { NotFoundError } from '../../src/helpers/errors';
 import { Headers } from '../../src/helpers/constants';
@@ -15,6 +19,7 @@ import { logger } from '../../src/helpers/logger';
 import { env } from '../../src/helpers/env';
 import { randomUUID } from 'crypto';
 import { ZodError } from 'zod';
+import { Context } from 'koa';
 import { vi } from 'vitest';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
@@ -256,6 +261,54 @@ describe('When getting the input of a run', function () {
     await expect(
       ticketsService.getRunInput({ ...ticket, stations: [buildRun()] }, randomUUID()),
     ).rejects.toEqual(expect.any(NotFoundError));
+  });
+});
+
+describe('When listing tickets', function () {
+  const list = vi.fn();
+  const ticketsModel = { list } as unknown as TicketsModel;
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  let pagination: Pagination;
+  let filters: TicketFilters;
+  let ctx: Context;
+  let data: TicketSummary[];
+  let total: number;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    pagination = { page: 3, limit: 2, offset: 4, sort: 'asc', sortBy: 'modified' };
+    filters = { status: 'ready', user_id: randomUUID() };
+    ctx = { state: { pagination } } as Context;
+    data = [{ id: randomUUID() } as TicketSummary];
+    total = 7;
+
+    list.mockResolvedValue({ data, total });
+  });
+
+  it('should list with the filters and the pagination and build the metadata', async function () {
+    const expected: TicketList = {
+      metadata: { limit: pagination.limit, page: pagination.page, total },
+      data,
+    };
+
+    expect(await ticketsService.listTickets(ctx, filters)).toEqual(expected);
+
+    expect(list).toHaveBeenCalledWith(filters, pagination);
+  });
+
+  it('should put metadata before data', async function () {
+    expect(Object.keys(await ticketsService.listTickets(ctx, filters))).toEqual([
+      'metadata',
+      'data',
+    ]);
+  });
+
+  it('should let a database error reach the caller', async function () {
+    const err: Error = new Error('connection terminated');
+    list.mockRejectedValue(err);
+
+    await expect(ticketsService.listTickets(ctx, filters)).rejects.toBe(err);
   });
 });
 

@@ -1,8 +1,10 @@
 import {
   CreateTicketInput,
   RunReportBody,
+  TicketFilters,
   createTicketSchema,
   runReportSchema,
+  ticketFiltersSchema,
 } from './tickets.types';
 import { Recorded, TicketsOrchestrator } from './tickets.orchestrator';
 import { Headers } from '../../helpers/constants';
@@ -22,6 +24,13 @@ export class TicketsController {
 
     ctx.body = await this.orchestrator.create(ctx.context, input, userId);
     ctx.status = HttpStatusCodes.CREATED;
+  }
+
+  async listTickets(ctx: Context): Promise<void> {
+    const filters: TicketFilters = ticketFiltersSchema.parse(ctx.query);
+
+    ctx.body = await this.ticketsService.listTickets(ctx, filters);
+    ctx.status = HttpStatusCodes.OK;
   }
 
   getTicketById(ctx: Context): void {

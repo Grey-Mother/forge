@@ -95,6 +95,32 @@ export const ticketSchema = z
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
+// NOTE: a ticket as the list returns it, without its station records
+export const ticketSummarySchema = ticketSchema.omit({ stations: true });
+
+export type TicketSummary = z.infer<typeof ticketSummarySchema>;
+
+// NOTE: only narrows the type; swagger validated the filters, paginate reads page, limit and sort
+export const ticketFiltersSchema = z.object({
+  status: z.enum(TICKET_STATUSES).optional(),
+  station: z.enum(STATIONS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+  tag: z.string().optional(),
+  user_id: z.string().optional(),
+  project_id: z.string().optional(),
+});
+
+export type TicketFilters = z.infer<typeof ticketFiltersSchema>;
+
+export interface TicketList {
+  metadata: {
+    limit: number;
+    page: number;
+    total: number;
+  };
+  data: TicketSummary[];
+}
+
 // NOTE: mirrors CreateTicket in swagger.yaml, which already validated the body; parsing only narrows the type
 export const createTicketSchema = ticketSchema
   .pick({

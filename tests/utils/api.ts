@@ -32,6 +32,10 @@ class API {
     return this.client.post('v1/tickets', body, { headers });
   }
 
+  async listTickets(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get('v1/tickets', { params, headers });
+  }
+
   async getTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get(`v1/tickets/${id}`, { headers });
   }

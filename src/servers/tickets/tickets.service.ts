@@ -11,13 +11,16 @@ import {
 } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
+import { TicketFilters, TicketList } from './tickets.types';
 import { RequestContext } from '../../middlewares/context';
 import { stationRequestedSchema } from './tickets.types';
+import { Pagination } from '../../middlewares/paginate';
 import { NotFoundError } from '../../helpers/errors';
 import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
+import { Context } from 'koa';
 
 export class TicketsService {
   constructor(
@@ -60,6 +63,16 @@ export class TicketsService {
     }
 
     throw new NotFoundError(`Run '${runId}' has no input`);
+  }
+
+  async listTickets(ctx: Context, filters: TicketFilters): Promise<TicketList> {
+    const pagination: Pagination = ctx.state.pagination;
+    const { page, limit } = pagination;
+
+    const { data, total } = await this.ticketsModel.list(filters, pagination);
+    const list: TicketList = { metadata: { limit, page, total }, data };
+
+    return list;
   }
 
   async deleteTicketById(ticketId: string): Promise<void> {
