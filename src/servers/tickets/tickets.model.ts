@@ -68,6 +68,19 @@ export class TicketsModel {
     return ticket;
   }
 
+  /**
+   * Deletes only the ticket row; its stations go with it through ON DELETE CASCADE.
+   * Answers false when no ticket has that id.
+   */
+  async deleteById(ticketId: string): Promise<boolean> {
+    const deleted: Pick<TicketRow, 'id'>[] = await this.db
+      .delete(tickets)
+      .where(eq(tickets.id, ticketId))
+      .returning({ id: tickets.id });
+
+    return deleted.length > 0;
+  }
+
   private toTicket(row: TicketRow, stationRows: StationRow[]): Ticket {
     const { risk_level, risk_reason, priority, project_id, created, modified, ...rest } = row;
 

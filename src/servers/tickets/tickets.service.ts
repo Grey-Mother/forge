@@ -1,6 +1,7 @@
 import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { stationRequestedSchema } from './tickets.types';
+import { NotFoundError } from '../../helpers/errors';
 import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
@@ -19,6 +20,12 @@ export class TicketsService {
     const ticket: Ticket = await this.ticketsModel.create(input, userId);
 
     return ticket;
+  }
+
+  async deleteTicketById(ticketId: string): Promise<void> {
+    const deleted: boolean = await this.ticketsModel.deleteById(ticketId);
+
+    if (!deleted) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
   }
 
   /**

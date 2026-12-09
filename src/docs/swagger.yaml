@@ -2,6 +2,15 @@ openapi: 3.0.0
 info:
   title: Forge API
   version: 0.1.0
+  description: |
+    Forge is the API of the software factory. It stores tickets and the stations each ticket goes
+    through, such as plan, build and review.
+
+    A ticket describes a piece of work: what to change, in which repositories, and how to know it is
+    done. Use this API to manage tickets.
+
+    Every ticket request needs an `X-Request-Id` header, which is used to follow the request in the
+    logs. Some requests also need `X-User-Id`, the user who makes the request.
 servers:
   - url: http://localhost:3000
 
@@ -80,6 +89,32 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+    delete:
+      operationId: deleteTicketById
+      summary: Delete a ticket by ID
+      description: Hard delete. The ticket's station records are deleted with it.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Ticket ID
+      responses:
+        '204':
+          description: Deleted ticket
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 components:
   parameters:
     RequestId:
@@ -97,7 +132,7 @@ components:
       schema:
         type: string
         minLength: 1
-      description: The ticket owner
+      description: The user who makes the request
 
   responses:
     BadRequest:

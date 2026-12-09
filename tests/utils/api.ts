@@ -33,6 +33,10 @@ class API {
   async getTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get(`v1/tickets/${id}`, { headers });
   }
+
+  async deleteTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.delete(`v1/tickets/${id}`, { headers });
+  }
 }
 
 export default new API();

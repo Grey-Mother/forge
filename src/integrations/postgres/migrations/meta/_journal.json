@@ -15,6 +15,13 @@
       "when": 1796742994325,
       "tag": "0001_tickets_key_seq",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796813400738,
+      "tag": "0002_stations_cascade",
+      "breakpoints": true
     }
   ]
 }

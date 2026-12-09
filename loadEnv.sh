@@ -183,6 +183,7 @@ create_dotenv
 # Common block (edit once, shared by all envs)
 setv APP_NAME=forge
 setv HTTP_TIMEOUT=30000
+setv DATABASE_STATEMENT_TIMEOUT=10000 # ms; Postgres cancels a statement that runs longer
 setv SERVER_KEEP_ALIVE_TIMEOUT=60000
 setv HOST_IP="$(get_ip)"
 setv KAFKAJS_NO_PARTITIONER_WARNING=1

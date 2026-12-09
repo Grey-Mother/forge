@@ -25,6 +25,7 @@ const env = cleanEnv(process.env, {
   SERVER_SHUTDOWN_DELAY: int(),
   EXIT_ON_PROCESS_ERROR: bool(),
   DATABASE_URL: str(),
+  DATABASE_STATEMENT_TIMEOUT: int(),
   KAFKA_HOST: str(),
   // 0 is rejected: the broker confirms nothing, so a lost send would look like a success.
   KAFKA_ACKS: num({ choices: [-1, 1] }),
