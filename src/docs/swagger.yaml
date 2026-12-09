@@ -7,11 +7,10 @@ info:
     through, such as plan, build and review.
 
     A ticket describes a piece of work: what to change, in which repositories, and how to know it is
-    done. Use this API to create a ticket, read it and delete it.
+    done. Use this API to manage tickets.
 
     Every ticket request needs an `X-Request-Id` header, which is used to follow the request in the
-    logs. Requests that create or delete a ticket also need `X-User-Id`, the user who makes the
-    request.
+    logs. Some requests also need `X-User-Id`, the user who makes the request.
 servers:
   - url: http://localhost:3000
 
