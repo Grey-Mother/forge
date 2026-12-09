@@ -94,17 +94,27 @@ bearer token:
 
 - `GET .../runs/:run_id/input`: a plan run gets a task built from the ticket's title, description
   and done criteria (plus the comment of a plan approval that asked for changes); a code run the
-  latest succeeded plan run's output document; a review run the latest succeeded code run's.
+  latest succeeded plan run's output document, or that same task when the ticket skipped plan
+  (`R0`); a review run the latest succeeded code run's output document.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` -> ended moves change anything; a run may end without running. The
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
-  nothing. A run of another ticket is `404`.
+  nothing; the last two are logged at `warn`. A run of another ticket is `404`. A succeeded review
+  without verdicts is recorded as `failed` with reason `invalid review output` and its output kept,
+  so it is retried like any failed run. Requests and responses on these routes are logged without
+  their bodies, which hold whole output documents.
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
 they started, with reason `timeout`; the retry rules then apply. It catches pods killed before they
-could report and `station.requested` events that never reached Kafka. It takes the ticket's lock and
-skips runs that already ended, so several replicas can sweep at once.
+could report and `station.requested` events that never reached Kafka. It looks only at runs of
+`in_progress` tickets. Under the ticket's lock it skips a run that moved, ended or started since it
+was listed, so several replicas can sweep at once. A tick is skipped while the last sweep still runs,
+and shutdown waits for it.
+
+Every orchestrator transaction sets `lock_timeout` (5s) and `statement_timeout` (15s), so a stuck lock
+fails a request or a sweep instead of hanging it. Each ticket move is logged at `info`, or at `warn`
+when the ticket fails or waits for a person without a gate.
 
 ## Environment variables
 
