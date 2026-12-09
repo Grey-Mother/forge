@@ -1,6 +1,7 @@
 import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
-import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
-import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
+import { RunReported, TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
+import { StationRow } from '../../src/integrations/postgres/postgres.types';
+import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildRun, buildTicket } from '../utils/builders';
@@ -38,6 +39,7 @@ describe('TicketsOrchestrator', function () {
     updateRun: vi.fn(),
     createGate: vi.fn(),
     listOverdueRuns: vi.fn(),
+    getRun: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(
@@ -122,35 +124,65 @@ describe('TicketsOrchestrator', function () {
       const ticket: Ticket = buildTicket({ stations: [run] });
       reads(ticket);
 
-      const updated: StationRecord = await orchestrator.reportRun(context, ticket.id, run.id, {
+      const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
         status: 'running',
       });
 
-      expect(updated).toEqual({ id: run.id, status: 'running' });
+      expect(reported).toEqual({ run: { id: run.id, status: 'running' }, changed: true });
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'running' });
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
     });
 
+    it.each(['running', 'succeeded', 'failed'] as const)(
+      'should quietly change nothing for a repeated %s report',
+      async function (stored) {
+        const run: StationRecord = buildRun({ status: stored });
+        const ticket: Ticket = buildTicket({ stations: [run] });
+        reads(ticket);
+
+        const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+          status: stored,
+        });
+
+        expect(reported).toEqual({ run, changed: false });
+        expect(model.updateRun).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
+      },
+    );
+
     it.each([
-      ['the same status again', 'running', 'in_progress'],
-      ['a run that already succeeded', 'succeeded', 'in_progress'],
-      ['a run that already failed', 'failed', 'in_progress'],
-      ['a cancelled ticket', 'requested', 'cancelled'],
-    ] as const)('should change nothing for %s', async function (_label, runStatus, ticketStatus) {
-      const run: StationRecord = buildRun({ status: runStatus });
-      const ticket: Ticket = buildTicket({ status: ticketStatus, stations: [run] });
-      reads(ticket);
+      ['a run that already succeeded', 'succeeded', 'in_progress', 'failed'],
+      ['a run that already failed', 'failed', 'in_progress', 'running'],
+      ['a cancelled ticket', 'requested', 'cancelled', 'running'],
+    ] as const)(
+      'should change nothing and warn for %s',
+      async function (_label, stored, ticketStatus, reportedStatus) {
+        const run: StationRecord = buildRun({ status: stored });
+        const ticket: Ticket = buildTicket({ status: ticketStatus, stations: [run] });
+        reads(ticket);
 
-      const result: StationRecord = await orchestrator.reportRun(context, ticket.id, run.id, {
-        status: runStatus === 'running' ? 'running' : 'failed',
-      });
+        const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+          status: reportedStatus,
+        });
 
-      expect(result).toEqual(run);
-      expect(model.updateRun).not.toHaveBeenCalled();
-      expect(model.updateState).not.toHaveBeenCalled();
-      expect(publishStationRequested).not.toHaveBeenCalled();
-    });
+        expect(reported).toEqual({ run, changed: false });
+        expect(model.updateRun).not.toHaveBeenCalled();
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+          {
+            context,
+            ticket_id: ticket.id,
+            ticket_key: ticket.key,
+            run_id: run.id,
+            stored,
+            reported: reportedStatus,
+          },
+          expect.any(String),
+        );
+      },
+    );
 
     it('should answer not found for a run the ticket does not have', async function () {
       const ticket: Ticket = buildTicket({ stations: [buildRun()] });
@@ -161,7 +193,7 @@ describe('TicketsOrchestrator', function () {
       ).rejects.toBeInstanceOf(NotFoundError);
     });
 
-    it('should store the output and request the next station when a run succeeds', async function () {
+    it('should store the output, request the next station and log the move', async function () {
       const run: StationRecord = buildRun({ name: 'build', status: 'running' });
       const ticket: Ticket = buildTicket({
         station: 'build',
@@ -183,6 +215,18 @@ describe('TicketsOrchestrator', function () {
         context,
         expect.objectContaining({ station: 'review', agent_type: 'review', ticket_id: ticket.id }),
       );
+      expect(logger.info).toHaveBeenCalledWith(
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          reason: undefined,
+          from: { status: 'in_progress', station: 'build' },
+          to: { status: 'in_progress', station: 'review' },
+          actions: [{ type: 'request_run', station: 'review' }],
+        },
+        'Ticket moved',
+      );
     });
 
     it('should retry a first failure as the next attempt', async function () {
@@ -195,19 +239,30 @@ describe('TicketsOrchestrator', function () {
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'plan', 2);
     });
 
-    it('should fail the ticket on a second plan failure in a row', async function () {
+    it('should fail the ticket on a second plan failure in a row, and warn', async function () {
       const first: StationRecord = buildRun({ name: 'plan', status: 'failed', attempt: 1 });
       const second: StationRecord = buildRun({ name: 'plan', status: 'running', attempt: 2 });
       const ticket: Ticket = buildTicket({ station: 'plan', stations: [first, second] });
       reads(ticket);
 
-      await orchestrator.reportRun(context, ticket.id, second.id, { status: 'failed' });
+      await orchestrator.reportRun(context, ticket.id, second.id, {
+        status: 'failed',
+        reason: 'model error',
+      });
 
       expect(model.updateState).toHaveBeenCalledWith(ticket.id, {
         status: 'failed',
         station: 'plan',
       });
       expect(model.createRun).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ticket_id: ticket.id,
+          reason: 'model error',
+          to: { status: 'failed', station: 'plan' },
+        }),
+        'Ticket needs a person',
+      );
     });
 
     it('should count failures only since the last success', async function () {
@@ -222,6 +277,26 @@ describe('TicketsOrchestrator', function () {
       await orchestrator.reportRun(context, ticket.id, runs[2].id, { status: 'failed' });
 
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'plan', 4);
+    });
+
+    it('should open plan_approval and publish nothing when plan succeeds on R2', async function () {
+      const run: StationRecord = buildRun({ name: 'plan', status: 'running' });
+      const ticket: Ticket = buildTicket({
+        station: 'plan',
+        risk: { level: 'R2' },
+        stations: [run],
+      });
+      reads(ticket);
+
+      await orchestrator.reportRun(context, ticket.id, run.id, { status: 'succeeded', output: {} });
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(model.updateState).toHaveBeenCalledWith(ticket.id, {
+        status: 'waiting',
+        station: 'plan',
+      });
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
     });
 
     it('should open a code_review gate when every PR is approved on R1', async function () {
@@ -243,17 +318,56 @@ describe('TicketsOrchestrator', function () {
       });
     });
 
-    it('should reject a succeeded review without verdicts', async function () {
+    it('should open no gate, stay in progress and publish nothing when R0 is approved', async function () {
       const run: StationRecord = buildRun({ name: 'review', status: 'running' });
-      const ticket: Ticket = buildTicket({ station: 'review', stations: [run] });
+      const ticket: Ticket = buildTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output = { result: { reviews: [{ verdict: 'approve' }] } };
       reads(ticket);
 
-      await expect(
-        orchestrator.reportRun(context, ticket.id, run.id, { status: 'succeeded', output: {} }),
-      ).rejects.toBeInstanceOf(BadRequestError);
+      await orchestrator.reportRun(context, ticket.id, run.id, { status: 'succeeded', output });
 
-      expect(model.updateState).not.toHaveBeenCalled();
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledWith(ticket.id, {
+        status: 'in_progress',
+        station: 'review',
+      });
+      expect(publishStationRequested).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ['no result', {}],
+      ['no reviews', { result: {} }],
+      ['an empty reviews list', { result: { reviews: [] } }],
+    ])(
+      'should record a succeeded review with %s as failed and retry it',
+      async function (_label, output) {
+        const run: StationRecord = buildRun({ name: 'review', status: 'running' });
+        const ticket: Ticket = buildTicket({ station: 'review', stations: [run] });
+        reads(ticket);
+
+        const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+          status: 'succeeded',
+          output,
+        });
+
+        expect(reported.changed).toBe(true);
+        expect(model.updateRun).toHaveBeenCalledWith(run.id, {
+          status: 'failed',
+          output,
+          reason: 'invalid review output',
+        });
+        expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'review', 2);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
+          expect.any(String),
+        );
+      },
+    );
 
     it('should refuse and log a report the ticket state cannot take', async function () {
       const run: StationRecord = buildRun({ name: 'plan', status: 'running' });
@@ -265,44 +379,73 @@ describe('TicketsOrchestrator', function () {
       ).rejects.toBeInstanceOf(ConflictError);
 
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ ticket_id: ticket.id }),
-        expect.any(String),
+        expect.objectContaining({ context, ticket_id: ticket.id, ticket_key: ticket.key }),
+        'Refused an input that does not fit',
       );
       expect(publishStationRequested).not.toHaveBeenCalled();
     });
   });
 
   describe('When sweeping runs that timed out', function () {
+    const NOW: number = 10_000_000;
+
+    // A run the sweep lists, and its row when read again under the lock.
+    function overdue(status: 'requested' | 'running', row: Partial<StationRow> = {}): Ticket {
+      const run: StationRecord = buildRun({ status });
+      const ticket: Ticket = buildTicket({ stations: [run] });
+      const late: number = NOW - 2 * RUNNING_TIMEOUT;
+
+      model.listOverdueRuns.mockResolvedValue([{ id: run.id, ticket_id: ticket.id, status }]);
+      model.getRun.mockResolvedValue({ id: run.id, status, created: late, modified: late, ...row });
+      reads(ticket);
+
+      return ticket;
+    }
+
     beforeEach(function () {
-      vi.useFakeTimers({ now: 10_000_000 });
+      vi.useFakeTimers({ now: NOW });
     });
 
-    afterEach(function () {
-      orchestrator.close();
+    afterEach(async function () {
+      await orchestrator.close();
       vi.useRealTimers();
     });
 
-    it('should fail each overdue run with reason timeout', async function () {
-      const runs: StationRecord[] = [
-        buildRun({ status: 'requested' }),
-        buildRun({ status: 'requested' }),
-      ];
-      const tickets: Ticket[] = runs.map((run) => buildTicket({ stations: [run] }));
-      model.listOverdueRuns.mockResolvedValue(
-        runs.map(({ id }, i) => ({ id, ticket_id: tickets[i].id })),
-      );
-      reads(tickets[0]);
-      reads(tickets[1]);
+    it.each(['requested', 'running'] as const)(
+      'should fail an overdue %s run with reason timeout',
+      async function (status) {
+        const ticket: Ticket = overdue(status);
+        const [run] = ticket.stations;
+
+        await orchestrator.sweep();
+
+        expect(model.listOverdueRuns).toHaveBeenCalledWith(
+          NOW - REQUESTED_TIMEOUT,
+          NOW - RUNNING_TIMEOUT,
+        );
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+          status: 'failed',
+          reason: 'timeout',
+        });
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ run_id: run.id }),
+          'Failed a run that timed out',
+        );
+      },
+    );
+
+    it.each([
+      ['moved to running since it was listed', 'requested', { status: 'running' }],
+      ['ended since it was listed', 'running', { status: 'succeeded' }],
+      ['started again within its timeout', 'running', { modified: 10_000_000 - 1_000 }],
+      ['created within its timeout', 'requested', { created: 10_000_000 - 1_000 }],
+    ] as const)('should skip a run %s', async function (_label, status, row) {
+      overdue(status, row);
 
       await orchestrator.sweep();
 
-      expect(model.listOverdueRuns).toHaveBeenCalledWith(
-        Date.now() - REQUESTED_TIMEOUT,
-        Date.now() - RUNNING_TIMEOUT,
-      );
-      expect(model.updateRun.mock.calls).toEqual(
-        runs.map(({ id }) => [id, { status: 'failed', reason: 'timeout' }]),
-      );
+      expect(model.updateRun).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it('should go on to the next run when one fails', async function () {
@@ -311,7 +454,11 @@ describe('TicketsOrchestrator', function () {
         buildRun({ status: 'requested' }),
       ];
       const ticket: Ticket = buildTicket({ stations: [runs[1]] });
-      model.listOverdueRuns.mockResolvedValue(runs.map(({ id }) => ({ id, ticket_id: ticket.id })));
+      const late: number = NOW - 2 * REQUESTED_TIMEOUT;
+      model.listOverdueRuns.mockResolvedValue(
+        runs.map(({ id }) => ({ id, ticket_id: ticket.id, status: 'requested' })),
+      );
+      model.getRun.mockResolvedValue({ status: 'requested', created: late, modified: late });
       model.getById.mockRejectedValueOnce(new Error('lock timeout'));
       reads(ticket);
 
@@ -335,10 +482,33 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.listOverdueRuns).toHaveBeenCalledTimes(2);
 
-      orchestrator.close();
+      await orchestrator.close();
       await vi.advanceTimersByTimeAsync(SWEEP_INTERVAL * 2);
 
       expect(model.listOverdueRuns).toHaveBeenCalledTimes(2);
+    });
+
+    it('should skip a tick while a sweep is still running, and close after it', async function () {
+      let finish: (runs: []) => void = () => {};
+      model.listOverdueRuns.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+
+      orchestrator.startSweep();
+      await vi.advanceTimersByTimeAsync(SWEEP_INTERVAL * 3);
+
+      expect(model.listOverdueRuns).toHaveBeenCalledTimes(1);
+
+      let closed: boolean = false;
+      const closing: Promise<void> = orchestrator.close().then(() => {
+        closed = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(closed).toBe(false);
+
+      finish([]);
+      await closing;
+
+      expect(closed).toBe(true);
     });
 
     it('should log a sweep that fails and keep sweeping', async function () {

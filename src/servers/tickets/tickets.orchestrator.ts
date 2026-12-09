@@ -16,9 +16,10 @@ import {
   TicketStatus,
   reviewOutputSchema,
 } from './tickets.types';
-import { BadRequestError, ConflictError, NotFoundError } from '../../helpers/errors';
+import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { RequestContext } from '../../middlewares/context';
-import { RunRef, TicketsModel } from './tickets.model';
+import { OverdueRun, TicketsModel } from './tickets.model';
+import { StationRow } from '../../integrations/postgres/postgres.types';
 import { TicketsService } from './tickets.service';
 import { Headers } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
@@ -210,9 +211,32 @@ interface Applied {
   requested: StationRecord[];
 }
 
-interface Reported {
+export interface RunReported {
   run: StationRecord;
+  // False when the report was a no-op: a repeat, an ended run or a cancelled ticket.
+  changed: boolean;
+}
+
+interface Recorded extends RunReported {
   applied?: Applied;
+}
+
+// A report checked against the run's agent type, with the verdicts of a succeeded review.
+interface CheckedReport {
+  report: RunReport;
+  verdicts?: ReviewVerdict[];
+}
+
+// Runs created (requested) or started (running) before these times are overdue.
+interface Cutoffs {
+  requested: number;
+  running: number;
+}
+
+// What the sweep saw when it listed the run, checked again under the ticket lock.
+interface Timeout {
+  listed: string;
+  cutoffs: Cutoffs;
 }
 
 /**
@@ -223,9 +247,9 @@ interface Reported {
  */
 export class TicketsOrchestrator {
   readonly shutdownPriority: number = 1;
-  readonly TIMEOUT_REASON: string = 'timeout';
 
   private sweepTimer?: NodeJS.Timeout;
+  private sweeping?: Promise<void>;
 
   constructor(
     private readonly ticketsModel: TicketsModel,
@@ -236,7 +260,7 @@ export class TicketsOrchestrator {
     const applied: Applied = await this.ticketsModel.transaction(async (model) => {
       const created: Ticket = await model.create(input, userId);
 
-      return this.apply(model, created, { type: 'created' });
+      return this.apply(model, context, created, { type: 'created' });
     });
 
     await this.publish(context, applied);
@@ -254,38 +278,10 @@ export class TicketsOrchestrator {
     ticketId: string,
     runId: string,
     report: RunReport,
-  ): Promise<StationRecord> {
-    const result: Reported = await this.ticketsModel.transaction(async (model) => {
-      const ticket: Ticket | undefined = await model.getById(ticketId, { forUpdate: true });
-      const run: StationRecord | undefined = ticket?.stations.find(({ id }) => id === runId);
+  ): Promise<RunReported> {
+    const { run, changed }: Recorded = await this.record(context, ticketId, runId, report);
 
-      if (!ticket || !run) throw new NotFoundError(`Run '${runId}' does not exist`);
-
-      if (
-        ticket.status === 'cancelled' ||
-        this.hasEnded(run.status) ||
-        run.status === report.status
-      )
-        return { run };
-
-      const updated: StationRecord = await model.updateRun(runId, report);
-
-      if (report.status === 'running') return { run: updated };
-
-      const applied: Applied = await this.apply(model, ticket, {
-        type: 'run_ended',
-        station: run.name,
-        status: report.status,
-        failures: this.countFailures(ticket.stations, { ...run, status: report.status }),
-        verdicts: this.verdictsOf(run, report),
-      });
-
-      return { run: updated, applied };
-    });
-
-    if (result.applied) await this.publish(context, result.applied);
-
-    return result.run;
+    return { run, changed };
   }
 
   /**
@@ -294,50 +290,149 @@ export class TicketsOrchestrator {
    */
   async sweep(): Promise<void> {
     const now: number = Date.now();
-    const overdue: RunRef[] = await this.ticketsModel.listOverdueRuns(
-      now - env.RUN_REQUESTED_TIMEOUT,
-      now - env.RUN_RUNNING_TIMEOUT,
+    const cutoffs: Cutoffs = {
+      requested: now - env.RUN_REQUESTED_TIMEOUT,
+      running: now - env.RUN_RUNNING_TIMEOUT,
+    };
+    const overdue: OverdueRun[] = await this.ticketsModel.listOverdueRuns(
+      cutoffs.requested,
+      cutoffs.running,
     );
 
-    for (const { id, ticket_id } of overdue) {
+    for (const { id, ticket_id, status } of overdue) {
       const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID(), ticket_id };
 
       try {
         // Sequential on purpose: each run takes its ticket's lock.
-        await this.reportRun(context, ticket_id, id, {
-          status: 'failed',
-          reason: this.TIMEOUT_REASON,
-        });
+        const { changed }: Recorded = await this.record(
+          context,
+          ticket_id,
+          id,
+          { status: 'failed', reason: 'timeout' },
+          { listed: status, cutoffs },
+        );
 
-        logger.warn({ context, run_id: id }, 'Failed a run that timed out');
+        if (changed) logger.warn({ context, run_id: id }, 'Failed a run that timed out');
       } catch (err) {
         logger.error({ err, context, run_id: id }, 'Failed to time out a run');
       }
     }
   }
 
+  // Sweeps every RUN_SWEEP_INTERVAL ms, skipping a tick while the last sweep is still running.
   startSweep(): void {
     this.sweepTimer = setInterval((): void => {
-      this.sweep().catch((err: unknown): void => {
-        logger.error({ err }, 'Run timeout sweep failed');
-      });
+      if (this.sweeping) return;
+
+      this.sweeping = this.sweep()
+        .catch((err: unknown): void => {
+          logger.error({ err }, 'Run timeout sweep failed');
+        })
+        .finally((): void => {
+          this.sweeping = undefined;
+        });
     }, env.RUN_SWEEP_INTERVAL);
   }
 
-  close(): void {
+  // Stops the sweep, and resolves once a sweep that is still running has finished.
+  async close(): Promise<void> {
     clearInterval(this.sweepTimer);
+
+    await this.sweeping;
 
     logger.info('Stopped the run timeout sweep');
   }
 
-  private async apply(model: TicketsModel, ticket: Ticket, input: PipelineInput): Promise<Applied> {
+  /**
+   * The flow, under the ticket lock: a sweep skips a run that moved or started since it was listed;
+   * a repeat is a quiet no-op; a report on an ended run or a cancelled ticket is a logged no-op.
+   * Otherwise the run is updated, and a run that ended moves the ticket on.
+   */
+  private async record(
+    context: RequestContext,
+    ticketId: string,
+    runId: string,
+    reported: RunReport,
+    timeout?: Timeout,
+  ): Promise<Recorded> {
+    const recorded: Recorded = await this.ticketsModel.transaction(async (model) => {
+      const ticket: Ticket | undefined = await model.getById(ticketId, { forUpdate: true });
+      const run: StationRecord | undefined = ticket?.stations.find(({ id }) => id === runId);
+
+      if (!ticket || !run) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+      const unchanged: Recorded = { run, changed: false };
+      const log = {
+        context,
+        ticket_id: ticket.id,
+        ticket_key: ticket.key,
+        run_id: run.id,
+        stored: run.status,
+        reported: reported.status,
+      };
+
+      if (timeout && !(await this.isStillOverdue(model, runId, timeout))) return unchanged;
+
+      if (run.status === reported.status) return unchanged;
+
+      if (ticket.status === 'cancelled' || this.hasEnded(run.status)) {
+        logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
+
+        return unchanged;
+      }
+
+      const { report, verdicts }: CheckedReport = this.checkReport(run, reported, log);
+      const updated: StationRecord = await model.updateRun(runId, report);
+
+      if (report.status === 'running') return { run: updated, changed: true };
+
+      const input: PipelineInput = {
+        type: 'run_ended',
+        station: run.name,
+        status: report.status,
+        failures: this.countFailures(ticket.stations, { ...run, status: report.status }),
+        verdicts,
+      };
+      const applied: Applied = await this.apply(model, context, ticket, input, report.reason);
+
+      return { run: updated, changed: true, applied };
+    });
+
+    if (recorded.applied) await this.publish(context, recorded.applied);
+
+    return recorded;
+  }
+
+  // The run, read again under the lock, still has the status it was listed with and is still late.
+  private async isStillOverdue(
+    model: TicketsModel,
+    runId: string,
+    { listed, cutoffs }: Timeout,
+  ): Promise<boolean> {
+    const row: StationRow | undefined = await model.getRun(runId);
+
+    if (!row || row.status !== listed) return false;
+
+    return row.status === 'requested'
+      ? row.created < cutoffs.requested
+      : row.modified < cutoffs.running;
+  }
+
+  private async apply(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: Ticket,
+    input: PipelineInput,
+    reason?: string,
+  ): Promise<Applied> {
     const state: PipelineState = { status: ticket.status, station: ticket.station };
     if (ticket.risk) state.risk = ticket.risk.level;
 
     const next: Transition | undefined = transition(state, input);
+    const log = { context, ticket_id: ticket.id, ticket_key: ticket.key, reason };
 
     if (!next) {
-      logger.warn({ ticket_id: ticket.id, state, input }, 'Refused an input that does not fit');
+      logger.warn({ ...log, state, input }, 'Refused an input that does not fit');
 
       throw new ConflictError(
         `Ticket '${ticket.id}' is ${ticket.status} at ${ticket.station}; it cannot take ${input.type}`,
@@ -355,10 +450,23 @@ export class TicketsOrchestrator {
         requested.push(await model.createRun(ticket.id, action.station, attempt));
       } else if (action.type === 'open_gate') {
         await model.createGate(ticket.id, action.kind);
-      } else {
-        // TODO: merge the run's pull requests through GitHub; its merge hook then moves the ticket to done.
-        logger.info({ ticket_id: ticket.id }, 'Ticket approved for merge');
       }
+      // TODO: perform the merge action: merge the run's pull requests through GitHub, whose merge
+      // hook then moves the ticket to done.
+    }
+
+    const moved = {
+      ...log,
+      from: { status: ticket.status, station: ticket.station },
+      to: { status, station },
+      actions: next.actions,
+    };
+    const opensGate: boolean = next.actions.some(({ type }) => type === 'open_gate');
+
+    if (status === 'failed' || (status === 'waiting' && !opensGate)) {
+      logger.warn(moved, 'Ticket needs a person');
+    } else {
+      logger.info(moved, 'Ticket moved');
     }
 
     const updated: Ticket = (await model.getById(ticket.id)) as Ticket;
@@ -381,7 +489,7 @@ export class TicketsOrchestrator {
           repositories: ticket.repositories,
         });
       } catch {
-        // Already logged. The run stays requested, so the timeout sweep fails and retries it.
+        // Logged by publishStationRequested. The run stays requested, so the sweep retries it.
       }
     }
   }
@@ -408,16 +516,24 @@ export class TicketsOrchestrator {
     return lastSuccess === -1 ? history.length : lastSuccess;
   }
 
-  // A succeeded review run must carry one verdict per pull request.
-  private verdictsOf(run: StationRecord, report: RunReport): ReviewVerdict[] | undefined {
-    if (run.name !== 'review' || report.status !== 'succeeded') return undefined;
+  /**
+   * A succeeded review run must carry at least one verdict. One that does not is recorded as
+   * failed with its output kept, so the normal retry rules apply and the cause stays on the run.
+   */
+  private checkReport(run: StationRecord, report: RunReport, log: object): CheckedReport {
+    if (run.name !== 'review' || report.status !== 'succeeded') return { report };
 
     const parsed = reviewOutputSchema.safeParse(report.output);
+    const verdicts: ReviewVerdict[] = parsed.success
+      ? parsed.data.result.reviews.map(({ verdict }) => verdict)
+      : [];
 
-    if (!parsed.success) {
-      throw new BadRequestError('A succeeded review run needs result.reviews with a verdict each');
-    }
+    if (verdicts.length) return { report, verdicts };
 
-    return parsed.data.result.reviews.map(({ verdict }) => verdict);
+    logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
+
+    const failed: RunReport = { ...report, status: 'failed', reason: 'invalid review output' };
+
+    return { report: failed };
   }
 }

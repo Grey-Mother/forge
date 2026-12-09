@@ -1,4 +1,11 @@
-import { PlanRunInput, StationRecord, StationRequested, Ticket } from './tickets.types';
+import {
+  AgentStation,
+  INPUT_STATIONS,
+  PlanRunInput,
+  StationRecord,
+  StationRequested,
+  Ticket,
+} from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { RequestContext } from '../../middlewares/context';
@@ -17,23 +24,25 @@ export class TicketsService {
 
   /**
    * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
-   * succeeded plan run's output document, and a review run the latest succeeded code run's.
+   * succeeded plan run's output document, or the task when the ticket skipped plan (R0); a review
+   * run the latest succeeded code run's output document.
    */
-  async getRunInput(ticket: Ticket, runId: string): Promise<PlanRunInput | object> {
+  async getRunInput(ticket: Ticket, runId: string): Promise<object> {
     const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
 
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
     if (run.name === 'plan') return this.getPlanRunInput(ticket);
 
-    const from: 'plan' | 'build' | undefined =
-      run.name === 'build' ? 'plan' : run.name === 'review' ? 'build' : undefined;
+    const from: AgentStation | undefined = INPUT_STATIONS[run.name];
     const output: unknown =
       from && (await this.ticketsModel.getLatestSucceededOutput(ticket.id, from));
 
-    if (!output) throw new NotFoundError(`Run '${runId}' has no input`);
+    if (output) return output;
 
-    return output;
+    if (run.name === 'build') return this.getPlanRunInput(ticket);
+
+    throw new NotFoundError(`Run '${runId}' has no input`);
   }
 
   /**
@@ -44,13 +53,13 @@ export class TicketsService {
     context: RequestContext,
     input: StationRequested,
   ): Promise<StationRequested> {
-    const event: StationRequested = stationRequestedSchema.parse(input);
-
     const requestId: string | undefined = context[Headers.X_REQUEST_ID];
-    const { run_id, ticket_id, ticket_key, station, attempt } = event;
+    const { run_id, ticket_id, ticket_key, station, attempt } = input;
     const log = { context, run_id, ticket_id, ticket_key, station, attempt };
 
     try {
+      const event: StationRequested = stationRequestedSchema.parse(input);
+
       await this.producer.send({
         topic: env.KAFKA_STATION_REQUESTED_TOPIC,
         acks: env.KAFKA_ACKS,
@@ -62,15 +71,15 @@ export class TicketsService {
           },
         ],
       });
+
+      logger.info(log, 'Published station.requested');
+
+      return event;
     } catch (err) {
       logger.error({ err, ...log }, 'Failed to publish station.requested');
 
       throw err;
     }
-
-    logger.info(log, 'Published station.requested');
-
-    return event;
   }
 
   // The ticket in the agent's words, plus what a person asked to change in the last plan.

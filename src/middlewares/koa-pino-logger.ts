@@ -3,6 +3,8 @@ import { Common } from '../helpers/constants';
 import { logger } from '../helpers/logger';
 
 const excludedPaths: string[] = ['/health', '/metrics', '/favicon.ico'];
+// Run reports and inputs carry whole agent output documents; log their requests without bodies.
+const runPath: RegExp = /\/runs\//;
 
 export function koaPinoLogger(): Middleware {
   return async function (ctx: Context, next: Next): Promise<void> {
@@ -18,6 +20,7 @@ export function koaPinoLogger(): Middleware {
     const urlPrefix: string = _matchedRoute || originalUrl;
     const url: string = `${urlPrefix}?${request.querystring}`.replace(/\?$/, '');
     const elapsed: string = `${Date.now() - start.getTime()}ms`;
+    const logBodies: boolean = !runPath.test(ctx.path);
     const log = {
       context,
       request: {
@@ -25,12 +28,12 @@ export function koaPinoLogger(): Middleware {
         url: url,
         query,
         headers: request.headers,
-        body: request.body,
+        ...(logBodies && { body: request.body }),
       },
       response: {
         status_code: response.status,
         headers: response.headers,
-        body: response.body,
+        ...(logBodies && { body: response.body }),
       },
       timestamp: new Date().toISOString(),
       elapsed,

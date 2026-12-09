@@ -4,7 +4,7 @@ import {
   createTicketSchema,
   runReportSchema,
 } from './tickets.types';
-import { TicketsOrchestrator } from './tickets.orchestrator';
+import { RunReported, TicketsOrchestrator } from './tickets.orchestrator';
 import { Headers } from '../../helpers/constants';
 import { TicketsService } from './tickets.service';
 import HttpStatusCodes from 'http-status-codes';
@@ -39,11 +39,18 @@ export class TicketsController {
     const body: RunReportBody = runReportSchema.parse(ctx.request.body);
     const { status, error } = body;
 
-    ctx.body = await this.orchestrator.reportRun(ctx.context, ctx.params.id, ctx.params.run_id, {
-      status,
-      ...(status !== 'running' && { output: body }),
-      ...(error && { reason: error }),
-    });
+    const { run }: RunReported = await this.orchestrator.reportRun(
+      ctx.context,
+      ctx.params.id,
+      ctx.params.run_id,
+      {
+        status,
+        ...(status !== 'running' && { output: body }),
+        ...(error && { reason: error }),
+      },
+    );
+
+    ctx.body = run;
     ctx.status = HttpStatusCodes.OK;
   }
 }

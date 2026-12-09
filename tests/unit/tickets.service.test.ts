@@ -99,12 +99,16 @@ describe('When publishing station.requested', function () {
     ['attempt 0', { ...input, attempt: 0 }],
     ['a missing run_id', { ...input, run_id: undefined }],
     ['an unknown agent_type', { ...input, agent_type: 'deploy' }],
-  ])('should throw before sending an event with %s', async function (_label, invalid) {
+  ])('should log and throw before sending an event with %s', async function (_label, invalid) {
     await expect(
       ticketsService.publishStationRequested(context, invalid as StationRequested),
     ).rejects.toBeInstanceOf(ZodError);
 
     expect(send).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(ZodError), ticket_key: input.ticket_key }),
+      'Failed to publish station.requested',
+    );
   });
 
   it('should let a send error reach the caller', async function () {
@@ -186,8 +190,18 @@ describe('When getting the input of a run', function () {
     },
   );
 
-  it('should answer not found when there is no succeeded output to continue from', async function () {
+  it('should give a code run the task when the ticket skipped plan', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
+    model.getLatestSucceededOutput.mockResolvedValue(undefined);
+
+    const input = await ticketsService.getRunInput({ ...ticket, stations: [run] }, run.id);
+
+    const expected: PlanRunInput = { task };
+    expect(input).toEqual(expected);
+  });
+
+  it('should answer not found for a review run with no succeeded code output', async function () {
+    const run: StationRecord = buildRun({ name: 'review' });
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
     await expect(

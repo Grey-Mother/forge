@@ -90,8 +90,9 @@ paths:
       summary: Get what a run starts from
       description: >-
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
-        A code run gets the output document of the ticket's latest succeeded plan run, and a review run
-        that of the latest succeeded code run. 404 when there is none.
+        A code run gets the output document of the ticket's latest succeeded plan run, or the same task
+        when the ticket skipped plan (R0). A review run gets the output document of the latest
+        succeeded code run, and 404 when there is none.
       tags:
         - Runs
       security:
@@ -124,7 +125,8 @@ paths:
         change anything, and a run may end without running first. The run_id is the idempotency key:
         the same status again, a report on a run that already ended and a report for a cancelled ticket
         answer 200 and change nothing. A run that ends moves the ticket on; 409 when the ticket's state
-        cannot take it.
+        cannot take it. A succeeded review run without verdicts is recorded as failed with reason
+        `invalid review output`, its output kept, and is retried like any failed run.
       tags:
         - Runs
       security:
@@ -497,7 +499,8 @@ components:
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
         which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
-        result.reviews[].verdict. The rest is stored as it is, so the agent can add fields.
+        result.reviews[].verdict (at least one; an unknown verdict is a 400). The rest is stored as it
+        is, so the agent can add fields.
       required:
         - status
       properties:
@@ -540,8 +543,8 @@ components:
 
     RunInput:
       description: >-
-        A plan run's task, or the output document of the run this run continues from, as that run
-        reported it.
+        A task built from the ticket (plan runs, and code runs of a ticket that skipped plan), or the
+        output document of the run this run continues from, as that run reported it.
       oneOf:
         - $ref: '#/components/schemas/PlanRunInput'
         - type: object

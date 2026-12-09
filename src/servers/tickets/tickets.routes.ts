@@ -1,4 +1,5 @@
 import { TicketsOrchestrator } from './tickets.orchestrator';
+import { rejectedReportLogger } from '../../middlewares/rejected-report-logger';
 import { bearerAuth } from '../../middlewares/bearer-auth';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
@@ -37,6 +38,7 @@ export function ticketsRouter(
   router.patch(
     '/:id/runs/:run_id',
     agentAuth,
+    rejectedReportLogger(),
     validate,
     ticketById,
     (ctx: Context): Promise<void> => ticketsController.reportRun(ctx),

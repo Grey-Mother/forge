@@ -4,10 +4,8 @@ import {
   GateKind,
   GateStatus,
   RunReport,
-  Station,
   StationRecord,
   Ticket,
-  TicketStatus,
   stationRecordSchema,
   ticketSchema,
 } from './tickets.types';
@@ -23,25 +21,29 @@ import { Postgres } from '../../integrations/postgres';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
-export interface TicketState {
-  status: TicketStatus;
-  station: Station;
-}
+export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
-export interface RunRef {
-  id: string;
-  ticket_id: string;
-}
+export type OverdueRun = Pick<StationRow, 'id' | 'ticket_id' | 'status'>;
 
 export class TicketsModel {
+  // Bound waits inside a transaction, so a stuck lock fails a request or a sweep instead of hanging it.
+  private readonly LOCK_TIMEOUT_MS: number = 5_000;
+  private readonly STATEMENT_TIMEOUT_MS: number = 15_000;
+
   constructor(private readonly db: Postgres) {}
 
   /**
    * Runs `work` in one transaction, with a model bound to it. Everything `work` writes commits
-   * together or not at all.
+   * together or not at all. A lock wait over LOCK_TIMEOUT_MS or a statement over
+   * STATEMENT_TIMEOUT_MS throws and rolls it back.
    */
   async transaction<T>(work: (model: TicketsModel) => Promise<T>): Promise<T> {
-    const result: T = await this.db.transaction((tx) => work(new TicketsModel(tx)));
+    const result: T = await this.db.transaction(async (tx) => {
+      await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${this.LOCK_TIMEOUT_MS}`));
+      await tx.execute(sql.raw(`SET LOCAL statement_timeout = ${this.STATEMENT_TIMEOUT_MS}`));
+
+      return work(new TicketsModel(tx));
+    });
 
     return result;
   }
@@ -168,7 +170,7 @@ export class TicketsModel {
       .orderBy(desc(stations.attempt))
       .limit(1);
 
-    return row?.output ?? undefined;
+    return row?.output;
   }
 
   async createGate(ticketId: string, kind: GateKind): Promise<void> {
@@ -200,21 +202,33 @@ export class TicketsModel {
   }
 
   /**
-   * Runs still requested that were created before `requestedBefore`, and runs still running that
-   * started (moved to running) before `runningBefore`.
+   * Runs of in-progress tickets still requested that were created before `requestedBefore`, and
+   * still running that started (moved to running) before `runningBefore`. Runs of tickets that are
+   * cancelled, done or waiting are left out: they can no longer move the ticket.
    */
-  async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<RunRef[]> {
-    const runs: RunRef[] = await this.db
-      .select({ id: stations.id, ticket_id: stations.ticket_id })
+  async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<OverdueRun[]> {
+    const runs: OverdueRun[] = await this.db
+      .select({ id: stations.id, ticket_id: stations.ticket_id, status: stations.status })
       .from(stations)
+      .innerJoin(tickets, eq(tickets.id, stations.ticket_id))
       .where(
-        or(
-          and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)),
-          and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
+        and(
+          eq(tickets.status, 'in_progress'),
+          or(
+            and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)),
+            and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
+          ),
         ),
       );
 
     return runs;
+  }
+
+  /** The run's row, timestamps included. */
+  async getRun(runId: string): Promise<StationRow | undefined> {
+    const [row]: StationRow[] = await this.db.select().from(stations).where(eq(stations.id, runId));
+
+    return row;
   }
 
   private toStationRecord({ id, name, status, attempt }: StationRow): StationRecord {

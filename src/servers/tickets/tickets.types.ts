@@ -47,6 +47,12 @@ export const STATION_AGENT_TYPES = {
 
 export type AgentStation = keyof typeof STATION_AGENT_TYPES;
 
+// The station whose latest succeeded output a run of this station starts from.
+export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
+  build: 'plan',
+  review: 'build',
+};
+
 // NOTE: one record per run, that is one attempt of a station on the ticket; its id is the run_id
 export const stationRecordSchema = z
   .object({
