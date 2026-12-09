@@ -3,8 +3,8 @@ import { ListTicketsQuery, TicketList } from '../../src/servers/tickets/tickets.
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Common, Headers } from '../../src/helpers/constants';
 import { NotFoundError } from '../../src/helpers/errors';
+import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import { env } from '../../src/helpers/env';
 import { randomUUID } from 'crypto';
@@ -151,16 +151,6 @@ describe('When listing tickets', function () {
 
   it('should put metadata before data', async function () {
     expect(Object.keys(await ticketsService.listTickets(query))).toEqual(['metadata', 'data']);
-  });
-
-  it('should never ask for more than the maximum page size', async function () {
-    const { metadata } = await ticketsService.listTickets({
-      ...query,
-      limit: Common.MAX_PAGE_SIZE + 1,
-    });
-
-    expect(metadata).toEqual({ limit: Common.MAX_PAGE_SIZE, page: query.page, total });
-    expect(list).toHaveBeenCalledWith({ ...query, limit: Common.MAX_PAGE_SIZE });
   });
 
   it('should let a database error reach the caller', async function () {

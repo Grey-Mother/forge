@@ -1,5 +1,6 @@
 import { ListTicketsQuery, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
+import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
@@ -213,13 +214,13 @@ describe('GET /v1/tickets', function () {
   let userId: string;
   let tag: string;
 
-  // The table holds tickets of other tests, so every list is narrowed to this run's owner
+  // NOTE: the table holds tickets of other tests, so every list is narrowed to this run's owner
   const listTickets = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listTickets({ user_id: userId, ...params }, headers);
 
   const toSummary = ({ stations: _stations, ...summary }: Ticket): TicketSummary => summary;
 
-  // The order the API should return for a sort: by the field, then by id
+  // NOTE: the order the API should return for a sort: by the field, then by id
   const sortBy = (
     summaries: TicketSummary[],
     sort: ListTicketsQuery['sort'] = '-created',
@@ -227,10 +228,12 @@ describe('GET /v1/tickets', function () {
     const field: 'created' | 'modified' = sort.endsWith('created') ? 'created' : 'modified';
     const direction: number = sort.startsWith('-') ? -1 : 1;
 
-    return [...summaries].sort(
+    const sorted: TicketSummary[] = [...summaries].sort(
       (a: TicketSummary, b: TicketSummary): number =>
         direction * (a[field].localeCompare(b[field]) || a.id.localeCompare(b.id)),
     );
+
+    return sorted;
   };
 
   beforeAll(async function () {
@@ -261,7 +264,7 @@ describe('GET /v1/tickets', function () {
       ticketInput,
     ];
 
-    // Created in parallel, so some share a timestamp and only the id orders them
+    // NOTE: created in parallel, so some may share a timestamp and then only the id orders them
     const responses: AxiosResponse<any>[] = await Promise.all(
       inputs.map((input: CreateTicketInput) =>
         API.createTicket(input, { ...headers, [Headers.X_USER_ID]: userId }),
@@ -374,7 +377,7 @@ describe('GET /v1/tickets', function () {
           ),
         );
 
-        const paged = {
+        const paged: { metadata: TicketList['metadata'][]; data: TicketSummary[] } = {
           metadata: responses.map(({ data: body }) => body.metadata),
           data: responses.flatMap(({ data: body }) => body.data),
         };
@@ -447,7 +450,7 @@ describe('GET /v1/tickets', function () {
       },
     );
 
-    // Calls the API directly, so the query string really is status=ready&status=done
+    // NOTE: calls the API directly, so the query string really is status=ready&status=done
     it('should reject a filter sent twice with 400', async function () {
       const params: URLSearchParams = new URLSearchParams([
         ['status', 'ready'],
@@ -465,7 +468,7 @@ describe('GET /v1/tickets', function () {
       });
     });
 
-    // Each value breaks one swagger rule (enum, format, length or range)
+    // NOTE: each value breaks one swagger rule (enum, format, length or range)
     it.each([
       [
         'status',
@@ -487,6 +490,8 @@ describe('GET /v1/tickets', function () {
       ['tag', '', '["query/tag should NOT be shorter than 1 characters"]'],
       ['user_id', '', '["query/user_id should NOT be shorter than 1 characters"]'],
       ['page', 0, '["query/page should be >= 1"]'],
+      ['page', 10001, '["query/page should be <= 10000"]'],
+      ['page', 'Infinity', '["query/page should be <= 10000"]'],
       ['limit', 0, '["query/limit should be >= 1"]'],
       ['limit', Common.MAX_PAGE_SIZE + 1, `["query/limit should be <= ${Common.MAX_PAGE_SIZE}"]`],
     ])(

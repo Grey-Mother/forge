@@ -7,6 +7,7 @@ import {
   stationRequestedSchema,
   ticketSchema,
 } from '../../src/servers/tickets/tickets.types';
+import { Common } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
 
 const now: string = '2026-12-08T10:15:00.000Z';
@@ -157,7 +158,11 @@ describe('listTicketsQuerySchema', function () {
   });
 
   it('should default to the first page, the default page size and newest first', function () {
-    const expected: ListTicketsQuery = { sort: '-created', page: 1, limit: 25 };
+    const expected: ListTicketsQuery = {
+      sort: '-created',
+      page: 1,
+      limit: Common.DEFAULT_PAGE_SIZE,
+    };
 
     expect(listTicketsQuerySchema.parse({})).toEqual(expected);
   });
