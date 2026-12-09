@@ -19,5 +19,9 @@ export function ticketsRouter(ticketsModel: TicketsModel, producer: KafkaProduce
     ticketsController.getTicketById(ctx),
   );
 
+  router.delete('/:id', validate, (ctx: Context): Promise<void> =>
+    ticketsController.deleteTicketById(ctx),
+  );
+
   return router.routes() as Middleware;
 }

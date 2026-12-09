@@ -80,6 +80,31 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+    delete:
+      operationId: deleteTicketById
+      summary: Delete a ticket by ID
+      description: Hard delete. The ticket's station records are deleted with it.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Ticket ID
+      responses:
+        '204':
+          description: Deleted ticket
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 components:
   parameters:
     RequestId:

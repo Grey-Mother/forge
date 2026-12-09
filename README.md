@@ -11,13 +11,14 @@ It is a Koa.js service with typed, validated configuration, Pino logging, reques
 OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
 `loadEnv.sh`.
 
-> **Status:** a ticket can be submitted and read back by ID. Nothing moves a ticket past `intake` yet.
+> **Status:** a ticket can be submitted, read back by ID and deleted. Nothing moves a ticket past `intake` yet.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
+- `DELETE /v1/tickets/:id`: Delete a ticket and its station records; `204`, or `404` when it does not exist
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -291,6 +292,9 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
+Deleting a ticket is a hard delete of its row; `stations.ticket_id` is `ON DELETE CASCADE`, so its
+station rows go in the same statement. A deleted ticket's key number is not reused.
+
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names) are `text`; the
 allowed values are enforced by the OpenAPI contract.
 
@@ -367,7 +371,7 @@ src/
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, getById): routes, controller, service, model, types
+    tickets/             # /v1/tickets (create, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)

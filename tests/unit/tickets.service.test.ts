@@ -114,3 +114,25 @@ describe('When publishing station.requested', function () {
     expect(logger.info).not.toHaveBeenCalled();
   });
 });
+
+describe('When deleting a ticket', function () {
+  const deleteById = vi.fn();
+  const ticketsModel = { deleteById } as unknown as TicketsModel;
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  let ticketId: string;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    ticketId = randomUUID();
+  });
+
+  it('should let a database error reach the caller', async function () {
+    const err: Error = new Error('connection terminated');
+    deleteById.mockRejectedValue(err);
+
+    await expect(ticketsService.deleteTicketById(ticketId)).rejects.toBe(err);
+
+    expect(deleteById).toHaveBeenCalledWith(ticketId);
+  });
+});
