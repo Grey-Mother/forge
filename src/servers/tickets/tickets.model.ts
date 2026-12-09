@@ -1,13 +1,50 @@
-import { stations, tickets, ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
-import { StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { CreateTicketInput, Ticket, ticketSchema } from './tickets.types';
+import {
+  AgentStation,
+  CreateTicketInput,
+  GateKind,
+  GateStatus,
+  RunReport,
+  Station,
+  StationRecord,
+  Ticket,
+  TicketStatus,
+  stationRecordSchema,
+  ticketSchema,
+} from './tickets.types';
+import {
+  gates,
+  stations,
+  tickets,
+  ticketsKeySeq,
+} from '../../integrations/postgres/postgres.definitions';
+import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
+import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
 import { env } from '../../helpers/env';
-import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
+
+export interface TicketState {
+  status: TicketStatus;
+  station: Station;
+}
+
+export interface RunRef {
+  id: string;
+  ticket_id: string;
+}
 
 export class TicketsModel {
   constructor(private readonly db: Postgres) {}
+
+  /**
+   * Runs `work` in one transaction, with a model bound to it. Everything `work` writes commits
+   * together or not at all.
+   */
+  async transaction<T>(work: (model: TicketsModel) => Promise<T>): Promise<T> {
+    const result: T = await this.db.transaction((tx) => work(new TicketsModel(tx)));
+
+    return result;
+  }
 
   /**
    * Saves a submitted ticket as ready at intake. The key number is taken from the sequence inside
@@ -52,8 +89,16 @@ export class TicketsModel {
     return ticket;
   }
 
-  async getById(ticketId: string): Promise<Ticket | undefined> {
-    const [row]: TicketRow[] = await this.db.select().from(tickets).where(eq(tickets.id, ticketId));
+  /**
+   * With `forUpdate`, locks the ticket row until the transaction ends (SELECT ... FOR UPDATE), so
+   * changes to one ticket run one at a time. Only useful inside `transaction`.
+   */
+  async getById(
+    ticketId: string,
+    { forUpdate = false }: { forUpdate?: boolean } = {},
+  ): Promise<Ticket | undefined> {
+    const query = this.db.select().from(tickets).where(eq(tickets.id, ticketId));
+    const [row]: TicketRow[] = forUpdate ? await query.for('update') : await query;
 
     if (!row) return undefined;
 
@@ -61,11 +106,121 @@ export class TicketsModel {
       .select()
       .from(stations)
       .where(eq(stations.ticket_id, ticketId))
-      .orderBy(stations.created);
+      .orderBy(stations.created, stations.attempt);
 
     const ticket: Ticket = this.toTicket(row, stationRows);
 
     return ticket;
+  }
+
+  async updateState(ticketId: string, { status, station }: TicketState): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ status, station, modified: Date.now() })
+      .where(eq(tickets.id, ticketId));
+  }
+
+  async createRun(ticketId: string, name: AgentStation, attempt: number): Promise<StationRecord> {
+    const created: number = Date.now();
+
+    const [row]: StationRow[] = await this.db
+      .insert(stations)
+      .values({
+        id: randomUUID(),
+        ticket_id: ticketId,
+        name,
+        status: 'requested',
+        attempt,
+        created,
+        modified: created,
+      })
+      .returning();
+
+    const run: StationRecord = this.toStationRecord(row);
+
+    return run;
+  }
+
+  async updateRun(runId: string, { status, output, reason }: RunReport): Promise<StationRecord> {
+    const [row]: StationRow[] = await this.db
+      .update(stations)
+      .set({ status, output, reason, modified: Date.now() })
+      .where(eq(stations.id, runId))
+      .returning();
+
+    const run: StationRecord = this.toStationRecord(row);
+
+    return run;
+  }
+
+  /** The output document of the station's latest succeeded run. */
+  async getLatestSucceededOutput(ticketId: string, name: AgentStation): Promise<unknown> {
+    const [row]: Pick<StationRow, 'output'>[] = await this.db
+      .select({ output: stations.output })
+      .from(stations)
+      .where(
+        and(
+          eq(stations.ticket_id, ticketId),
+          eq(stations.name, name),
+          eq(stations.status, 'succeeded'),
+        ),
+      )
+      .orderBy(desc(stations.attempt))
+      .limit(1);
+
+    return row?.output ?? undefined;
+  }
+
+  async createGate(ticketId: string, kind: GateKind): Promise<void> {
+    const created: number = Date.now();
+
+    await this.db.insert(gates).values({
+      id: randomUUID(),
+      ticket_id: ticketId,
+      kind,
+      status: 'open',
+      created,
+      modified: created,
+    });
+  }
+
+  async getLatestGate(
+    ticketId: string,
+    kind: GateKind,
+    status: GateStatus,
+  ): Promise<GateRow | undefined> {
+    const [row]: GateRow[] = await this.db
+      .select()
+      .from(gates)
+      .where(and(eq(gates.ticket_id, ticketId), eq(gates.kind, kind), eq(gates.status, status)))
+      .orderBy(desc(gates.created))
+      .limit(1);
+
+    return row;
+  }
+
+  /**
+   * Runs still requested that were created before `requestedBefore`, and runs still running that
+   * started (moved to running) before `runningBefore`.
+   */
+  async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<RunRef[]> {
+    const runs: RunRef[] = await this.db
+      .select({ id: stations.id, ticket_id: stations.ticket_id })
+      .from(stations)
+      .where(
+        or(
+          and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)),
+          and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
+        ),
+      );
+
+    return runs;
+  }
+
+  private toStationRecord({ id, name, status, attempt }: StationRow): StationRecord {
+    const run: StationRecord = stationRecordSchema.parse({ id, name, status, attempt });
+
+    return run;
   }
 
   private toTicket(row: TicketRow, stationRows: StationRow[]): Ticket {

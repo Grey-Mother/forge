@@ -3,6 +3,7 @@ export const Headers = {
   IDEMPOTENCY_KEY: 'idempotency-key',
   X_USER_ID: 'x-user-id',
   CONTENT_TYPE: 'Content-Type',
+  AUTHORIZATION: 'authorization',
 };
 
 export const Common = {

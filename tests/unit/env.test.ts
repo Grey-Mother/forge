@@ -18,6 +18,10 @@ const valid: Record<string, string> = {
   KAFKA_ACKS: '1',
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   TICKET_KEY_PREFIX: 'GM',
+  STATE_API_TOKEN: 'local-state-api-token',
+  RUN_SWEEP_INTERVAL: '60000',
+  RUN_REQUESTED_TIMEOUT: '900000',
+  RUN_RUNNING_TIMEOUT: '3600000',
 };
 
 async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
@@ -52,6 +56,10 @@ describe('When loading the environment', function () {
       KAFKA_ACKS: 1,
       KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
       TICKET_KEY_PREFIX: 'GM',
+      STATE_API_TOKEN: 'local-state-api-token',
+      RUN_SWEEP_INTERVAL: 60_000,
+      RUN_REQUESTED_TIMEOUT: 900_000,
+      RUN_RUNNING_TIMEOUT: 3_600_000,
     };
 
     await expect(loadEnv({})).resolves.toMatchObject(expected);
@@ -67,6 +75,11 @@ describe('When loading the environment', function () {
     ['a missing KAFKA_STATION_REQUESTED_TOPIC', { KAFKA_STATION_REQUESTED_TOPIC: undefined }],
     ['a missing KAFKA_ACKS', { KAFKA_ACKS: undefined }],
     ['a missing TICKET_KEY_PREFIX', { TICKET_KEY_PREFIX: undefined }],
+    ['a missing STATE_API_TOKEN', { STATE_API_TOKEN: undefined }],
+    ['a missing RUN_SWEEP_INTERVAL', { RUN_SWEEP_INTERVAL: undefined }],
+    ['a missing RUN_REQUESTED_TIMEOUT', { RUN_REQUESTED_TIMEOUT: undefined }],
+    ['a missing RUN_RUNNING_TIMEOUT', { RUN_RUNNING_TIMEOUT: undefined }],
+    ['a RUN_RUNNING_TIMEOUT that is not a whole number', { RUN_RUNNING_TIMEOUT: '1.5' }],
     ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
     ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
     ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],

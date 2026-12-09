@@ -30,6 +30,14 @@ const env = cleanEnv(process.env, {
   KAFKA_ACKS: num({ choices: [-1, 1] }),
   KAFKA_STATION_REQUESTED_TOPIC: str(),
   TICKET_KEY_PREFIX: str(),
+  // The agent pod's bearer token for the run endpoints (the agent chart's stateApi.tokenSecret).
+  STATE_API_TOKEN: str(),
+  // How often the timeout sweep looks for stuck runs (ms).
+  RUN_SWEEP_INTERVAL: int(),
+  // A run still requested this long after it was created is failed (ms).
+  RUN_REQUESTED_TIMEOUT: int(),
+  // A run still running this long after it started is failed (ms). At least the Job's deadline.
+  RUN_RUNNING_TIMEOUT: int(),
 });
 
 export { env };

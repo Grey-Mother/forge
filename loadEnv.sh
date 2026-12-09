@@ -203,6 +203,7 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
+    setv STATE_API_TOKEN=local-state-api-token # The agent pod's bearer token; staging/production get it from your deployment
     ;;
 
   staging)
@@ -239,6 +240,9 @@ esac
 setv APP_URL="$(get_app_url)"
 setv KAFKA_STATION_REQUESTED_TOPIC="forge.station.requested" # # Cluster prefix is no longer needed - Kafka clusters are already partitioned per environment (stg/prd)
 setv TICKET_KEY_PREFIX=GM # Ticket keys are <prefix>-<number>, e.g. GM-123
+setv RUN_SWEEP_INTERVAL=60000 # How often the timeout sweep looks for stuck runs (ms)
+setv RUN_REQUESTED_TIMEOUT=900000 # A run still requested 15 minutes after it was created is failed (ms)
+setv RUN_RUNNING_TIMEOUT=3600000 # A run still running after 60 minutes is failed (ms): the agent Job's 55-minute deadline plus 5 minutes' grace
 
 echo
 echo "🎉  .env file created successfully for $ENV environment!"

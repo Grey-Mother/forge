@@ -27,7 +27,11 @@ paths:
     post:
       operationId: createTicket
       summary: Submit a ticket
-      description: Runs the intake gate. A ticket is saved as ready or not saved at all; there are no drafts.
+      description: >-
+        Runs the intake gate, then starts the ticket's pipeline. A ticket is saved or not saved at all;
+        there are no drafts. The saved ticket is in_progress at plan (build for R0) with one requested
+        run, and station.requested is published for that run after the commit. A failed publish still
+        answers 201: the run stays requested until the timeout sweep fails and retries it.
       tags:
         - Tickets
       parameters:
@@ -80,7 +84,85 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /v1/tickets/{id}/runs/{run_id}/input:
+    get:
+      operationId: getRunInput
+      summary: Get what a run starts from
+      description: >-
+        Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
+        A code run gets the output document of the ticket's latest succeeded plan run, and a review run
+        that of the latest succeeded code run. 404 when there is none.
+      tags:
+        - Runs
+      security:
+        - bearer: []
+      parameters:
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: The run's input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunInput'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/tickets/{id}/runs/{run_id}:
+    patch:
+      operationId: reportRun
+      summary: Report a run's progress
+      description: >-
+        Called by the agent pod. Only requested -> running -> succeeded | incomplete | failed moves
+        change anything, and a run may end without running first. The run_id is the idempotency key:
+        the same status again, a report on a run that already ended and a report for a cancelled ticket
+        answer 200 and change nothing. A run that ends moves the ticket on; 409 when the ticket's state
+        cannot take it.
+      tags:
+        - Runs
+      security:
+        - bearer: []
+      parameters:
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunReport'
+      responses:
+        '200':
+          description: The run after the report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: The agent chart's stateApi.tokenSecret, checked against STATE_API_TOKEN
+
   parameters:
     RequestId:
       in: header
@@ -99,6 +181,24 @@ components:
         minLength: 1
       description: The ticket owner
 
+    TicketId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Ticket ID
+
+    RunId:
+      in: path
+      name: run_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Run ID, the ID of the run's station record
+
   responses:
     BadRequest:
       description: Bad Request
@@ -109,6 +209,20 @@ components:
 
     NotFound:
       description: Not Found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: Missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: The ticket's state cannot take this change
       content:
         application/json:
           schema:
@@ -348,7 +462,9 @@ components:
 
     StationRecord:
       type: object
-      description: One attempt of a station on the ticket. Written by the Run API, never by the tickets endpoints.
+      description: >-
+        One run: an attempt of a station on the ticket. Its id is the run_id. Written by forge and the
+        run reports, never by the tickets endpoints.
       required:
         - id
         - name
@@ -362,14 +478,85 @@ components:
         name:
           $ref: '#/components/schemas/Station'
         status:
-          type: string
-          # TODO: the run statuses are not agreed yet
-          example: done
+          $ref: '#/components/schemas/RunStatus'
         attempt:
           type: integer
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+      additionalProperties: false
+
+    RunStatus:
+      type: string
+      enum: [requested, running, succeeded, incomplete, failed]
+      description: requested -> running -> succeeded | incomplete | failed
+      example: succeeded
+
+    RunReport:
+      type: object
+      description: >-
+        {status: running} when the agent starts. When the run ends, the agent's output document, of
+        which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
+        result.reviews[].verdict. The rest is stored as it is, so the agent can add fields.
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [running, succeeded, incomplete, failed]
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          example: null
+        result:
+          type: object
+          description: Differs per agent type. A review run's has one verdict per pull request.
+          properties:
+            reviews:
+              type: array
+              items:
+                type: object
+                required:
+                  - verdict
+                properties:
+                  verdict:
+                    type: string
+                    enum: [approve, request_changes, comment]
+      # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
+      additionalProperties: true
+      example:
+        version: 1
+        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
+        agent_type: review
+        status: succeeded
+        error: null
+        result:
+          reviews:
+            - repo: Grey-Mother/forge
+              number: 87
+              verdict: approve
+
+    RunInput:
+      description: >-
+        A plan run's task, or the output document of the run this run continues from, as that run
+        reported it.
+      oneOf:
+        - $ref: '#/components/schemas/PlanRunInput'
+        - type: object
+          description: An output document
+          additionalProperties: true
+
+    PlanRunInput:
+      type: object
+      required:
+        - task
+      properties:
+        task:
+          type: string
+          description: Markdown built from the ticket's title, description and done criteria
+          example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
       additionalProperties: false
 
     ErrorResponse:

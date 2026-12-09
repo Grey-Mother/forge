@@ -5,6 +5,12 @@ export const TICKET_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export const RISK_LEVELS = ['R0', 'R1', 'R2', 'R3'] as const;
 export const TICKET_ORIGINS = ['ui', 'api', 'mcp', 'monitoring', 'import'] as const;
 export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const;
+export const RUN_STATUSES = ['requested', 'running', 'succeeded', 'incomplete', 'failed'] as const;
+export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
+export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
+export const GATE_KINDS = ['plan_approval', 'code_review'] as const;
+export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
+export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
 export const TICKET_STATUSES = [
   'ready',
   'in_progress',
@@ -22,12 +28,31 @@ export const riskSchema = z
   })
   .strict();
 
-// NOTE: one record per attempt of a station on the ticket
+export type Station = (typeof STATIONS)[number];
+export type RunStatus = (typeof RUN_STATUSES)[number];
+export type EndedRunStatus = (typeof ENDED_RUN_STATUSES)[number];
+export type AgentType = (typeof AGENT_TYPES)[number];
+export type GateKind = (typeof GATE_KINDS)[number];
+export type GateStatus = (typeof GATE_STATUSES)[number];
+export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
+export type RiskLevel = (typeof RISK_LEVELS)[number];
+export type TicketStatus = (typeof TICKET_STATUSES)[number];
+
+// The stations an agent runs, and the agent type that runs each. Forge owns this mapping.
+export const STATION_AGENT_TYPES = {
+  plan: 'plan',
+  build: 'code',
+  review: 'review',
+} as const satisfies Partial<Record<Station, AgentType>>;
+
+export type AgentStation = keyof typeof STATION_AGENT_TYPES;
+
+// NOTE: one record per run, that is one attempt of a station on the ticket; its id is the run_id
 export const stationRecordSchema = z
   .object({
     id: z.uuid(),
     name: z.enum(STATIONS),
-    status: z.string(),
+    status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
   })
   .strict();
@@ -87,11 +112,45 @@ export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 export const stationRequestedSchema = z
   .object({
     run_id: z.uuid(),
+    ticket_id: z.uuid(),
     ticket_key: z.string(),
     station: z.enum(STATIONS).exclude(['intake']),
+    agent_type: z.enum(AGENT_TYPES),
     attempt: z.number().int().min(1),
     repositories: z.array(z.string()),
   })
   .strict();
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
+
+// NOTE: mirrors RunReport in swagger.yaml, which already validated the body. The output document is
+// stored whole, so the agent can add fields without a change here.
+export const runReportSchema = z
+  .object({
+    status: z.enum(RUN_STATUSES).exclude(['requested']),
+    error: z.string().nullable().optional(),
+  })
+  .loose();
+
+export type RunReportBody = z.infer<typeof runReportSchema>;
+
+// What a run report changes: `output` is the agent's output document, `reason` why it did not succeed.
+export interface RunReport {
+  status: Exclude<RunStatus, 'requested'>;
+  output?: object;
+  reason?: string;
+}
+
+// The part of a review run's output forge reads: one verdict per pull request.
+export const reviewOutputSchema = z
+  .object({
+    result: z
+      .object({ reviews: z.array(z.object({ verdict: z.enum(REVIEW_VERDICTS) }).loose()) })
+      .loose(),
+  })
+  .loose();
+
+// The input of a plan run: what to do, built from the ticket.
+export interface PlanRunInput {
+  task: string;
+}

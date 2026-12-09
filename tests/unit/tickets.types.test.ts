@@ -44,7 +44,7 @@ describe('ticketSchema', function () {
         {
           id: randomUUID(),
           name: 'build',
-          status: 'done',
+          status: 'succeeded',
           attempt: 1,
         },
       ],
@@ -66,6 +66,10 @@ describe('ticketSchema', function () {
     ['an unknown field', { ...valid, revision: 1 }],
     ['an unknown station', { ...valid, station: 'verify' }],
     ['a station record without a status', { ...valid, stations: [{ name: 'build' }] }],
+    [
+      'a station record with an unknown status',
+      { ...valid, stations: [{ id: randomUUID(), name: 'build', status: 'done', attempt: 1 }] },
+    ],
   ])('should reject %s', function (_label, input) {
     expect(ticketSchema.safeParse(input).success).toBe(false);
   });
@@ -100,8 +104,10 @@ describe('createTicketSchema', function () {
 describe('stationRequestedSchema', function () {
   const event: StationRequested = {
     run_id: randomUUID(),
+    ticket_id: valid.id,
     ticket_key: valid.key,
     station: 'build',
+    agent_type: 'code',
     attempt: 1,
     repositories: ['Grey-Mother/forge', 'owner/repo.js'],
   };
@@ -131,6 +137,8 @@ describe('stationRequestedSchema', function () {
 
   it.each([
     ['a run_id that is not a UUID', { ...event, run_id: 'run-1' }],
+    ['a ticket_id that is not a UUID', { ...event, ticket_id: 'GM-1' }],
+    ['an unknown agent_type', { ...event, agent_type: 'deploy' }],
     ['a numeric ticket_key', { ...event, ticket_key: 123 }],
     ['a numeric repository', { ...event, repositories: [123] }],
     ['an unknown station', { ...event, station: 'verify' }],

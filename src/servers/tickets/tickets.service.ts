@@ -1,12 +1,13 @@
-import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
+import { PlanRunInput, StationRecord, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { GateRow } from '../../integrations/postgres/postgres.types';
+import { RequestContext } from '../../middlewares/context';
 import { stationRequestedSchema } from './tickets.types';
+import { NotFoundError } from '../../helpers/errors';
 import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
-import { randomUUID } from 'crypto';
-import { Context } from 'koa';
 
 export class TicketsService {
   constructor(
@@ -14,29 +15,40 @@ export class TicketsService {
     private readonly producer: KafkaProducer,
   ) {}
 
-  async createTicket(ctx: Context, input: CreateTicketInput): Promise<Ticket> {
-    const userId: string = ctx.get(Headers.X_USER_ID);
-    const ticket: Ticket = await this.ticketsModel.create(input, userId);
+  /**
+   * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
+   * succeeded plan run's output document, and a review run the latest succeeded code run's.
+   */
+  async getRunInput(ticket: Ticket, runId: string): Promise<PlanRunInput | object> {
+    const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
 
-    return ticket;
+    if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+    if (run.name === 'plan') return this.getPlanRunInput(ticket);
+
+    const from: 'plan' | 'build' | undefined =
+      run.name === 'build' ? 'plan' : run.name === 'review' ? 'build' : undefined;
+    const output: unknown =
+      from && (await this.ticketsModel.getLatestSucceededOutput(ticket.id, from));
+
+    if (!output) throw new NotFoundError(`Run '${runId}' has no input`);
+
+    return output;
   }
 
   /**
-   * Asks forge-controller to deploy an agent for a station. Every call is a new run with its own
-   * run_id. Keyed by ticket_key, so the events of one ticket go to the same partition.
+   * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
+   * ticket_key, so the events of one ticket go to the same partition.
    */
   async publishStationRequested(
-    ctx: Context,
-    input: Omit<StationRequested, 'run_id'>,
+    context: RequestContext,
+    input: StationRequested,
   ): Promise<StationRequested> {
-    const event: StationRequested = stationRequestedSchema.parse({
-      ...input,
-      run_id: randomUUID(),
-    });
+    const event: StationRequested = stationRequestedSchema.parse(input);
 
-    const requestId: string | undefined = ctx.context[Headers.X_REQUEST_ID];
-    const { run_id, ticket_key, station, attempt } = event;
-    const log = { context: ctx.context, run_id, ticket_key, station, attempt };
+    const requestId: string | undefined = context[Headers.X_REQUEST_ID];
+    const { run_id, ticket_id, ticket_key, station, attempt } = event;
+    const log = { context, run_id, ticket_id, ticket_key, station, attempt };
 
     try {
       await this.producer.send({
@@ -59,5 +71,26 @@ export class TicketsService {
     logger.info(log, 'Published station.requested');
 
     return event;
+  }
+
+  // The ticket in the agent's words, plus what a person asked to change in the last plan.
+  private async getPlanRunInput(ticket: Ticket): Promise<PlanRunInput> {
+    const { id, title, description, dod } = ticket;
+    const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
+      id,
+      'plan_approval',
+      'changes_requested',
+    );
+
+    const sections: string[] = [
+      `# ${title}`,
+      description,
+      `## Done when\n\n${dod.map((item) => `- ${item}`).join('\n')}`,
+      ...(changes?.comment ? [`## Changes requested on the last plan\n\n${changes.comment}`] : []),
+    ];
+
+    const input: PlanRunInput = { task: sections.join('\n\n') };
+
+    return input;
   }
 }
