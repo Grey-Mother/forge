@@ -1,12 +1,12 @@
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
-import { KafkaProducer } from './integrations/kafka/kafka.producer';
-import { Pg, Postgres } from './integrations/postgres';
 import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
+import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
+import { Pg, Postgres } from './integrations/postgres';
+import { Callback, exit } from './helpers/utils';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';
-import { Callback, exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
 

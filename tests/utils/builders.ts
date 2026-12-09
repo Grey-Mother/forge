@@ -1,4 +1,4 @@
-import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { randomUUID } from 'crypto';
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
@@ -16,7 +16,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     tags: [],
     dod: ['The flag is removed from the code and the config'],
     pipeline_id: randomUUID(),
-    user_id: 'user-123',
+    user_id: randomUUID(),
     station: 'plan',
     stations: [],
     auto_approve: false,
@@ -27,6 +27,23 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
-export function buildRun(overrides: Partial<StationRecord> = {}): StationRecord {
-  return { id: randomUUID(), name: 'plan', status: 'requested', attempt: 1, ...overrides };
+// NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
+export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
+  const { stations: _stations, ...ticket } = buildTicket();
+
+  return { ...ticket, stations: [], ...overrides };
+}
+
+export function buildRun(overrides: Partial<Run> = {}): Run {
+  const now: number = Date.now();
+
+  return {
+    id: randomUUID(),
+    name: 'plan',
+    status: 'requested',
+    attempt: 1,
+    created: now,
+    modified: now,
+    ...overrides,
+  };
 }

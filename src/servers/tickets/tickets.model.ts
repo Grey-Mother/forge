@@ -1,63 +1,42 @@
-import {
-  AgentStation,
-  CreateTicketInput,
-  GateKind,
-  GateStatus,
-  RunReport,
-  StationRecord,
-  Ticket,
-  TicketFilters,
-  TicketSummary,
-  stationRecordSchema,
-  ticketSchema,
-  ticketSummarySchema,
-} from './tickets.types';
-import {
-  gates,
-  stations,
-  tickets,
-  ticketsKeySeq,
-} from '../../integrations/postgres/postgres.definitions';
+import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
+import { gates, stations, tickets } from '../../integrations/postgres/postgres.definitions';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { and, arrayContains, asc, desc, eq, lt, or, SQL, sql } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, inArray, lt, or, SQL, sql } from 'drizzle-orm';
+import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './tickets.types';
+import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
+import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
+import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
+import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
-import { NotFoundError } from '../../helpers/errors';
-import { PgColumn } from 'drizzle-orm/pg-core';
+import { PipelineTicket } from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
-export type TicketState = Pick<Ticket, 'status' | 'station'>;
+type RunColumns = Pick<StationRow, 'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'>;
 
-export type OverdueRun = Pick<StationRow, 'id' | 'ticket_id'>;
-export type RunTimes = Pick<StationRow, 'status' | 'created' | 'modified'>;
-type RunColumns = Pick<StationRow, 'id' | 'name' | 'status' | 'attempt'>;
-
-// How getById locks the ticket row: not at all, waiting for the lock, or skipping a locked row.
-export type TicketLock = 'none' | 'wait' | 'skip_locked';
-
-// The station columns a Ticket carries; `output` is read only where it is needed.
+// NOTE: the station columns a run carries; `output` is read only where it is needed
 const runColumns = {
   id: stations.id,
   name: stations.name,
   status: stations.status,
   attempt: stations.attempt,
+  created: stations.created,
+  modified: stations.modified,
 };
 
 export class TicketsModel {
-  // Bound lock waits inside a transaction, so a stuck lock fails a request instead of hanging it.
-  private readonly LOCK_TIMEOUT_MS: number = 5_000;
-
   constructor(private readonly db: Postgres) {}
 
   /**
    * Runs `work` in one transaction, with a model bound to it. Everything `work` writes commits
-   * together or not at all. A lock wait over LOCK_TIMEOUT_MS throws and rolls it back; the pool's
-   * statement_timeout bounds every statement.
+   * together or not at all. A lock wait over Database.LOCK_TIMEOUT_MS throws and rolls it back; the
+   * pool's statement_timeout bounds every statement.
    */
   async transaction<T>(work: (model: TicketsModel) => Promise<T>): Promise<T> {
     const result: T = await this.db.transaction(async (tx) => {
-      await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${this.LOCK_TIMEOUT_MS}`));
+      await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${Database.LOCK_TIMEOUT_MS}`));
 
       return work(new TicketsModel(tx));
     });
@@ -69,7 +48,7 @@ export class TicketsModel {
    * Saves a submitted ticket as ready at intake. The key number is taken from the sequence inside
    * the insert itself, so a failed insert saves nothing and only leaves a gap in the numbers.
    */
-  async create(input: CreateTicketInput, user_id: string): Promise<Ticket> {
+  async create(input: CreateTicketInput, user_id: string): Promise<PipelineTicket> {
     const { title, description, origin, risk, repositories, priority, dod, project_id } = input;
     const { type = 'triage', tags = [] } = input;
 
@@ -103,36 +82,57 @@ export class TicketsModel {
       })
       .returning();
 
-    const ticket: Ticket = this.toTicket(row, []);
+    const ticket: PipelineTicket = { ...this.toSummary(row), stations: [] };
+
+    return ticket;
+  }
+
+  async getById(ticketId: string): Promise<Ticket | undefined> {
+    const [row]: TicketRow[] = await this.db.select().from(tickets).where(eq(tickets.id, ticketId));
+
+    if (!row) return undefined;
+
+    const runs: Run[] = await this.listRuns(ticketId);
+    const ticket: Ticket = this.toTicket(row, runs);
 
     return ticket;
   }
 
   /**
-   * With a `lock`, locks the ticket row until the transaction ends (SELECT ... FOR UPDATE), so
-   * changes to one ticket run one at a time. `skip_locked` answers undefined for a ticket another
-   * transaction holds. Only useful inside `transaction`.
+   * Reads the ticket and locks its row until the transaction ends (SELECT ... FOR UPDATE), so
+   * changes to one ticket run one at a time. With `skipLocked`, answers undefined for a ticket
+   * another transaction holds instead of waiting for it. Only useful inside `transaction`.
    */
-  async getById(ticketId: string, lock: TicketLock = 'none'): Promise<Ticket | undefined> {
-    const query = this.db.select().from(tickets).where(eq(tickets.id, ticketId));
-    const [row]: TicketRow[] =
-      lock === 'none'
-        ? await query
-        : lock === 'wait'
-          ? await query.for('update')
-          : await query.for('update', { skipLocked: true });
+  async getByIdForUpdate(
+    ticketId: string,
+    skipLocked: boolean,
+  ): Promise<PipelineTicket | undefined> {
+    const lock: LockConfig = skipLocked ? { skipLocked } : {};
+
+    const [row]: TicketRow[] = await this.db
+      .select()
+      .from(tickets)
+      .where(eq(tickets.id, ticketId))
+      .for('update', lock);
 
     if (!row) return undefined;
 
-    const stationRows: RunColumns[] = await this.db
+    const runs: Run[] = await this.listRuns(ticketId);
+    const ticket: PipelineTicket = { ...this.toSummary(row), stations: runs };
+
+    return ticket;
+  }
+
+  private async listRuns(ticketId: string): Promise<Run[]> {
+    const rows: RunColumns[] = await this.db
       .select(runColumns)
       .from(stations)
       .where(eq(stations.ticket_id, ticketId))
       .orderBy(stations.created, stations.attempt);
 
-    const ticket: Ticket = this.toTicket(row, stationRows);
+    const runs: Run[] = rows.map((row) => this.toRun(row));
 
-    return ticket;
+    return runs;
   }
 
   /**
@@ -201,14 +201,22 @@ export class TicketsModel {
     return deleted.length > 0;
   }
 
-  async updateState(ticketId: string, { status, station }: TicketState): Promise<void> {
-    await this.db
+  /** Moves the ticket and answers it with `runs`, its runs after the move. */
+  async updateState(ticketId: string, state: TicketState, runs: Run[]): Promise<Ticket> {
+    const { status, station } = state;
+
+    const [row]: TicketRow[] = await this.db
       .update(tickets)
       .set({ status, station, modified: Date.now() })
-      .where(eq(tickets.id, ticketId));
+      .where(eq(tickets.id, ticketId))
+      .returning();
+
+    const ticket: Ticket = this.toTicket(row, runs);
+
+    return ticket;
   }
 
-  async createRun(ticketId: string, name: AgentStation, attempt: number): Promise<StationRecord> {
+  async createRun(ticketId: string, name: AgentStation, attempt: number): Promise<Run> {
     const created: number = Date.now();
 
     const [row]: RunColumns[] = await this.db
@@ -224,23 +232,23 @@ export class TicketsModel {
       })
       .returning(runColumns);
 
-    if (!row) throw new Error(`Run of ticket '${ticketId}' was not saved`);
-
-    const run: StationRecord = this.toStationRecord(row);
+    const run: Run = this.toRun(row);
 
     return run;
   }
 
-  async updateRun(runId: string, { status, output, reason }: RunReport): Promise<StationRecord> {
+  /**
+   * Records a report on a run that is still open. An ended run is never updated, which is what keeps
+   * `modified` its end time and a repeated report a no-op.
+   */
+  async updateRun(runId: string, { status, output, reason }: RunReport): Promise<Run> {
     const [row]: RunColumns[] = await this.db
       .update(stations)
       .set({ status, output, reason, modified: Date.now() })
-      .where(eq(stations.id, runId))
+      .where(and(eq(stations.id, runId), inArray(stations.status, [...OPEN_RUN_STATUSES])))
       .returning(runColumns);
 
-    if (!row) throw new NotFoundError(`Run '${runId}' does not exist`);
-
-    const run: StationRecord = this.toStationRecord(row);
+    const run: Run = this.toRun(row);
 
     return run;
   }
@@ -296,9 +304,9 @@ export class TicketsModel {
 
   /**
    * Runs of in-progress tickets still requested that were created before `requestedBefore`, and
-   * still running that started (moved to running) before `runningBefore`. Runs of tickets that are
-   * cancelled, done or waiting, and runs of a station the ticket has left, are left out: they can no
-   * longer move the ticket.
+   * still running that started (moved to running) before `runningBefore`, up to Runs.SWEEP_LIMIT.
+   * Runs of tickets that are cancelled, done or waiting, and runs of a station the ticket has left,
+   * are left out: they can no longer move the ticket.
    */
   async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<OverdueRun[]> {
     const runs: OverdueRun[] = await this.db
@@ -314,29 +322,28 @@ export class TicketsModel {
             and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
           ),
         ),
-      );
+      )
+      .limit(Runs.SWEEP_LIMIT);
 
     return runs;
   }
 
-  /** A run's status and timestamps. */
-  async getRun(runId: string): Promise<RunTimes | undefined> {
-    const [row]: RunTimes[] = await this.db
-      .select({ status: stations.status, created: stations.created, modified: stations.modified })
-      .from(stations)
-      .where(eq(stations.id, runId));
-
-    return row;
-  }
-
-  private toStationRecord({ id, name, status, attempt }: RunColumns): StationRecord {
-    const run: StationRecord = stationRecordSchema.parse({ id, name, status, attempt });
+  private toRun(row: RunColumns): Run {
+    const { created, modified } = row;
+    const run: Run = { ...this.toStationRecord(row), created, modified };
 
     return run;
   }
 
-  private toTicket(row: TicketRow, stationRows: RunColumns[]): Ticket {
-    const ticket: Ticket = ticketSchema.parse({ ...this.toSummary(row), stations: stationRows });
+  private toStationRecord({ id, name, status, attempt }: RunColumns | Run): StationRecord {
+    const record: StationRecord = stationRecordSchema.parse({ id, name, status, attempt });
+
+    return record;
+  }
+
+  private toTicket(row: TicketRow, runs: Run[]): Ticket {
+    const stationRecords: StationRecord[] = runs.map((run) => this.toStationRecord(run));
+    const ticket: Ticket = ticketSchema.parse({ ...this.toSummary(row), stations: stationRecords });
 
     return ticket;
   }
