@@ -133,7 +133,7 @@ components:
       schema:
         type: string
         minLength: 1
-      description: The ticket owner
+      description: The user who makes the request
 
   responses:
     BadRequest:

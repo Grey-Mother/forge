@@ -359,7 +359,6 @@ describe('DELETE /v1/tickets/:id', function () {
       'should reject a missing %s with 400',
       async function (header) {
         const { [header]: _missing, ...rest } = headers;
-
         const { status, data: body } = await API.deleteTicketById(ticket.id, rest);
 
         expect({ status, body }).toEqual({
