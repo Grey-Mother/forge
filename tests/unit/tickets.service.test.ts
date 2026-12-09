@@ -190,15 +190,39 @@ describe('When getting the input of a run', function () {
     },
   );
 
-  it('should give a code run the task when the ticket skipped plan', async function () {
+  it('should quietly give the code run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
-    const input = await ticketsService.getRunInput({ ...ticket, stations: [run] }, run.id);
+    const input = await ticketsService.getRunInput(
+      { ...ticket, risk: { level: 'R0' }, stations: [run] },
+      run.id,
+    );
 
     const expected: PlanRunInput = { task };
     expect(input).toEqual(expected);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
+
+  it.each([['R1'], ['R3'], [undefined]] as const)(
+    'should give a code run on %s without a succeeded plan the task, and warn',
+    async function (level) {
+      const run: StationRecord = buildRun({ name: 'build' });
+      model.getLatestSucceededOutput.mockResolvedValue(undefined);
+
+      const input = await ticketsService.getRunInput(
+        { ...ticket, ...(level && { risk: { level } }), stations: [run] },
+        run.id,
+      );
+
+      const expected: PlanRunInput = { task };
+      expect(input).toEqual(expected);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { ticket_id: ticket.id, run_id: run.id },
+        expect.any(String),
+      );
+    },
+  );
 
   it('should answer not found for a review run with no succeeded code output', async function () {
     const run: StationRecord = buildRun({ name: 'review' });

@@ -1,5 +1,5 @@
 import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
-import { RunReported, TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
+import { Recorded, TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -124,7 +124,7 @@ describe('TicketsOrchestrator', function () {
       const ticket: Ticket = buildTicket({ stations: [run] });
       reads(ticket);
 
-      const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+      const reported: Recorded = await orchestrator.reportRun(context, ticket.id, run.id, {
         status: 'running',
       });
 
@@ -141,7 +141,7 @@ describe('TicketsOrchestrator', function () {
         const ticket: Ticket = buildTicket({ stations: [run] });
         reads(ticket);
 
-        const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+        const reported: Recorded = await orchestrator.reportRun(context, ticket.id, run.id, {
           status: stored,
         });
 
@@ -162,7 +162,7 @@ describe('TicketsOrchestrator', function () {
         const ticket: Ticket = buildTicket({ status: ticketStatus, stations: [run] });
         reads(ticket);
 
-        const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+        const reported: Recorded = await orchestrator.reportRun(context, ticket.id, run.id, {
           status: reportedStatus,
         });
 
@@ -350,7 +350,7 @@ describe('TicketsOrchestrator', function () {
         const ticket: Ticket = buildTicket({ station: 'review', stations: [run] });
         reads(ticket);
 
-        const reported: RunReported = await orchestrator.reportRun(context, ticket.id, run.id, {
+        const reported: Recorded = await orchestrator.reportRun(context, ticket.id, run.id, {
           status: 'succeeded',
           output,
         });
@@ -395,7 +395,7 @@ describe('TicketsOrchestrator', function () {
       const ticket: Ticket = buildTicket({ stations: [run] });
       const late: number = NOW - 2 * RUNNING_TIMEOUT;
 
-      model.listOverdueRuns.mockResolvedValue([{ id: run.id, ticket_id: ticket.id, status }]);
+      model.listOverdueRuns.mockResolvedValue([{ id: run.id, ticket_id: ticket.id }]);
       model.getRun.mockResolvedValue({ id: run.id, status, created: late, modified: late, ...row });
       reads(ticket);
 
@@ -435,9 +435,14 @@ describe('TicketsOrchestrator', function () {
     );
 
     it.each([
-      ['moved to running since it was listed', 'requested', { status: 'running' }],
-      ['ended since it was listed', 'running', { status: 'succeeded' }],
-      ['started again within its timeout', 'running', { modified: 10_000_000 - 1_000 }],
+      [
+        'that started since it was listed',
+        'requested',
+        { status: 'running', modified: 10_000_000 - 1_000 },
+      ],
+      ['that ended since it was listed', 'requested', { status: 'failed' }],
+      ['that ended while running', 'running', { status: 'succeeded' }],
+      ['still running within its timeout', 'running', { modified: 10_000_000 - 1_000 }],
       ['created within its timeout', 'requested', { created: 10_000_000 - 1_000 }],
     ] as const)('should skip a run %s', async function (_label, status, row) {
       overdue(status, row);
@@ -455,9 +460,7 @@ describe('TicketsOrchestrator', function () {
       ];
       const ticket: Ticket = buildTicket({ stations: [runs[1]] });
       const late: number = NOW - 2 * REQUESTED_TIMEOUT;
-      model.listOverdueRuns.mockResolvedValue(
-        runs.map(({ id }) => ({ id, ticket_id: ticket.id, status: 'requested' })),
-      );
+      model.listOverdueRuns.mockResolvedValue(runs.map(({ id }) => ({ id, ticket_id: ticket.id })));
       model.getRun.mockResolvedValue({ status: 'requested', created: late, modified: late });
       model.getById.mockRejectedValueOnce(new Error('lock timeout'));
       reads(ticket);

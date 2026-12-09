@@ -40,7 +40,17 @@ export class TicketsService {
 
     if (output) return output;
 
-    if (run.name === 'build') return this.getPlanRunInput(ticket);
+    if (run.name === 'build') {
+      // R0 skips plan; on any other risk the approved plan is missing.
+      if (ticket.risk?.level !== 'R0') {
+        logger.warn(
+          { ticket_id: ticket.id, run_id: run.id },
+          'Code run without a plan; giving it the task',
+        );
+      }
+
+      return this.getPlanRunInput(ticket);
+    }
 
     throw new NotFoundError(`Run '${runId}' has no input`);
   }

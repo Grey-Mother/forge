@@ -23,7 +23,7 @@ import { randomUUID } from 'crypto';
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
-export type OverdueRun = Pick<StationRow, 'id' | 'ticket_id' | 'status'>;
+export type OverdueRun = Pick<StationRow, 'id' | 'ticket_id'>;
 
 export class TicketsModel {
   // Bound waits inside a transaction, so a stuck lock fails a request or a sweep instead of hanging it.
@@ -208,7 +208,7 @@ export class TicketsModel {
    */
   async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<OverdueRun[]> {
     const runs: OverdueRun[] = await this.db
-      .select({ id: stations.id, ticket_id: stations.ticket_id, status: stations.status })
+      .select({ id: stations.id, ticket_id: stations.ticket_id })
       .from(stations)
       .innerJoin(tickets, eq(tickets.id, stations.ticket_id))
       .where(
@@ -224,8 +224,8 @@ export class TicketsModel {
     return runs;
   }
 
-  /** The run's row, timestamps included. */
-  async getRun(runId: string): Promise<StationRow | undefined> {
+  /** The row of a run that exists, timestamps included. */
+  async getRun(runId: string): Promise<StationRow> {
     const [row]: StationRow[] = await this.db.select().from(stations).where(eq(stations.id, runId));
 
     return row;

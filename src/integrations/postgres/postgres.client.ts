@@ -7,13 +7,21 @@ import { Pool } from 'pg';
 
 class _PostgresClient {
   readonly shutdownPriority: number = 2;
+  // Bound every wait outside a transaction too: getting a connection and running a statement.
+  private readonly CONNECTION_TIMEOUT_MS: number = 5_000;
+  private readonly STATEMENT_TIMEOUT_MS: number = 15_000;
 
   private pool?: Pool;
   private db?: Postgres;
 
   async init(): Promise<Postgres> {
     try {
-      this.pool = new Pool({ connectionString: env.DATABASE_URL, application_name: env.APP_NAME });
+      this.pool = new Pool({
+        connectionString: env.DATABASE_URL,
+        application_name: env.APP_NAME,
+        connectionTimeoutMillis: this.CONNECTION_TIMEOUT_MS,
+        statement_timeout: this.STATEMENT_TIMEOUT_MS,
+      });
       this.db = drizzle(this.pool);
 
       await this.ping();

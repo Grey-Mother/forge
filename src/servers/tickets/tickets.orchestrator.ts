@@ -211,13 +211,11 @@ interface Applied {
   requested: StationRecord[];
 }
 
-export interface RunReported {
+export interface Recorded {
   run: StationRecord;
-  // False when the report was a no-op: a repeat, an ended run or a cancelled ticket.
+  // False when the report was a no-op: a repeat, an ended run, a cancelled ticket or a run that is
+  // no longer overdue.
   changed: boolean;
-}
-
-interface Recorded extends RunReported {
   applied?: Applied;
 }
 
@@ -231,12 +229,6 @@ interface CheckedReport {
 interface Cutoffs {
   requested: number;
   running: number;
-}
-
-// What the sweep saw when it listed the run, checked again under the ticket lock.
-interface Timeout {
-  listed: string;
-  cutoffs: Cutoffs;
 }
 
 /**
@@ -269,22 +261,6 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * Records a run's report. Only requested -> running -> ended moves change anything: the same
-   * status again, a report on a run that already ended and a report for a cancelled ticket are
-   * no-ops. An ended run moves the ticket on.
-   */
-  async reportRun(
-    context: RequestContext,
-    ticketId: string,
-    runId: string,
-    report: RunReport,
-  ): Promise<RunReported> {
-    const { run, changed }: Recorded = await this.record(context, ticketId, runId, report);
-
-    return { run, changed };
-  }
-
-  /**
    * Fails every run that is still requested or running past its timeout, as if its pod had
    * reported failed, so the normal retry rules apply. Safe to run on several replicas at once.
    */
@@ -299,17 +275,17 @@ export class TicketsOrchestrator {
       cutoffs.running,
     );
 
-    for (const { id, ticket_id, status } of overdue) {
+    for (const { id, ticket_id } of overdue) {
       const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID(), ticket_id };
 
       try {
         // Sequential on purpose: each run takes its ticket's lock.
-        const { changed }: Recorded = await this.record(
+        const { changed }: Recorded = await this.reportRun(
           context,
           ticket_id,
           id,
           { status: 'failed', reason: 'timeout' },
-          { listed: status, cutoffs },
+          cutoffs,
         );
 
         if (changed) logger.warn({ context, run_id: id }, 'Failed a run that timed out');
@@ -344,16 +320,17 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * The flow, under the ticket lock: a sweep skips a run that moved or started since it was listed;
-   * a repeat is a quiet no-op; a report on an ended run or a cancelled ticket is a logged no-op.
-   * Otherwise the run is updated, and a run that ended moves the ticket on.
+   * Records a run's report. Only requested -> running -> ended moves change anything. The flow,
+   * under the ticket lock: with `cutoffs` (the sweep), a run that started or ended since it was
+   * listed is skipped; a repeat is a quiet no-op; a report on an ended run or a cancelled ticket is a
+   * logged no-op. Otherwise the run is updated, and a run that ended moves the ticket on.
    */
-  private async record(
+  async reportRun(
     context: RequestContext,
     ticketId: string,
     runId: string,
     reported: RunReport,
-    timeout?: Timeout,
+    cutoffs?: Cutoffs,
   ): Promise<Recorded> {
     const recorded: Recorded = await this.ticketsModel.transaction(async (model) => {
       const ticket: Ticket | undefined = await model.getById(ticketId, { forUpdate: true });
@@ -371,7 +348,7 @@ export class TicketsOrchestrator {
         reported: reported.status,
       };
 
-      if (timeout && !(await this.isStillOverdue(model, runId, timeout))) return unchanged;
+      if (cutoffs && !(await this.isStillOverdue(model, runId, cutoffs))) return unchanged;
 
       if (run.status === reported.status) return unchanged;
 
@@ -403,19 +380,17 @@ export class TicketsOrchestrator {
     return recorded;
   }
 
-  // The run, read again under the lock, still has the status it was listed with and is still late.
+  // The run, read again under the lock, is still requested or running past its timeout.
   private async isStillOverdue(
     model: TicketsModel,
     runId: string,
-    { listed, cutoffs }: Timeout,
+    cutoffs: Cutoffs,
   ): Promise<boolean> {
-    const row: StationRow | undefined = await model.getRun(runId);
-
-    if (!row || row.status !== listed) return false;
+    const row: StationRow = await model.getRun(runId);
 
     return row.status === 'requested'
       ? row.created < cutoffs.requested
-      : row.modified < cutoffs.running;
+      : row.status === 'running' && row.modified < cutoffs.running;
   }
 
   private async apply(
