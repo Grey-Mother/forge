@@ -11,13 +11,16 @@ It is a Koa.js service with typed, validated configuration, Pino logging, reques
 OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
 `loadEnv.sh`.
 
-> **Status:** a ticket can be submitted and read back by ID. Nothing moves a ticket past `intake` yet.
+> **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
+> which report back through the run endpoints. Human gate decisions and merging come next.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
+- `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod, bearer token)
+- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod, bearer token)
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -44,8 +47,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, `origin`, at
   least one repository and at least one `dod` item are required; a miss is a `400` and nothing is
   saved. A ticket is saved as `ready` at the `intake` station with `config_version` `1`, and with
-  `type` `triage` and no `tags` unless sent. Submitting deploys no agent, so no Kafka event is sent
-  and `stations` is empty.
+  `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
+  already shows the ticket `in_progress` at `plan` (`build` for `R0`) with one `requested` run.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
 - **Read-only:** fields such as `key`, `status`, `pipeline_id`, `station` and `stations` are set by
   Forge; sending one is a `400`.
@@ -53,10 +56,55 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
-- **Stations:** one record per attempt of a station on the ticket: `id`, `name`, `status`, `attempt`.
+- **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
+  `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
-Not built yet: artifacts, and the runs that carry repository, model and cost for a station.
+Not built yet: artifacts.
+
+## Orchestrator
+
+`src/servers/tickets/tickets.orchestrator.ts` is the only code that moves a ticket past `ready`. It has
+two parts:
+
+- **`transition(state, input)`**: a pure state machine over built-in defaults (`PIPELINE_DEFAULTS`,
+  until config versions exist). It answers the ticket's next state and the actions to take
+  (request a run, open a gate, merge), or nothing for an input that does not fit the state (`409`).
+- **The runner**: each change runs in one transaction with the ticket row locked
+  (`SELECT ... FOR UPDATE`). It writes the ticket, run and gate rows, then publishes
+  `station.requested` after the commit. A failed publish leaves the run `requested` for the sweep.
+
+The pipeline. A ticket with no risk is treated as `R3` until something sets one.
+
+| When                                | Then                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| Created                             | Request plan; `R0` skips plan and requests build                         |
+| Plan succeeded                      | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
+| Build succeeded                     | Request review                                                           |
+| Review succeeded, every PR approved | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
+| Review succeeded, changes requested | Wait for a person (`comment` counts as changes requested)                |
+| A run incomplete or failed          | Retry once; then wait, except a plan that failed twice fails the ticket  |
+
+The table also holds the gate decisions and the merge, which the next tickets wire to endpoints.
+
+**Runs.** Forge saves every run (a `stations` row, `requested`) before it publishes
+`station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
+plan, build and review stations). The pod only reports on that run, with `STATE_API_TOKEN` as its
+bearer token:
+
+- `GET .../runs/:run_id/input`: a plan run gets a task built from the ticket's title, description
+  and done criteria (plus the comment of a plan approval that asked for changes); a code run the
+  latest succeeded plan run's output document; a review run the latest succeeded code run's.
+- `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
+  Only `requested` -> `running` -> ended moves change anything; a run may end without running. The
+  same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
+  nothing. A run of another ticket is `404`.
+
+**Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
+`RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
+they started, with reason `timeout`; the retry rules then apply. It catches pods killed before they
+could report and `station.requested` events that never reached Kafka. It takes the ticket's lock and
+skips runs that already ended, so several replicas can sweep at once.
 
 ## Environment variables
 
@@ -83,6 +131,10 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
 | `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
 | `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.  |
+| `STATE_API_TOKEN`               | string | `local-state-api-token`                             | The agent pod's bearer token for the run endpoints. Secret outside local.  |
+| `RUN_SWEEP_INTERVAL`            | int    | `60000`                                             | How often the run timeout sweep runs (ms).                                 |
+| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long after it was created is failed (ms).     |
+| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). At least the Job deadline. |
 
 Notes:
 
@@ -287,12 +339,13 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | Table      | Holds                                        | Notes                                                                            |
 | ---------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
 | `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                |
-| `stations` | One row per attempt of a station on a ticket | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
+| `stations` | One row per run (attempt of a station)       | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
+| `gates`    | One row per human decision point on a ticket | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`.                        |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
-Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names) are `text`; the
-allowed values are enforced by the OpenAPI contract.
+Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
+and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.
 
 To change the schema:
 
@@ -364,10 +417,10 @@ src/
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
     kafka/               # Kafka producer
-  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, bearer-auth
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, getById): routes, controller, service, model, types
+    tickets/             # /v1/tickets (create, getById, run input and reports): routes, controller, service, model, types, orchestrator
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)
