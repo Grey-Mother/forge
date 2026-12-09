@@ -28,8 +28,7 @@ function toPositive(value: unknown, fallback: number): number {
   return parsed > 0 ? parsed : fallback;
 }
 
-// NOTE: reads page, limit and sort from the query (validated by swagger) and fills the defaults.
-// sort is a field name, with a leading "-" for the newest or highest first, as in "-created".
+// NOTE: reads page, limit and sort from the query; a leading "-" in sort means descending
 export async function paginate(ctx: Context, next: Next): Promise<void> {
   const { query } = ctx;
 

@@ -70,14 +70,15 @@ paths:
           schema:
             type: string
             minLength: 1
+            maxLength: 100
           example: cleanup
         - in: query
           name: user_id
           description: Only tickets owned by this user
           schema:
             type: string
-            minLength: 1
-          example: user-123
+            format: uuid
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         - in: query
           name: project_id
           description: Only tickets of this project. A ticket with no project never matches.
