@@ -55,6 +55,12 @@ export class TicketsService {
     throw new NotFoundError(`Run '${runId}' has no input`);
   }
 
+  async deleteTicketById(ticketId: string): Promise<void> {
+    const deleted: boolean = await this.ticketsModel.deleteById(ticketId);
+
+    if (!deleted) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
+  }
+
   /**
    * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
    * ticket_key, so the events of one ticket go to the same partition.

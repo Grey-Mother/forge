@@ -51,7 +51,7 @@ export const stations = pgTable(
     id: uuid('id').primaryKey(),
     ticket_id: uuid('ticket_id')
       .notNull()
-      .references(() => tickets.id),
+      .references(() => tickets.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     status: text('status').notNull(),
     attempt: integer('attempt').notNull(),

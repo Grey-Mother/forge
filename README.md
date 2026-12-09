@@ -12,13 +12,15 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 `loadEnv.sh`.
 
 > **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
-> which report back through the run endpoints. Human gate decisions and merging come next.
+> which report back through the run endpoints. A ticket can be read back by ID and deleted. Human
+> gate decisions and merging come next.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
+- `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records; `204`, or `404` when it does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod, bearer token)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod, bearer token)
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
@@ -137,6 +139,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                              |
 | `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.     |
 | `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.     |
+| `DATABASE_STATEMENT_TIMEOUT`    | int    | `10000`                                             | Postgres cancels a statement that runs longer (ms). App pool only.         |
 | `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                   |
 | `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.    |
 | `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it. |
@@ -354,6 +357,10 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
+Deleting a ticket is a hard delete of its row; `stations.ticket_id` and `gates.ticket_id` are
+`ON DELETE CASCADE`, so its station and gate rows go in the same statement. A deleted ticket's key
+number is not reused.
+
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
 and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.
 
@@ -430,7 +437,7 @@ src/
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, bearer-auth
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, getById, run input and reports): routes, controller, service, model, types, orchestrator
+    tickets/             # /v1/tickets (create, getById, deleteById, run input and reports): routes, controller, service, model, types, orchestrator
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)

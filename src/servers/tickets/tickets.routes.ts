@@ -26,6 +26,10 @@ export function ticketsRouter(
     ticketsController.getTicketById(ctx),
   );
 
+  router.delete('/:id', validate, (ctx: Context): Promise<void> =>
+    ticketsController.deleteTicketById(ctx),
+  );
+
   // The agent pod's State API
   router.get(
     '/:id/runs/:run_id/input',

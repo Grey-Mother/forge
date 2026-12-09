@@ -14,6 +14,7 @@ const valid: Record<string, string> = {
   SERVER_SHUTDOWN_DELAY: '1',
   EXIT_ON_PROCESS_ERROR: 'false',
   DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/forge',
+  DATABASE_STATEMENT_TIMEOUT: '10000',
   KAFKA_HOST: 'localhost:9092',
   KAFKA_ACKS: '1',
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',

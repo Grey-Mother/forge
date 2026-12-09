@@ -7,9 +7,8 @@ import { Pool } from 'pg';
 
 class _PostgresClient {
   readonly shutdownPriority: number = 2;
-  // Bound every wait outside a transaction too: getting a connection and running a statement.
+  // Bound the wait for a connection, as DATABASE_STATEMENT_TIMEOUT bounds every statement.
   private readonly CONNECTION_TIMEOUT_MS: number = 5_000;
-  private readonly STATEMENT_TIMEOUT_MS: number = 15_000;
 
   private pool?: Pool;
   private db?: Postgres;
@@ -20,8 +19,9 @@ class _PostgresClient {
         connectionString: env.DATABASE_URL,
         application_name: env.APP_NAME,
         connectionTimeoutMillis: this.CONNECTION_TIMEOUT_MS,
-        statement_timeout: this.STATEMENT_TIMEOUT_MS,
+        statement_timeout: env.DATABASE_STATEMENT_TIMEOUT,
       });
+
       this.db = drizzle(this.pool);
 
       await this.ping();

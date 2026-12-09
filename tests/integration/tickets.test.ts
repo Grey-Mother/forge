@@ -309,3 +309,112 @@ describe('GET /v1/tickets/:id', function () {
     });
   });
 });
+
+describe('DELETE /v1/tickets/:id', function () {
+  let ticketInput: CreateTicketInput;
+  let headers: Record<string, string>;
+  let ticket: Ticket;
+
+  beforeAll(function () {
+    ticketInput = {
+      title: 'Remove the legacy checkout flag',
+      description: 'The flag has been fully rolled out since March.',
+      origin: 'api',
+      repositories: ['Grey-Mother/forge'],
+      dod: ['The flag is removed from the code and the config'],
+    };
+  });
+
+  beforeEach(async function () {
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
+    ({ data: ticket } = await API.createTicket(ticketInput, headers));
+  });
+
+  describe('2xx', function () {
+    it('should delete the ticket and return 204 with no body', async function () {
+      const { status, data: body } = await API.deleteTicketById(ticket.id, headers);
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });
+
+      const { status: getStatus, data: getBody } = await API.getTicketById(ticket.id, headers);
+
+      expect({ status: getStatus, body: getBody }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Ticket '${ticket.id}' does not exist` },
+      });
+    });
+
+    it('should not reuse the key number of a deleted ticket', async function () {
+      const { status: deleteStatus } = await API.deleteTicketById(ticket.id, headers);
+      const { status: createStatus, data: next } = await API.createTicket(ticketInput, headers);
+
+      expect({ deleteStatus, createStatus }).toEqual({
+        deleteStatus: HttpStatusCodes.NO_CONTENT,
+        createStatus: HttpStatusCodes.CREATED,
+      });
+
+      const deletedNumber: number = Number(ticket.key.split('-')[1]);
+      const nextNumber: number = Number(next.key.split('-')[1]);
+
+      expect(nextNumber).toBeGreaterThan(deletedNumber);
+    });
+
+    it('should delete the ticket once when two deletes run in parallel', async function () {
+      const [first, second] = await Promise.all([
+        API.deleteTicketById(ticket.id, headers),
+        API.deleteTicketById(ticket.id, headers),
+      ]);
+
+      const statuses: number[] = [first.status, second.status].sort();
+
+      expect(statuses).toEqual([HttpStatusCodes.NO_CONTENT, HttpStatusCodes.NOT_FOUND]);
+    });
+  });
+
+  describe('4xx', function () {
+    it('should return 404 for a ticket that does not exist', async function () {
+      const ticketId: string = uuid();
+      const { status, data: body } = await API.deleteTicketById(ticketId, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Ticket '${ticketId}' does not exist` },
+      });
+    });
+
+    it('should return 404 when deleting a ticket a second time', async function () {
+      const { status: firstStatus } = await API.deleteTicketById(ticket.id, headers);
+
+      expect(firstStatus).toBe(HttpStatusCodes.NO_CONTENT);
+
+      const { status, data: body } = await API.deleteTicketById(ticket.id, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Ticket '${ticket.id}' does not exist` },
+      });
+    });
+
+    it('should reject a non-uuid id with 400', async function () {
+      const { status, data: body } = await API.deleteTicketById('__not_a_uuid__', headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description: '["path/id should match format \\"uuid\\""]' },
+      });
+    });
+
+    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
+      'should reject a missing %s with 400',
+      async function (header) {
+        const { [header]: _missing, ...rest } = headers;
+        const { status, data: body } = await API.deleteTicketById(ticket.id, rest);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: `["headers should have required property '${header}'"]` },
+        });
+      },
+    );
+  });
+});

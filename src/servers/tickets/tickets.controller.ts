@@ -29,6 +29,14 @@ export class TicketsController {
     ctx.status = HttpStatusCodes.OK;
   }
 
+  async deleteTicketById(ctx: Context): Promise<void> {
+    ctx.context.ticket_id = ctx.params.id;
+
+    await this.ticketsService.deleteTicketById(ctx.params.id);
+
+    ctx.status = HttpStatusCodes.NO_CONTENT;
+  }
+
   async getRunInput(ctx: Context): Promise<void> {
     ctx.body = await this.ticketsService.getRunInput(ctx.state.ticket, ctx.params.run_id);
     ctx.status = HttpStatusCodes.OK;
