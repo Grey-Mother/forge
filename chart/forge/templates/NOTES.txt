@@ -1,0 +1,23 @@
+Forge runs as Deployment "{{ include "forge.fullname" . }}" in namespace {{ .Release.Namespace }}.
+Image:         {{ include "forge.image" . }}
+Postgres:      Secret "{{ .Values.postgres.urlSecret.name }}", key "{{ .Values.postgres.urlSecret.key }}"
+Kafka brokers: {{ include "forge.kafkaBrokers" . }}
+Kafka topic:   {{ .Values.kafka.stationRequestedTopic }}
+{{- if .Values.migrations.enabled }}
+
+The database migrations of this version were applied before this install or upgrade.
+{{- else }}
+
+migrations.enabled is false: apply the database migrations yourself before each rollout, from
+the same image:  node dist/integrations/postgres/migrate.js
+{{- end }}
+
+Check that it started. Forge does not start when it cannot reach Postgres or Kafka, or when
+the Kafka topic does not exist:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "forge.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} logs deployment/{{ include "forge.fullname" . }}
+
+Inside the cluster the API is at http://{{ include "forge.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+From your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "forge.fullname" . }} {{ .Values.service.port }}
+  curl http://localhost:{{ .Values.service.port }}/health

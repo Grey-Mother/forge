@@ -1,0 +1,63 @@
+{{- if .Values.migrations.enabled }}
+# Applies the database migrations of this chart version, once, before Helm installs or upgrades
+# anything else. The pods of the previous version keep serving meanwhile, so a migration must
+# work with the previous version's code. When the Job fails, the install or upgrade stops and
+# the Job stays for its log; a Job that succeeded is deleted.
+#
+# A Job and not an init container of the API: the migration script takes no lock, so two pods
+# starting together could both apply the same migration.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-migrate" (include "forge.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "forge.migrateLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ int64 .Values.migrations.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "forge.migrateLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Runs as the namespace's default account, without its token: on a first install the
+      # chart's own ServiceAccount does not exist yet when this Job starts.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # the "node" user of the image
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: {{ include "forge.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [node, dist/integrations/postgres/migrate.js]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            {{- include "forge.env" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

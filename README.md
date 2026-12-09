@@ -63,6 +63,80 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 
 Not built yet: artifacts, and the runs that carry repository, model and cost for a station.
 
+## Deploying with Helm
+
+The chart in `chart/forge` installs Forge on Kubernetes: a Deployment, a Service, a ServiceAccount
+and a Job that applies the database migrations before every install and upgrade.
+
+The chart installs none of its three prerequisites:
+
+- **Postgres.** A database for Forge, and a Secret in the release's namespace with its connection
+  string. The user in it must be allowed to create schemas and tables, because the migrations run
+  with it. URL-encode special characters in the password (`@` is `%40`, `/` is `%2F`).
+- **Kafka.** Give the chart the broker addresses; it refuses to install without them. Forge
+  connects to Kafka without TLS and without authentication.
+- **The Kafka topic** `forge.station.requested`. Forge does not create it and does not start
+  without it.
+
+```bash
+kubectl create namespace grey-mother
+
+kubectl -n grey-mother create secret generic forge-postgres \
+  --from-literal=DATABASE_URL='postgres://forge:<password>@my-postgres.db.svc:5432/forge'
+
+helm install forge oci://ghcr.io/grey-mother/charts/forge \
+  --namespace grey-mother \
+  --set kafka.brokers=my-kafka.kafka.svc:9092
+```
+
+To install from a clone, name an image yourself. The chart's default is the image of its own
+release, and a clone has no release:
+
+```bash
+helm install forge ./chart/forge --namespace grey-mother \
+  --set image.repository=ghcr.io/grey-mother/forge/main --set image.tag=main \
+  --set kafka.brokers=my-kafka.kafka.svc:9092
+```
+
+The settings you are most likely to change. All of them, with their defaults, are in
+[chart/forge/values.yaml](chart/forge/values.yaml).
+
+| Value                                               | Default                          | What it sets                                                                |
+| --------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------- |
+| `postgres.urlSecret.name`, `postgres.urlSecret.key` | `forge-postgres`, `DATABASE_URL` | The Secret and key that hold `DATABASE_URL`.                                |
+| `kafka.brokers`                                     | none, required                   | Broker addresses (`host:port`): a list, or one comma-separated string.      |
+| `global.kafka.brokers`                              | none                             | The same, set once for every Grey-Mother chart by an umbrella chart.        |
+| `kafka.stationRequestedTopic`                       | `forge.station.requested`        | `KAFKA_STATION_REQUESTED_TOPIC`.                                            |
+| `kafka.acks`                                        | `1`                              | `KAFKA_ACKS`: `1` or `-1`.                                                  |
+| `ticketKeyPrefix`                                   | `GM`                             | `TICKET_KEY_PREFIX`.                                                        |
+| `migrations.enabled`                                | `true`                           | `false`: no migration Job; run the migrations yourself before each rollout. |
+| `logLevel`                                          | `info`                           | `LOG_LEVEL`.                                                                |
+| `replicaCount`                                      | `1`                              | Number of API pods.                                                         |
+| `shutdown.delayMs`, `shutdown.timeoutMs`            | `5000`, `30000`                  | `SERVER_SHUTDOWN_DELAY` and `SERVER_SHUTDOWN_TIMEOUT`.                      |
+| `extraEnv`                                          | `[]`                             | More environment variables, as Kubernetes `env` entries.                    |
+| `resources`                                         | 100m CPU, 128Mi to 384Mi         | The container's requests and limits.                                        |
+
+How the chart runs Forge:
+
+- **Migrations.** A Job runs `node dist/integrations/postgres/migrate.js` from the new image before
+  Helm installs or upgrades anything else, so the pods of the previous version still serve
+  meanwhile. A migration must therefore work with the previous version's code. When the Job fails,
+  the install or upgrade stops and the Job stays: `kubectl logs job/<release>-migrate` says why.
+  `helm rollback` does not undo a migration.
+- **Probes.** Readiness asks `/health`, so a pod that cannot reach Postgres gets no requests.
+  Liveness only checks that the port answers, so a Postgres outage does not restart the pods.
+- **Security.** The pod runs as a non-root user with a read-only file system and no Kubernetes API
+  token.
+- **No Ingress.** The API trusts the `X-User-Id` header, so the chart exposes it inside the cluster
+  only.
+
+**When you add a variable to `src/helpers/env.ts`, add it to `forge.env` in
+`chart/forge/templates/_helpers.tpl` in the same pull request.** Every variable is required, so a
+pod started without one exits at once. CI checks this (`chart:lint`).
+
+A release publishes the chart with the release's version, next to the image
+(see [release:tag](#releasetag)).
+
 ## Environment variables
 
 Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
@@ -208,22 +282,23 @@ pnpm prettier:write
 Everything runs on GitHub-hosted runners and needs no secrets: images go to the GitHub Container
 Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
 
-| Workflow           | File            | Runs on                    | What it does                                             |
-| ------------------ | --------------- | -------------------------- | -------------------------------------------------------- |
-| `🌱 deploy:branch` | `branches.yaml` | every branch push          | lint, outdated, tests, image build, integration tests    |
-| `📦 release:tag`   | `tags.yaml`     | manual run on `main`       | picks the next version, tags it, releases the main image |
-| `🗑️ delete:branch` | `cleanup.yaml`  | a branch is deleted/merged | removes that branch's image from the registry            |
+| Workflow           | File            | Runs on                    | What it does                                                           |
+| ------------------ | --------------- | -------------------------- | ---------------------------------------------------------------------- |
+| `🌱 deploy:branch` | `branches.yaml` | every branch push          | lint, outdated, tests, image build, integration tests                  |
+| `📦 release:tag`   | `tags.yaml`     | manual run on `main`       | picks the next version, tags it, releases the main image and the chart |
+| `🗑️ delete:branch` | `cleanup.yaml`  | a branch is deleted/merged | removes that branch's image from the registry                          |
 
 ### deploy:branch
 
-| Job                          | Branches       | Notes                                                                  |
-| ---------------------------- | -------------- | ---------------------------------------------------------------------- |
-| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                            |
-| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges |
-| `tests:unit`                 | all            | `pnpm unit-tests`                                                      |
-| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture            |
-| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms    |
-| `tests:integration`          | all            | Starts the devstack and the image just built, then runs the tests      |
+| Job                          | Branches       | Notes                                                                           |
+| ---------------------------- | -------------- | ------------------------------------------------------------------------------- |
+| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                     |
+| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges          |
+| `tests:unit`                 | all            | `pnpm unit-tests`                                                               |
+| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                     |
+| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms             |
+| `tests:integration`          | all            | Starts the devstack and the image just built, then runs the tests               |
+| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts` |
 
 `lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
 only for the builds, so it still runs when one of those three fails; the run as a whole is red either
@@ -260,7 +335,8 @@ GitHub runs it from the copy of the workflow on `main`.
 Run it from the Actions tab on `main`, once the `main` build has finished. It needs no input:
 [semantic-release](https://semantic-release.gitbook.io) reads the commits since the last tag and picks
 the next version (`fix:` → patch, `feat:` → minor, breaking change → major), creates the git tag and a
-GitHub release with notes, then tags the current `main` image as `tags:<version>`. With no `feat:` or
+GitHub release with notes, then tags the current `main` image as `tags:<version>` and publishes the
+Helm chart with the same version to `oci://ghcr.io/<owner>/charts/forge`. With no `feat:` or
 `fix:` commit since the last tag the run fails and releases nothing, so PR titles must follow
 [Conventional Commits](https://www.conventionalcommits.org).
 
@@ -324,7 +400,8 @@ How migrations run:
 
 - **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready.
 - **Deployments:** run `node dist/integrations/postgres/migrate.js` from the app image before each
-  rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails.
+  rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails. The Helm
+  chart does this with a Job, see [Deploying with Helm](#deploying-with-helm).
 - Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
 
 ## OpenAPI validation
@@ -379,5 +456,6 @@ src/
     tickets/             # /v1/tickets (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
+chart/forge/             # Helm chart
 loadEnv.sh               # .env generator (with setv)
 ```

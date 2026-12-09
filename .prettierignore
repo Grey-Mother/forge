@@ -4,3 +4,6 @@ node_modules
 pnpm-lock.yaml
 
 src/integrations/postgres/migrations
+
+# Helm templates are Go templates, not YAML
+chart/*/templates

@@ -1,0 +1,117 @@
+{{- define "forge.name" -}}
+{{- .Values.nameOverride | default .Chart.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+The name of every resource of the release. The release name alone when it already contains the
+chart name, so a release called "forge" is not named "forge-forge".
+*/}}
+{{- define "forge.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := include "forge.name" . }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "forge.image" -}}
+{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end }}
+
+{{- define "forge.labels" -}}
+{{ include "forge.selectorLabels" . }}
+{{ include "forge.chartLabels" . }}
+{{- end }}
+
+{{/* The labels the Deployment and the Service select pods by. They must not change between upgrades. */}}
+{{- define "forge.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "forge.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
+The labels of the migration Job and its pod. The name differs from the API's on purpose: with
+the same one, the Service would send requests to the migration pod while it runs.
+*/}}
+{{- define "forge.migrateLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-migrate" (include "forge.name" .) | trunc 63 | trimSuffix "-" }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{ include "forge.chartLabels" . }}
+{{- end }}
+
+{{- define "forge.chartLabels" -}}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{- define "forge.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create }}
+{{- .Values.serviceAccount.name | default (include "forge.fullname" .) }}
+{{- else }}
+{{- required "serviceAccount.name is required when serviceAccount.create is false" .Values.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+The Kafka brokers as the comma-separated list Forge reads: the chart's own value, or the
+umbrella chart's global one. Each may be a list or an already comma-separated string.
+*/}}
+{{- define "forge.kafkaBrokers" -}}
+{{- $brokers := .Values.kafka.brokers | default (dig "kafka" "brokers" "" (.Values.global | default dict)) }}
+{{- if not $brokers }}
+{{- fail "kafka.brokers is required: the addresses (host:port) of your Kafka brokers. Kafka is a prerequisite; this chart does not install it" }}
+{{- end }}
+{{- if kindIs "string" $brokers }}
+{{- $brokers }}
+{{- else }}
+{{- join "," $brokers }}
+{{- end }}
+{{- end }}
+
+{{/*
+Kubernetes must not kill the pod before Forge's own shutdown is over: the delay, then the wait
+for open requests, plus 10 seconds to close its Postgres and Kafka clients.
+*/}}
+{{- define "forge.terminationGracePeriodSeconds" -}}
+{{- $shutdownMs := add (int64 .Values.shutdown.delayMs) (int64 .Values.shutdown.timeoutMs) }}
+{{- add (div (add $shutdownMs 999) 1000) 10 }}
+{{- end }}
+
+{{/*
+The environment of the API container and of the migration Job. Forge requires every variable
+below and does not start when one is missing. The migration script reads the same settings, so
+it needs all of them too, not only the database's.
+*/}}
+{{- define "forge.env" -}}
+{{- if not (has (int .Values.kafka.acks) (list -1 1)) }}
+{{- fail "kafka.acks must be 1 (the leader confirms) or -1 (all in-sync replicas confirm)" }}
+{{- end -}}
+- { name: APP_NAME, value: {{ include "forge.name" . | quote }} }
+- { name: CLUSTER, value: "production" }
+- { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+- { name: PORT, value: "3000" }
+- { name: HTTP_TIMEOUT, value: "30000" }
+- { name: SERVER_KEEP_ALIVE_TIMEOUT, value: "60000" }
+- { name: SERVER_SHUTDOWN_DELAY, value: {{ int64 .Values.shutdown.delayMs | quote }} }
+- { name: SERVER_SHUTDOWN_TIMEOUT, value: {{ int64 .Values.shutdown.timeoutMs | quote }} }
+- { name: EXIT_ON_PROCESS_ERROR, value: {{ .Values.exitOnProcessError | quote }} }
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "postgres.urlSecret.name is required: the Secret with the Postgres connection string" .Values.postgres.urlSecret.name }}
+      key: {{ required "postgres.urlSecret.key is required" .Values.postgres.urlSecret.key }}
+- { name: DATABASE_STATEMENT_TIMEOUT, value: {{ int64 .Values.postgres.statementTimeoutMs | quote }} }
+- { name: KAFKA_HOST, value: {{ include "forge.kafkaBrokers" . | quote }} }
+- { name: KAFKA_ACKS, value: {{ int64 .Values.kafka.acks | quote }} }
+- { name: KAFKA_STATION_REQUESTED_TOPIC, value: {{ required "kafka.stationRequestedTopic is required" .Values.kafka.stationRequestedTopic | quote }} }
+- { name: KAFKAJS_NO_PARTITIONER_WARNING, value: "1" }
+- { name: TICKET_KEY_PREFIX, value: {{ required "ticketKeyPrefix is required" .Values.ticketKeyPrefix | quote }} }
+{{- with .Values.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
