@@ -86,22 +86,76 @@ describe('When loading the environment', function () {
     });
   });
 
+  it('should accept the run sweep values at their upper bounds', async function () {
+    const bounds = {
+      RUN_SWEEP_INTERVAL: '2147483647',
+      RUN_REQUESTED_TIMEOUT: '2147483647',
+      RUN_RUNNING_TIMEOUT: '2147483647',
+    };
+
+    await expect(loadEnv(bounds)).resolves.toMatchObject({
+      RUN_SWEEP_INTERVAL: 2_147_483_647,
+      RUN_REQUESTED_TIMEOUT: 2_147_483_647,
+      RUN_RUNNING_TIMEOUT: 2_147_483_647,
+    });
+  });
+
+  it('should accept a 32-character STATE_API_TOKEN outside local', async function () {
+    const token: string = 'a'.repeat(32);
+
+    await expect(loadEnv({ CLUSTER: 'staging', STATE_API_TOKEN: token })).resolves.toMatchObject({
+      STATE_API_TOKEN: token,
+    });
+  });
+
   it.each([
-    ['a missing KAFKA_STATION_REQUESTED_TOPIC', { KAFKA_STATION_REQUESTED_TOPIC: undefined }],
-    ['a missing KAFKA_ACKS', { KAFKA_ACKS: undefined }],
-    ['a missing TICKET_KEY_PREFIX', { TICKET_KEY_PREFIX: undefined }],
-    ['a missing STATE_API_TOKEN', { STATE_API_TOKEN: undefined }],
-    ['a missing RUN_SWEEP_INTERVAL', { RUN_SWEEP_INTERVAL: undefined }],
-    ['a missing RUN_REQUESTED_TIMEOUT', { RUN_REQUESTED_TIMEOUT: undefined }],
-    ['a missing RUN_RUNNING_TIMEOUT', { RUN_RUNNING_TIMEOUT: undefined }],
-    ['a RUN_RUNNING_TIMEOUT that is not a whole number', { RUN_RUNNING_TIMEOUT: '1.5' }],
-    ['a RUN_SWEEP_INTERVAL under 1s', { RUN_SWEEP_INTERVAL: '999' }],
-    ['a RUN_REQUESTED_TIMEOUT under a minute', { RUN_REQUESTED_TIMEOUT: '59999' }],
-    ['a RUN_RUNNING_TIMEOUT under the Job deadline', { RUN_RUNNING_TIMEOUT: '3299999' }],
-    ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
-    ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
-    ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],
-  ])('should exit with code 1 on %s', async function (_label, overrides) {
+    {
+      name: 'a missing KAFKA_STATION_REQUESTED_TOPIC',
+      overrides: { KAFKA_STATION_REQUESTED_TOPIC: undefined },
+    },
+    { name: 'a missing KAFKA_ACKS', overrides: { KAFKA_ACKS: undefined } },
+    { name: 'a missing TICKET_KEY_PREFIX', overrides: { TICKET_KEY_PREFIX: undefined } },
+    { name: 'a missing STATE_API_TOKEN', overrides: { STATE_API_TOKEN: undefined } },
+    { name: 'a missing RUN_SWEEP_INTERVAL', overrides: { RUN_SWEEP_INTERVAL: undefined } },
+    { name: 'a missing RUN_REQUESTED_TIMEOUT', overrides: { RUN_REQUESTED_TIMEOUT: undefined } },
+    { name: 'a missing RUN_RUNNING_TIMEOUT', overrides: { RUN_RUNNING_TIMEOUT: undefined } },
+    {
+      name: 'a RUN_RUNNING_TIMEOUT that is not a whole number',
+      overrides: { RUN_RUNNING_TIMEOUT: '1.5' },
+    },
+    { name: 'a RUN_SWEEP_INTERVAL under 1s', overrides: { RUN_SWEEP_INTERVAL: '999' } },
+    {
+      name: 'a RUN_SWEEP_INTERVAL Node would run every 1 ms',
+      overrides: { RUN_SWEEP_INTERVAL: '2147483648' },
+    },
+    {
+      name: 'a RUN_REQUESTED_TIMEOUT under a minute',
+      overrides: { RUN_REQUESTED_TIMEOUT: '59999' },
+    },
+    {
+      name: 'a RUN_REQUESTED_TIMEOUT over the timer limit',
+      overrides: { RUN_REQUESTED_TIMEOUT: '2147483648' },
+    },
+    {
+      name: 'a RUN_RUNNING_TIMEOUT under the Job deadline',
+      overrides: { RUN_RUNNING_TIMEOUT: '3299999' },
+    },
+    {
+      name: 'a RUN_RUNNING_TIMEOUT over the timer limit',
+      overrides: { RUN_RUNNING_TIMEOUT: '2147483648' },
+    },
+    {
+      name: 'a STATE_API_TOKEN under 32 characters outside local',
+      overrides: { CLUSTER: 'production', STATE_API_TOKEN: 'a'.repeat(31) },
+    },
+    {
+      name: 'the local STATE_API_TOKEN outside local',
+      overrides: { CLUSTER: 'staging', STATE_API_TOKEN: 'local-state-api-token' },
+    },
+    { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
+    { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },
+    { name: 'KAFKA_ACKS=0, which confirms nothing', overrides: { KAFKA_ACKS: '0' } },
+  ])('should exit with code 1 on $name', async function ({ overrides }) {
     await expect(loadEnv(overrides)).rejects.toBe(exitError);
 
     expect(process.exit).toHaveBeenCalledWith(1);

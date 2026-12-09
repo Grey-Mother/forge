@@ -1,4 +1,5 @@
-import { cleanEnv, str, num, bool, makeValidator } from 'envalid';
+import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
+import { Auth, Common } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -12,12 +13,26 @@ function toInt(input: string): number {
 // envalid's num() accepts floats; ports and timeouts must be whole numbers.
 const int = makeValidator<number>(toInt);
 
-// A whole number of at least `min`, for values that break things when set too low.
-function intAtLeast(min: number) {
+// NOTE: a whole number between `min` and `max`, for values that break things when set too low or high
+function intBetween(min: number, max: number): RequiredValidatorSpec<number> {
   return makeValidator<number>((input: string): number => {
     const coerced: number = toInt(input);
-    if (coerced < min) throw new Error(`Expected at least ${min}, got "${input}"`);
+    if (coerced < min || coerced > max) {
+      throw new Error(`Expected between ${min} and ${max}, got "${input}"`);
+    }
     return coerced;
+  })();
+}
+
+// NOTE: the agent pod's token: anything goes locally, elsewhere a long one that is not the local default
+function stateApiToken(): RequiredValidatorSpec<string> {
+  return makeValidator<string>((input: string): string => {
+    const isLocal: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
+    const isWeak: boolean = input.length < Auth.MIN_TOKEN_LENGTH || input === Auth.LOCAL_TOKEN;
+    if (!isLocal && isWeak) {
+      throw new Error(`Expected at least ${Auth.MIN_TOKEN_LENGTH} characters, not the local token`);
+    }
+    return input;
   })();
 }
 
@@ -43,14 +58,14 @@ const env = cleanEnv(process.env, {
   KAFKA_STATION_REQUESTED_TOPIC: str(),
   TICKET_KEY_PREFIX: str(),
   // The agent pod's bearer token for the run endpoints (the agent chart's stateApi.tokenSecret).
-  STATE_API_TOKEN: str(),
-  // How often the timeout sweep looks for stuck runs (ms).
-  RUN_SWEEP_INTERVAL: intAtLeast(1_000),
+  STATE_API_TOKEN: stateApiToken(),
+  // How often the timeout sweep looks for stuck runs (ms). Node runs a longer timer after 1 ms.
+  RUN_SWEEP_INTERVAL: intBetween(1_000, Common.MAX_TIMER_DELAY),
   // A run still requested this long after it was created is failed (ms).
-  RUN_REQUESTED_TIMEOUT: intAtLeast(60_000),
+  RUN_REQUESTED_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY),
   // A run still running this long after it started is failed (ms). At least the Job's 55-minute
   // deadline, or the sweep would fail runs the pod is still working on.
-  RUN_RUNNING_TIMEOUT: intAtLeast(3_300_000),
+  RUN_RUNNING_TIMEOUT: intBetween(3_300_000, Common.MAX_TIMER_DELAY),
 });
 
 export { env };

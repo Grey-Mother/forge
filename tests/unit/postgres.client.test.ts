@@ -1,6 +1,6 @@
 import { Pg } from '../../src/integrations/postgres';
-import { Pool } from 'pg';
 import { vi } from 'vitest';
+import { Pool } from 'pg';
 
 // function, not an arrow: the client calls it with `new`.
 vi.mock('pg', () => ({ Pool: vi.fn(function () {}) }));

@@ -1,4 +1,5 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { Database } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Postgres } from './postgres.types';
 import { env } from '../../helpers/env';
@@ -7,8 +8,6 @@ import { Pool } from 'pg';
 
 class _PostgresClient {
   readonly shutdownPriority: number = 2;
-  // Bound the wait for a connection, as DATABASE_STATEMENT_TIMEOUT bounds every statement.
-  private readonly CONNECTION_TIMEOUT_MS: number = 5_000;
 
   private pool?: Pool;
   private db?: Postgres;
@@ -18,7 +17,7 @@ class _PostgresClient {
       this.pool = new Pool({
         connectionString: env.DATABASE_URL,
         application_name: env.APP_NAME,
-        connectionTimeoutMillis: this.CONNECTION_TIMEOUT_MS,
+        connectionTimeoutMillis: Database.CONNECTION_TIMEOUT_MS,
         statement_timeout: env.DATABASE_STATEMENT_TIMEOUT,
       });
 
