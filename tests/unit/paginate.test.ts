@@ -56,4 +56,15 @@ describe('paginate', function () {
 
     expect(await run({ limit })).toMatchObject({ limit: Common.MAX_PAGE_SIZE });
   });
+
+  it.each([
+    ['not a number', 'abc'],
+    ['repeated', ['10', '20']],
+    ['negative', '-5'],
+    ['zero', '0'],
+  ])('should fall back to the defaults when page and limit are %s', async function (_label, value) {
+    const expected: Partial<Pagination> = { page: 1, limit: Common.DEFAULT_PAGE_SIZE, offset: 0 };
+
+    expect(await run({ page: value, limit: value })).toMatchObject(expected);
+  });
 });

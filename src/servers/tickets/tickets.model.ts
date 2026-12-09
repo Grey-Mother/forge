@@ -74,7 +74,7 @@ export class TicketsModel {
   /**
    * One page of tickets without their station records, so there is no query per ticket.
    * Ties are ordered by id, so rows with the same timestamp keep a stable order between pages.
-   * The total comes from the same query (count(*) over()), so it always matches the returned rows.
+   * The total comes from the same query (count(*) over()), so it matches the returned rows.
    */
   async list(
     filters: TicketFilters,
