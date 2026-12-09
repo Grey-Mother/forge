@@ -2,6 +2,16 @@ openapi: 3.0.0
 info:
   title: Forge API
   version: 0.1.0
+  description: |
+    Forge is the API of the software factory. It stores tickets and the stations each ticket goes
+    through, such as plan, build and review.
+
+    A ticket describes a piece of work: what to change, in which repositories, and how to know it is
+    done. Use this API to create a ticket, read it and delete it.
+
+    Every ticket request needs an `X-Request-Id` header, which is used to follow the request in the
+    logs. Requests that create or delete a ticket also need `X-User-Id`, the user who makes the
+    request.
 servers:
   - url: http://localhost:3000
 
