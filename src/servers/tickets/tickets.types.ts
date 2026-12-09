@@ -71,7 +71,8 @@ export const ticketSummarySchema = ticketSchema.omit({ stations: true });
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
-// NOTE: mirrors the listTickets query in swagger.yaml, which already validated it; parsing only narrows the type
+// NOTE: mirrors the listTickets query in swagger.yaml, which already validated it; parsing narrows
+// the type, turns page and limit into numbers and applies the defaults
 export const listTicketsQuerySchema = z.object({
   status: z.enum(TICKET_STATUSES).optional(),
   station: z.enum(STATIONS).optional(),

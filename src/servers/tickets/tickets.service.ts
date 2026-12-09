@@ -1,9 +1,9 @@
 import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { TicketList, TicketSummary, ListTicketsQuery } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
-import { Common, Headers } from '../../helpers/constants';
 import { stationRequestedSchema } from './tickets.types';
 import { NotFoundError } from '../../helpers/errors';
+import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
@@ -24,12 +24,11 @@ export class TicketsService {
   }
 
   async listTickets(query: ListTicketsQuery): Promise<TicketList> {
-    const { page } = query;
-    const limit: number = Math.min(query.limit, Common.MAX_PAGE_SIZE);
+    const { page, limit } = query;
 
     // NOTE: the page and the count are two queries, so a ticket created between them can skew total
     const [data, total]: [TicketSummary[], number] = await Promise.all([
-      this.ticketsModel.list({ ...query, limit }),
+      this.ticketsModel.list(query),
       this.ticketsModel.count(query),
     ]);
 

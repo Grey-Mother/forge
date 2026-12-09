@@ -98,7 +98,7 @@ export class TicketsModel {
     return total;
   }
 
-  // The WHERE of both list and count, so a page and its total match the same tickets
+  // NOTE: the WHERE of both list and count, so a page and its total match the same tickets
   private toWhere(query: ListTicketsQuery): SQL | undefined {
     const { status, station, risk, tag, user_id, project_id } = query;
 

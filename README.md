@@ -58,8 +58,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Stations:** one record per attempt of a station on the ticket: `id`, `name`, `status`, `attempt`.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
   and combine with AND. `sort` is `-created` (default), `created`, `-modified` or `modified`, with
-  ties ordered by `id`. `page` starts at 1; `limit` defaults to 25 and is at most 50. Items carry no
-  `stations`, and `metadata.total` counts the matching tickets over all pages.
+  ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
 Not built yet: artifacts, and the runs that carry repository, model and cost for a station.
