@@ -1,9 +1,11 @@
 import { stations, tickets, ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
+import { TicketFilters, TicketPaging, TicketSummary, ticketSummarySchema } from './tickets.types';
 import { StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { CreateTicketInput, Ticket, ticketSchema } from './tickets.types';
+import { and, arrayContains, asc, desc, eq, SQL, sql } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
+import { PgColumn } from 'drizzle-orm/pg-core';
 import { env } from '../../helpers/env';
-import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 
 export class TicketsModel {
@@ -69,6 +71,52 @@ export class TicketsModel {
   }
 
   /**
+   * One page of tickets without their station records, so there is no query per ticket.
+   * Ties are ordered by id, so rows with the same timestamp keep a stable order between pages.
+   */
+  async list(
+    filters: TicketFilters,
+    { sort, page, limit }: TicketPaging,
+  ): Promise<TicketSummary[]> {
+    const column: PgColumn = sort.endsWith('created') ? tickets.created : tickets.modified;
+    const order: typeof asc = sort.startsWith('-') ? desc : asc;
+
+    const rows: TicketRow[] = await this.db
+      .select()
+      .from(tickets)
+      .where(this.toWhere(filters))
+      .orderBy(order(column), order(tickets.id))
+      .limit(limit)
+      .offset((page - 1) * limit);
+
+    const summaries: TicketSummary[] = rows.map((row: TicketRow) => this.toSummary(row));
+
+    return summaries;
+  }
+
+  async count(filters: TicketFilters): Promise<number> {
+    const total: number = await this.db.$count(tickets, this.toWhere(filters));
+
+    return total;
+  }
+
+  // The WHERE of both list and count, so a page and its total match the same tickets
+  private toWhere(filters: TicketFilters): SQL | undefined {
+    const { status, station, risk, tag, user_id, project_id } = filters;
+
+    const where: SQL | undefined = and(
+      status ? eq(tickets.status, status) : undefined,
+      station ? eq(tickets.station, station) : undefined,
+      risk ? eq(tickets.risk_level, risk) : undefined,
+      tag ? arrayContains(tickets.tags, [tag]) : undefined,
+      user_id ? eq(tickets.user_id, user_id) : undefined,
+      project_id ? eq(tickets.project_id, project_id) : undefined,
+    );
+
+    return where;
+  }
+
+  /**
    * Deletes only the ticket row; its stations go with it through ON DELETE CASCADE.
    * Answers false when no ticket has that id.
    */
@@ -82,20 +130,28 @@ export class TicketsModel {
   }
 
   private toTicket(row: TicketRow, stationRows: StationRow[]): Ticket {
+    const ticket: Ticket = ticketSchema.parse({
+      ...this.toSummary(row),
+      stations: stationRows.map(({ id, name, status, attempt }) => ({ id, name, status, attempt })),
+    });
+
+    return ticket;
+  }
+
+  private toSummary(row: TicketRow): TicketSummary {
     const { risk_level, risk_reason, priority, project_id, created, modified, ...rest } = row;
 
-    const ticket: Ticket = ticketSchema.parse({
+    const summary: TicketSummary = ticketSummarySchema.parse({
       ...rest,
       ...(risk_level && {
         risk: { level: risk_level, ...(risk_reason && { reason: risk_reason }) },
       }),
       ...(priority && { priority }),
       ...(project_id && { project_id }),
-      stations: stationRows.map(({ id, name, status, attempt }) => ({ id, name, status, attempt })),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     });
 
-    return ticket;
+    return summary;
   }
 }

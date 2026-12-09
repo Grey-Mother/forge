@@ -15,6 +15,8 @@ export function ticketsRouter(ticketsModel: TicketsModel, producer: KafkaProduce
 
   router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));
 
+  router.get('/', validate, (ctx: Context): Promise<void> => ticketsController.listTickets(ctx));
+
   router.get('/:id', validate, ticketById, async (ctx: Context): Promise<void> =>
     ticketsController.getTicketById(ctx),
   );

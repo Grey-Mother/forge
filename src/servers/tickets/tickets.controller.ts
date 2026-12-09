@@ -1,3 +1,4 @@
+import { ListTicketsQuery, listTicketsQuerySchema } from './tickets.types';
 import { CreateTicketInput, createTicketSchema } from './tickets.types';
 import { TicketsService } from './tickets.service';
 import HttpStatusCodes from 'http-status-codes';
@@ -11,6 +12,13 @@ export class TicketsController {
 
     ctx.body = await this.ticketsService.createTicket(ctx, input);
     ctx.status = HttpStatusCodes.CREATED;
+  }
+
+  async listTickets(ctx: Context): Promise<void> {
+    const query: ListTicketsQuery = listTicketsQuerySchema.parse(ctx.query);
+
+    ctx.body = await this.ticketsService.listTickets(query);
+    ctx.status = HttpStatusCodes.OK;
   }
 
   getTicketById(ctx: Context): void {

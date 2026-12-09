@@ -1,8 +1,9 @@
+import { TicketList, TicketPaging, TicketSummary, ListTicketsQuery } from './tickets.types';
 import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { Common, Headers } from '../../helpers/constants';
 import { stationRequestedSchema } from './tickets.types';
 import { NotFoundError } from '../../helpers/errors';
-import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
@@ -20,6 +21,21 @@ export class TicketsService {
     const ticket: Ticket = await this.ticketsModel.create(input, userId);
 
     return ticket;
+  }
+
+  async listTickets(query: ListTicketsQuery): Promise<TicketList> {
+    const { sort = '-created', page = 1, limit = Common.DEFAULT_PAGE_SIZE, ...filters } = query;
+    const paging: TicketPaging = { sort, page, limit: Math.min(limit, Common.MAX_PAGE_SIZE) };
+
+    // NOTE: the page and the count are two queries, so a ticket created between them can skew total
+    const [data, total]: [TicketSummary[], number] = await Promise.all([
+      this.ticketsModel.list(filters, paging),
+      this.ticketsModel.count(filters),
+    ]);
+
+    const list: TicketList = { metadata: { limit: paging.limit, page, total }, data };
+
+    return list;
   }
 
   async deleteTicketById(ticketId: string): Promise<void> {

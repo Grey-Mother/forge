@@ -11,6 +11,8 @@ export const Common = {
   },
   INBOUND_REQUEST: 'Inbound Request',
   OUTBOUND_REQUEST: 'Outbound Request',
+  DEFAULT_PAGE_SIZE: 25,
+  MAX_PAGE_SIZE: 50,
   EMPTY_STRING: '',
   OK: 'ok',
   FULFILLED: 'fulfilled',

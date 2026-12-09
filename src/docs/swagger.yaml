@@ -33,6 +33,112 @@ paths:
           $ref: '#/components/responses/InternalServerError'
 
   /v1/tickets:
+    get:
+      operationId: listTickets
+      summary: List tickets
+      description: |
+        Tickets that match every filter sent, sorted and paged. Each filter takes one value. Tickets
+        come without their `stations`; get a ticket by ID for those.
+
+        `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
+        query parameter for that. `metadata.total` is the number of matching tickets over all pages.
+
+        Example: `GET /v1/tickets?status=ready&tag=cleanup&sort=-modified&page=1&limit=25`
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - in: query
+          name: status
+          required: false
+          description: Only tickets with this status
+          schema:
+            $ref: '#/components/schemas/TicketStatus'
+        - in: query
+          name: station
+          required: false
+          description: Only tickets that are at this station now
+          schema:
+            $ref: '#/components/schemas/Station'
+        - in: query
+          name: risk
+          required: false
+          description: Only tickets with this risk level. A ticket with no risk never matches.
+          schema:
+            $ref: '#/components/schemas/RiskLevel'
+        - in: query
+          name: tag
+          required: false
+          description: Only tickets whose `tags` contain this exact value
+          schema:
+            type: string
+          example: cleanup
+        - in: query
+          name: user_id
+          required: false
+          description: Only tickets owned by this user
+          schema:
+            type: string
+          example: user-123
+        - in: query
+          name: project_id
+          required: false
+          description: Only tickets of this project. A ticket with no project never matches.
+          schema:
+            type: string
+            format: uuid
+          example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
+        - in: query
+          name: sort
+          required: false
+          description: Order by `created` or `modified`. A leading `-` means newest first.
+          schema:
+            type: string
+            enum: ['-created', created, '-modified', modified]
+            default: '-created'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of matching tickets. `data` is empty when nothing matches or the page is past the end.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketList'
+              example:
+                metadata:
+                  limit: 25
+                  page: 1
+                  total: 1
+                data:
+                  - id: 35c396a1-bff2-46c2-9354-3b5216996597
+                    key: GM-123
+                    title: Remove the legacy checkout flag
+                    description: The flag has been fully rolled out since March.
+                    type: chore
+                    status: ready
+                    origin: ui
+                    risk:
+                      level: R1
+                      reason: Copy change only
+                    repositories: [Grey-Mother/forge]
+                    tags: [cleanup]
+                    priority: medium
+                    dod: [The flag is removed from the code and the config]
+                    project_id: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
+                    pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+                    user_id: user-123
+                    station: intake
+                    auto_approve: false
+                    config_version: 1
+                    created: '2026-12-08T10:15:00.000Z'
+                    modified: '2026-12-08T10:15:00.000Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
     post:
       operationId: createTicket
       summary: Submit a ticket
@@ -134,6 +240,27 @@ components:
         minLength: 1
       description: The user who makes the request
 
+    Page:
+      in: query
+      name: page
+      required: false
+      description: Page number, 1-based
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    Limit:
+      in: query
+      name: limit
+      required: false
+      description: Results per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 25
+
   responses:
     BadRequest:
       description: Bad Request
@@ -192,14 +319,17 @@ components:
         - level
       properties:
         level:
-          type: string
-          enum: [R0, R1, R2, R3]
-          example: R1
+          $ref: '#/components/schemas/RiskLevel'
         reason:
           type: string
           description: Why this level was chosen. Required when lowering the risk after submit.
           example: Copy change only
       additionalProperties: false
+
+    RiskLevel:
+      type: string
+      enum: [R0, R1, R2, R3]
+      example: R1
 
     CreateTicket:
       type: object
@@ -269,8 +399,28 @@ components:
       enum: [low, medium, high, critical]
       example: medium
 
+    TicketStatus:
+      type: string
+      enum: [ready, in_progress, waiting, done, cancelled, failed, rolled_back]
+      example: ready
+
     Ticket:
+      description: A ticket with its station records
+      allOf:
+        - $ref: '#/components/schemas/TicketSummary'
+        - type: object
+          required:
+            - stations
+          properties:
+            stations:
+              type: array
+              description: One record per station run
+              items:
+                $ref: '#/components/schemas/StationRecord'
+
+    TicketSummary:
       type: object
+      description: A ticket without its station records, as the list returns it
       required:
         - id
         - key
@@ -285,7 +435,6 @@ components:
         - pipeline_id
         - user_id
         - station
-        - stations
         - auto_approve
         - config_version
         - created
@@ -312,9 +461,7 @@ components:
         type:
           $ref: '#/components/schemas/TicketType'
         status:
-          type: string
-          enum: [ready, in_progress, waiting, done, cancelled, failed, rolled_back]
-          example: ready
+          $ref: '#/components/schemas/TicketStatus'
         origin:
           $ref: '#/components/schemas/TicketOrigin'
         risk:
@@ -352,11 +499,6 @@ components:
           example: user-123
         station:
           $ref: '#/components/schemas/Station'
-        stations:
-          type: array
-          description: One record per station run
-          items:
-            $ref: '#/components/schemas/StationRecord'
         # TODO: add `artifacts` once the Artifact shape is agreed
         auto_approve:
           type: boolean
@@ -375,6 +517,41 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+
+    TicketList:
+      type: object
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TicketSummary'
+      additionalProperties: false
+
+    Pagination:
+      type: object
+      required:
+        - limit
+        - page
+        - total
+      properties:
+        limit:
+          type: integer
+          description: Maximum number of results per page
+          example: 25
+        page:
+          type: integer
+          description: Current page number, 1-based
+          example: 1
+        total:
+          type: integer
+          description: Number of matching tickets over all pages
+          example: 120
+      additionalProperties: false
 
     Station:
       type: string

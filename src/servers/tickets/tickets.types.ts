@@ -5,6 +5,7 @@ export const TICKET_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export const RISK_LEVELS = ['R0', 'R1', 'R2', 'R3'] as const;
 export const TICKET_ORIGINS = ['ui', 'api', 'mcp', 'monitoring', 'import'] as const;
 export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const;
+export const TICKET_SORTS = ['-created', 'created', '-modified', 'modified'] as const;
 export const TICKET_STATUSES = [
   'ready',
   'in_progress',
@@ -63,6 +64,43 @@ export const ticketSchema = z
   .strict();
 
 export type Ticket = z.infer<typeof ticketSchema>;
+
+// NOTE: a ticket as the list returns it, without its station records
+export const ticketSummarySchema = ticketSchema.omit({ stations: true });
+
+export type TicketSummary = z.infer<typeof ticketSummarySchema>;
+
+// NOTE: mirrors the listTickets query in swagger.yaml, which already validated it; parsing only narrows the type
+export const listTicketsQuerySchema = z.object({
+  status: z.enum(TICKET_STATUSES).optional(),
+  station: z.enum(STATIONS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+  tag: z.string().optional(),
+  user_id: z.string().optional(),
+  project_id: z.string().optional(),
+  sort: z.enum(TICKET_SORTS).optional(),
+  page: z.coerce.number().optional(),
+  limit: z.coerce.number().optional(),
+});
+
+export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
+export type TicketSort = (typeof TICKET_SORTS)[number];
+export type TicketFilters = Omit<ListTicketsQuery, 'sort' | 'page' | 'limit'>;
+
+export interface TicketPaging {
+  sort: TicketSort;
+  page: number;
+  limit: number;
+}
+
+export interface TicketList {
+  metadata: {
+    limit: number;
+    page: number;
+    total: number;
+  };
+  data: TicketSummary[];
+}
 
 // NOTE: mirrors CreateTicket in swagger.yaml, which already validated the body; parsing only narrows the type
 export const createTicketSchema = ticketSchema
