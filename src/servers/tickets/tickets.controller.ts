@@ -19,8 +19,6 @@ export class TicketsController {
   }
 
   async deleteTicketById(ctx: Context): Promise<void> {
-    ctx.context.ticket_id = ctx.params.id;
-
     await this.ticketsService.deleteTicketById(ctx.params.id);
 
     ctx.status = HttpStatusCodes.NO_CONTENT;

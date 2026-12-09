@@ -355,13 +355,18 @@ describe('DELETE /v1/tickets/:id', function () {
       });
     });
 
-    it('should reject a missing X-Request-Id with 400', async function () {
-      const { status, data: body } = await API.deleteTicketById(ticket.id);
+    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
+      'should reject a missing %s with 400',
+      async function (header) {
+        const { [header]: _missing, ...rest } = headers;
 
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers should have required property 'x-request-id'"]` },
-      });
-    });
+        const { status, data: body } = await API.deleteTicketById(ticket.id, rest);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: `["headers should have required property '${header}'"]` },
+        });
+      },
+    );
   });
 });

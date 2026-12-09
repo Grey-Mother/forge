@@ -18,7 +18,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
-- `DELETE /v1/tickets/:id`: Delete a ticket and its station records; `204`, or `404` when it does not exist
+- `DELETE /v1/tickets/:id`: Delete a ticket and its station records; `204`, or `404` when it does not exist. Requires `X-User-Id`
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check

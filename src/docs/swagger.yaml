@@ -88,6 +88,7 @@ paths:
         - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
         - in: path
           name: id
           required: true
