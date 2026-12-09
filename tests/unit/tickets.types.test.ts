@@ -1,7 +1,9 @@
 import {
+  ListTicketsQuery,
   StationRequested,
   Ticket,
   createTicketSchema,
+  listTicketsQuerySchema,
   stationRequestedSchema,
   ticketSchema,
 } from '../../src/servers/tickets/tickets.types';
@@ -143,5 +145,18 @@ describe('stationRequestedSchema', function () {
     ['an unknown field', { ...event, revision: 1 }],
   ])('should reject %s', function (_label, input) {
     expect(stationRequestedSchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe('listTicketsQuerySchema', function () {
+  it('should read page and limit as numbers, whether the validator coerced them or not', function () {
+    const expected: ListTicketsQuery = { status: 'ready', sort: '-modified', page: 2, limit: 10 };
+
+    expect(listTicketsQuerySchema.parse({ ...expected, page: '2', limit: '10' })).toEqual(expected);
+    expect(listTicketsQuerySchema.parse(expected)).toEqual(expected);
+  });
+
+  it('should leave what was not sent out, so the defaults apply', function () {
+    expect(listTicketsQuerySchema.parse({})).toEqual({});
   });
 });

@@ -1,9 +1,9 @@
+import { StationRequested, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { Common, Headers } from '../../src/helpers/constants';
 import { NotFoundError } from '../../src/helpers/errors';
-import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import { env } from '../../src/helpers/env';
 import { randomUUID } from 'crypto';
@@ -113,6 +113,71 @@ describe('When publishing station.requested', function () {
       expect.any(String),
     );
     expect(logger.info).not.toHaveBeenCalled();
+  });
+});
+
+describe('When listing tickets', function () {
+  const list = vi.fn();
+  const count = vi.fn();
+  const ticketsModel = { list, count } as unknown as TicketsModel;
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  let data: TicketSummary[];
+  let userId: string;
+  let total: number;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    userId = randomUUID();
+    data = [{ id: randomUUID() } as TicketSummary];
+    total = 7;
+
+    list.mockResolvedValue(data);
+    count.mockResolvedValue(total);
+  });
+
+  it('should default to the first page, the default page size and newest first', async function () {
+    const expected = { metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total }, data };
+
+    expect(await ticketsService.listTickets({})).toEqual(expected);
+
+    expect(list).toHaveBeenCalledWith(
+      {},
+      { sort: '-created', page: 1, limit: Common.DEFAULT_PAGE_SIZE },
+    );
+    expect(count).toHaveBeenCalledWith({});
+  });
+
+  it('should page and count with the same filters', async function () {
+    const filters = { status: 'ready', user_id: userId } as const;
+    const paging = { sort: 'modified', page: 3, limit: 2 } as const;
+    const expected = { metadata: { limit: paging.limit, page: paging.page, total }, data };
+
+    expect(await ticketsService.listTickets({ ...filters, ...paging })).toEqual(expected);
+
+    expect(list).toHaveBeenCalledWith(filters, paging);
+    expect(count).toHaveBeenCalledWith(filters);
+  });
+
+  it('should put metadata before data', async function () {
+    expect(Object.keys(await ticketsService.listTickets({}))).toEqual(['metadata', 'data']);
+  });
+
+  it('should never ask for more than the maximum page size', async function () {
+    const { metadata } = await ticketsService.listTickets({ limit: Common.MAX_PAGE_SIZE + 1 });
+
+    expect(metadata).toEqual({ limit: Common.MAX_PAGE_SIZE, page: 1, total });
+    expect(list).toHaveBeenCalledWith(
+      {},
+      { sort: '-created', page: 1, limit: Common.MAX_PAGE_SIZE },
+    );
+  });
+
+  it('should let a database error reach the caller', async function () {
+    const err: Error = new Error('connection terminated');
+    count.mockRejectedValue(err);
+
+    await expect(ticketsService.listTickets({})).rejects.toBe(err);
   });
 });
 
