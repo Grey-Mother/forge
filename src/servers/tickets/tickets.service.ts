@@ -1,6 +1,8 @@
 import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { TicketFilters, TicketList } from './tickets.types';
 import { stationRequestedSchema } from './tickets.types';
+import { Pagination } from '../../middlewares/paginate';
 import { NotFoundError } from '../../helpers/errors';
 import { Headers } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
@@ -20,6 +22,16 @@ export class TicketsService {
     const ticket: Ticket = await this.ticketsModel.create(input, userId);
 
     return ticket;
+  }
+
+  async listTickets(ctx: Context, filters: TicketFilters): Promise<TicketList> {
+    const pagination: Pagination = ctx.state.pagination;
+    const { page, limit } = pagination;
+
+    const { data, total } = await this.ticketsModel.list(filters, pagination);
+    const list: TicketList = { metadata: { limit, page, total }, data };
+
+    return list;
   }
 
   async deleteTicketById(ticketId: string): Promise<void> {

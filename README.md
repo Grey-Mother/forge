@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/koajs/koa/HEAD/docs/logo.png" alt="Koa Logo" width="480"/>
+  <img src="scripts/dependencies/forge.png" alt="Forge logo" width="480"/>
 </p>
 
-# forge
+# Forge
 
 Forge is the API of the software factory. It owns tickets and the stations they pass through, and is
 the only service that writes them to Postgres.
@@ -11,12 +11,13 @@ It is a Koa.js service with typed, validated configuration, Pino logging, reques
 OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
 `loadEnv.sh`.
 
-> **Status:** a ticket can be submitted, read back by ID and deleted. Nothing moves a ticket past `intake` yet.
+> **Status:** a ticket can be submitted, listed, read back by ID and deleted. Nothing moves a ticket past `intake` yet.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
+- `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
 - `DELETE /v1/tickets/:id`: Delete a ticket and its station records; `204`, or `404` when it does not exist
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
@@ -55,6 +56,9 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
 - **Stations:** one record per attempt of a station on the ticket: `id`, `name`, `status`, `attempt`.
+- **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
+  and combine with AND. `sort` is `-created` (default), `created`, `-modified` or `modified`, with
+  ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
 Not built yet: artifacts, and the runs that carry repository, model and cost for a station.
@@ -369,10 +373,10 @@ src/
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
     kafka/               # Kafka producer
-  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, getById, deleteById): routes, controller, service, model, types
+    tickets/             # /v1/tickets (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)
