@@ -1,7 +1,7 @@
 import { UnauthorizedError } from '../helpers/errors';
-import { Headers } from '../helpers/constants';
 import { Context, Middleware, Next } from 'koa';
-import { timingSafeEqual } from 'node:crypto';
+import { Headers } from '../helpers/constants';
+import { timingSafeEqual } from 'crypto';
 
 /** Accepts only `Authorization: Bearer <token>`, compared in constant time. */
 export function bearerAuth(token: string): Middleware {

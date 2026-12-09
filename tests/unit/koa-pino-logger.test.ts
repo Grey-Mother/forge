@@ -1,6 +1,7 @@
 import { koaPinoLogger } from '../../src/middlewares/koa-pino-logger';
-import { logger } from '../../src/helpers/logger';
 import type {} from 'koa-bodyparser'; // types ctx.request.body
+import { logger } from '../../src/helpers/logger';
+import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 import { vi } from 'vitest';
 
@@ -10,18 +11,25 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('When logging an inbound request', function () {
   const middleware = koaPinoLogger();
-  const requestBody = { status: 'succeeded', result: { plan_md: '## Goal' } };
-  const responseBody = { id: 'run-1', status: 'succeeded' };
+  const requestBody: Record<string, unknown> = {
+    status: 'succeeded',
+    result: { plan_md: '## Goal' },
+  };
+  const responseBody: Record<string, unknown> = { id: randomUUID(), status: 'succeeded' };
 
-  function contextFor(path: string): Context {
-    return {
+  // NOTE: a request the router matched to `route`, or matched to no route
+  function contextFor(path: string, route?: string): Context {
+    const ctx = {
       path,
       originalUrl: path,
+      _matchedRoute: route,
       context: {},
       query: {},
       request: { method: 'PATCH', querystring: '', headers: {}, body: requestBody },
       response: { status: 200, headers: {}, body: responseBody },
-    } as unknown as Context;
+    };
+
+    return ctx as unknown as Context;
   }
 
   beforeEach(function () {
@@ -29,7 +37,7 @@ describe('When logging an inbound request', function () {
   });
 
   it('should log the bodies of a ticket request', async function () {
-    await middleware(contextFor('/v1/tickets/ticket-1'), vi.fn());
+    await middleware(contextFor(`/v1/tickets/${randomUUID()}`, '/v1/tickets/:id'), vi.fn());
 
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -40,15 +48,29 @@ describe('When logging an inbound request', function () {
     );
   });
 
-  it.each(['/v1/tickets/ticket-1/runs/run-1', '/v1/tickets/ticket-1/runs/run-1/input'])(
-    'should leave the bodies of %s out',
-    async function (path) {
-      await middleware(contextFor(path), vi.fn());
-
-      const [[log]] = vi.mocked(logger.info).mock.calls as unknown as [[Record<string, object>]];
-
-      expect(log.request).not.toHaveProperty('body');
-      expect(log.response).not.toHaveProperty('body');
+  it.each([
+    { name: 'a run report', path: '/v1/tickets/1/runs/2', route: '/v1/tickets/:id/runs/:run_id' },
+    {
+      name: 'a run input',
+      path: '/v1/tickets/1/runs/2/input',
+      route: '/v1/tickets/:id/runs/:run_id/input',
     },
-  );
+    {
+      name: 'a run report in other letters',
+      path: '/V1/TICKETS/1/RUNS/2',
+      route: '/v1/tickets/:id/runs/:run_id',
+    },
+    {
+      name: 'a run report with a trailing slash',
+      path: '/v1/tickets/1/runs/2/',
+      route: '/v1/tickets/:id/runs/:run_id',
+    },
+  ])('should leave the bodies of $name out', async function ({ path, route }) {
+    await middleware(contextFor(path, route), vi.fn());
+
+    const [[log]] = vi.mocked(logger.info).mock.calls as unknown as [[Record<string, object>]];
+
+    expect(log.request).not.toHaveProperty('body');
+    expect(log.response).not.toHaveProperty('body');
+  });
 });

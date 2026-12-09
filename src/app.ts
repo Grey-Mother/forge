@@ -1,6 +1,6 @@
-import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
 import { TicketsService } from './servers/tickets/tickets.service';
+import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { ticketsRouter } from './servers/tickets/tickets.routes';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
@@ -8,7 +8,6 @@ import { healthRouter } from './servers/health/health.routes';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
 import { logger } from './helpers/logger';
-import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import Koa from 'koa';
@@ -27,8 +26,6 @@ import Koa from 'koa';
   });
 });
 
-const runReportPath: RegExp = /^\/v1\/tickets\/[^/]+\/runs\/[^/]+$/;
-
 async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
@@ -41,14 +38,7 @@ async function createApplication(
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
-  // Run reports carry whole output documents, so they may be up to 10mb; other bodies keep 1mb.
-  const parseBody: Koa.Middleware = bodyParser();
-  const parseRunReport: Koa.Middleware = bodyParser({ jsonLimit: '10mb' });
-  app.use((ctx, next) =>
-    ctx.method === 'PATCH' && runReportPath.test(ctx.path)
-      ? parseRunReport(ctx, next)
-      : parseBody(ctx, next),
-  );
+  // NOTE: bodies are parsed per route, so a run report's 10mb parser runs after its token check
   app.use(contextMiddleware());
 
   app.use(healthRouter());

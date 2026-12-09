@@ -1,10 +1,8 @@
+import { Common, Runs } from '../helpers/constants';
 import { Context, Middleware, Next } from 'koa';
-import { Common } from '../helpers/constants';
 import { logger } from '../helpers/logger';
 
 const excludedPaths: string[] = ['/health', '/metrics', '/favicon.ico'];
-// Run reports and inputs carry whole agent output documents; log their requests without bodies.
-const runPath: RegExp = /\/runs\//;
 
 export function koaPinoLogger(): Middleware {
   return async function (ctx: Context, next: Next): Promise<void> {
@@ -20,7 +18,8 @@ export function koaPinoLogger(): Middleware {
     const urlPrefix: string = _matchedRoute || originalUrl;
     const url: string = `${urlPrefix}?${request.querystring}`.replace(/\?$/, '');
     const elapsed: string = `${Date.now() - start.getTime()}ms`;
-    const logBodies: boolean = !runPath.test(ctx.path);
+    const isRunRoute: boolean = Runs.ROUTES.some((route: string) => route === _matchedRoute);
+    const logBodies: boolean = !isRunRoute;
     const log = {
       context,
       request: {
