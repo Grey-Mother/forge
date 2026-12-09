@@ -1,7 +1,10 @@
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { Headers } from '../../src/helpers/constants';
+import { TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { TicketList } from '../../src/servers/tickets/tickets.types';
+import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
+import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 
 describe('POST /v1/tickets', function () {
@@ -117,6 +120,11 @@ describe('POST /v1/tickets', function () {
         description: '["body/title should be string"]',
       },
       {
+        name: 'a tag longer than 100 characters',
+        change: { tags: ['a'.repeat(101)] },
+        description: '["body/tags[0] should NOT be longer than 100 characters"]',
+      },
+      {
         name: 'a missing description',
         change: { description: undefined },
         description: `["body should have required property 'description'"]`,
@@ -194,6 +202,310 @@ describe('POST /v1/tickets', function () {
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.BAD_REQUEST,
           body: { description: `["headers should have required property '${header}'"]` },
+        });
+      },
+    );
+  });
+});
+
+describe('GET /v1/tickets', function () {
+  const PAGE_SIZE: number = 2;
+
+  let headers: Record<string, string>;
+  let otherUserTicket: TicketSummary;
+  let seeded: TicketSummary[];
+  let otherUserId: string;
+  let projectId: string;
+  let userId: string;
+  let tag: string;
+
+  // NOTE: the table holds tickets of other tests, so every list is narrowed to this run's owner
+  const listTickets = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
+    API.listTickets({ user_id: userId, ...params }, headers);
+
+  const toSummary = ({ stations: _stations, ...summary }: Ticket): TicketSummary => summary;
+
+  // NOTE: in the order the API should return for a sort: by the field, then by id
+  const sortBy = (summaries: TicketSummary[], sort: string = '-created'): TicketSummary[] => {
+    const field: 'created' | 'modified' = sort.endsWith('created') ? 'created' : 'modified';
+    const direction: number = sort.startsWith('-') ? -1 : 1;
+
+    const sorted: TicketSummary[] = [...summaries].sort(
+      (a: TicketSummary, b: TicketSummary): number =>
+        direction * (a[field].localeCompare(b[field]) || a.id.localeCompare(b.id)),
+    );
+
+    return sorted;
+  };
+
+  beforeAll(async function () {
+    userId = uuid();
+    otherUserId = uuid();
+    projectId = uuid();
+    tag = uuid();
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
+
+    const ticketInput: CreateTicketInput = {
+      title: 'Remove the legacy checkout flag',
+      description: 'The flag has been fully rolled out since March.',
+      origin: 'api',
+      repositories: ['Grey-Mother/forge'],
+      dod: ['The flag is removed from the code and the config'],
+    };
+
+    const inputs: CreateTicketInput[] = [
+      ticketInput,
+      {
+        ...ticketInput,
+        risk: { level: 'R1' },
+        tags: ['first', tag, 'last'],
+        project_id: projectId,
+      },
+      { ...ticketInput, risk: { level: 'R2' }, tags: [tag] },
+      { ...ticketInput, risk: { level: 'R1' }, project_id: projectId },
+      ticketInput,
+    ];
+
+    // NOTE: created in parallel, so some may share a timestamp and then only the id orders them
+    const responses: AxiosResponse<any>[] = await Promise.all(
+      inputs.map((input: CreateTicketInput) =>
+        API.createTicket(input, { ...headers, [Headers.X_USER_ID]: userId }),
+      ),
+    );
+
+    const { data: otherUserCreated } = await API.createTicket(
+      { ...ticketInput, tags: [tag] },
+      { ...headers, [Headers.X_USER_ID]: otherUserId },
+    );
+
+    seeded = responses.map(({ data: ticket }) => toSummary(ticket));
+    otherUserTicket = toSummary(otherUserCreated);
+  });
+
+  describe('2xx', function () {
+    it('should return the newest tickets first with the default paging and no stations', async function () {
+      const { status, data: body } = await API.listTickets({}, headers);
+
+      const createdValues: string[] = body.data.map(({ created }: TicketSummary) => created);
+      const withStations: unknown[] = body.data.filter((item: object) => 'stations' in item);
+
+      expect({ status, metadata: body.metadata }).toEqual({
+        status: HttpStatusCodes.OK,
+        metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: expect.any(Number) },
+      });
+      expect(Object.keys(body)).toEqual(['metadata', 'data']);
+      expect(body.metadata.total).toBeGreaterThan(seeded.length);
+      expect(body.data.length).toBe(Math.min(body.metadata.total, Common.DEFAULT_PAGE_SIZE));
+      expect(createdValues).toEqual([...createdValues].sort().reverse());
+      expect(withStations).toEqual([]);
+    });
+
+    it.each([
+      { name: 'user_id, whoever makes the request', params: () => ({}), expected: [0, 1, 2, 3, 4] },
+      { name: 'status', params: () => ({ status: 'ready' }), expected: [0, 1, 2, 3, 4] },
+      { name: 'another status', params: () => ({ status: 'done' }), expected: [] },
+      { name: 'station', params: () => ({ station: 'intake' }), expected: [0, 1, 2, 3, 4] },
+      { name: 'another station', params: () => ({ station: 'build' }), expected: [] },
+      { name: 'risk R1', params: () => ({ risk: 'R1' }), expected: [1, 3] },
+      { name: 'risk R2', params: () => ({ risk: 'R2' }), expected: [2] },
+      { name: 'a risk no ticket has', params: () => ({ risk: 'R3' }), expected: [] },
+      { name: 'tag', params: () => ({ tag }), expected: [1, 2] },
+      { name: 'a tag among several', params: () => ({ tag: 'last' }), expected: [1] },
+      { name: 'a tag no ticket has', params: () => ({ tag: uuid() }), expected: [] },
+      { name: 'project_id', params: () => ({ project_id: projectId }), expected: [1, 3] },
+      { name: 'another project_id', params: () => ({ project_id: uuid() }), expected: [] },
+      { name: 'risk and tag', params: () => ({ risk: 'R1', tag }), expected: [1] },
+      { name: 'tag and project_id', params: () => ({ tag, project_id: projectId }), expected: [1] },
+    ])('should filter by $name', async function ({ params, expected }) {
+      const matching: TicketSummary[] = expected.map((index: number) => seeded[index]);
+
+      const { status, data: body } = await listTickets(params());
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: matching.length },
+          data: sortBy(matching),
+        },
+      });
+    });
+
+    it('should return the tickets of every user when user_id is not sent', async function () {
+      const { status, data: body } = await API.listTickets({ tag }, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 3 },
+          data: sortBy([seeded[1], seeded[2], otherUserTicket]),
+        },
+      });
+    });
+
+    it('should return only the tickets of the user in user_id', async function () {
+      const { status, data: body } = await listTickets({ user_id: otherUserId });
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
+          data: [otherUserTicket],
+        },
+      });
+    });
+
+    it.each(['-created', 'created', '-modified', 'modified'] as const)(
+      'should sort by %s, with ties ordered by id',
+      async function (sort) {
+        const { status, data: body } = await listTickets({ sort });
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: {
+            metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: seeded.length },
+            data: sortBy(seeded, sort),
+          },
+        });
+      },
+    );
+
+    it.each(['-created', 'created', '-modified', 'modified'] as const)(
+      'should page through sort=%s without repeating or skipping a ticket',
+      async function (sort) {
+        const pages: number = Math.ceil(seeded.length / PAGE_SIZE);
+        const responses: AxiosResponse<any>[] = await Promise.all(
+          Array.from({ length: pages }, (_page, index: number) =>
+            listTickets({ sort, page: index + 1, limit: PAGE_SIZE }),
+          ),
+        );
+
+        const paged: { metadata: TicketList['metadata'][]; data: TicketSummary[] } = {
+          metadata: responses.map(({ data: body }) => body.metadata),
+          data: responses.flatMap(({ data: body }) => body.data),
+        };
+
+        expect(paged).toEqual({
+          metadata: Array.from({ length: pages }, (_page, index: number) => ({
+            limit: PAGE_SIZE,
+            page: index + 1,
+            total: seeded.length,
+          })),
+          data: sortBy(seeded, sort),
+        });
+      },
+    );
+
+    it('should return the slice of the requested page', async function () {
+      const { status, data: body } = await listTickets({ page: 2, limit: PAGE_SIZE });
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          metadata: { limit: PAGE_SIZE, page: 2, total: seeded.length },
+          data: sortBy(seeded).slice(PAGE_SIZE, PAGE_SIZE * 2),
+        },
+      });
+    });
+
+    it('should return no tickets and the same total for a page past the end', async function () {
+      const page: number = seeded.length + 1;
+
+      const { status, data: body } = await listTickets({ page, limit: PAGE_SIZE });
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { metadata: { limit: PAGE_SIZE, page, total: seeded.length }, data: [] },
+      });
+    });
+
+    it('should return no tickets and total 0 when nothing matches', async function () {
+      const { status, data: body } = await listTickets({ user_id: uuid() });
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 0 }, data: [] },
+      });
+    });
+
+    it('should accept the maximum limit', async function () {
+      const { status, data: body } = await listTickets({ limit: Common.MAX_PAGE_SIZE });
+
+      expect({ status, metadata: body.metadata }).toEqual({
+        status: HttpStatusCodes.OK,
+        metadata: { limit: Common.MAX_PAGE_SIZE, page: 1, total: seeded.length },
+      });
+    });
+  });
+
+  describe('4xx', function () {
+    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
+      'should reject a missing %s with 400',
+      async function (header) {
+        const { [header]: _missing, ...rest } = headers;
+
+        const { status, data: body } = await API.listTickets({}, rest);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: `["headers should have required property '${header}'"]` },
+        });
+      },
+    );
+
+    // NOTE: calls the API directly, so the query string really is status=ready&status=done
+    it('should reject a filter sent twice with 400', async function () {
+      const params: URLSearchParams = new URLSearchParams([
+        ['status', 'ready'],
+        ['status', 'done'],
+      ]);
+
+      const { status, data: body } = await API.listTickets(params, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description:
+            '["query/status should be string","query/status should be equal to one of the allowed values [ready,in_progress,waiting,done,cancelled,failed,rolled_back]"]',
+        },
+      });
+    });
+
+    // NOTE: each value breaks one swagger rule (enum, format, length or range)
+    it.each([
+      [
+        'status',
+        'open',
+        '["query/status should be equal to one of the allowed values [ready,in_progress,waiting,done,cancelled,failed,rolled_back]"]',
+      ],
+      [
+        'station',
+        'qa',
+        '["query/station should be equal to one of the allowed values [intake,plan,build,review,deploy]"]',
+      ],
+      ['risk', 'R4', '["query/risk should be equal to one of the allowed values [R0,R1,R2,R3]"]'],
+      ['project_id', '__not_a_uuid__', '["query/project_id should match format \\"uuid\\""]'],
+      [
+        'sort',
+        'title',
+        '["query/sort should be equal to one of the allowed values [-created,created,-modified,modified]"]',
+      ],
+      ['tag', '', '["query/tag should NOT be shorter than 1 characters"]'],
+      ['tag', 'a'.repeat(101), '["query/tag should NOT be longer than 100 characters"]'],
+      ['user_id', '', '["query/user_id should NOT be shorter than 1 characters"]'],
+      ['user_id', 'a'.repeat(101), '["query/user_id should NOT be longer than 100 characters"]'],
+      ['page', 0, '["query/page should be >= 1"]'],
+      ['page', 10001, '["query/page should be <= 10000"]'],
+      ['page', 'Infinity', '["query/page should be <= 10000"]'],
+      ['limit', 0, '["query/limit should be >= 1"]'],
+      ['limit', Common.MAX_PAGE_SIZE + 1, `["query/limit should be <= ${Common.MAX_PAGE_SIZE}"]`],
+    ])(
+      'should reject %s=%s with 400',
+      async function (param: string, value: unknown, description: string) {
+        const { status, data: body } = await listTickets({ [param]: value });
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description },
         });
       },
     );
