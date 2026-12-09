@@ -90,6 +90,59 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
 The table also holds the gate decisions and the merge, which the next tickets wire to endpoints.
 
+The same pipeline as a flow. Each box is the ticket's station and status. A miss is a run that ended
+`incomplete` or `failed`, or timed out. Edges marked GM-025 come from gate decisions and the GitHub
+merge hook, which that ticket wires to endpoints.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+
+    plan: plan · in_progress
+    planGate: plan · waiting<br/>plan_approval gate open
+    build: build · in_progress
+    review: review · in_progress
+    reviewGate: review · waiting<br/>code_review gate open
+    merging: review · in_progress<br/>merge requested
+    person: waiting for a person<br/>no gate, stays at its station
+
+    [*] --> plan: created, R1 to R3 or no risk
+    [*] --> build: created, R0
+
+    plan --> planGate: succeeded, R2 R3 or no risk
+    plan --> build: succeeded, R1
+    plan --> plan: first miss, retry
+    plan --> failed: second miss, agent failed
+    plan --> person: second miss, incomplete or timeout
+
+    planGate --> build: approved (GM-025)
+    planGate --> plan: changes requested, comment goes in the task (GM-025)
+    planGate --> cancelled: rejected (GM-025)
+
+    build --> review: succeeded
+    build --> build: first miss, retry
+    build --> person: second miss
+
+    review --> reviewGate: every PR approve, R1 to R3
+    review --> merging: every PR approve, R0
+    review --> person: changes requested or comment
+    review --> review: first miss, retry
+    review --> person: second miss
+
+    reviewGate --> merging: approved (GM-025)
+    reviewGate --> person: changes requested (GM-025)
+    reviewGate --> cancelled: rejected (GM-025)
+
+    merging --> done: PRs merged (GM-025)
+
+    done --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+Anything else (a report for a station the ticket is not at, a gate decision while nothing waits) is
+refused with `409` and changes nothing.
+
 **Runs.** Forge saves every run (a `stations` row, `requested`) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run, with `STATE_API_TOKEN` as its
