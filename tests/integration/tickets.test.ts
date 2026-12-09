@@ -1,4 +1,4 @@
-import { TicketSort, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { ListTicketsQuery, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -220,7 +220,10 @@ describe('GET /v1/tickets', function () {
   const toSummary = ({ stations: _stations, ...summary }: Ticket): TicketSummary => summary;
 
   // The order the API should return for a sort: by the field, then by id
-  const sortBy = (summaries: TicketSummary[], sort: TicketSort = '-created'): TicketSummary[] => {
+  const sortBy = (
+    summaries: TicketSummary[],
+    sort: ListTicketsQuery['sort'] = '-created',
+  ): TicketSummary[] => {
     const field: 'created' | 'modified' = sort.endsWith('created') ? 'created' : 'modified';
     const direction: number = sort.startsWith('-') ? -1 : 1;
 
@@ -444,7 +447,25 @@ describe('GET /v1/tickets', function () {
       },
     );
 
-    // Each value breaks one swagger rule (enum, format or range)
+    // Calls the API directly, so the query string really is status=ready&status=done
+    it('should reject a filter sent twice with 400', async function () {
+      const params: URLSearchParams = new URLSearchParams([
+        ['status', 'ready'],
+        ['status', 'done'],
+      ]);
+
+      const { status, data: body } = await API.listTickets(params, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description:
+            '["query/status should be string","query/status should be equal to one of the allowed values [ready,in_progress,waiting,done,cancelled,failed,rolled_back]"]',
+        },
+      });
+    });
+
+    // Each value breaks one swagger rule (enum, format, length or range)
     it.each([
       [
         'status',
@@ -463,6 +484,8 @@ describe('GET /v1/tickets', function () {
         'title',
         '["query/sort should be equal to one of the allowed values [-created,created,-modified,modified]"]',
       ],
+      ['tag', '', '["query/tag should NOT be shorter than 1 characters"]'],
+      ['user_id', '', '["query/user_id should NOT be shorter than 1 characters"]'],
       ['page', 0, '["query/page should be >= 1"]'],
       ['limit', 0, '["query/limit should be >= 1"]'],
       ['limit', Common.MAX_PAGE_SIZE + 1, `["query/limit should be <= ${Common.MAX_PAGE_SIZE}"]`],

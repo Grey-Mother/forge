@@ -1,4 +1,5 @@
 import { StationRequested, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { ListTicketsQuery, TicketList } from '../../src/servers/tickets/tickets.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -121,14 +122,14 @@ describe('When listing tickets', function () {
   const count = vi.fn();
   const ticketsModel = { list, count } as unknown as TicketsModel;
   const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  let query: ListTicketsQuery;
   let data: TicketSummary[];
-  let userId: string;
   let total: number;
 
   beforeEach(function () {
     vi.resetAllMocks();
 
-    userId = randomUUID();
+    query = { status: 'ready', user_id: randomUUID(), sort: 'modified', page: 3, limit: 2 };
     data = [{ id: randomUUID() } as TicketSummary];
     total = 7;
 
@@ -136,48 +137,37 @@ describe('When listing tickets', function () {
     count.mockResolvedValue(total);
   });
 
-  it('should default to the first page, the default page size and newest first', async function () {
-    const expected = { metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total }, data };
+  it('should page and count with the same query and build the metadata', async function () {
+    const expected: TicketList = {
+      metadata: { limit: query.limit, page: query.page, total },
+      data,
+    };
 
-    expect(await ticketsService.listTickets({})).toEqual(expected);
+    expect(await ticketsService.listTickets(query)).toEqual(expected);
 
-    expect(list).toHaveBeenCalledWith(
-      {},
-      { sort: '-created', page: 1, limit: Common.DEFAULT_PAGE_SIZE },
-    );
-    expect(count).toHaveBeenCalledWith({});
-  });
-
-  it('should page and count with the same filters', async function () {
-    const filters = { status: 'ready', user_id: userId } as const;
-    const paging = { sort: 'modified', page: 3, limit: 2 } as const;
-    const expected = { metadata: { limit: paging.limit, page: paging.page, total }, data };
-
-    expect(await ticketsService.listTickets({ ...filters, ...paging })).toEqual(expected);
-
-    expect(list).toHaveBeenCalledWith(filters, paging);
-    expect(count).toHaveBeenCalledWith(filters);
+    expect(list).toHaveBeenCalledWith(query);
+    expect(count).toHaveBeenCalledWith(query);
   });
 
   it('should put metadata before data', async function () {
-    expect(Object.keys(await ticketsService.listTickets({}))).toEqual(['metadata', 'data']);
+    expect(Object.keys(await ticketsService.listTickets(query))).toEqual(['metadata', 'data']);
   });
 
   it('should never ask for more than the maximum page size', async function () {
-    const { metadata } = await ticketsService.listTickets({ limit: Common.MAX_PAGE_SIZE + 1 });
+    const { metadata } = await ticketsService.listTickets({
+      ...query,
+      limit: Common.MAX_PAGE_SIZE + 1,
+    });
 
-    expect(metadata).toEqual({ limit: Common.MAX_PAGE_SIZE, page: 1, total });
-    expect(list).toHaveBeenCalledWith(
-      {},
-      { sort: '-created', page: 1, limit: Common.MAX_PAGE_SIZE },
-    );
+    expect(metadata).toEqual({ limit: Common.MAX_PAGE_SIZE, page: query.page, total });
+    expect(list).toHaveBeenCalledWith({ ...query, limit: Common.MAX_PAGE_SIZE });
   });
 
   it('should let a database error reach the caller', async function () {
     const err: Error = new Error('connection terminated');
     count.mockRejectedValue(err);
 
-    await expect(ticketsService.listTickets({})).rejects.toBe(err);
+    await expect(ticketsService.listTickets(query)).rejects.toBe(err);
   });
 });
 

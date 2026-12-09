@@ -156,7 +156,9 @@ describe('listTicketsQuerySchema', function () {
     expect(listTicketsQuerySchema.parse(expected)).toEqual(expected);
   });
 
-  it('should leave what was not sent out, so the defaults apply', function () {
-    expect(listTicketsQuerySchema.parse({})).toEqual({});
+  it('should default to the first page, the default page size and newest first', function () {
+    const expected: ListTicketsQuery = { sort: '-created', page: 1, limit: 25 };
+
+    expect(listTicketsQuerySchema.parse({})).toEqual(expected);
   });
 });
