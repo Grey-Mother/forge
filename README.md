@@ -259,7 +259,8 @@ How the chart runs Forge:
 `chart/forge/templates/_helpers.tpl` in the same pull request.** Every variable is required, so a
 pod started without one exits at once. CI checks this (`chart:lint`).
 
-A release publishes the chart with the release's version, next to the image
+A release publishes the chart with the release's version, next to the image with the same version
+as its tag: chart `1.2.3` runs image `tags:1.2.3` unless you set `image.tag`
 (see [release:tag](#releasetag)).
 
 ## Environment variables
@@ -442,7 +443,7 @@ Images are named after the branch that built them:
   hash of the original, so two branches never share a tag: `feat/Add_Thing` becomes
   `feat-add-thing-cd12a21d`
 - `main`: `ghcr.io/<owner>/<repo>/main:main`
-- a release: `ghcr.io/<owner>/<repo>/tags:<version>`
+- a release: `ghcr.io/<owner>/<repo>/tags:<version>`, such as `tags:1.2.3`
 
 They are listed under **Packages** in the repository sidebar; each tag's "OS / Arch" tab shows
 `linux/amd64` and `linux/arm64`. The end of the `build:merge` log shows the same, or check from a
@@ -460,13 +461,28 @@ GitHub runs it from the copy of the workflow on `main`.
 
 ### release:tag
 
-Run it from the Actions tab on `main`, once the `main` build has finished. It needs no input:
-[semantic-release](https://semantic-release.gitbook.io) reads the commits since the last tag and picks
-the next version (`fix:` → patch, `feat:` → minor, breaking change → major), creates the git tag and a
-GitHub release with notes, then tags the current `main` image as `tags:<version>` and publishes the
-Helm chart with the same version to `oci://ghcr.io/<owner>/charts/forge`. With no `feat:` or
-`fix:` commit since the last tag the run fails and releases nothing, so PR titles must follow
-[Conventional Commits](https://www.conventionalcommits.org).
+Run it from the Actions tab on `main`, once the `main` build has passed. It needs no input and
+stops before releasing anything when the `deploy:branch` run of the commit it would release has not
+passed, because the release image is that run's image.
+
+[semantic-release](https://semantic-release.gitbook.io) (configured in `.releaserc.yaml`) reads the
+commits since the last tag and picks the next version (`fix:` → patch, `feat:` → minor, breaking
+change → major). With no `feat:` or `fix:` commit since the last tag the run fails and releases
+nothing, so PR titles must follow [Conventional Commits](https://www.conventionalcommits.org).
+
+One release, one version everywhere. For `1.2.3`:
+
+| What                       | Where                                                                |
+| -------------------------- | -------------------------------------------------------------------- |
+| `package.json` `version`   | commit `chore(release): 1.2.3 [skip ci]`, pushed to `main`           |
+| git tag and GitHub release | `v1.2.3`, on that commit                                             |
+| image                      | `ghcr.io/<owner>/<repo>/tags:1.2.3`, the `main` image retagged       |
+| Helm chart                 | `oci://ghcr.io/<owner>/charts/forge`, version and appVersion `1.2.3` |
+
+Do not edit the `version` in `package.json` by hand; the release sets it. The version commit starts
+no build, so the release image is the one built from the commit before it: the two differ only in
+that `version`, which nothing in Forge reads. `chart/forge/Chart.yaml` keeps `0.0.0` in git, and the
+version is set when the chart is packaged.
 
 ### Repository settings
 
@@ -475,6 +491,15 @@ The workflows expect a few things that live in the GitHub settings, not in this 
 - **Automatically delete head branches** (General), so merged branches trigger `delete:branch`.
 - **Required status checks** on `main` (Rules → Rulesets): `lint`, `tests:unit`, `tests:integration`,
   `build:amd64`, `build:arm64`, `build:merge`.
+- **`release:tag` must be able to push to `main`.** It pushes the version commit with the workflow's
+  own token, as `github-actions[bot]`. A rule on `main` that requires status checks or pull requests
+  rejects that push, and the release then fails before it has tagged anything. With such a rule,
+  run semantic-release in `tags.yaml` with the token of a GitHub App that is on the ruleset's bypass
+  list.
+- **Package visibility** (each package's own settings page): a package is private when a workflow
+  first creates it. Make `charts/forge` and `forge/tags` public after the first release, or run
+  `helm registry login ghcr.io` before installing and give the cluster a pull secret
+  (`imagePullSecrets`).
 - **Dependabot security updates** off (Advanced Security): Dependabot pushes get a read-only token, so
   their `build` jobs cannot push an image. Alerts can stay on.
 - The workflows run on pushes to this repository only, so a pull request from a fork runs no checks.
@@ -587,5 +612,6 @@ src/
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 chart/forge/             # Helm chart
+.releaserc.yaml          # semantic-release config, used by the release:tag workflow
 loadEnv.sh               # .env generator (with setv)
 ```

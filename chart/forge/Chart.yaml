@@ -2,8 +2,8 @@ apiVersion: v2
 name: forge
 description: Forge, the API of the Grey-Mother software factory. Owns tickets and the stations they pass through, stores them in Postgres and publishes station requests to Kafka.
 type: application
-# Placeholders. The release workflow packages the chart with the version of the release and, as
-# appVersion, the tag of the image released with it.
+# Placeholders. The release workflow packages the chart with the release's version as both: the
+# image released with it has that version as its tag, and appVersion is the default image tag.
 version: 0.0.0
 appVersion: '0.0.0'
 home: https://github.com/Grey-Mother/forge
