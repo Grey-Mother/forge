@@ -28,43 +28,19 @@ export class TicketsService {
    */
   async getRunInput(ctx: Context): Promise<RunInput> {
     const ticket: Ticket = ctx.state.ticket;
-    const runId: string = ctx.params.run_id;
-    const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
-    const isCancelled: boolean = ticket.status === 'cancelled';
-
-    if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
-
-    if (isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
-
-    if (isCancelled) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
-
+    const run: StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
     const isPlanRun: boolean = run.name === 'plan';
+    const isCodeRun: boolean = run.name === 'build';
 
     if (isPlanRun) return this.getPlanRunInput(ticket);
 
-    const from: AgentStation | undefined = INPUT_STATIONS[run.name];
-
-    if (!from) throw new NotFoundError(`Run '${runId}' has no input`);
-
-    const output: Record<string, unknown> | undefined =
-      await this.ticketsModel.getLatestSucceededOutput(ticket.id, from);
-    const isCodeRun: boolean = run.name === 'build';
+    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
 
     if (output) return output;
 
-    if (!isCodeRun) throw new NotFoundError(`Run '${runId}' has no input`);
+    if (!isCodeRun) throw new NotFoundError(`Run '${run.id}' has no input`);
 
-    const { skipPlan }: RiskPipeline = pipelineOf(ticket.risk?.level);
-
-    // NOTE: a ticket that skips plan has no plan; on any other risk the approved plan is missing
-    if (!skipPlan) {
-      logger.warn(
-        { context: ctx.context, ticket_id: ticket.id, run_id: run.id },
-        'Code run without a plan; giving it the task',
-      );
-    }
-
-    return this.getPlanRunInput(ticket);
+    return this.getPlanlessCodeRunInput(ctx.context, ticket, run);
   }
 
   async listTickets(ctx: Context, filters: TicketFilters): Promise<TicketList> {
@@ -139,5 +115,52 @@ export class TicketsService {
     const input: PlanRunInput = { task: sections.join('\n\n') };
 
     return input;
+  }
+
+  // NOTE: a run can take input until it ends or its ticket is cancelled
+  private getOpenRun(ticket: Ticket, runId: string): StationRecord {
+    const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
+    const isCancelled: boolean = ticket.status === 'cancelled';
+
+    if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+    if (isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
+
+    if (isCancelled) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
+
+    return run;
+  }
+
+  // NOTE: the latest succeeded output of the station this run builds on: plan for code, code for review
+  private async getPreviousOutput(
+    ticket: Ticket,
+    run: StationRecord,
+  ): Promise<Record<string, unknown> | undefined> {
+    const from: AgentStation | undefined = INPUT_STATIONS[run.name];
+
+    if (!from) return undefined;
+
+    const output: Record<string, unknown> | undefined =
+      await this.ticketsModel.getLatestSucceededOutput(ticket.id, from);
+
+    return output;
+  }
+
+  // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
+  private getPlanlessCodeRunInput(
+    context: RequestContext,
+    ticket: Ticket,
+    run: StationRecord,
+  ): Promise<PlanRunInput> {
+    const { skipPlan }: RiskPipeline = pipelineOf(ticket.risk?.level);
+
+    if (!skipPlan) {
+      logger.warn(
+        { context, ticket_id: ticket.id, run_id: run.id },
+        'Code run without a plan; giving it the task',
+      );
+    }
+
+    return this.getPlanRunInput(ticket);
   }
 }

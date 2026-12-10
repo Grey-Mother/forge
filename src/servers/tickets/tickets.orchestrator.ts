@@ -187,31 +187,22 @@ export class TicketsOrchestrator {
     reported: RunReport,
     countsAs?: EndedRunStatus,
   ): Promise<Recorded> {
-    const unchanged: Recorded = { run: this.toRecord(run), changed: false };
     const log = {
-      context,
-      ticket_id: ticket.id,
-      ticket_key: ticket.key,
+      ...this.logFields(context, ticket),
       run_id: run.id,
       stored: run.status,
       reported: reported.status,
     };
-    const isRepeat: boolean = run.status === reported.status;
-    const isCancelled: boolean = ticket.status === 'cancelled';
 
-    if (isRepeat) return unchanged;
-
-    if (isCancelled || isEnded(run.status)) {
-      logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
-
-      return unchanged;
-    }
+    if (this.isIgnored(ticket, run, reported, log))
+      return { run: this.toRecord(run), changed: false };
 
     const { report, verdicts }: CheckedReport = this.checkReport(run, reported, log);
     const updated: Run = await model.updateRun(run.id, report);
+    const recorded: Recorded = { run: this.toRecord(updated), changed: true };
     const { status } = report;
 
-    if (!isEnded(status)) return { run: this.toRecord(updated), changed: true };
+    if (!isEnded(status)) return recorded;
 
     const current: PipelineTicket = this.withRun(ticket, updated);
     const input: RunEndedInput = {
@@ -223,7 +214,20 @@ export class TicketsOrchestrator {
     };
     const applied: Applied = await this.apply(model, context, current, input, report.reason);
 
-    return { run: this.toRecord(updated), changed: true, applied };
+    return { ...recorded, applied };
+  }
+
+  // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one
+  private isIgnored(ticket: PipelineTicket, run: Run, reported: RunReport, log: object): boolean {
+    const isRepeat: boolean = run.status === reported.status;
+    const isTooLate: boolean = ticket.status === 'cancelled' || isEnded(run.status);
+
+    if (isRepeat) return true;
+
+    if (isTooLate)
+      logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
+
+    return isTooLate;
   }
 
   // NOTE: still requested or running past its timeout, as read under the lock
@@ -244,42 +248,64 @@ export class TicketsOrchestrator {
     input: PipelineInput,
     reason?: string,
   ): Promise<Applied> {
-    const state: PipelineState = {
-      status: ticket.status,
-      station: ticket.station,
-      ...(ticket.risk && { risk: ticket.risk.level }),
-    };
+    const state: PipelineState = this.toState(ticket);
     const next: Transition | undefined = transition(state, input);
     const log = {
-      context,
-      ticket_id: ticket.id,
-      ticket_key: ticket.key,
+      ...this.logFields(context, ticket),
       reason: reason?.slice(0, Runs.LOGGED_REASON_LENGTH),
     };
 
-    if (!next) {
-      logger.warn({ ...log, state, input }, 'Refused an input that does not fit');
+    if (!next) return this.refuse(log, ticket, state, input);
 
-      throw new ConflictError(
-        `Ticket '${ticket.id}' is ${ticket.status} at ${ticket.station}; it cannot take ${input.type}`,
-      );
-    }
-
-    const requested: RequestedRun[] = [];
-
-    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
-    for (const action of next.actions) {
-      const run: RequestedRun | undefined = await this.perform(model, ticket, action, log);
-
-      if (run) requested.push(run);
-    }
-
+    const requested: RequestedRun[] = await this.performAll(model, ticket, next.actions, log);
     const runs: Run[] = [...ticket.stations, ...requested];
     const updated: Ticket = await model.updateState(ticket.id, next.state, runs);
 
     this.logMove(log, ticket, next);
 
     return { ticket: updated, requested };
+  }
+
+  private toState(ticket: PipelineTicket): PipelineState {
+    const state: PipelineState = {
+      status: ticket.status,
+      station: ticket.station,
+      ...(ticket.risk && { risk: ticket.risk.level }),
+    };
+
+    return state;
+  }
+
+  private refuse(
+    log: object,
+    ticket: PipelineTicket,
+    state: PipelineState,
+    input: PipelineInput,
+  ): never {
+    logger.warn({ ...log, state, input }, 'Refused an input that does not fit');
+
+    throw new ConflictError(
+      `Ticket '${ticket.id}' is ${ticket.status} at ${ticket.station}; it cannot take ${input.type}`,
+    );
+  }
+
+  // NOTE: answers the runs the actions requested
+  private async performAll(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    actions: readonly PipelineAction[],
+    log: object,
+  ): Promise<RequestedRun[]> {
+    const requested: RequestedRun[] = [];
+
+    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
+    for (const action of actions) {
+      const run: RequestedRun | undefined = await this.perform(model, ticket, action, log);
+
+      if (run) requested.push(run);
+    }
+
+    return requested;
   }
 
   // NOTE: answers the run an action requested, if it requested one
@@ -352,6 +378,13 @@ export class TicketsOrchestrator {
         // and the normal retry follows
       }
     }
+  }
+
+  // NOTE: the fields every log line about a ticket carries
+  private logFields(context: RequestContext, ticket: PipelineTicket) {
+    const fields = { context, ticket_id: ticket.id, ticket_key: ticket.key };
+
+    return fields;
   }
 
   private findRun(ticket: PipelineTicket, runId: string): Run | undefined {
