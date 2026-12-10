@@ -4,6 +4,7 @@ import {
   boolean,
   integer,
   bigint,
+  varchar,
   unique,
   text,
   uuid,
@@ -57,4 +58,13 @@ export const stations = pgTable(
   (table) => [unique().on(table.ticket_id, table.name, table.attempt)],
 );
 
-// TODO: add the artifacts table (and the Ticket `artifacts` field) once its shape is agreed.
+// NOTE: url is at most 512 characters, so the plain unique constraint fits a btree index entry
+export const artifacts = pgTable('artifacts', {
+  id: uuid('id').primaryKey(),
+  type: text('type').notNull(),
+  name: varchar('name', { length: 300 }).notNull(),
+  url: varchar('url', { length: 512 }).notNull().unique(),
+  user_id: text('user_id').notNull(),
+  created: bigint('created', { mode: 'number' }).notNull(),
+  modified: bigint('modified', { mode: 'number' }).notNull(),
+});
