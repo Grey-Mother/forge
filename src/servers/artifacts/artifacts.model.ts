@@ -1,5 +1,5 @@
+import { ArtifactFilters, ArtifactPage, CreateArtifactInput } from './artifacts.types';
 import { artifacts } from '../../integrations/postgres/postgres.definitions';
-import { ArtifactFilters, CreateArtifactInput } from './artifacts.types';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { Artifact, artifactSchema } from './artifacts.types';
@@ -47,16 +47,18 @@ export class ArtifactsModel {
   async list(
     filters: ArtifactFilters,
     { limit, offset, sort, sortBy }: Pagination,
-  ): Promise<{ data: Artifact[]; total: number }> {
+  ): Promise<ArtifactPage> {
     const column: PgColumn = this.isModified(sortBy) ? artifacts.modified : artifacts.created;
     const order: typeof asc = this.isAsc(sort) ? asc : desc;
     const where: SQL | undefined = this.toWhere(filters);
+    const byColumn: SQL = order(column);
+    const byId: SQL = order(artifacts.id);
 
     const rows: { artifact: ArtifactRow; total: number }[] = await this.db
       .select({ artifact: artifacts, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(artifacts)
       .where(where)
-      .orderBy(order(column), order(artifacts.id))
+      .orderBy(byColumn, byId)
       .limit(limit)
       .offset(offset);
 
@@ -68,11 +70,12 @@ export class ArtifactsModel {
     return { data, total };
   }
 
-  // NOTE: answers the deleted row's id, or undefined when no artifact has that id
   async deleteById(artifactId: string): Promise<Pick<ArtifactRow, 'id'> | undefined> {
+    const where: SQL = eq(artifacts.id, artifactId);
+
     const [deleted]: Pick<ArtifactRow, 'id'>[] = await this.db
       .delete(artifacts)
-      .where(eq(artifacts.id, artifactId))
+      .where(where)
       .returning({ id: artifacts.id });
 
     return deleted;

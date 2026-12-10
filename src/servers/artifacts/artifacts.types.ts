@@ -5,13 +5,13 @@ export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
 // NOTE: a reference to a resource; Forge stores the url and never opens it
 export const artifactSchema = z
   .object({
-    id: z.uuid(),
+    id: z.string(),
     type: z.enum(ARTIFACT_TYPES),
     name: z.string(),
     url: z.string(),
     user_id: z.string(),
-    created: z.iso.datetime(),
-    modified: z.iso.datetime(),
+    created: z.string(),
+    modified: z.string(),
   })
   .strict();
 
@@ -37,6 +37,11 @@ export interface ArtifactList {
     total: number;
   };
   data: Artifact[];
+}
+
+export interface ArtifactPage {
+  data: Artifact[];
+  total: number;
 }
 
 // NOTE: created is false when an artifact with the same url already existed

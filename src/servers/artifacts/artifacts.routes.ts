@@ -7,7 +7,7 @@ import { Context, Middleware } from 'koa';
 import Router from '@koa/router';
 
 export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
-  const router = new Router({ prefix: '/v1/artifacts' });
+  const router: Router = new Router({ prefix: '/v1/artifacts' });
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   const artifactsController: ArtifactsController = new ArtifactsController(artifactsService);
 
@@ -27,5 +27,7 @@ export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
     artifactsController.deleteArtifactById(ctx),
   );
 
-  return router.routes() as Middleware;
+  const routes: Middleware = router.routes() as Middleware;
+
+  return routes;
 }
