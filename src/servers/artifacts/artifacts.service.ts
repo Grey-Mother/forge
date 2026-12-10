@@ -2,6 +2,7 @@ import { ArtifactFilters, ArtifactList, CreatedArtifact } from './artifacts.type
 import { Artifact, ArtifactPage, CreateArtifactInput } from './artifacts.types';
 import { Pagination } from '../../middlewares/paginate';
 import { NotFoundError } from '../../helpers/errors';
+import { DeletedArtifact } from './artifacts.types';
 import { ArtifactsModel } from './artifacts.model';
 import { Headers } from '../../helpers/constants';
 import { Context } from 'koa';
@@ -35,7 +36,7 @@ export class ArtifactsService {
 
   async listArtifacts(ctx: Context, filters: ArtifactFilters): Promise<ArtifactList> {
     const pagination: Pagination = ctx.state.pagination;
-    const { page, limit } = pagination;
+    const { page, limit }: Pagination = pagination;
     const { data, total }: ArtifactPage = await this.artifactsModel.list(filters, pagination);
     const list: ArtifactList = { metadata: { limit, page, total }, data };
 
@@ -44,7 +45,7 @@ export class ArtifactsService {
 
   async deleteArtifactById(ctx: Context): Promise<void> {
     const artifactId: string = ctx.params.id;
-    const deleted: { id: string } | undefined = await this.artifactsModel.deleteById(artifactId);
+    const deleted: DeletedArtifact | undefined = await this.artifactsModel.deleteById(artifactId);
 
     if (!deleted) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
   }

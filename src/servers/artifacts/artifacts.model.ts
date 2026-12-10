@@ -1,8 +1,8 @@
 import { ArtifactFilters, ArtifactPage, CreateArtifactInput } from './artifacts.types';
+import { Artifact, artifactSchema, DeletedArtifact } from './artifacts.types';
 import { artifacts } from '../../integrations/postgres/postgres.definitions';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { Artifact, artifactSchema } from './artifacts.types';
 import { and, asc, desc, eq, SQL, sql } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
 import { PgColumn } from 'drizzle-orm/pg-core';
@@ -63,17 +63,16 @@ export class ArtifactsModel {
       .offset(offset);
 
     const data: Artifact[] = rows.map(({ artifact }) => this.toArtifact(artifact));
-
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(artifacts, where);
 
     return { data, total };
   }
 
-  async deleteById(artifactId: string): Promise<Pick<ArtifactRow, 'id'> | undefined> {
+  async deleteById(artifactId: string): Promise<DeletedArtifact | undefined> {
     const where: SQL = eq(artifacts.id, artifactId);
 
-    const [deleted]: Pick<ArtifactRow, 'id'>[] = await this.db
+    const [deleted]: DeletedArtifact[] = await this.db
       .delete(artifacts)
       .where(where)
       .returning({ id: artifacts.id });
@@ -100,7 +99,7 @@ export class ArtifactsModel {
   }
 
   private toWhere(filters: ArtifactFilters): SQL | undefined {
-    const { type, user_id } = filters;
+    const { type, user_id }: ArtifactFilters = filters;
     const conditions: SQL[] = [];
 
     if (type !== undefined) conditions.push(eq(artifacts.type, type));
@@ -112,7 +111,7 @@ export class ArtifactsModel {
   }
 
   private toArtifact(row: ArtifactRow): Artifact {
-    const { created, modified, ...rest } = row;
+    const { created, modified, ...rest }: ArtifactRow = row;
 
     const artifact: Artifact = artifactSchema.parse({
       ...rest,

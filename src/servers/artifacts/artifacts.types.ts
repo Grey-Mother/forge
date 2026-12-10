@@ -44,6 +44,8 @@ export interface ArtifactPage {
   total: number;
 }
 
+export type DeletedArtifact = Pick<Artifact, 'id'>;
+
 // NOTE: created is false when an artifact with the same url already existed
 export interface CreatedArtifact {
   artifact: Artifact;
