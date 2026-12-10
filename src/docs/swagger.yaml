@@ -12,7 +12,9 @@ info:
 
     Every ticket and artifact request needs an `X-Request-Id` header, which is used to follow the
     request in the logs. Every artifact request and some ticket requests also need `X-User-Id`, the
-    user who makes the request.
+    user who makes the request. The agent pod's run
+    routes (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and
+    forge makes one up when it is not.
 servers:
   - url: http://localhost:3000
 
@@ -45,7 +47,7 @@ paths:
         `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
         query parameter for that. `metadata.total` is the number of matching tickets over all pages.
 
-        Example: `GET /v1/tickets?status=ready&tag=cleanup&sort=-modified&page=1&limit=25`
+        Example: `GET /v1/tickets?status=in_progress&tag=cleanup&sort=-modified&page=1&limit=25`
       tags:
         - Tickets
       parameters:
@@ -116,7 +118,7 @@ paths:
                     title: Remove the legacy checkout flag
                     description: The flag has been fully rolled out since March.
                     type: chore
-                    status: ready
+                    status: in_progress
                     origin: ui
                     risk:
                       level: R1
@@ -128,7 +130,7 @@ paths:
                     project_id: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
                     pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
-                    station: intake
+                    station: plan
                     auto_approve: false
                     config_version: 1
                     created: '2026-12-08T10:15:00.000Z'
@@ -141,7 +143,11 @@ paths:
     post:
       operationId: createTicket
       summary: Submit a ticket
-      description: Runs the intake gate. A ticket is saved as ready or not saved at all; there are no drafts.
+      description: >-
+        Runs the intake gate, then starts the ticket's pipeline. A ticket is saved or not saved at all;
+        there are no drafts. The saved ticket is in_progress at plan (build for R0) with one requested
+        run, and station.requested is published for that run after the commit. A failed publish still
+        answers 201: the run stays requested until the timeout sweep fails and retries it.
       tags:
         - Tickets
       parameters:
@@ -197,7 +203,7 @@ paths:
     delete:
       operationId: deleteTicketById
       summary: Delete a ticket by ID
-      description: Hard delete. The ticket's station records are deleted with it.
+      description: Hard delete. The ticket's station and gate records are deleted with it.
       tags:
         - Tickets
       parameters:
@@ -219,6 +225,85 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+
+  /v1/tickets/{id}/runs/{run_id}/input:
+    get:
+      operationId: getRunInput
+      summary: Get what a run starts from
+      description: >-
+        Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
+        A code run gets the output document of the ticket's latest succeeded plan run, or the same task
+        when the ticket skipped plan (R0). A review run gets the output document of the latest
+        succeeded code run, and 404 when there is none. A run that has ended, or a run of a cancelled
+        ticket, has no input: 404, so a stale pod does not start work. `X-Request-Id` is optional
+        here.
+      tags:
+        - Runs
+      parameters:
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: The run's input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunInput'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/runs/{run_id}:
+    patch:
+      operationId: reportRun
+      summary: Report a run's progress
+      description: >-
+        Called by the agent pod. Only requested -> running, and requested or running -> succeeded |
+        incomplete | failed, change anything: a run may end without running first. The run_id is the
+        idempotency key: the same status again, a report on a run that already ended and a report for a
+        cancelled ticket answer 200 and change nothing. A run that ends moves the ticket on; 409 when
+        the ticket's state cannot take it. A succeeded review run without a known verdict on every pull
+        request is recorded as failed with reason `invalid review output`, its output kept, and is
+        retried like any failed run. The `error` of a run that did not succeed is stored as its reason,
+        cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
+        the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
+        503 when the ticket stays locked or the database is too slow; the report can be sent again.
+        `X-Request-Id` is optional here.
+      tags:
+        - Runs
+      parameters:
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunReport'
+      responses:
+        '200':
+          description: The run after the report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StationRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/artifacts:
     get:
@@ -356,6 +441,24 @@ components:
         minLength: 1
       description: The user who makes the request
 
+    TicketId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Ticket ID
+
+    RunId:
+      in: path
+      name: run_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Run ID, the ID of the run's station record
+
     ArtifactId:
       in: path
       name: id
@@ -395,6 +498,20 @@ components:
 
     NotFound:
       description: Not Found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: The ticket's state cannot take this change
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    PayloadTooLarge:
+      description: The body is over the route's limit
       content:
         application/json:
           schema:
@@ -450,6 +567,13 @@ components:
                 user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                 created: '2026-12-08T10:15:00.000Z'
                 modified: '2026-12-08T10:15:00.000Z'
+
+    ServiceUnavailable:
+      description: A lock or statement timeout; the request can be sent again
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
     HealthResponse:
@@ -817,7 +941,9 @@ components:
 
     StationRecord:
       type: object
-      description: One attempt of a station on the ticket. Written by the Run API, never by the tickets endpoints.
+      description: >-
+        One run: an attempt of a station on the ticket. Its id is the run_id. Written by forge and the
+        run reports, never by the tickets endpoints.
       required:
         - id
         - name
@@ -831,14 +957,83 @@ components:
         name:
           $ref: '#/components/schemas/Station'
         status:
-          type: string
-          # TODO: the run statuses are not agreed yet
-          example: done
+          $ref: '#/components/schemas/RunStatus'
         attempt:
           type: integer
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+      additionalProperties: false
+
+    RunStatus:
+      type: string
+      enum: [requested, running, succeeded, incomplete, failed]
+      description: requested -> running -> succeeded | incomplete | failed
+      example: succeeded
+
+    RunReport:
+      type: object
+      description: >-
+        {status: running} when the agent starts. When the run ends, the agent's output document, of
+        which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
+        result.reviews[].verdict (at least one, each approve, request_changes or comment; otherwise
+        the run is recorded as failed). Only status is checked here. The whole document is stored as
+        it is, so the agent can add fields. Up to 10 MB.
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [running, succeeded, incomplete, failed]
+          example: succeeded
+        error:
+          type: string
+          nullable: true
+          example: null
+      # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
+      additionalProperties: true
+      example:
+        version: 1
+        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
+        agent_type: review
+        status: succeeded
+        error: null
+        result:
+          reviews:
+            - repo: Grey-Mother/forge
+              number: 87
+              verdict: approve
+
+    RunInput:
+      description: >-
+        A task built from the ticket (plan runs, and code runs of a ticket that skipped plan), or the
+        output document of the run this run continues from, as that run reported it.
+      anyOf:
+        - $ref: '#/components/schemas/PlanRunInput'
+        - type: object
+          description: An output document
+          additionalProperties: true
+      example:
+        version: 1
+        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
+        agent_type: plan
+        status: succeeded
+        error: null
+        result:
+          title: Remove the legacy checkout flag
+          plan_md: "## Goal\n\nRemove the flag and its config."
+
+    PlanRunInput:
+      type: object
+      required:
+        - task
+      properties:
+        task:
+          type: string
+          description: Markdown built from the ticket's title, description and done criteria
+          example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
       additionalProperties: false
 
     ErrorResponse:

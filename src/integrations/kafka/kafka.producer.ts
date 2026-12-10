@@ -1,3 +1,4 @@
+import { Kafka } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
 import * as KafkaJS from 'kafkajs';
@@ -69,7 +70,7 @@ export class KafkaProducer {
 
     return {
       // The boot check guards the topic; a send must not recreate it.
-      producer: kafka.producer({ allowAutoTopicCreation: false }),
+      producer: kafka.producer({ allowAutoTopicCreation: false, retry: Kafka.PRODUCER_RETRY }),
       admin: kafka.admin(),
     };
   }

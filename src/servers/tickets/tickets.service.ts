@@ -1,14 +1,17 @@
-import { CreateTicketInput, StationRequested, Ticket } from './tickets.types';
+import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
+import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
+import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
-import { TicketFilters, TicketList } from './tickets.types';
-import { stationRequestedSchema } from './tickets.types';
+import { GateRow } from '../../integrations/postgres/postgres.types';
+import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
 import { NotFoundError } from '../../helpers/errors';
 import { Headers } from '../../helpers/constants';
+import { pipelineOf } from './tickets.transition';
+import { RiskPipeline } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
-import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 
 export class TicketsService {
@@ -17,11 +20,27 @@ export class TicketsService {
     private readonly producer: KafkaProducer,
   ) {}
 
-  async createTicket(ctx: Context, input: CreateTicketInput): Promise<Ticket> {
-    const userId: string = ctx.get(Headers.X_USER_ID);
-    const ticket: Ticket = await this.ticketsModel.create(input, userId);
+  /**
+   * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
+   * succeeded plan run's output document, or the task when the ticket skipped plan (R0); a review
+   * run the latest succeeded code run's output document. A run that has ended, or a run of a
+   * cancelled ticket, has no input.
+   */
+  async getRunInput(ctx: Context): Promise<RunInput> {
+    const ticket: Ticket = ctx.state.ticket;
+    const run: StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
+    const isPlanRun: boolean = run.name === 'plan';
+    const isCodeRun: boolean = run.name === 'build';
 
-    return ticket;
+    if (isPlanRun) return this.getPlanRunInput(ticket);
+
+    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
+
+    if (output) return output;
+
+    if (!isCodeRun) throw new NotFoundError(`Run '${run.id}' has no input`);
+
+    return this.getPlanlessCodeRunInput(ctx.context, ticket, run);
   }
 
   async listTickets(ctx: Context, filters: TicketFilters): Promise<TicketList> {
@@ -41,23 +60,20 @@ export class TicketsService {
   }
 
   /**
-   * Asks forge-controller to deploy an agent for a station. Every call is a new run with its own
-   * run_id. Keyed by ticket_key, so the events of one ticket go to the same partition.
+   * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
+   * ticket_key, so the events of one ticket go to the same partition.
    */
   async publishStationRequested(
-    ctx: Context,
-    input: Omit<StationRequested, 'run_id'>,
+    context: RequestContext,
+    input: StationRequested,
   ): Promise<StationRequested> {
-    const event: StationRequested = stationRequestedSchema.parse({
-      ...input,
-      run_id: randomUUID(),
-    });
-
-    const requestId: string | undefined = ctx.context[Headers.X_REQUEST_ID];
-    const { run_id, ticket_key, station, attempt } = event;
-    const log = { context: ctx.context, run_id, ticket_key, station, attempt };
+    const requestId: string | undefined = context[Headers.X_REQUEST_ID];
+    const { run_id, ticket_id, ticket_key, station, attempt } = input;
+    const log = { context, run_id, ticket_id, ticket_key, station, attempt };
 
     try {
+      const event: StationRequested = stationRequestedSchema.parse(input);
+
       await this.producer.send({
         topic: env.KAFKA_STATION_REQUESTED_TOPIC,
         acks: env.KAFKA_ACKS,
@@ -69,14 +85,82 @@ export class TicketsService {
           },
         ],
       });
+
+      logger.info(log, 'Published station.requested');
+
+      return event;
     } catch (err) {
       logger.error({ err, ...log }, 'Failed to publish station.requested');
 
       throw err;
     }
+  }
 
-    logger.info(log, 'Published station.requested');
+  // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan
+  private async getPlanRunInput(ticket: Ticket): Promise<PlanRunInput> {
+    const { id, title, description, dod } = ticket;
+    const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
+      id,
+      'plan_approval',
+      'changes_requested',
+    );
 
-    return event;
+    const sections: string[] = [
+      `# ${title}`,
+      description,
+      `## Done when\n\n${dod.map((item) => `- ${item}`).join('\n')}`,
+      ...(changes?.comment ? [`## Changes requested on the last plan\n\n${changes.comment}`] : []),
+    ];
+
+    const input: PlanRunInput = { task: sections.join('\n\n') };
+
+    return input;
+  }
+
+  // NOTE: a run can take input until it ends or its ticket is cancelled
+  private getOpenRun(ticket: Ticket, runId: string): StationRecord {
+    const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
+    const isCancelled: boolean = ticket.status === 'cancelled';
+
+    if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+    if (isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
+
+    if (isCancelled) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
+
+    return run;
+  }
+
+  // NOTE: the latest succeeded output of the station this run builds on: plan for code, code for review
+  private async getPreviousOutput(
+    ticket: Ticket,
+    run: StationRecord,
+  ): Promise<Record<string, unknown> | undefined> {
+    const from: AgentStation | undefined = INPUT_STATIONS[run.name];
+
+    if (!from) return undefined;
+
+    const output: Record<string, unknown> | undefined =
+      await this.ticketsModel.getLatestSucceededOutput(ticket.id, from);
+
+    return output;
+  }
+
+  // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
+  private getPlanlessCodeRunInput(
+    context: RequestContext,
+    ticket: Ticket,
+    run: StationRecord,
+  ): Promise<PlanRunInput> {
+    const { skipPlan }: RiskPipeline = pipelineOf(ticket.risk?.level);
+
+    if (!skipPlan) {
+      logger.warn(
+        { context, ticket_id: ticket.id, run_id: run.id },
+        'Code run without a plan; giving it the task',
+      );
+    }
+
+    return this.getPlanRunInput(ticket);
   }
 }

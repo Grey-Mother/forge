@@ -4,14 +4,16 @@ import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { ArtifactsModel } from './artifacts.model';
 import { Context, Middleware } from 'koa';
+import bodyParser from 'koa-bodyparser';
 import Router from '@koa/router';
 
 export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
   const router: Router = new Router({ prefix: '/v1/artifacts' });
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   const artifactsController: ArtifactsController = new ArtifactsController(artifactsService);
+  const parseBody: Middleware = bodyParser();
 
-  router.post('/', validate, (ctx: Context): Promise<void> =>
+  router.post('/', parseBody, validate, (ctx: Context): Promise<void> =>
     artifactsController.createArtifact(ctx),
   );
 

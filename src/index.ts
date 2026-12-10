@@ -1,11 +1,13 @@
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
+import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
-import { Pg, Postgres } from './integrations/postgres';
+import { TicketsService } from './servers/tickets/tickets.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
+import { Pg, Postgres } from './integrations/postgres';
+import { Callback, exit } from './helpers/utils';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';
-import { Callback, exit } from './helpers/utils';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
 
@@ -14,9 +16,11 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   await producer.connect();
 
   const ticketsModel: TicketsModel = new TicketsModel(pg);
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, producer);
+  const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(ticketsModel, ticketsService);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
 
-  const app = await createApplication(ticketsModel, artifactsModel, producer);
+  const app = await createApplication(ticketsModel, ticketsService, orchestrator, artifactsModel);
   const server: Server = http.createServer();
   const callback: Callback = app.callback();
 
@@ -27,9 +31,11 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     void callback(req, res);
   });
 
+  orchestrator.startSweep();
+
   register({
     server,
-    clients,
+    clients: [...clients, orchestrator],
     events: ['SIGINT', 'SIGTERM'],
     shutdownDelay: env.SERVER_SHUTDOWN_DELAY,
     forceShutdownTimeout: env.SERVER_SHUTDOWN_TIMEOUT,

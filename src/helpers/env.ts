@@ -1,14 +1,28 @@
-import { cleanEnv, str, num, bool, makeValidator } from 'envalid';
+import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
+import { Common } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-// envalid's num() accepts floats; ports and timeouts must be whole numbers.
-const int = makeValidator<number>((input: string): number => {
+function toInt(input: string): number {
   const coerced = Number(input);
   if (!Number.isInteger(coerced)) throw new Error(`Expected an integer, got "${input}"`);
   return coerced;
-});
+}
+
+// envalid's num() accepts floats; ports and timeouts must be whole numbers.
+const int = makeValidator<number>(toInt);
+
+// NOTE: a whole number between `min` and `max`, for values that break things when set too low or high
+function intBetween(min: number, max: number): RequiredValidatorSpec<number> {
+  return makeValidator<number>((input: string): number => {
+    const coerced: number = toInt(input);
+    if (coerced < min || coerced > max) {
+      throw new Error(`Expected between ${min} and ${max}, got "${input}"`);
+    }
+    return coerced;
+  })();
+}
 
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
@@ -31,6 +45,13 @@ const env = cleanEnv(process.env, {
   KAFKA_ACKS: num({ choices: [-1, 1] }),
   KAFKA_STATION_REQUESTED_TOPIC: str(),
   TICKET_KEY_PREFIX: str(),
+  // How often the timeout sweep looks for stuck runs (ms). Node runs a longer timer after 1 ms.
+  RUN_SWEEP_INTERVAL: intBetween(1_000, Common.MAX_TIMER_DELAY),
+  // A run still requested this long after it was created is failed (ms).
+  RUN_REQUESTED_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY),
+  // A run still running this long after it started is failed (ms). At least the Job's 55-minute
+  // deadline, or the sweep would fail runs the pod is still working on.
+  RUN_RUNNING_TIMEOUT: intBetween(3_300_000, Common.MAX_TIMER_DELAY),
 });
 
 export { env };

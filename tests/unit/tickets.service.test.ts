@@ -1,9 +1,12 @@
-import { StationRequested, TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { TicketFilters, TicketList } from '../../src/servers/tickets/tickets.types';
+import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
+import { buildRun, buildTicket } from '../utils/builders';
 import { NotFoundError } from '../../src/helpers/errors';
 import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
@@ -22,9 +25,12 @@ vi.mock('../../src/helpers/logger', () => ({
 }));
 
 describe('When publishing station.requested', function () {
-  const input: Omit<StationRequested, 'run_id'> = {
+  const input: StationRequested = {
+    run_id: randomUUID(),
+    ticket_id: randomUUID(),
     ticket_key: 'FAC-123',
     station: 'build',
+    agent_type: 'code',
     attempt: 2,
     repositories: ['ludeo/forge'],
   };
@@ -32,19 +38,19 @@ describe('When publishing station.requested', function () {
   const producer = { send } as unknown as KafkaProducer;
   const ticketsService: TicketsService = new TicketsService({} as TicketsModel, producer);
   let requestId: string;
-  let ctx: Context;
+  let context: RequestContext;
 
   beforeEach(function () {
     vi.resetAllMocks();
 
     requestId = randomUUID();
-    ctx = { context: { [Headers.X_REQUEST_ID]: requestId } } as Context;
+    context = { [Headers.X_REQUEST_ID]: requestId };
   });
 
   it('should send the event keyed by ticket_key with the request id and the configured acks', async function () {
-    const event: StationRequested = await ticketsService.publishStationRequested(ctx, input);
+    const event: StationRequested = await ticketsService.publishStationRequested(context, input);
 
-    expect(event).toEqual({ ...input, run_id: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(event).toEqual(input);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith({
       topic: env.KAFKA_STATION_REQUESTED_TOPIC,
@@ -52,15 +58,16 @@ describe('When publishing station.requested', function () {
       messages: [
         {
           key: input.ticket_key,
-          value: JSON.stringify(event),
+          value: JSON.stringify(input),
           headers: { [Headers.X_REQUEST_ID]: requestId },
         },
       ],
     });
     expect(logger.info).toHaveBeenCalledWith(
       {
-        context: ctx.context,
-        run_id: event.run_id,
+        context,
+        run_id: input.run_id,
+        ticket_id: input.ticket_id,
         ticket_key: input.ticket_key,
         station: input.station,
         attempt: input.attempt,
@@ -69,52 +76,210 @@ describe('When publishing station.requested', function () {
     );
   });
 
-  it('should generate a new run_id on every call', async function () {
-    const first: StationRequested = await ticketsService.publishStationRequested(ctx, input);
-    const second: StationRequested = await ticketsService.publishStationRequested(ctx, input);
-
-    expect(second.run_id).not.toEqual(first.run_id);
-  });
-
   it('should share one producer between concurrent calls', async function () {
     const calls: number = 5;
+    const runIds: string[] = Array.from({ length: calls }, () => randomUUID());
+
     const events: StationRequested[] = await Promise.all(
-      Array.from({ length: calls }, () => ticketsService.publishStationRequested(ctx, input)),
+      runIds.map((run_id) => ticketsService.publishStationRequested(context, { ...input, run_id })),
     );
 
     expect(send).toHaveBeenCalledTimes(calls);
-    expect(new Set(events.map((event) => event.run_id)).size).toBe(calls);
+    expect(events.map((event) => event.run_id)).toEqual(runIds);
   });
 
   it('should send without the header when the request has no id', async function () {
-    ctx = { context: {} } as Context;
-
-    await ticketsService.publishStationRequested(ctx, input);
+    await ticketsService.publishStationRequested({}, input);
 
     expect(send.mock.calls[0][0].messages[0].headers).toEqual({});
   });
 
-  it('should throw before sending an invalid event', async function () {
-    const invalid = { ...input, attempt: 0 };
-
-    await expect(ticketsService.publishStationRequested(ctx, invalid)).rejects.toBeInstanceOf(
-      ZodError,
-    );
+  it.each([
+    { name: 'attempt 0', invalid: { ...input, attempt: 0 } },
+    { name: 'a missing run_id', invalid: { ...input, run_id: undefined } },
+    { name: 'an unknown agent_type', invalid: { ...input, agent_type: 'deploy' } },
+  ])('should log and throw before sending an event with $name', async function ({ invalid }) {
+    await expect(
+      ticketsService.publishStationRequested(context, invalid as StationRequested),
+    ).rejects.toBeInstanceOf(ZodError);
 
     expect(send).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(ZodError), ticket_key: input.ticket_key }),
+      'Failed to publish station.requested',
+    );
   });
 
   it('should let a send error reach the caller', async function () {
     const err: Error = new Error('broker unavailable');
     send.mockRejectedValue(err);
 
-    await expect(ticketsService.publishStationRequested(ctx, input)).rejects.toBe(err);
+    await expect(ticketsService.publishStationRequested(context, input)).rejects.toBe(err);
 
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ err, ticket_key: input.ticket_key, station: input.station }),
+      expect.objectContaining({ err, run_id: input.run_id, ticket_key: input.ticket_key }),
       expect.any(String),
     );
     expect(logger.info).not.toHaveBeenCalled();
+  });
+});
+
+describe('When getting the input of a run', function () {
+  const model = { getLatestGate: vi.fn(), getLatestSucceededOutput: vi.fn() };
+  const ticketsService: TicketsService = new TicketsService(
+    model as unknown as TicketsModel,
+    {} as KafkaProducer,
+  );
+  const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
+  const ticket: Ticket = buildTicket({
+    title: 'Remove the legacy checkout flag',
+    description: 'The flag has been fully rolled out since March.',
+    dod: ['The flag is removed', 'The config is cleaned up'],
+  });
+  const task: string = [
+    '# Remove the legacy checkout flag',
+    'The flag has been fully rolled out since March.',
+    '## Done when\n\n- The flag is removed\n- The config is cleaned up',
+  ].join('\n\n');
+
+  // NOTE: the agent pod's request for `runId`, with the ticket ticketById read
+  function requestFor(read: Ticket, runId: string): Context {
+    const ctx = { context, state: { ticket: read }, params: { id: read.id, run_id: runId } };
+
+    return ctx as unknown as Context;
+  }
+
+  function inputOf(run: StationRecord, changes: Partial<Ticket> = {}): Promise<RunInput> {
+    const read: Ticket = { ...ticket, ...changes, stations: [run] };
+
+    return ticketsService.getRunInput(requestFor(read, run.id));
+  }
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+  });
+
+  it('should build a plan run task from the ticket', async function () {
+    const run: StationRecord = buildRun({ name: 'plan' });
+    const expected: PlanRunInput = { task };
+
+    const input: RunInput = await inputOf(run);
+
+    expect(input).toEqual(expected);
+    expect(model.getLatestGate).toHaveBeenCalledWith(
+      ticket.id,
+      'plan_approval',
+      'changes_requested',
+    );
+  });
+
+  it('should add the comment of a plan approval that asked for changes', async function () {
+    const run: StationRecord = buildRun({ name: 'plan', attempt: 2 });
+    const comment: string = 'Keep the flag in the admin panel.';
+    const expected: PlanRunInput = {
+      task: `${task}\n\n## Changes requested on the last plan\n\n${comment}`,
+    };
+
+    model.getLatestGate.mockResolvedValue({ comment });
+
+    const input: RunInput = await inputOf(run);
+
+    expect(input).toEqual(expected);
+  });
+
+  it.each([
+    { name: 'code', station: 'build', from: 'plan' },
+    { name: 'review', station: 'review', from: 'build' },
+  ] as const)(
+    'should give a $name run the latest succeeded $from output',
+    async function ({ station, from }) {
+      const run: StationRecord = buildRun({ name: station });
+      const output: Record<string, unknown> = { status: 'succeeded', result: { from } };
+
+      model.getLatestSucceededOutput.mockResolvedValue(output);
+
+      const input: RunInput = await inputOf(run);
+
+      expect(input).toEqual(output);
+      expect(model.getLatestSucceededOutput).toHaveBeenCalledWith(ticket.id, from);
+    },
+  );
+
+  it('should quietly give the code run of an R0 ticket, which skipped plan, the task', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const expected: PlanRunInput = { task };
+
+    model.getLatestSucceededOutput.mockResolvedValue(undefined);
+
+    const input: RunInput = await inputOf(run, { risk: { level: 'R0' } });
+
+    expect(input).toEqual(expected);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'R1', changes: { risk: { level: 'R1' } } },
+    { name: 'R3', changes: { risk: { level: 'R3' } } },
+    { name: 'no risk', changes: {} },
+  ] as const)(
+    'should give a code run on $name without a succeeded plan the task, and warn',
+    async function ({ changes }) {
+      const run: StationRecord = buildRun({ name: 'build' });
+      const expected: PlanRunInput = { task };
+
+      model.getLatestSucceededOutput.mockResolvedValue(undefined);
+
+      const input: RunInput = await inputOf(run, changes);
+
+      expect(input).toEqual(expected);
+      expect(logger.warn).toHaveBeenCalledWith(
+        { context, ticket_id: ticket.id, run_id: run.id },
+        expect.any(String),
+      );
+    },
+  );
+
+  it('should answer not found for a review run with no succeeded code output', async function () {
+    const run: StationRecord = buildRun({ name: 'review' });
+
+    model.getLatestSucceededOutput.mockResolvedValue(undefined);
+
+    await expect(inputOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no input`));
+  });
+
+  it('should answer not found for a station no agent runs', async function () {
+    const run: StationRecord = buildRun({ name: 'deploy' });
+
+    await expect(inputOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no input`));
+  });
+
+  it.each([
+    { name: 'succeeded', status: 'succeeded' },
+    { name: 'was incomplete', status: 'incomplete' },
+    { name: 'failed', status: 'failed' },
+  ] as const)('should answer not found for a run that $name', async function ({ status }) {
+    const run: StationRecord = buildRun({ name: 'plan', status });
+
+    await expect(inputOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has ended`));
+  });
+
+  it('should answer not found for a requested run of a cancelled ticket', async function () {
+    const run: StationRecord = buildRun({ name: 'plan', status: 'requested' });
+
+    await expect(inputOf(run, { status: 'cancelled' })).rejects.toEqual(
+      new NotFoundError(`Ticket '${ticket.id}' was cancelled`),
+    );
+
+    expect(model.getLatestGate).not.toHaveBeenCalled();
+  });
+
+  it('should answer not found for a run of another ticket', async function () {
+    const runId: string = randomUUID();
+    const read: Ticket = { ...ticket, stations: [buildRun()] };
+
+    await expect(ticketsService.getRunInput(requestFor(read, runId))).rejects.toEqual(
+      new NotFoundError(`Run '${runId}' does not exist`),
+    );
   });
 });
 

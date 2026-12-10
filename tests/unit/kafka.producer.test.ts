@@ -37,8 +37,11 @@ describe('KafkaProducer', function () {
     kafkaProducer = new KafkaProducer();
   });
 
-  it('should create a producer that cannot auto-create topics', function () {
-    expect(createProducer).toHaveBeenCalledWith({ allowAutoTopicCreation: false });
+  it('should create a producer that cannot auto-create topics and retries a send briefly', function () {
+    expect(createProducer).toHaveBeenCalledWith({
+      allowAutoTopicCreation: false,
+      retry: { retries: 3, maxRetryTime: 1_000 },
+    });
   });
 
   describe('When connecting', function () {

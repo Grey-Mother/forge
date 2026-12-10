@@ -27,11 +27,15 @@ export class ArtifactsController {
   }
 
   async getArtifactById(ctx: Context): Promise<void> {
+    ctx.context.artifact_id = ctx.params.id;
+
     ctx.body = await this.artifactsService.getArtifactById(ctx);
     ctx.status = HttpStatusCodes.OK;
   }
 
   async deleteArtifactById(ctx: Context): Promise<void> {
+    ctx.context.artifact_id = ctx.params.id;
+
     await this.artifactsService.deleteArtifactById(ctx);
 
     ctx.status = HttpStatusCodes.NO_CONTENT;

@@ -1,7 +1,8 @@
+import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
+import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
-import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { ticketsRouter } from './servers/tickets/tickets.routes';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
@@ -9,7 +10,6 @@ import { healthRouter } from './servers/health/health.routes';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
 import { logger } from './helpers/logger';
-import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import Koa from 'koa';
@@ -30,8 +30,9 @@ import Koa from 'koa';
 
 async function createApplication(
   ticketsModel: TicketsModel,
+  ticketsService: TicketsService,
+  orchestrator: TicketsOrchestrator,
   artifactsModel: ArtifactsModel,
-  producer: KafkaProducer,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
@@ -40,11 +41,11 @@ async function createApplication(
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
-  app.use(bodyParser());
+  // NOTE: bodies are parsed per route, so a run report's 10mb parser runs after its token check
   app.use(contextMiddleware());
 
   app.use(healthRouter());
-  app.use(ticketsRouter(ticketsModel, producer));
+  app.use(ticketsRouter(ticketsModel, ticketsService, orchestrator));
   app.use(artifactsRouter(artifactsModel));
 
   return app;

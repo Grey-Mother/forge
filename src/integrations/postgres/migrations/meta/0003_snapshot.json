@@ -1,11 +1,11 @@
 {
-  "id": "d361031a-7471-4bad-8a10-4ffb2ce86022",
+  "id": "c9e6e7c6-3e4d-403b-8df7-987c69c67f21",
   "prevId": "738e7542-6cfa-44e3-8ab8-21a8e7ed6327",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "public.artifacts": {
-      "name": "artifacts",
+    "public.gates": {
+      "name": "gates",
       "schema": "",
       "columns": {
         "id": {
@@ -14,29 +14,41 @@
           "primaryKey": true,
           "notNull": true
         },
-        "type": {
-          "name": "type",
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
-          "type": "varchar(300)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "url": {
-          "name": "url",
-          "type": "varchar(512)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
+        "status": {
+          "name": "status",
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided": {
+          "name": "decided",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "comment": {
+          "name": "comment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created": {
           "name": "created",
@@ -51,18 +63,58 @@
           "notNull": true
         }
       },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "artifacts_url_unique": {
-          "name": "artifacts_url_unique",
-          "nullsNotDistinct": false,
+      "indexes": {
+        "gates_ticket_kind_status_created_idx": {
+          "name": "gates_ticket_kind_status_created_idx",
           "columns": [
-            "url"
-          ]
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
+      "foreignKeys": {
+        "gates_ticket_id_tickets_id_fk": {
+          "name": "gates_ticket_id_tickets_id_fk",
+          "tableFrom": "gates",
+          "tableTo": "tickets",
+          "columnsFrom": [
+            "ticket_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -101,6 +153,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "output": {
+          "name": "output",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -114,7 +178,24 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "stations_open_run_idx": {
+          "name": "stations_open_run_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"stations\".\"status\" in ('requested', 'running')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "stations_ticket_id_tickets_id_fk": {
           "name": "stations_ticket_id_tickets_id_fk",
