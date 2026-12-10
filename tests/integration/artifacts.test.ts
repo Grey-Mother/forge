@@ -1,41 +1,21 @@
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { ARTIFACT_TYPES, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { buildArtifactUrl } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 
-const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
-const URL_MAX_LENGTH: number = 512;
-const NAME_MAX_LENGTH: number = 300;
-const USER_ID_MAX_LENGTH: number = 100;
-const PAGE_MAX: number = 10000;
-const createdIds: string[] = [];
-const newUrl = (): string => `https://docs.example.com/plans/${uuid()}`;
-
-// NOTE: remembers what a test saved, so the file deletes it at the end
-const createArtifact = async (
-  body: unknown,
-  headers: Record<string, string>,
-): Promise<AxiosResponse<any>> => {
-  const response: AxiosResponse<any> = await API.createArtifact(body, headers);
-
-  if (response.data.id) createdIds.push(response.data.id);
-
-  return response;
-};
-
 afterAll(async function () {
-  const headers: Record<string, string> = {
-    [Headers.X_REQUEST_ID]: uuid(),
-    [Headers.X_USER_ID]: uuid(),
-  };
-
-  await Promise.all(createdIds.map((id: string) => API.deleteArtifactById(id, headers)));
+  await API.deleteCreatedArtifacts();
 });
 
 describe('POST /v1/artifacts', function () {
+  const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
+  const NAME_MAX_LENGTH: number = 300;
+  const URL_MAX_LENGTH: number = 512;
+
   let artifactInput: CreateArtifactInput;
   let headers: Record<string, string>;
   let userId: string;
@@ -55,13 +35,17 @@ describe('POST /v1/artifacts', function () {
   beforeEach(function () {
     userId = uuid();
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: userId };
-    artifactInput = { type: 'plan', name: 'Plan for the checkout flag removal', url: newUrl() };
+    artifactInput = {
+      type: 'plan',
+      name: 'Plan for the checkout flag removal',
+      url: buildArtifactUrl(),
+    };
   });
 
   describe('2xx', function () {
     it('should create an artifact owned by X-User-Id and return 201', async function () {
       const before: number = Date.now();
-      const { status, data: body } = await createArtifact(artifactInput, headers);
+      const { status, data: body } = await API.createArtifact(artifactInput, headers);
       const created: number = new Date(body.created).getTime();
       const after: number = Date.now();
 
@@ -90,7 +74,7 @@ describe('POST /v1/artifacts', function () {
     ])('should accept $name', async function ({ url }) {
       const input: CreateArtifactInput = { ...artifactInput, url: url() };
       const expected: Artifact = toSaved(input);
-      const { status, data: body } = await createArtifact(input, headers);
+      const { status, data: body } = await API.createArtifact(input, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
     });
@@ -98,16 +82,16 @@ describe('POST /v1/artifacts', function () {
     it('should accept a name of 300 characters', async function () {
       const input: CreateArtifactInput = { ...artifactInput, name: 'a'.repeat(NAME_MAX_LENGTH) };
       const expected: Artifact = toSaved(input);
-      const { status, data: body } = await createArtifact(input, headers);
+      const { status, data: body } = await API.createArtifact(input, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
     });
 
     it('should return the first artifact with 200 for a url that is saved, and change nothing', async function () {
-      const { data: first } = await createArtifact(artifactInput, headers);
+      const { data: first } = await API.createArtifact(artifactInput, headers);
       const second: CreateArtifactInput = { type: 'link', name: 'Another', url: first.url };
       const otherHeaders: Record<string, string> = { ...headers, [Headers.X_USER_ID]: uuid() };
-      const { status, data: body } = await createArtifact(second, otherHeaders);
+      const { status, data: body } = await API.createArtifact(second, otherHeaders);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: first });
 
@@ -126,10 +110,10 @@ describe('POST /v1/artifacts', function () {
       { name: 'only in case', change: (url: string): string => url.replace('/plans/', '/PLANS/') },
       { name: 'only by a trailing slash', change: (url: string): string => `${url}/` },
     ])('should create a second artifact for a url that differs $name', async function ({ change }) {
-      const { data: first } = await createArtifact(artifactInput, headers);
+      const { data: first } = await API.createArtifact(artifactInput, headers);
       const input: CreateArtifactInput = { ...artifactInput, url: change(first.url) };
       const expected: Artifact = toSaved(input);
-      const { status, data: body } = await createArtifact(input, headers);
+      const { status, data: body } = await API.createArtifact(input, headers);
       const { data: list } = await listOfUser();
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
@@ -139,7 +123,7 @@ describe('POST /v1/artifacts', function () {
     it('should save one artifact when creates of the same url run in parallel', async function () {
       const creates: number = 10;
       const responses: AxiosResponse<any>[] = await Promise.all(
-        Array.from({ length: creates }, () => createArtifact(artifactInput, headers)),
+        Array.from({ length: creates }, () => API.createArtifact(artifactInput, headers)),
       );
 
       const statuses: number[] = responses.map(({ status }) => status).sort();
@@ -214,7 +198,7 @@ describe('POST /v1/artifacts', function () {
       },
     ])('should reject $name with 400 and save nothing', async function ({ change, description }) {
       const request: Record<string, unknown> = { ...artifactInput, ...change };
-      const { status, data: body } = await createArtifact(request, headers);
+      const { status, data: body } = await API.createArtifact(request, headers);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
@@ -232,6 +216,9 @@ describe('POST /v1/artifacts', function () {
 });
 
 describe('GET /v1/artifacts', function () {
+  const USER_ID_MAX_LENGTH: number = 100;
+  const PAGE_MAX: number = 10000;
+
   const PAGE_SIZE: number = 2;
   const SEEDED: number = 20;
   const SORTS: { sort: string }[] = [
@@ -276,19 +263,19 @@ describe('GET /v1/artifacts', function () {
       (_seed, index: number) => ({
         type: ARTIFACT_TYPES[index % ARTIFACT_TYPES.length],
         name: `Artifact ${index}`,
-        url: newUrl(),
+        url: buildArtifactUrl(),
       }),
     );
 
     // NOTE: created in parallel so that some share a timestamp and only the id orders them
     const responses: AxiosResponse<any>[] = await Promise.all(
       inputs.map((input: CreateArtifactInput) =>
-        createArtifact(input, { ...headers, [Headers.X_USER_ID]: userId }),
+        API.createArtifact(input, { ...headers, [Headers.X_USER_ID]: userId }),
       ),
     );
 
-    const { data: otherUserCreated } = await createArtifact(
-      { type: 'plan', name: 'Plan of another user', url: newUrl() },
+    const { data: otherUserCreated } = await API.createArtifact(
+      { type: 'plan', name: 'Plan of another user', url: buildArtifactUrl() },
       { ...headers, [Headers.X_USER_ID]: otherUserId },
     );
 
@@ -525,8 +512,12 @@ describe('GET /v1/artifacts/:id', function () {
 
   describe('2xx', function () {
     it('should return the created artifact', async function () {
-      const input: CreateArtifactInput = { type: 'design', name: 'Design', url: newUrl() };
-      const { data: artifact } = await createArtifact(input, headers);
+      const input: CreateArtifactInput = {
+        type: 'design',
+        name: 'Design',
+        url: buildArtifactUrl(),
+      };
+      const { data: artifact } = await API.createArtifact(input, headers);
       const { status, data: body } = await API.getArtifactById(artifact.id, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: artifact });
@@ -555,16 +546,18 @@ describe('GET /v1/artifacts/:id', function () {
 });
 
 describe('DELETE /v1/artifacts/:id', function () {
+  const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
+
   let headers: Record<string, string>;
   let artifactId: string;
   let artifact: Artifact;
 
   beforeEach(async function () {
     artifactId = uuid();
-    const input: CreateArtifactInput = { type: 'data', name: 'Data set', url: newUrl() };
+    const input: CreateArtifactInput = { type: 'data', name: 'Data set', url: buildArtifactUrl() };
 
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
-    ({ data: artifact } = await createArtifact(input, headers));
+    ({ data: artifact } = await API.createArtifact(input, headers));
   });
 
   describe('2xx', function () {
@@ -591,7 +584,7 @@ describe('DELETE /v1/artifacts/:id', function () {
       };
 
       const { status: deleteStatus } = await API.deleteArtifactById(artifact.id, headers);
-      const { status, data: body } = await createArtifact(input, headers);
+      const { status, data: body } = await API.createArtifact(input, headers);
 
       expect({ deleteStatus, status, body }).toEqual({
         deleteStatus: HttpStatusCodes.NO_CONTENT,
@@ -663,7 +656,7 @@ describe('Artifact request headers', function () {
     {
       endpoint: 'POST /v1/artifacts',
       call: (sent: object) =>
-        API.createArtifact({ type: 'plan', name: 'Plan', url: newUrl() }, sent),
+        API.createArtifact({ type: 'plan', name: 'Plan', url: buildArtifactUrl() }, sent),
     },
     { endpoint: 'GET /v1/artifacts', call: (sent: object) => API.listArtifacts({}, sent) },
     {

@@ -47,3 +47,10 @@ export function buildRun(overrides: Partial<Run> = {}): Run {
     ...overrides,
   };
 }
+
+// NOTE: a url no other artifact has, since artifact urls are unique
+export function buildArtifactUrl(): string {
+  const url: string = `https://docs.example.com/plans/${randomUUID()}`;
+
+  return url;
+}

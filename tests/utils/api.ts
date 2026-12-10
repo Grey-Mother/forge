@@ -11,6 +11,8 @@ class API {
   private client: AxiosInstance;
   // NOTE: every ticket this file created, so afterAll can delete them
   private readonly created: string[] = [];
+  // NOTE: every artifact this file created, so afterAll can delete them
+  private readonly createdArtifacts: string[] = [];
 
   constructor() {
     this.client = axios.create({
@@ -75,7 +77,22 @@ class API {
   }
 
   async createArtifact(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
-    return this.client.post('v1/artifacts', body, { headers });
+    const response: AxiosResponse<any> = await this.client.post('v1/artifacts', body, { headers });
+    const isCreated: boolean = response.status === HttpStatusCodes.CREATED;
+
+    if (isCreated) this.createdArtifacts.push(response.data.id);
+
+    return response;
+  }
+
+  async deleteCreatedArtifacts(): Promise<void> {
+    const headers: Record<string, string> = {
+      'x-request-id': randomUUID(),
+      'x-user-id': randomUUID(),
+    };
+    const ids: string[] = this.createdArtifacts.splice(0);
+
+    await Promise.all(ids.map((id: string) => this.deleteArtifactById(id, headers)));
   }
 
   async listArtifacts(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
