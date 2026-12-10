@@ -4,8 +4,11 @@ run-name: Releasing a new tag for '${{ github.event.repository.name }}:${{ githu
 on: [workflow_dispatch]
 
 permissions:
+  # semantic-release pushes the version commit and the tag to main, and creates the GitHub release
   contents: write
   packages: write
+  # reads the result of the main build of the commit being released
+  actions: read
   # semantic-release comments on the PRs and issues included in the release
   issues: write
   pull-requests: write
@@ -21,13 +24,42 @@ jobs:
         with:
           fetch-depth: 0 # semantic-release reads the commits since the last tag
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Check the main image exists
-        run: docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}/main:main" > /dev/null
-      # Picks the next version from the conventional commits since the last tag (fix → patch,
-      # feat → minor, breaking → major), then creates the git tag and the GitHub release.
+      # The release image is main:main, retagged. main:main is whatever the last finished main
+      # build pushed, so without this check a release started while the build of this commit is
+      # still running, or after it failed, would tag this commit and ship an older commit's image.
+      - name: Check the main image is the image of this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          build=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow branches.yaml --branch main \
+            --commit "$GITHUB_SHA" --limit 1 --json status,conclusion --jq '.[0] | "\(.status)/\(.conclusion)"')
+          if [ "$build" != "completed/success" ]; then
+            echo "::error::The deploy:branch run of main for $GITHUB_SHA is '${build:-missing}', not completed/success. Release once it has passed."
+            exit 1
+          fi
+          docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}/main:main" > /dev/null
+      # Before the release exists, everything about the chart that can fail without its version.
+      # After semantic-release has made the tag, a failure cannot be fixed by a rerun: the rerun
+      # stops at "nothing to release" and that version never gets a chart.
+      - uses: azure/setup-helm@v5
+      - name: Check the chart packages, and log in to the chart registry
+        run: |
+          helm lint chart/forge --strict --set kafka.brokers=kafka:9092
+          helm package chart/forge --destination "$RUNNER_TEMP/chart-check"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # Configured in .releaserc.yaml. Picks the next version from the conventional commits since
+      # the last tag (fix → patch, feat → minor, breaking → major), writes it to package.json and
+      # pushes that as a commit to main, then creates the git tag (v<version>, on that commit) and
+      # the GitHub release. The push starts no build: pushes made with GITHUB_TOKEN start none.
       - name: Semantic release
         id: semantic
         uses: cycjimmy/semantic-release-action@v8
+        with:
+          # Pinned: unpinned, the action installs the latest semantic-release, and 26 needs
+          # Node 26 while the action runs on Node 24.
+          semantic_version: 25
+          extra_plugins: |
+            @semantic-release/git@11
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Fail when there is nothing to release
@@ -35,10 +67,24 @@ jobs:
         run: |
           echo "::error::No feat/fix/breaking commit since the last tag, so there is nothing to release."
           exit 1
+      # One version, without the tag's "v", for the image, the chart and package.json: 1.2.3.
       # Same as the reusable release flow: the release image is the current main image, retagged.
+      # That image was built one commit before the tag, so the package.json inside it still has
+      # the previous version. Nothing in Forge reads it.
       - name: Retag main image as the release
         env:
-          GIT_TAG: ${{ steps.semantic.outputs.new_release_git_tag }}
+          VERSION: ${{ steps.semantic.outputs.new_release_version }}
         run: |
           REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker buildx imagetools create -t "$REPO/tags:$GIT_TAG" "$REPO/main:main"
+          docker buildx imagetools create -t "$REPO/tags:$VERSION" "$REPO/main:main"
+      # After the image, so a published chart never names an image that does not exist. The chart
+      # gets the release's version as its version and its appVersion; the appVersion is the
+      # chart's default image tag, so chart 1.2.3 runs image tags:1.2.3.
+      # The package was checked and the registry login done before the release, so the push is
+      # the only new thing that can fail here.
+      - name: Publish the chart
+        env:
+          VERSION: ${{ steps.semantic.outputs.new_release_version }}
+        run: |
+          helm package chart/forge --version "$VERSION" --app-version "$VERSION"
+          helm push "forge-$VERSION.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"

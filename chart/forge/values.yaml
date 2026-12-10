@@ -1,0 +1,111 @@
+# Values for the forge chart.
+#
+# Prerequisites. The chart installs none of them:
+#   - A Postgres database, and a Secret in the release's namespace with its connection string
+#     (see postgres.urlSecret).
+#   - A Kafka cluster Forge can reach. Set kafka.brokers; the chart refuses to install without it.
+#   - The Kafka topic named in kafka.stationRequestedTopic. Forge does not create it and does not
+#     start without it.
+
+# Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
+# for all its charts. A chart's own value wins when both are set.
+global:
+  kafka:
+    brokers: []
+
+image:
+  repository: ghcr.io/grey-mother/forge/tags
+  # Default: the chart's appVersion, which is the tag of the image released with this chart.
+  tag: ''
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Resources are named <release>-forge, or just <release> when the release name already contains
+# "forge". fullnameOverride sets the name outright.
+nameOverride: ''
+fullnameOverride: ''
+
+replicaCount: 1
+
+# trace, debug, info, warn, error or fatal.
+logLevel: info
+
+postgres:
+  # Secret, in the release's namespace, with the connection string of Forge's database:
+  #   postgres://<user>:<password>@<host>:5432/<database>
+  # Create it before you install; the chart does not. The user must be allowed to create schemas
+  # and tables in that database, because the migrations run with it.
+  urlSecret:
+    name: forge-postgres
+    key: DATABASE_URL
+  # Postgres cancels a statement of the API that runs longer. Migrations have no such limit.
+  statementTimeoutMs: 10000
+
+# The database migrations of this chart version. A Job runs them before every install and
+# upgrade, while the pods of the previous version still serve. An install or upgrade stops when
+# they fail.
+migrations:
+  # false: run them yourself before each rollout, from the same image:
+  #   node dist/integrations/postgres/migrate.js
+  enabled: true
+  # How many more times a failed run is tried before the install or upgrade fails.
+  backoffLimit: 2
+
+kafka:
+  # Required, here or in global.kafka.brokers. Broker addresses as host:port.
+  # Forge connects without TLS and without authentication.
+  brokers: []
+  # The topic Forge publishes a station request to. It must exist.
+  stationRequestedTopic: forge.station.requested
+  # 1: the partition's leader confirms a message. -1: all in-sync replicas confirm it.
+  acks: 1
+
+# Ticket keys are <prefix>-<number>, such as GM-123.
+ticketKeyPrefix: GM
+
+# Runs an agent never reported back on. Forge fails them, so their tickets do not wait forever.
+runs:
+  # How often Forge looks for such runs. At least 1000.
+  sweepIntervalMs: 60000
+  # A run is failed when it is still waiting to start this long after it was created.
+  # At least 60000.
+  requestedTimeoutMs: 900000
+  # A run is failed when it is still running this long after it started. At least 3300000: the
+  # agent Job stops itself after 55 minutes, and a shorter limit would fail runs still at work.
+  runningTimeoutMs: 3600000
+
+# What happens when the pod is asked to stop.
+shutdown:
+  # Keep serving this long first, so the cluster can stop sending requests to the pod.
+  delayMs: 5000
+  # Then wait this long for open requests before the process is stopped anyway.
+  timeoutMs: 30000
+
+# true: exit on an unhandled promise rejection or uncaught exception, so Kubernetes restarts the
+# pod with clean state. false: log it at level fatal and keep running.
+exitOnProcessError: false
+
+# More environment variables for the API and the migrations: a list of Kubernetes env entries.
+# Do not repeat a name the chart already sets (see "forge.env" in templates/_helpers.tpl).
+extraEnv: []
+
+service:
+  # The API, /health and /metrics (Prometheus) are served here.
+  port: 3000
+
+serviceAccount:
+  # false: use the existing ServiceAccount named below.
+  create: true
+  # Default: the name of the release's resources.
+  name: ''
+  annotations: {}
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 384Mi }
+
+podLabels: {}
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

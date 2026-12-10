@@ -1,0 +1,14 @@
+# semantic-release, run by .github/workflows/tags.yaml. One version per release, written
+# everywhere: package.json, the git tag (v<version>), the GitHub release, the image tag and the
+# Helm chart (the last two by the workflow, from this run's version).
+branches: [main]
+plugins:
+  - '@semantic-release/commit-analyzer'
+  - '@semantic-release/release-notes-generator'
+  # Writes the version to package.json. Forge is not an npm package, so nothing is published.
+  - ['@semantic-release/npm', { npmPublish: false }]
+  # Commits package.json to main. The release's tag is put on this commit.
+  - - '@semantic-release/git'
+    - assets: [package.json]
+      message: 'chore(release): ${nextRelease.version} [skip ci]'
+  - '@semantic-release/github'
