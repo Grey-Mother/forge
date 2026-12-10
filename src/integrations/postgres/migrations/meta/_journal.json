@@ -5,36 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796724615428,
-      "tag": "0000_tickets",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1796742994325,
-      "tag": "0001_tickets_key_seq",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1796813400738,
-      "tag": "0002_stations_cascade",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1796827536204,
-      "tag": "0003_orchestrator",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1796906284422,
-      "tag": "0004_artifacts",
+      "when": 1796907341478,
+      "tag": "0000_init",
       "breakpoints": true
     }
   ]
