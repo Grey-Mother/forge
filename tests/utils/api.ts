@@ -41,6 +41,22 @@ class API {
   async deleteTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.delete(`v1/tickets/${id}`, { headers });
   }
+
+  async createArtifact(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.post('v1/artifacts', body, { headers });
+  }
+
+  async listArtifacts(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get('v1/artifacts', { params, headers });
+  }
+
+  async getArtifactById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get(`v1/artifacts/${id}`, { headers });
+  }
+
+  async deleteArtifactById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.delete(`v1/artifacts/${id}`, { headers });
+  }
 }
 
 export default new API();
