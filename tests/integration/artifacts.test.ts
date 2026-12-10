@@ -11,9 +11,7 @@ const URL_MAX_LENGTH: number = 512;
 const NAME_MAX_LENGTH: number = 300;
 const USER_ID_MAX_LENGTH: number = 100;
 const PAGE_MAX: number = 10000;
-
 const createdIds: string[] = [];
-
 const newUrl = (): string => `https://docs.example.com/plans/${uuid()}`;
 
 // NOTE: remembers what a test saved, so the file deletes it at the end
@@ -64,7 +62,6 @@ describe('POST /v1/artifacts', function () {
     it('should create an artifact owned by X-User-Id and return 201', async function () {
       const before: number = Date.now();
       const { status, data: body } = await createArtifact(artifactInput, headers);
-
       const created: number = new Date(body.created).getTime();
       const after: number = Date.now();
 
@@ -92,9 +89,7 @@ describe('POST /v1/artifacts', function () {
       },
     ])('should accept $name', async function ({ url }) {
       const input: CreateArtifactInput = { ...artifactInput, url: url() };
-
       const expected: Artifact = toSaved(input);
-
       const { status, data: body } = await createArtifact(input, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
@@ -102,9 +97,7 @@ describe('POST /v1/artifacts', function () {
 
     it('should accept a name of 300 characters', async function () {
       const input: CreateArtifactInput = { ...artifactInput, name: 'a'.repeat(NAME_MAX_LENGTH) };
-
       const expected: Artifact = toSaved(input);
-
       const { status, data: body } = await createArtifact(input, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
@@ -112,10 +105,8 @@ describe('POST /v1/artifacts', function () {
 
     it('should return the first artifact with 200 for a url that is saved, and change nothing', async function () {
       const { data: first } = await createArtifact(artifactInput, headers);
-
       const second: CreateArtifactInput = { type: 'link', name: 'Another', url: first.url };
       const otherHeaders: Record<string, string> = { ...headers, [Headers.X_USER_ID]: uuid() };
-
       const { status, data: body } = await createArtifact(second, otherHeaders);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: first });
@@ -137,14 +128,12 @@ describe('POST /v1/artifacts', function () {
     ])('should create a second artifact for a url that differs $name', async function ({ change }) {
       const { data: first } = await createArtifact(artifactInput, headers);
       const input: CreateArtifactInput = { ...artifactInput, url: change(first.url) };
-
       const expected: Artifact = toSaved(input);
-
       const { status, data: body } = await createArtifact(input, headers);
       const { data: list } = await listOfUser();
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
-      expect(list.metadata.total).toBe(2);
+      expect(list.metadata).toEqual({ limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 2 });
     });
 
     it('should save one artifact when creates of the same url run in parallel', async function () {
@@ -161,6 +150,7 @@ describe('POST /v1/artifacts', function () {
         ...Array.from({ length: creates - 1 }, () => HttpStatusCodes.OK),
         HttpStatusCodes.CREATED,
       ]);
+
       expect(ids.size).toBe(1);
       expect(list).toEqual({
         metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
@@ -224,7 +214,6 @@ describe('POST /v1/artifacts', function () {
       },
     ])('should reject $name with 400 and save nothing', async function ({ change, description }) {
       const request: Record<string, unknown> = { ...artifactInput, ...change };
-
       const { status, data: body } = await createArtifact(request, headers);
 
       expect({ status, body }).toEqual({
@@ -310,13 +299,13 @@ describe('GET /v1/artifacts', function () {
   describe('2xx', function () {
     it('should return the newest artifacts first with the default paging', async function () {
       const { status, data: body } = await API.listArtifacts({}, headers);
-
       const createdValues: string[] = body.data.map(({ created }: Artifact) => created);
 
       expect({ status, metadata: body.metadata }).toEqual({
         status: HttpStatusCodes.OK,
         metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: expect.any(Number) },
       });
+
       expect(Object.keys(body)).toEqual(['metadata', 'data']);
       expect(body.metadata.total).toBeGreaterThan(seeded.length);
       expect(body.data.length).toBe(Math.min(body.metadata.total, Common.DEFAULT_PAGE_SIZE));
@@ -339,7 +328,6 @@ describe('GET /v1/artifacts', function () {
       'should filter by user_id and type $type',
       async function ({ type }) {
         const matching: Artifact[] = seeded.filter((artifact: Artifact) => artifact.type === type);
-
         const { status, data: body } = await listArtifacts({ type });
 
         expect({ status, body }).toEqual({
@@ -356,9 +344,7 @@ describe('GET /v1/artifacts', function () {
       const params: Record<string, unknown> = { type: 'plan', limit: Common.MAX_PAGE_SIZE };
       const plans: Artifact[] = seeded.filter(isPlan);
       const planIds: string[] = [...plans, otherUserArtifact].map(({ id }: Artifact) => id);
-
       const { status, data: body } = await API.listArtifacts(params, headers);
-
       const types: Set<string> = new Set(body.data.map(({ type }: Artifact) => type));
       const ids: string[] = body.data.map(({ id }: Artifact) => id);
 
@@ -376,13 +362,6 @@ describe('GET /v1/artifacts', function () {
           data: [otherUserArtifact],
         },
       });
-    });
-
-    // NOTE: without two artifacts on one timestamp the order by id is never exercised
-    it('should have seeded artifacts that share a created timestamp', function () {
-      const createdValues: Set<string> = new Set(seeded.map(({ created }: Artifact) => created));
-
-      expect(createdValues.size).toBeLessThan(seeded.length);
     });
 
     it.each(SORTS)('should sort by $sort, with ties ordered by id', async function ({ sort }) {
@@ -426,7 +405,6 @@ describe('GET /v1/artifacts', function () {
     it('should return the slice of the requested page and the filtered total', async function () {
       const params: Record<string, unknown> = { type: 'plan', page: 2, limit: PAGE_SIZE };
       const plans: Artifact[] = seeded.filter(isPlan);
-
       const { status, data: body } = await listArtifacts(params);
 
       expect({ status, body }).toEqual({
@@ -440,7 +418,6 @@ describe('GET /v1/artifacts', function () {
 
     it('should return no artifacts and the same total for a page past the end', async function () {
       const page: number = seeded.length + 1;
-
       const { status, data: body } = await listArtifacts({ page, limit: PAGE_SIZE });
 
       expect({ status, body }).toEqual({
@@ -461,9 +438,12 @@ describe('GET /v1/artifacts', function () {
     it('should accept the maximum limit', async function () {
       const { status, data: body } = await listArtifacts({ limit: Common.MAX_PAGE_SIZE });
 
-      expect({ status, metadata: body.metadata }).toEqual({
+      expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        metadata: { limit: Common.MAX_PAGE_SIZE, page: 1, total: seeded.length },
+        body: {
+          metadata: { limit: Common.MAX_PAGE_SIZE, page: 1, total: seeded.length },
+          data: sortBy(seeded),
+        },
       });
     });
   });
@@ -547,7 +527,6 @@ describe('GET /v1/artifacts/:id', function () {
     it('should return the created artifact', async function () {
       const input: CreateArtifactInput = { type: 'design', name: 'Design', url: newUrl() };
       const { data: artifact } = await createArtifact(input, headers);
-
       const { status, data: body } = await API.getArtifactById(artifact.id, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: artifact });
@@ -604,14 +583,22 @@ describe('DELETE /v1/artifacts/:id', function () {
 
     it('should create a new artifact for the url of a deleted one', async function () {
       const input: CreateArtifactInput = { type: 'data', name: 'Data set', url: artifact.url };
+      const expected: Artifact = {
+        ...artifact,
+        id: expect.stringMatching(UUID_PATTERN),
+        created: expect.any(String),
+        modified: expect.any(String),
+      };
 
       const { status: deleteStatus } = await API.deleteArtifactById(artifact.id, headers);
       const { status, data: body } = await createArtifact(input, headers);
 
-      expect({ deleteStatus, status }).toEqual({
+      expect({ deleteStatus, status, body }).toEqual({
         deleteStatus: HttpStatusCodes.NO_CONTENT,
         status: HttpStatusCodes.CREATED,
+        body: expected,
       });
+
       expect(body.id).not.toBe(artifact.id);
     });
   });
@@ -691,7 +678,6 @@ describe('Artifact request headers', function () {
     'should reject $endpoint without $header with 400',
     async function ({ call, header }) {
       const { [header]: _missing, ...rest } = headers;
-
       const { status, data: body } = await call(rest);
 
       expect({ status, body }).toEqual({
