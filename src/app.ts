@@ -1,3 +1,5 @@
+import { artifactsRouter } from './servers/artifacts/artifacts.routes';
+import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { ticketsRouter } from './servers/tickets/tickets.routes';
@@ -28,6 +30,7 @@ import Koa from 'koa';
 
 async function createApplication(
   ticketsModel: TicketsModel,
+  artifactsModel: ArtifactsModel,
   producer: KafkaProducer,
 ): Promise<Koa> {
   logger.info('Starting application...');
@@ -42,6 +45,7 @@ async function createApplication(
 
   app.use(healthRouter());
   app.use(ticketsRouter(ticketsModel, producer));
+  app.use(artifactsRouter(artifactsModel));
 
   return app;
 }

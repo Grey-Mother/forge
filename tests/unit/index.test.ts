@@ -13,6 +13,7 @@ vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
   }),
 }));
 vi.mock('../../src/integrations/postgres', () => ({ Pg }));
+vi.mock('../../src/servers/artifacts/artifacts.model', () => ({ ArtifactsModel: vi.fn() }));
 vi.mock('../../src/servers/tickets/tickets.model', () => ({ TicketsModel: vi.fn() }));
 vi.mock('../../src/app', () => ({ createApplication: vi.fn(() => ({ callback: vi.fn() })) }));
 vi.mock('../../src/helpers/graceful-shutdown', () => ({

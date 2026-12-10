@@ -1,4 +1,5 @@
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
+import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { Pg, Postgres } from './integrations/postgres';
 import { TicketsModel } from './servers/tickets/tickets.model';
@@ -13,8 +14,9 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   await producer.connect();
 
   const ticketsModel: TicketsModel = new TicketsModel(pg);
+  const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
 
-  const app = await createApplication(ticketsModel, producer);
+  const app = await createApplication(ticketsModel, artifactsModel, producer);
   const server: Server = http.createServer();
   const callback: Callback = app.callback();
 
