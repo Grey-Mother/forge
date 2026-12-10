@@ -14,6 +14,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 > **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
 > which report back through the run endpoints. A ticket can be listed, read back by ID and deleted.
 > Human gate decisions and merging come next.
+> Artifacts can be created, listed, read back by ID and deleted; nothing links them to tickets yet.
 
 ## Endpoints
 
@@ -24,6 +25,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records; `204`, or `404` when it does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
+- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
+- `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
+- `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
+- `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, or `404` when it does not exist
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -65,8 +70,6 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   and combine with AND. `sort` is `-created` (default), `created`, `-modified` or `modified`, with
   ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
-
-Not built yet: artifacts.
 
 ## Orchestrator
 
@@ -164,9 +167,8 @@ plan, build and review stations). The pod only reports on that run:
   without a known verdict on every PR is recorded as `failed` with reason `invalid review output`
   and its output kept, so it is retried like any failed run. The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
-  document and the reason, since Postgres cannot store it. The body may be up to 10 MB (other routes
-  keep 1 MB), and is parsed only after the token check. A lock or statement timeout answers `503`,
-  so the pod can send the report again.
+  document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
+  `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
   documents, and a failed query is logged without its params. These routes do not need
   `X-Request-Id`; forge makes one up when it is missing.
@@ -187,6 +189,27 @@ Every orchestrator transaction sets `lock_timeout` (5s), so a stuck lock fails a
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
 `info`, or at `warn` when the ticket fails or waits for a person without a gate, and when a ticket
 reaches the merge, which is not built yet.
+
+## Artifacts
+
+An artifact is a reference to a resource: a plan, a design, a data set or another link. Forge stores
+the reference (`type`, `name`, `url`), not the content, and never opens the URL. The contract lives
+in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the Zod schemas in
+`src/servers/artifacts/artifacts.types.ts`.
+
+- **Headers:** every artifact request needs a non-empty `X-Request-Id` and `X-User-Id`.
+- **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and `url`
+  (at most 512 characters, starting with `https://`, `http://` or `s3://`) are required; a miss is a
+  `400` and nothing is saved. Do not use a presigned S3 link. It expires.
+- **Idempotent on `url`:** `url` is unique and compared as sent, so a different case or a trailing
+  `/` is another `url`. Creating a `url` that is already saved answers `200` with the saved artifact
+  and changes nothing.
+- **Owner:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
+- **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
+  and `limit` work as in the tickets list.
+- **No edit:** there is no endpoint that changes an artifact. No access check, and no Kafka event.
+
+Not built yet: links between artifacts and tickets.
 
 ## Environment variables
 
@@ -418,11 +441,12 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table      | Holds                                        | Notes                                                                                                                  |
-| ---------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                                                      |
-| `stations` | One row per run (attempt of a station)       | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`. |
-| `gates`    | One row per human decision point on a ticket | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).       |
+| Table       | Holds                                        | Notes                                                                                                                  |
+| ----------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `tickets`   | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                                                      |
+| `stations`  | One row per run (attempt of a station)       | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`. |
+| `gates`     | One row per human decision point on a ticket | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).       |
+| `artifacts` | One row per artifact                         | `url` is unique. No foreign keys to tickets yet.                                                                       |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -459,7 +483,7 @@ How migrations run:
 
 ## OpenAPI validation
 
-Requests to ticket routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. The file is hand-written and is the source of truth for the HTTP contract: change it first, then the types and handlers.
+Requests to ticket and artifact routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. The file is hand-written and is the source of truth for the HTTP contract: change it first, then the types and handlers.
 
 ## Graceful shutdown
 
@@ -507,6 +531,7 @@ src/
   servers/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById, run input and reports): routes, controller, service, model, types, orchestrator
+    artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)

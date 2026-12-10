@@ -7,10 +7,12 @@ info:
     through, such as plan, build and review.
 
     A ticket describes a piece of work: what to change, in which repositories, and how to know it is
-    done. Use this API to manage tickets.
+    done. An artifact is a reference to a resource, such as a plan or a design: Forge stores its URL,
+    not its content. Use this API to manage tickets and artifacts.
 
-    Every ticket request needs an `X-Request-Id` header, which is used to follow the request in the
-    logs. Some requests also need `X-User-Id`, the user who makes the request. The agent pod's run
+    Every ticket and artifact request needs an `X-Request-Id` header, which is used to follow the
+    request in the logs. Every artifact request and some ticket requests also need `X-User-Id`, the
+    user who makes the request. The agent pod's run
     routes (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and
     forge makes one up when it is not.
 servers:
@@ -303,6 +305,122 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/artifacts:
+    get:
+      operationId: listArtifacts
+      summary: List artifacts
+      description: |
+        Artifacts that match every filter sent, sorted and paged. Each filter takes one value.
+
+        `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
+        query parameter for that. `metadata.total` is the number of matching artifacts over all pages.
+
+        Example: `GET /v1/artifacts?type=plan&sort=-modified&page=1&limit=25`
+      tags:
+        - Artifacts
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - in: query
+          name: type
+          description: Only artifacts of this type
+          schema:
+            $ref: '#/components/schemas/ArtifactType'
+        - in: query
+          name: user_id
+          description: Only artifacts created by this user
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        - in: query
+          name: sort
+          description: Order by `created` or `modified`. A leading `-` means newest first.
+          schema:
+            type: string
+            enum: ['-created', created, '-modified', modified]
+            default: '-created'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/ArtifactList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      operationId: createArtifact
+      summary: Create an artifact
+      description: |
+        Saves a reference to a resource. Forge does not open the URL and does not store the content.
+
+        Idempotent on `url`: when an artifact with the same `url` exists, it is returned unchanged
+        with `200` and nothing is saved. The whole string is compared as sent, so a different case or
+        a trailing `/` is a different `url`.
+      tags:
+        - Artifacts
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateArtifact'
+      responses:
+        '200':
+          $ref: '#/components/responses/ExistingArtifact'
+        '201':
+          $ref: '#/components/responses/CreatedArtifact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/artifacts/{id}:
+    get:
+      operationId: getArtifactById
+      summary: Get an artifact by ID
+      tags:
+        - Artifacts
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/ArtifactId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Artifact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      operationId: deleteArtifactById
+      summary: Delete an artifact by ID
+      description: Hard delete of the reference. The resource behind the URL is not touched.
+      tags:
+        - Artifacts
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/ArtifactId'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 components:
   parameters:
     RequestId:
@@ -311,6 +429,7 @@ components:
       required: true
       schema:
         type: string
+        minLength: 1
       description: Correlation ID for request tracing
 
     UserId:
@@ -339,6 +458,15 @@ components:
         type: string
         format: uuid
       description: Run ID, the ID of the run's station record
+
+    ArtifactId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Artifact ID
 
     Page:
       in: query
@@ -383,7 +511,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     PayloadTooLarge:
-      description: The body is over the route's limit
+      description: The body is over 10 MB
       content:
         application/json:
           schema:
@@ -395,6 +523,50 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    NoContent:
+      description: Deleted, no body
+
+    Artifact:
+      description: Retrieved artifact
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Artifact'
+
+    CreatedArtifact:
+      description: Created artifact
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Artifact'
+
+    ExistingArtifact:
+      description: An artifact with this `url` already exists; it is returned unchanged
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Artifact'
+
+    ArtifactList:
+      description: One page of matching artifacts. `data` is empty when nothing matches or the page is past the end.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ArtifactList'
+          example:
+            metadata:
+              limit: 25
+              page: 1
+              total: 1
+            data:
+              - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+                type: plan
+                name: Plan for the checkout flag removal
+                url: https://docs.example.com/plans/checkout-flag
+                user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+                created: '2026-12-08T10:15:00.000Z'
+                modified: '2026-12-08T10:15:00.000Z'
 
     ServiceUnavailable:
       description: A lock or statement timeout; the request can be sent again
@@ -653,6 +825,94 @@ components:
             $ref: '#/components/schemas/TicketSummary'
       additionalProperties: false
 
+    ArtifactType:
+      type: string
+      enum: [plan, design, data, link]
+      example: plan
+
+    CreateArtifact:
+      type: object
+      description: The fields a person can set when creating an artifact
+      required:
+        - type
+        - name
+        - url
+      properties:
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        url:
+          type: string
+          maxLength: 512
+          pattern: '^(https|http|s3)://'
+          description: |
+            Where the resource is. Starts with `https://`, `http://` or `s3://`.
+            Do not use a presigned S3 link. It expires.
+          example: https://docs.example.com/plans/checkout-flag
+      additionalProperties: false
+
+    Artifact:
+      type: object
+      description: A reference to a resource, such as a plan, a design, a data set or another link
+      required:
+        - id
+        - type
+        - name
+        - url
+        - user_id
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        url:
+          type: string
+          maxLength: 512
+          description: |
+            Where the resource is. Unique: no two artifacts have the same `url`.
+            Do not use a presigned S3 link. It expires.
+          example: https://docs.example.com/plans/checkout-flag
+        user_id:
+          type: string
+          description: The user who created the artifact
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+      additionalProperties: false
+
+    ArtifactList:
+      type: object
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Artifact'
+      additionalProperties: false
+
     Pagination:
       type: object
       required:
@@ -670,7 +930,7 @@ components:
           example: 1
         total:
           type: integer
-          description: Number of matching tickets over all pages
+          description: Number of matching results over all pages
           example: 120
       additionalProperties: false
 

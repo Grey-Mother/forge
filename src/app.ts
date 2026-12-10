@@ -1,4 +1,6 @@
 import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
+import { artifactsRouter } from './servers/artifacts/artifacts.routes';
+import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { ticketsRouter } from './servers/tickets/tickets.routes';
@@ -7,7 +9,9 @@ import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
+import { Runs } from './helpers/constants';
 import { logger } from './helpers/logger';
+import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import Koa from 'koa';
@@ -30,6 +34,7 @@ async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
   orchestrator: TicketsOrchestrator,
+  artifactsModel: ArtifactsModel,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
@@ -38,11 +43,13 @@ async function createApplication(
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
-  // NOTE: bodies are parsed per route, so a run report's 10mb parser runs after its token check
   app.use(contextMiddleware());
+  // NOTE: the limit is the run report's, the largest body forge accepts
+  app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
 
   app.use(healthRouter());
   app.use(ticketsRouter(ticketsModel, ticketsService, orchestrator));
+  app.use(artifactsRouter(artifactsModel));
 
   return app;
 }

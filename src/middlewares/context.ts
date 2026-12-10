@@ -8,6 +8,7 @@ export interface RequestContext {
   [Headers.X_USER_ID]?: string;
   ticket_id?: string;
   run_id?: string;
+  artifact_id?: string;
 }
 
 declare module 'koa' {

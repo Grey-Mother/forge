@@ -1,4 +1,4 @@
-import { gates, stations, tickets } from './postgres.definitions';
+import { artifacts, gates, stations, tickets } from './postgres.definitions';
 import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import { PgDatabase } from 'drizzle-orm/pg-core';
 
@@ -7,3 +7,4 @@ export type Postgres = PgDatabase<NodePgQueryResultHKT>;
 export type TicketRow = typeof tickets.$inferSelect;
 export type StationRow = typeof stations.$inferSelect;
 export type GateRow = typeof gates.$inferSelect;
+export type ArtifactRow = typeof artifacts.$inferSelect;
