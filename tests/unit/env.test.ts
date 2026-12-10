@@ -19,6 +19,9 @@ const valid: Record<string, string> = {
   KAFKA_ACKS: '1',
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   TICKET_KEY_PREFIX: 'GM',
+  RUN_SWEEP_INTERVAL: '60000',
+  RUN_REQUESTED_TIMEOUT: '900000',
+  RUN_RUNNING_TIMEOUT: '3600000',
 };
 
 async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
@@ -53,9 +56,26 @@ describe('When loading the environment', function () {
       KAFKA_ACKS: 1,
       KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
       TICKET_KEY_PREFIX: 'GM',
+      RUN_SWEEP_INTERVAL: 60_000,
+      RUN_REQUESTED_TIMEOUT: 900_000,
+      RUN_RUNNING_TIMEOUT: 3_600_000,
     };
 
     await expect(loadEnv({})).resolves.toMatchObject(expected);
+  });
+
+  it('should accept the run sweep values at their lower bounds', async function () {
+    const bounds = {
+      RUN_SWEEP_INTERVAL: '1000',
+      RUN_REQUESTED_TIMEOUT: '60000',
+      RUN_RUNNING_TIMEOUT: '3300000',
+    };
+
+    await expect(loadEnv(bounds)).resolves.toMatchObject({
+      RUN_SWEEP_INTERVAL: 1_000,
+      RUN_REQUESTED_TIMEOUT: 60_000,
+      RUN_RUNNING_TIMEOUT: 3_300_000,
+    });
   });
 
   it.each([-1, 1])('should accept KAFKA_ACKS=%d', async function (acks) {
@@ -64,14 +84,59 @@ describe('When loading the environment', function () {
     });
   });
 
+  it('should accept the run sweep values at their upper bounds', async function () {
+    const bounds = {
+      RUN_SWEEP_INTERVAL: '2147483647',
+      RUN_REQUESTED_TIMEOUT: '2147483647',
+      RUN_RUNNING_TIMEOUT: '2147483647',
+    };
+
+    await expect(loadEnv(bounds)).resolves.toMatchObject({
+      RUN_SWEEP_INTERVAL: 2_147_483_647,
+      RUN_REQUESTED_TIMEOUT: 2_147_483_647,
+      RUN_RUNNING_TIMEOUT: 2_147_483_647,
+    });
+  });
+
   it.each([
-    ['a missing KAFKA_STATION_REQUESTED_TOPIC', { KAFKA_STATION_REQUESTED_TOPIC: undefined }],
-    ['a missing KAFKA_ACKS', { KAFKA_ACKS: undefined }],
-    ['a missing TICKET_KEY_PREFIX', { TICKET_KEY_PREFIX: undefined }],
-    ['a KAFKA_ACKS that is not a number', { KAFKA_ACKS: 'all' }],
-    ['a KAFKA_ACKS that Kafka does not support', { KAFKA_ACKS: '2' }],
-    ['KAFKA_ACKS=0, which confirms nothing', { KAFKA_ACKS: '0' }],
-  ])('should exit with code 1 on %s', async function (_label, overrides) {
+    {
+      name: 'a missing KAFKA_STATION_REQUESTED_TOPIC',
+      overrides: { KAFKA_STATION_REQUESTED_TOPIC: undefined },
+    },
+    { name: 'a missing KAFKA_ACKS', overrides: { KAFKA_ACKS: undefined } },
+    { name: 'a missing TICKET_KEY_PREFIX', overrides: { TICKET_KEY_PREFIX: undefined } },
+    { name: 'a missing RUN_SWEEP_INTERVAL', overrides: { RUN_SWEEP_INTERVAL: undefined } },
+    { name: 'a missing RUN_REQUESTED_TIMEOUT', overrides: { RUN_REQUESTED_TIMEOUT: undefined } },
+    { name: 'a missing RUN_RUNNING_TIMEOUT', overrides: { RUN_RUNNING_TIMEOUT: undefined } },
+    {
+      name: 'a RUN_RUNNING_TIMEOUT that is not a whole number',
+      overrides: { RUN_RUNNING_TIMEOUT: '1.5' },
+    },
+    { name: 'a RUN_SWEEP_INTERVAL under 1s', overrides: { RUN_SWEEP_INTERVAL: '999' } },
+    {
+      name: 'a RUN_SWEEP_INTERVAL Node would run every 1 ms',
+      overrides: { RUN_SWEEP_INTERVAL: '2147483648' },
+    },
+    {
+      name: 'a RUN_REQUESTED_TIMEOUT under a minute',
+      overrides: { RUN_REQUESTED_TIMEOUT: '59999' },
+    },
+    {
+      name: 'a RUN_REQUESTED_TIMEOUT over the timer limit',
+      overrides: { RUN_REQUESTED_TIMEOUT: '2147483648' },
+    },
+    {
+      name: 'a RUN_RUNNING_TIMEOUT under the Job deadline',
+      overrides: { RUN_RUNNING_TIMEOUT: '3299999' },
+    },
+    {
+      name: 'a RUN_RUNNING_TIMEOUT over the timer limit',
+      overrides: { RUN_RUNNING_TIMEOUT: '2147483648' },
+    },
+    { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
+    { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },
+    { name: 'KAFKA_ACKS=0, which confirms nothing', overrides: { KAFKA_ACKS: '0' } },
+  ])('should exit with code 1 on $name', async function ({ overrides }) {
     await expect(loadEnv(overrides)).rejects.toBe(exitError);
 
     expect(process.exit).toHaveBeenCalledWith(1);

@@ -1,11 +1,18 @@
-import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { TicketList } from '../../src/servers/tickets/tickets.types';
+import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/tickets.types';
+import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
+import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
+import DB from '../utils/db';
+
+afterAll(async function () {
+  await API.deleteCreatedTickets();
+  await DB.close();
+});
 
 describe('POST /v1/tickets', function () {
   const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
@@ -15,7 +22,7 @@ describe('POST /v1/tickets', function () {
   let headers: Record<string, string>;
   let userId: string;
 
-  beforeAll(function () {
+  beforeAll(async function () {
     ticketInput = {
       title: 'Remove the legacy checkout flag',
       description: 'The flag has been fully rolled out since March.',
@@ -23,6 +30,12 @@ describe('POST /v1/tickets', function () {
       repositories: ['Grey-Mother/forge'],
       dod: ['The flag is removed from the code and the config'],
     };
+
+    await listener.start();
+  });
+
+  afterAll(async function () {
+    await listener.stop();
   });
 
   beforeEach(function () {
@@ -31,7 +44,7 @@ describe('POST /v1/tickets', function () {
   });
 
   describe('2xx', function () {
-    it('should create a ticket with only the required fields and return 201', async function () {
+    it('should create a ticket with only the required fields, start its plan and return 201', async function () {
       const before: number = Date.now();
       const { status, data: body } = await API.createTicket(ticketInput, headers);
 
@@ -46,12 +59,19 @@ describe('POST /v1/tickets', function () {
         id: expect.stringMatching(UUID_PATTERN),
         key: expect.stringMatching(KEY_PATTERN),
         type: 'triage',
-        status: 'ready',
+        status: 'in_progress',
         tags: [],
         pipeline_id: expect.stringMatching(UUID_PATTERN),
         user_id: userId,
-        station: 'intake',
-        stations: [],
+        station: 'plan',
+        stations: [
+          {
+            id: expect.stringMatching(UUID_PATTERN),
+            name: 'plan',
+            status: 'requested',
+            attempt: 1,
+          },
+        ],
         auto_approve: false,
         config_version: 1,
         created: expect.any(String),
@@ -59,6 +79,37 @@ describe('POST /v1/tickets', function () {
       };
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+
+      const events: StationRequested[] = await listener.waitFor(body.id, 1);
+      const expectedEvent: StationRequested = {
+        run_id: body.stations[0].id,
+        ticket_id: body.id,
+        ticket_key: body.key,
+        station: 'plan',
+        agent_type: 'plan',
+        attempt: 1,
+        repositories: ticketInput.repositories,
+      };
+
+      expect(events).toEqual([expectedEvent]);
+    });
+
+    it('should start an R0 ticket at build and return 201', async function () {
+      const input: CreateTicketInput = { ...ticketInput, risk: { level: 'R0' } };
+
+      const { status, data: body } = await API.createTicket(input, headers);
+
+      expect({ status, body }).toMatchObject({
+        status: HttpStatusCodes.CREATED,
+        body: {
+          status: 'in_progress',
+          station: 'build',
+          stations: [{ name: 'build', status: 'requested', attempt: 1 }],
+        },
+      });
+      await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
+        { run_id: body.stations[0].id, station: 'build', agent_type: 'code' },
+      ]);
     });
 
     it('should create a ticket with every field and return 201', async function () {
@@ -302,10 +353,16 @@ describe('GET /v1/tickets', function () {
 
     it.each([
       { name: 'user_id, whoever makes the request', params: () => ({}), expected: [0, 1, 2, 3, 4] },
-      { name: 'status', params: () => ({ status: 'ready' }), expected: [0, 1, 2, 3, 4] },
+      { name: 'status', params: () => ({ status: 'in_progress' }), expected: [0, 1, 2, 3, 4] },
       { name: 'another status', params: () => ({ status: 'done' }), expected: [] },
-      { name: 'station', params: () => ({ station: 'intake' }), expected: [0, 1, 2, 3, 4] },
+      { name: 'a status created tickets leave', params: () => ({ status: 'ready' }), expected: [] },
+      { name: 'station', params: () => ({ station: 'plan' }), expected: [0, 1, 2, 3, 4] },
       { name: 'another station', params: () => ({ station: 'build' }), expected: [] },
+      {
+        name: 'a station created tickets leave',
+        params: () => ({ station: 'intake' }),
+        expected: [],
+      },
       { name: 'risk R1', params: () => ({ risk: 'R1' }), expected: [1, 3] },
       { name: 'risk R2', params: () => ({ risk: 'R2' }), expected: [2] },
       { name: 'a risk no ticket has', params: () => ({ risk: 'R3' }), expected: [] },
@@ -605,6 +662,23 @@ describe('DELETE /v1/tickets/:id', function () {
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Ticket '${ticket.id}' does not exist` },
       });
+    });
+
+    it('should delete the station and gate rows of a ticket that has runs', async function () {
+      // R2: a succeeded plan opens a plan_approval gate, so the ticket has a run and a gate.
+      const { data: r2 } = await API.createTicket(
+        { ...ticketInput, risk: { level: 'R2' } },
+        headers,
+      );
+      await API.reportRun(r2.id, r2.stations[0].id, { status: 'succeeded' });
+      expect((await DB.listRuns(r2.id)).length).toBe(1);
+      expect((await DB.listGates(r2.id)).length).toBe(1);
+
+      const { status } = await API.deleteTicketById(r2.id, headers);
+
+      expect(status).toBe(HttpStatusCodes.NO_CONTENT);
+      expect(await DB.listRuns(r2.id)).toEqual([]);
+      expect(await DB.listGates(r2.id)).toEqual([]);
     });
 
     it('should not reuse the key number of a deleted ticket', async function () {

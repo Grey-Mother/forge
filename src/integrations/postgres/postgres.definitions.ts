@@ -2,12 +2,16 @@ import {
   pgSequence,
   pgTable,
   boolean,
+  index,
   integer,
   bigint,
   unique,
+  uniqueIndex,
+  jsonb,
   text,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 // NOTE: project_id, pipeline_id and config_version carry no foreign keys until those tables exist.
 // Enum-like columns are text; the allowed values are enforced by the OpenAPI contract.
@@ -38,9 +42,12 @@ export const tickets = pgTable('tickets', {
 // The number in a ticket key. A failed insert still uses its number, so keys can have gaps.
 export const ticketsKeySeq = pgSequence('tickets_key_seq');
 
-// One row per attempt of a station on a ticket. Repository, model and cost belong to its runs.
+// One row per run: an attempt of a station on a ticket, and its id is the run_id. One agent pod covers
+// all the ticket's repositories. `output` is the agent's output document and `reason` why the run did
+// not succeed. Status moves requested -> running -> succeeded | incomplete | failed.
 // NOTE: a run starts at `created` and ends at `modified` once its status is terminal, so nothing may
-// update a finished row. Add an `ended` column if that stops holding.
+// update a finished row; that is also what makes a repeated report a no-op. Add an `ended` column if
+// that stops holding.
 export const stations = pgTable(
   'stations',
   {
@@ -51,10 +58,47 @@ export const stations = pgTable(
     name: text('name').notNull(),
     status: text('status').notNull(),
     attempt: integer('attempt').notNull(),
+    output: jsonb('output').$type<Record<string, unknown>>(),
+    reason: text('reason'),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  (table) => [unique().on(table.ticket_id, table.name, table.attempt)],
+  (table) => [
+    unique().on(table.ticket_id, table.name, table.attempt),
+    // NOTE: one open run per ticket; also the sweep's lookup of open runs. The planner uses a partial
+    // index only with a custom plan, so a named prepared statement (.prepare) would not use it.
+    uniqueIndex('stations_open_run_idx')
+      .on(table.ticket_id)
+      .where(sql`${table.status} in ('requested', 'running')`),
+  ],
+);
+
+// A human decision point on a ticket: kind plan_approval | code_review, status open | approved |
+// rejected | changes_requested. decided_by, decided and comment are set once it is decided.
+export const gates = pgTable(
+  'gates',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    status: text('status').notNull(),
+    decided_by: text('decided_by'),
+    decided: bigint('decided', { mode: 'number' }),
+    comment: text('comment'),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  // NOTE: getLatestGate's lookup
+  (table) => [
+    index('gates_ticket_kind_status_created_idx').on(
+      table.ticket_id,
+      table.kind,
+      table.status,
+      table.created,
+    ),
+  ],
 );
 
 // TODO: add the artifacts table (and the Ticket `artifacts` field) once its shape is agreed.

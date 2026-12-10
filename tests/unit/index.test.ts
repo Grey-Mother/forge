@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };
 const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
 const server = { on: vi.fn(), listen: vi.fn() };
+const orchestrator = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
 
 // function, not an arrow: index.ts calls it with `new`.
 vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
@@ -14,6 +15,12 @@ vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
 }));
 vi.mock('../../src/integrations/postgres', () => ({ Pg }));
 vi.mock('../../src/servers/tickets/tickets.model', () => ({ TicketsModel: vi.fn() }));
+vi.mock('../../src/servers/tickets/tickets.service', () => ({ TicketsService: vi.fn() }));
+vi.mock('../../src/servers/tickets/tickets.orchestrator', () => ({
+  TicketsOrchestrator: vi.fn(function () {
+    return orchestrator;
+  }),
+}));
 vi.mock('../../src/app', () => ({ createApplication: vi.fn(() => ({ callback: vi.fn() })) }));
 vi.mock('../../src/helpers/graceful-shutdown', () => ({
   register: vi.fn(),
@@ -38,13 +45,16 @@ describe('When booting the server', function () {
     vi.clearAllMocks();
   });
 
-  it('should register the producer for shutdown once it is connected', async function () {
+  it('should register the producer and the sweep for shutdown once it is connected', async function () {
     await boot();
 
     await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
 
     expect(producer.connect).toHaveBeenCalledTimes(1);
-    expect(register).toHaveBeenCalledWith(expect.objectContaining({ clients: [Pg, producer] }));
+    expect(orchestrator.startSweep).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenCalledWith(
+      expect.objectContaining({ clients: [Pg, producer, orchestrator] }),
+    );
     expect(exit).not.toHaveBeenCalled();
   });
 
@@ -57,5 +67,6 @@ describe('When booting the server', function () {
 
     expect(closeClients).toHaveBeenCalledWith([Pg, producer]);
     expect(server.listen).not.toHaveBeenCalled();
+    expect(orchestrator.startSweep).not.toHaveBeenCalled();
   });
 });
