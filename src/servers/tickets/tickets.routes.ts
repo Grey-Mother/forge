@@ -1,5 +1,4 @@
 import { TicketsOrchestrator } from './tickets.orchestrator';
-import { bearerAuth } from '../../middlewares/bearer-auth';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
 import { paginate } from '../../middlewares/paginate';
@@ -8,7 +7,6 @@ import { TicketsService } from './tickets.service';
 import { Context, Middleware, Next } from 'koa';
 import { Runs } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
-import { env } from '../../helpers/env';
 import bodyParser from 'koa-bodyparser';
 import Router from '@koa/router';
 
@@ -27,10 +25,8 @@ export function ticketsRouter(
 ): Middleware {
   const router = new Router({ prefix: '/v1/tickets' });
   const ticketsController: TicketsController = new TicketsController(ticketsService, orchestrator);
-  // NOTE: a run report is the agent's whole output document, so it may be up to 10mb; parsed only
-  // once the token is checked
+  // NOTE: a run report is the agent's whole output document, so it may be up to 10mb
   const parseRunReport: Middleware = bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT });
-  const agentAuth: Middleware = bearerAuth(env.STATE_API_TOKEN);
   const ticketById: Middleware = TicketById(ticketsModel);
   const parseBody: Middleware = bodyParser();
 
@@ -54,7 +50,6 @@ export function ticketsRouter(
   router.get(
     '/:id/runs/:run_id/input',
     runContext,
-    agentAuth,
     validate,
     ticketById,
     (ctx: Context): Promise<void> => ticketsController.getRunInput(ctx),
@@ -63,7 +58,6 @@ export function ticketsRouter(
   router.patch(
     '/:id/runs/:run_id',
     runContext,
-    agentAuth,
     parseRunReport,
     validate,
     (ctx: Context): Promise<void> => ticketsController.reportRun(ctx),

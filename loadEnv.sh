@@ -204,7 +204,6 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_TIMEOUT=1
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
-    setv STATE_API_TOKEN=local-state-api-token # The agent pod's bearer token; staging/production get it from your deployment (at least 32 characters)
     setv RUN_SWEEP_INTERVAL=1000 # How often the timeout sweep looks for stuck runs (ms); short, so the integration tests see it
     ;;
 

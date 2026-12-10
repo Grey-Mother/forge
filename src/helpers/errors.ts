@@ -32,12 +32,6 @@ export class BadRequestError extends AppError {
   }
 }
 
-export class UnauthorizedError extends AppError {
-  constructor(message: string, detail?: string) {
-    super(HttpStatusCodes.UNAUTHORIZED, message, detail);
-  }
-}
-
 export class ConflictError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.CONFLICT, message, detail);

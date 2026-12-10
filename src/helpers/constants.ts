@@ -3,7 +3,6 @@ export const Headers = {
   IDEMPOTENCY_KEY: 'idempotency-key',
   X_USER_ID: 'x-user-id',
   CONTENT_TYPE: 'Content-Type',
-  AUTHORIZATION: 'authorization',
 };
 
 export const Common = {
@@ -22,12 +21,6 @@ export const Common = {
   UNHEALTHY: 'unhealthy',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
-};
-
-export const Auth = {
-  MIN_TOKEN_LENGTH: 32,
-  // NOTE: the STATE_API_TOKEN loadEnv.sh writes for local runs
-  LOCAL_TOKEN: 'local-state-api-token',
 };
 
 export const Database = {

@@ -237,8 +237,6 @@ paths:
         here.
       tags:
         - Runs
-      security:
-        - bearer: []
       parameters:
         - $ref: '#/components/parameters/TicketId'
         - $ref: '#/components/parameters/RunId'
@@ -251,8 +249,6 @@ paths:
                 $ref: '#/components/schemas/RunInput'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -278,8 +274,6 @@ paths:
         `X-Request-Id` is optional here.
       tags:
         - Runs
-      security:
-        - bearer: []
       parameters:
         - $ref: '#/components/parameters/TicketId'
         - $ref: '#/components/parameters/RunId'
@@ -298,8 +292,6 @@ paths:
                 $ref: '#/components/schemas/StationRecord'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -312,12 +304,6 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
 components:
-  securitySchemes:
-    bearer:
-      type: http
-      scheme: bearer
-      description: The agent chart's stateApi.tokenSecret, checked against STATE_API_TOKEN
-
   parameters:
     RequestId:
       in: header
@@ -384,13 +370,6 @@ components:
 
     NotFound:
       description: Not Found
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
-    Unauthorized:
-      description: Missing or invalid bearer token
       content:
         application/json:
           schema:

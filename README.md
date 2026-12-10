@@ -22,8 +22,8 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records; `204`, or `404` when it does not exist
-- `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod, bearer token)
-- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod, bearer token)
+- `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
+- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -149,8 +149,7 @@ refused with `409` and changes nothing.
 
 **Runs.** Forge saves every run (a `stations` row, `requested`) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
-plan, build and review stations). The pod only reports on that run, with `STATE_API_TOKEN` as its
-bearer token:
+plan, build and review stations). The pod only reports on that run:
 
 - `GET .../runs/:run_id/input`: a plan run gets a task built from the ticket's title, description
   and done criteria (plus the comment of a plan approval that asked for changes); a code run the
@@ -198,27 +197,26 @@ object is inferred directly from the validators, so there is no separate interfa
 process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
 generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
 
-| Variable                        | Type   | Local                                               | Description                                                                                                                      |
-| ------------------------------- | ------ | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `CLUSTER`                       | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.                                                                |
-| `APP_NAME`                      | string | `forge`                                             | Logical service name, used in logs/metrics.                                                                                      |
-| `LOG_LEVEL`                     | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                          |
-| `PORT`                          | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                                                                                 |
-| `HTTP_TIMEOUT`                  | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                                                                                 |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                             | Node server keep-alive timeout (ms).                                                                                             |
-| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                                                                                     |
-| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                                                                                    |
-| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                           |
-| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.                                                           |
-| `DATABASE_STATEMENT_TIMEOUT`    | int    | `10000`                                             | Postgres cancels a statement that runs longer (ms). App pool only.                                                               |
-| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                                                                         |
-| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.                                                          |
-| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it.                                                       |
-| `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.                                                        |
-| `STATE_API_TOKEN`               | string | `local-state-api-token`                             | The agent pod's bearer token for the run endpoints. Outside local, a secret of at least 32 characters that is not the local one. |
-| `RUN_SWEEP_INTERVAL`            | int    | `1000`                                              | How often the run timeout sweep runs (ms): `60000` in staging/production. `1000` to `2147483647`.                                |
-| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long is failed (ms). `60000` to `2147483647`.                                                       |
-| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). `3300000` to `2147483647`.                                                       |
+| Variable                        | Type   | Local                                               | Description                                                                                       |
+| ------------------------------- | ------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `CLUSTER`                       | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.                                 |
+| `APP_NAME`                      | string | `forge`                                             | Logical service name, used in logs/metrics.                                                       |
+| `LOG_LEVEL`                     | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                           |
+| `PORT`                          | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                                                  |
+| `HTTP_TIMEOUT`                  | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                                                  |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                             | Node server keep-alive timeout (ms).                                                              |
+| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                                                      |
+| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                                                     |
+| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                            |
+| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.                            |
+| `DATABASE_STATEMENT_TIMEOUT`    | int    | `10000`                                             | Postgres cancels a statement that runs longer (ms). App pool only.                                |
+| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                                          |
+| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.                           |
+| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it.                        |
+| `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.                         |
+| `RUN_SWEEP_INTERVAL`            | int    | `1000`                                              | How often the run timeout sweep runs (ms): `60000` in staging/production. `1000` to `2147483647`. |
+| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long is failed (ms). `60000` to `2147483647`.                        |
+| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). `3300000` to `2147483647`.                        |
 
 Notes:
 
@@ -505,7 +503,7 @@ src/
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
     kafka/               # Kafka producer
-  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, bearer-auth, paginate
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById, run input and reports): routes, controller, service, model, types, orchestrator

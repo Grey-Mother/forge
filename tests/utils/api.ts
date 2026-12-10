@@ -5,9 +5,7 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-const { APP_URL, STATE_API_TOKEN } = process.env;
-
-const agentHeaders: Record<string, string> = { Authorization: `Bearer ${STATE_API_TOKEN}` };
+const { APP_URL } = process.env;
 
 class API {
   private client: AxiosInstance;
@@ -68,21 +66,12 @@ class API {
     return this.client.delete(`v1/tickets/${id}`, { headers });
   }
 
-  async getRunInput(
-    id: string,
-    runId: string,
-    headers: any = agentHeaders,
-  ): Promise<AxiosResponse<any>> {
-    return this.client.get(`v1/tickets/${id}/runs/${runId}/input`, { headers });
+  async getRunInput(id: string, runId: string): Promise<AxiosResponse<any>> {
+    return this.client.get(`v1/tickets/${id}/runs/${runId}/input`);
   }
 
-  async reportRun(
-    id: string,
-    runId: string,
-    body: any,
-    headers: any = agentHeaders,
-  ): Promise<AxiosResponse<any>> {
-    return this.client.patch(`v1/tickets/${id}/runs/${runId}`, body, { headers });
+  async reportRun(id: string, runId: string, body: any): Promise<AxiosResponse<any>> {
+    return this.client.patch(`v1/tickets/${id}/runs/${runId}`, body);
   }
 }
 

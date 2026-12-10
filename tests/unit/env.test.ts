@@ -19,7 +19,6 @@ const valid: Record<string, string> = {
   KAFKA_ACKS: '1',
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   TICKET_KEY_PREFIX: 'GM',
-  STATE_API_TOKEN: 'local-state-api-token',
   RUN_SWEEP_INTERVAL: '60000',
   RUN_REQUESTED_TIMEOUT: '900000',
   RUN_RUNNING_TIMEOUT: '3600000',
@@ -57,7 +56,6 @@ describe('When loading the environment', function () {
       KAFKA_ACKS: 1,
       KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
       TICKET_KEY_PREFIX: 'GM',
-      STATE_API_TOKEN: 'local-state-api-token',
       RUN_SWEEP_INTERVAL: 60_000,
       RUN_REQUESTED_TIMEOUT: 900_000,
       RUN_RUNNING_TIMEOUT: 3_600_000,
@@ -100,14 +98,6 @@ describe('When loading the environment', function () {
     });
   });
 
-  it('should accept a 32-character STATE_API_TOKEN outside local', async function () {
-    const token: string = 'a'.repeat(32);
-
-    await expect(loadEnv({ CLUSTER: 'staging', STATE_API_TOKEN: token })).resolves.toMatchObject({
-      STATE_API_TOKEN: token,
-    });
-  });
-
   it.each([
     {
       name: 'a missing KAFKA_STATION_REQUESTED_TOPIC',
@@ -115,7 +105,6 @@ describe('When loading the environment', function () {
     },
     { name: 'a missing KAFKA_ACKS', overrides: { KAFKA_ACKS: undefined } },
     { name: 'a missing TICKET_KEY_PREFIX', overrides: { TICKET_KEY_PREFIX: undefined } },
-    { name: 'a missing STATE_API_TOKEN', overrides: { STATE_API_TOKEN: undefined } },
     { name: 'a missing RUN_SWEEP_INTERVAL', overrides: { RUN_SWEEP_INTERVAL: undefined } },
     { name: 'a missing RUN_REQUESTED_TIMEOUT', overrides: { RUN_REQUESTED_TIMEOUT: undefined } },
     { name: 'a missing RUN_RUNNING_TIMEOUT', overrides: { RUN_RUNNING_TIMEOUT: undefined } },
@@ -143,14 +132,6 @@ describe('When loading the environment', function () {
     {
       name: 'a RUN_RUNNING_TIMEOUT over the timer limit',
       overrides: { RUN_RUNNING_TIMEOUT: '2147483648' },
-    },
-    {
-      name: 'a STATE_API_TOKEN under 32 characters outside local',
-      overrides: { CLUSTER: 'production', STATE_API_TOKEN: 'a'.repeat(31) },
-    },
-    {
-      name: 'the local STATE_API_TOKEN outside local',
-      overrides: { CLUSTER: 'staging', STATE_API_TOKEN: 'local-state-api-token' },
     },
     { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
     { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },

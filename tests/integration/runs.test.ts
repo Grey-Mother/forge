@@ -403,23 +403,6 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       [planRun] = ticket.stations;
     });
 
-    it.each([
-      { name: 'a missing token', auth: {} },
-      { name: 'a wrong token', auth: { Authorization: 'Bearer wrong-token' } },
-    ])('should reject $name with 401', async function ({ auth }) {
-      const { status, data: body } = await API.reportRun(
-        ticket.id,
-        planRun.id,
-        { status: 'running' },
-        auth,
-      );
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.UNAUTHORIZED,
-        body: { description: 'Missing or invalid bearer token' },
-      });
-    });
-
     it('should return 404 for a ticket that does not exist', async function () {
       const ticketId: string = uuid();
 
@@ -512,17 +495,6 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
   });
 
   describe('4xx', function () {
-    it('should reject a missing token with 401', async function () {
-      const ticket: Ticket = await createTicket();
-
-      const { status, data: body } = await API.getRunInput(ticket.id, ticket.stations[0].id, {});
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.UNAUTHORIZED,
-        body: { description: 'Missing or invalid bearer token' },
-      });
-    });
-
     it('should return 404 for a run that does not exist', async function () {
       const ticket: Ticket = await createTicket();
       const runId: string = uuid();

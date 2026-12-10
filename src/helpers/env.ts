@@ -1,5 +1,5 @@
 import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
-import { Auth, Common } from './constants';
+import { Common } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -24,18 +24,6 @@ function intBetween(min: number, max: number): RequiredValidatorSpec<number> {
   })();
 }
 
-// NOTE: the agent pod's token: anything goes locally, elsewhere a long one that is not the local default
-function stateApiToken(): RequiredValidatorSpec<string> {
-  return makeValidator<string>((input: string): string => {
-    const isLocal: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
-    const isWeak: boolean = input.length < Auth.MIN_TOKEN_LENGTH || input === Auth.LOCAL_TOKEN;
-    if (!isLocal && isWeak) {
-      throw new Error(`Expected at least ${Auth.MIN_TOKEN_LENGTH} characters, not the local token`);
-    }
-    return input;
-  })();
-}
-
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -57,8 +45,6 @@ const env = cleanEnv(process.env, {
   KAFKA_ACKS: num({ choices: [-1, 1] }),
   KAFKA_STATION_REQUESTED_TOPIC: str(),
   TICKET_KEY_PREFIX: str(),
-  // The agent pod's bearer token for the run endpoints (the agent chart's stateApi.tokenSecret).
-  STATE_API_TOKEN: stateApiToken(),
   // How often the timeout sweep looks for stuck runs (ms). Node runs a longer timer after 1 ms.
   RUN_SWEEP_INTERVAL: intBetween(1_000, Common.MAX_TIMER_DELAY),
   // A run still requested this long after it was created is failed (ms).
