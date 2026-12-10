@@ -9,7 +9,7 @@ import { TicketsModel } from './tickets.model';
 import Router from '@koa/router';
 
 // NOTE: puts the ticket and run on the request context first, so even a rejected request's log has them
-async function runContext(ctx: Context, next: Next): Promise<void> {
+async function context(ctx: Context, next: Next): Promise<void> {
   ctx.context.ticket_id = ctx.params.id;
   ctx.context.run_id = ctx.params.run_id;
 
@@ -42,13 +42,13 @@ export function ticketsRouter(
   // NOTE: the agent pod's State API
   router.get(
     '/:id/runs/:run_id/input',
-    runContext,
+    context,
     validate,
     ticketById,
     (ctx: Context): Promise<void> => ticketsController.getRunInput(ctx),
   );
 
-  router.patch('/:id/runs/:run_id', runContext, validate, (ctx: Context): Promise<void> =>
+  router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
     ticketsController.reportRun(ctx),
   );
 
