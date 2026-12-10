@@ -614,9 +614,15 @@ describe('DELETE /v1/artifacts/:id', function () {
     });
 
     it('should return 404 when deleting an artifact a second time', async function () {
-      const { status: firstStatus } = await API.deleteArtifactById(artifact.id, headers);
+      const { status: firstStatus, data: firstBody } = await API.deleteArtifactById(
+        artifact.id,
+        headers,
+      );
 
-      expect(firstStatus).toBe(HttpStatusCodes.NO_CONTENT);
+      expect({ status: firstStatus, body: firstBody }).toEqual({
+        status: HttpStatusCodes.NO_CONTENT,
+        body: '',
+      });
 
       const { status, data: body } = await API.deleteArtifactById(artifact.id, headers);
 
@@ -677,7 +683,7 @@ describe('Artifact request headers', function () {
   it.each(cases)(
     'should reject $endpoint without $header with 400',
     async function ({ call, header }) {
-      const { [header]: _missing, ...rest } = headers;
+      const { [header]: _missing, ...rest }: Record<string, string> = headers;
       const { status, data: body } = await call(rest);
 
       expect({ status, body }).toEqual({

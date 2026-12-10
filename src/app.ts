@@ -9,8 +9,8 @@ import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
-import { logger } from './helpers/logger';
 import { Runs } from './helpers/constants';
+import { logger } from './helpers/logger';
 import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
@@ -43,9 +43,9 @@ async function createApplication(
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
+  app.use(contextMiddleware());
   // NOTE: the limit is the run report's, the largest body forge accepts
   app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
-  app.use(contextMiddleware());
 
   app.use(healthRouter());
   app.use(ticketsRouter(ticketsModel, ticketsService, orchestrator));

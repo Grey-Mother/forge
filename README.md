@@ -167,9 +167,8 @@ plan, build and review stations). The pod only reports on that run:
   without a known verdict on every PR is recorded as `failed` with reason `invalid review output`
   and its output kept, so it is retried like any failed run. The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
-  document and the reason, since Postgres cannot store it. The body may be up to 10 MB (other routes
-  keep 1 MB), and is parsed only after the token check. A lock or statement timeout answers `503`,
-  so the pod can send the report again.
+  document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
+  `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
   documents, and a failed query is logged without its params. These routes do not need
   `X-Request-Id`; forge makes one up when it is missing.

@@ -511,7 +511,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     PayloadTooLarge:
-      description: The body is over the route's limit
+      description: The body is over 10 MB
       content:
         application/json:
           schema:
