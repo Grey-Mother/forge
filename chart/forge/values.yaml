@@ -63,6 +63,17 @@ kafka:
 # Ticket keys are <prefix>-<number>, such as GM-123.
 ticketKeyPrefix: GM
 
+# Runs an agent never reported back on. Forge fails them, so their tickets do not wait forever.
+runs:
+  # How often Forge looks for such runs. At least 1000.
+  sweepIntervalMs: 60000
+  # A run is failed when it is still waiting to start this long after it was created.
+  # At least 60000.
+  requestedTimeoutMs: 900000
+  # A run is failed when it is still running this long after it started. At least 3300000: the
+  # agent Job stops itself after 55 minutes, and a shorter limit would fail runs still at work.
+  runningTimeoutMs: 3600000
+
 # What happens when the pod is asked to stop.
 shutdown:
   # Keep serving this long first, so the cluster can stop sending requests to the pod.

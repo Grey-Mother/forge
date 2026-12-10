@@ -234,6 +234,8 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `kafka.stationRequestedTopic`                       | `forge.station.requested`        | `KAFKA_STATION_REQUESTED_TOPIC`.                                            |
 | `kafka.acks`                                        | `1`                              | `KAFKA_ACKS`: `1` or `-1`.                                                  |
 | `ticketKeyPrefix`                                   | `GM`                             | `TICKET_KEY_PREFIX`.                                                        |
+| `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
+| `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `migrations.enabled`                                | `true`                           | `false`: no migration Job; run the migrations yourself before each rollout. |
 | `logLevel`                                          | `info`                           | `LOG_LEVEL`.                                                                |
 | `replicaCount`                                      | `1`                              | Number of API pods.                                                         |

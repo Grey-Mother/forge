@@ -111,6 +111,9 @@ it needs all of them too, not only the database's.
 - { name: KAFKA_STATION_REQUESTED_TOPIC, value: {{ required "kafka.stationRequestedTopic is required" .Values.kafka.stationRequestedTopic | quote }} }
 - { name: KAFKAJS_NO_PARTITIONER_WARNING, value: "1" }
 - { name: TICKET_KEY_PREFIX, value: {{ required "ticketKeyPrefix is required" .Values.ticketKeyPrefix | quote }} }
+- { name: RUN_SWEEP_INTERVAL, value: {{ int64 .Values.runs.sweepIntervalMs | quote }} }
+- { name: RUN_REQUESTED_TIMEOUT, value: {{ int64 .Values.runs.requestedTimeoutMs | quote }} }
+- { name: RUN_RUNNING_TIMEOUT, value: {{ int64 .Values.runs.runningTimeoutMs | quote }} }
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
 {{- end }}
