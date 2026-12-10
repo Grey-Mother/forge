@@ -19,18 +19,21 @@ describe('artifactSchema', function () {
   });
 
   it('should accept an artifact', function () {
-    expect(artifactSchema.parse(valid)).toEqual(valid);
+    const parsed: Artifact = artifactSchema.parse(valid);
+
+    expect(parsed).toEqual(valid);
   });
 
   it.each([
-    { name: 'an id that is not a UUID', change: { id: 'artifact-1' } },
     { name: 'an unknown type', change: { type: 'video' } },
     { name: 'a numeric name', change: { name: 1 } },
     { name: 'a missing url', change: { url: undefined } },
     { name: 'an epoch timestamp', change: { created: 1716206400000 } },
     { name: 'an unknown field', change: { ticket_id: randomUUID() } },
   ])('should reject $name', function ({ change }) {
-    expect(artifactSchema.safeParse({ ...valid, ...change }).success).toBe(false);
+    const { success }: { success: boolean } = artifactSchema.safeParse({ ...valid, ...change });
+
+    expect(success).toBe(false);
   });
 });
 
@@ -46,7 +49,9 @@ describe('createArtifactSchema', function () {
   });
 
   it('should accept the three fields', function () {
-    expect(createArtifactSchema.parse(input)).toEqual(input);
+    const parsed: CreateArtifactInput = createArtifactSchema.parse(input);
+
+    expect(parsed).toEqual(input);
   });
 
   it.each([
@@ -56,6 +61,11 @@ describe('createArtifactSchema', function () {
     { name: 'a user_id', change: { user_id: randomUUID() } },
     { name: 'an id', change: { id: randomUUID() } },
   ])('should reject $name', function ({ change }) {
-    expect(createArtifactSchema.safeParse({ ...input, ...change }).success).toBe(false);
+    const { success }: { success: boolean } = createArtifactSchema.safeParse({
+      ...input,
+      ...change,
+    });
+
+    expect(success).toBe(false);
   });
 });

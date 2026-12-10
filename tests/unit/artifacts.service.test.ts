@@ -6,13 +6,13 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { Pagination } from '../../src/middlewares/paginate';
 import { NotFoundError } from '../../src/helpers/errors';
 import { randomUUID } from 'crypto';
+import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
-import { vi } from 'vitest';
 
 describe('When creating an artifact', function () {
-  const create = vi.fn();
-  const getByUrl = vi.fn();
-  const artifactsModel = { create, getByUrl } as unknown as ArtifactsModel;
+  const create: Mock = vi.fn();
+  const getByUrl: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { create, getByUrl } as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let input: CreateArtifactInput;
   let artifact: Artifact;
@@ -32,72 +32,82 @@ describe('When creating an artifact', function () {
     const expected: CreatedArtifact = { artifact, created: true };
     create.mockResolvedValue(artifact);
 
-    expect(await artifactsService.createArtifact(ctx, input)).toEqual(expected);
+    const result: CreatedArtifact = await artifactsService.createArtifact(ctx, input);
 
+    expect(result).toEqual(expected);
     expect(create).toHaveBeenCalledWith(input, userId);
     expect(getByUrl).not.toHaveBeenCalled();
   });
 
-  it('should return the saved artifact of a url that is taken and say it was not created', async function () {
+  it('should return the saved artifact of a taken url and say it was not created', async function () {
     const expected: CreatedArtifact = { artifact, created: false };
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(artifact);
 
-    expect(await artifactsService.createArtifact(ctx, input)).toEqual(expected);
+    const result: CreatedArtifact = await artifactsService.createArtifact(ctx, input);
 
+    expect(result).toEqual(expected);
     expect(getByUrl).toHaveBeenCalledWith(input.url);
   });
 
   it('should fail when the artifact of a taken url is gone before it is read', async function () {
+    const expected: Error = new Error(`Artifact with url '${input.url}' was deleted during create`);
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(undefined);
 
-    await expect(artifactsService.createArtifact(ctx, input)).rejects.toEqual(
-      new Error(`Artifact with url '${input.url}' was deleted during create`),
-    );
+    const result: Promise<CreatedArtifact> = artifactsService.createArtifact(ctx, input);
+
+    await expect(result).rejects.toEqual(expected);
   });
 
   it('should let a database error reach the caller', async function () {
     const err: Error = new Error('connection terminated');
     create.mockRejectedValue(err);
 
-    await expect(artifactsService.createArtifact(ctx, input)).rejects.toBe(err);
+    const result: Promise<CreatedArtifact> = artifactsService.createArtifact(ctx, input);
+
+    await expect(result).rejects.toBe(err);
   });
 });
 
 describe('When getting an artifact', function () {
-  const getById = vi.fn();
-  const artifactsModel = { getById } as unknown as ArtifactsModel;
+  const getById: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { getById } as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let artifactId: string;
+  let artifact: Artifact;
+  let ctx: Context;
 
   beforeEach(function () {
     vi.resetAllMocks();
 
     artifactId = randomUUID();
+    artifact = { id: artifactId } as Artifact;
+    ctx = { params: { id: artifactId } } as unknown as Context;
   });
 
-  it('should return the artifact', async function () {
-    const artifact = { id: artifactId } as Artifact;
+  it('should return the artifact with the id in the path', async function () {
     getById.mockResolvedValue(artifact);
 
-    expect(await artifactsService.getArtifactById(artifactId)).toBe(artifact);
+    const result: Artifact = await artifactsService.getArtifactById(ctx);
 
+    expect(result).toBe(artifact);
     expect(getById).toHaveBeenCalledWith(artifactId);
   });
 
   it('should reject with NotFoundError when the artifact does not exist', async function () {
+    const expected: NotFoundError = new NotFoundError(`Artifact '${artifactId}' does not exist`);
     getById.mockResolvedValue(undefined);
 
-    await expect(artifactsService.getArtifactById(artifactId)).rejects.toEqual(
-      new NotFoundError(`Artifact '${artifactId}' does not exist`),
-    );
+    const result: Promise<Artifact> = artifactsService.getArtifactById(ctx);
+
+    await expect(result).rejects.toEqual(expected);
   });
 });
 
 describe('When listing artifacts', function () {
-  const list = vi.fn();
-  const artifactsModel = { list } as unknown as ArtifactsModel;
+  const list: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { list } as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let pagination: Pagination;
   let filters: ArtifactFilters;
@@ -123,44 +133,49 @@ describe('When listing artifacts', function () {
       data,
     };
 
-    expect(await artifactsService.listArtifacts(ctx, filters)).toEqual(expected);
+    const result: ArtifactList = await artifactsService.listArtifacts(ctx, filters);
 
+    expect(result).toEqual(expected);
     expect(list).toHaveBeenCalledWith(filters, pagination);
   });
 
   it('should put metadata before data', async function () {
-    expect(Object.keys(await artifactsService.listArtifacts(ctx, filters))).toEqual([
-      'metadata',
-      'data',
-    ]);
+    const result: ArtifactList = await artifactsService.listArtifacts(ctx, filters);
+    const keys: string[] = Object.keys(result);
+
+    expect(keys).toEqual(['metadata', 'data']);
   });
 });
 
 describe('When deleting an artifact', function () {
-  const deleteById = vi.fn();
-  const artifactsModel = { deleteById } as unknown as ArtifactsModel;
+  const deleteById: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { deleteById } as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let artifactId: string;
+  let ctx: Context;
 
   beforeEach(function () {
     vi.resetAllMocks();
 
     artifactId = randomUUID();
+    ctx = { params: { id: artifactId } } as unknown as Context;
   });
 
-  it('should delete the artifact', async function () {
+  it('should delete the artifact with the id in the path', async function () {
     deleteById.mockResolvedValue({ id: artifactId });
 
-    await expect(artifactsService.deleteArtifactById(artifactId)).resolves.toBeUndefined();
+    const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
 
+    await expect(result).resolves.toBeUndefined();
     expect(deleteById).toHaveBeenCalledWith(artifactId);
   });
 
   it('should reject with NotFoundError when no artifact was deleted', async function () {
+    const expected: NotFoundError = new NotFoundError(`Artifact '${artifactId}' does not exist`);
     deleteById.mockResolvedValue(undefined);
 
-    await expect(artifactsService.deleteArtifactById(artifactId)).rejects.toEqual(
-      new NotFoundError(`Artifact '${artifactId}' does not exist`),
-    );
+    const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
+
+    await expect(result).rejects.toEqual(expected);
   });
 });
