@@ -5,9 +5,7 @@ import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { TicketsService } from './tickets.service';
 import { Context, Middleware, Next } from 'koa';
-import { Runs } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
-import bodyParser from 'koa-bodyparser';
 import Router from '@koa/router';
 
 // NOTE: puts the ticket and run on the request context first, so even a rejected request's log has them
@@ -25,14 +23,9 @@ export function ticketsRouter(
 ): Middleware {
   const router = new Router({ prefix: '/v1/tickets' });
   const ticketsController: TicketsController = new TicketsController(ticketsService, orchestrator);
-  // NOTE: a run report is the agent's whole output document, so it may be up to 10mb
-  const parseRunReport: Middleware = bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT });
   const ticketById: Middleware = TicketById(ticketsModel);
-  const parseBody: Middleware = bodyParser();
 
-  router.post('/', parseBody, validate, (ctx: Context): Promise<void> =>
-    ticketsController.createTicket(ctx),
-  );
+  router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));
 
   router.get('/', validate, paginate, (ctx: Context): Promise<void> =>
     ticketsController.listTickets(ctx),
@@ -55,12 +48,8 @@ export function ticketsRouter(
     (ctx: Context): Promise<void> => ticketsController.getRunInput(ctx),
   );
 
-  router.patch(
-    '/:id/runs/:run_id',
-    runContext,
-    parseRunReport,
-    validate,
-    (ctx: Context): Promise<void> => ticketsController.reportRun(ctx),
+  router.patch('/:id/runs/:run_id', runContext, validate, (ctx: Context): Promise<void> =>
+    ticketsController.reportRun(ctx),
   );
 
   return router.routes() as Middleware;

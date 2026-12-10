@@ -10,6 +10,8 @@ import { healthRouter } from './servers/health/health.routes';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
 import { logger } from './helpers/logger';
+import { Runs } from './helpers/constants';
+import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import Koa from 'koa';
@@ -41,7 +43,8 @@ async function createApplication(
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
-  // NOTE: bodies are parsed per route, so a run report's 10mb parser runs after its token check
+  // NOTE: the limit is the run report's, the largest body forge accepts
+  app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
   app.use(contextMiddleware());
 
   app.use(healthRouter());
