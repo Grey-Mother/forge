@@ -11,7 +11,7 @@ It is a Koa.js service with typed, validated configuration, Pino logging, reques
 OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
 `loadEnv.sh`.
 
-> **Status:** a ticket can be submitted, listed, read back by ID and deleted. Nothing moves a ticket past `intake` yet.
+> **Status:** a ticket can be submitted, listed, read back by ID and deleted. Nothing moves a ticket past `intake` yet. Artifacts can be created, listed, read back by ID and deleted; nothing links them to tickets yet.
 
 ## Endpoints
 
@@ -20,6 +20,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
 - `DELETE /v1/tickets/:id`: Delete a ticket and its station records; `204`, or `404` when it does not exist
+- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
+- `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
+- `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
+- `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, or `404` when it does not exist
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -61,7 +65,28 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
-Not built yet: artifacts, and the runs that carry repository, model and cost for a station.
+Not built yet: the runs that carry repository, model and cost for a station.
+
+## Artifacts
+
+An artifact is a reference to a resource: a plan, a design, a data set or another link. Forge stores
+the reference (`type`, `name`, `url`), not the content, and never opens the URL. The contract lives
+in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the Zod schemas in
+`src/servers/artifacts/artifacts.types.ts`.
+
+- **Headers:** every artifact request needs a non-empty `X-Request-Id` and `X-User-Id`.
+- **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and `url`
+  (at most 512 characters, starting with `https://`, `http://` or `s3://`) are required; a miss is a
+  `400` and nothing is saved. Do not use a presigned S3 link. It expires.
+- **Idempotent on `url`:** `url` is unique and compared as sent, so a different case or a trailing
+  `/` is another `url`. Creating a `url` that is already saved answers `200` with the saved artifact
+  and changes nothing.
+- **Owner:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
+- **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
+  and `limit` work as in the tickets list.
+- **No edit:** there is no endpoint that changes an artifact. No access check, and no Kafka event.
+
+Not built yet: links between artifacts and tickets.
 
 ## Environment variables
 
@@ -290,10 +315,11 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table      | Holds                                        | Notes                                                                            |
-| ---------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
-| `tickets`  | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                |
-| `stations` | One row per attempt of a station on a ticket | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
+| Table       | Holds                                        | Notes                                                                            |
+| ----------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
+| `tickets`   | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                |
+| `stations`  | One row per attempt of a station on a ticket | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). |
+| `artifacts` | One row per artifact                         | `url` is unique. No foreign keys to tickets yet.                                 |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -329,7 +355,7 @@ How migrations run:
 
 ## OpenAPI validation
 
-Requests to ticket routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. The file is hand-written and is the source of truth for the HTTP contract: change it first, then the types and handlers.
+Requests to ticket and artifact routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. The file is hand-written and is the source of truth for the HTTP contract: change it first, then the types and handlers.
 
 ## Graceful shutdown
 
@@ -377,6 +403,7 @@ src/
   servers/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById): routes, controller, service, model, types
+    artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 loadEnv.sh               # .env generator (with setv)
