@@ -1,4 +1,6 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import HttpStatusCodes from 'http-status-codes';
+import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -7,6 +9,8 @@ const { APP_URL } = process.env;
 
 class API {
   private client: AxiosInstance;
+  // NOTE: every ticket this file created, so afterAll can delete them
+  private readonly created: string[] = [];
 
   constructor() {
     this.client = axios.create({
@@ -27,7 +31,27 @@ class API {
   }
 
   async createTicket(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
-    return this.client.post('v1/tickets', body, { headers });
+    const response: AxiosResponse<any> = await this.client.post('v1/tickets', body, { headers });
+    const isCreated: boolean = response.status === HttpStatusCodes.CREATED;
+
+    if (isCreated) this.created.push(response.data.id);
+
+    return response;
+  }
+
+  /**
+   * Deletes every ticket this file created. Each one published a real station.requested, and a run
+   * left behind would be failed and retried by the sweep, so a stack with forge-controller would
+   * start agent Jobs for it.
+   */
+  async deleteCreatedTickets(): Promise<void> {
+    const headers: Record<string, string> = {
+      'x-request-id': randomUUID(),
+      'x-user-id': randomUUID(),
+    };
+    const ids: string[] = this.created.splice(0);
+
+    await Promise.all(ids.map((id: string) => this.deleteTicketById(id, headers)));
   }
 
   async listTickets(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
@@ -40,6 +64,14 @@ class API {
 
   async deleteTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.delete(`v1/tickets/${id}`, { headers });
+  }
+
+  async getRunInput(id: string, runId: string): Promise<AxiosResponse<any>> {
+    return this.client.get(`v1/tickets/${id}/runs/${runId}/input`);
+  }
+
+  async reportRun(id: string, runId: string, body: any): Promise<AxiosResponse<any>> {
+    return this.client.patch(`v1/tickets/${id}/runs/${runId}`, body);
   }
 }
 

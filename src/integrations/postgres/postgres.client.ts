@@ -1,4 +1,5 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { Database } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Postgres } from './postgres.types';
 import { env } from '../../helpers/env';
@@ -16,6 +17,7 @@ class _PostgresClient {
       this.pool = new Pool({
         connectionString: env.DATABASE_URL,
         application_name: env.APP_NAME,
+        connectionTimeoutMillis: Database.CONNECTION_TIMEOUT_MS,
         statement_timeout: env.DATABASE_STATEMENT_TIMEOUT,
       });
 
