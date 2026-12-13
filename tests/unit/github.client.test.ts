@@ -1,4 +1,4 @@
-import { GitHubClient, toGraphqlUrl } from '../../src/integrations/github/github.client';
+import { GitHubClient, toGraphqlUrl, toPem } from '../../src/integrations/github/github.client';
 import { GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
 import { GitHubFake, FakeRequest } from '../utils/github';
@@ -20,6 +20,7 @@ describe('GitHubClient', function () {
   const github: GitHubFake = new GitHubFake();
   const repo: string = 'grey-mother/forge';
   let publicKey: KeyObject;
+  let pem: string;
   let baseUrl: string;
 
   // NOTE: the claims of the App JWT the request was signed with, after checking its signature
@@ -44,8 +45,7 @@ describe('GitHubClient', function () {
 
   beforeAll(async function () {
     const { privateKey, publicKey: key } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const pem: string = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-
+    pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     publicKey = key;
     // NOTE: as loadEnv.sh writes it: one line, with \n for its newlines
     env.GITHUB_APP_PRIVATE_KEY = pem.replaceAll('\n', '\\n');
@@ -140,6 +140,20 @@ describe('GitHubClient', function () {
 
     expect(tokenRequests()).toHaveLength(2);
     expect(github.requests.at(-1)?.authorization).toBe('Bearer token-2');
+  });
+
+  it.each([
+    { name: 'a PEM on one line', key: (pem: string) => pem.replaceAll('\n', '\\n') },
+    { name: 'a PEM', key: (pem: string) => pem },
+    { name: 'a base64 PEM', key: (pem: string) => Buffer.from(pem).toString('base64') },
+  ])('should read the private key as $name', function ({ key }) {
+    expect(toPem(key(pem))).toBe(pem);
+  });
+
+  it('should encode the owner and name of a repo in the API path', async function () {
+    await new GitHubClient().getPullRequest('grey-mother/forge?x=1#..', 7);
+
+    expect(github.requests.at(-1)?.path).toBe('/repos/grey-mother/forge%3Fx%3D1%23../pulls/7');
   });
 
   it('should squash-merge with the title as the commit title', async function () {

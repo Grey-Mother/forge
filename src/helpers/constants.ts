@@ -81,6 +81,9 @@ export const GitHub = {
   // NOTE: an env file holds one line per value, so a key written there carries \n for its newlines
   ESCAPED_NEWLINE: '\\n',
   NEWLINE: '\n',
+  PEM_PREFIX: '-----BEGIN',
+  KEY_ENCODING: 'base64',
+  REPO_SEPARATOR: '/',
   TRAILING_SLASHES: /\/+$/,
   GRAPHQL_ERROR_SEPARATOR: '; ',
   AUTH_SCHEME: 'Bearer',
