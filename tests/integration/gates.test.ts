@@ -3,6 +3,7 @@ import { atGate, atPlanApproval, getTicket, openGateOf } from '../utils/pipeline
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
+import { AxiosResponse } from 'axios';
 import GitHub from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
@@ -32,8 +33,17 @@ describe('GET /v1/gates/:id', function () {
   });
 
   describe('2xx', function () {
-    it('should return an open gate', async function () {
-      const { status, data: body } = await API.getGateById(gate.id, headers);
+    // NOTE: reading a gate names no user, like reading a ticket, so X-User-Id is optional
+    it.each([
+      { name: 'with X-User-Id', sent: (all: Record<string, string>) => all },
+      {
+        name: 'without X-User-Id',
+        sent: (all: Record<string, string>) => ({
+          [Headers.X_REQUEST_ID]: all[Headers.X_REQUEST_ID],
+        }),
+      },
+    ])('should return an open gate $name', async function ({ sent }) {
+      const { status, data: body } = await API.getGateById(gate.id, sent(headers));
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -70,14 +80,6 @@ describe('GET /v1/gates/:id', function () {
         id: () => '__not_a_uuid__',
         headers: (sent: Record<string, string>) => sent,
         description: '["path/id should match format \\"uuid\\""]',
-      },
-      {
-        name: 'a missing X-User-Id',
-        id: () => gate.id,
-        headers: (sent: Record<string, string>) => ({
-          [Headers.X_REQUEST_ID]: sent[Headers.X_REQUEST_ID],
-        }),
-        description: `["headers should have required property 'x-user-id'"]`,
       },
       {
         name: 'a missing X-Request-Id',
@@ -245,7 +247,7 @@ describe('PATCH /v1/gates/:id', function () {
       const waiting: Ticket = await atPlanApproval();
       const gate: OpenGate = openGateOf(waiting);
 
-      const responses = await Promise.all([
+      const responses: AxiosResponse<unknown>[] = await Promise.all([
         API.decideGate(gate.id, { status: 'approved' }, headers),
         API.decideGate(gate.id, { status: 'approved' }, headers),
       ]);
@@ -355,9 +357,9 @@ describe('PATCH /v1/gates/:id', function () {
 
 describe('The gates table', function () {
   // NOTE: straight to the database: the orchestrator never opens a second gate, so no API can
-  it.each(['plan_approval', 'code_review'] as GateKind[])(
-    'should refuse a second open %s gate on a ticket',
-    async function (kind) {
+  it.each<{ kind: GateKind }>([{ kind: 'plan_approval' }, { kind: 'code_review' }])(
+    'should refuse a second open $kind gate on a ticket',
+    async function ({ kind }) {
       const waiting: Ticket = await atGate(kind);
 
       await expect(DB.insertOpenGate(waiting.id, kind)).rejects.toMatchObject({
