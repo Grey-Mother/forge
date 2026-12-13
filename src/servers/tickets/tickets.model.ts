@@ -439,7 +439,14 @@ export class TicketsModel {
       .values(rows)
       .onConflictDoUpdate({
         target: [pullRequests.repo, pullRequests.number],
-        set: { ticket_id: ticketId, run_id: runId, url: sql`excluded.url`, modified: now },
+        // NOTE: an ended ticket's merge error is not the new run's; merged stays, it is GitHub's fact
+        set: {
+          ticket_id: ticketId,
+          run_id: runId,
+          url: sql`excluded.url`,
+          merge_error: null,
+          modified: now,
+        },
       });
 
     return taken;

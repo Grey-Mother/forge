@@ -187,6 +187,24 @@ describe('Merging a ticket', function () {
     expect(githubFake.getPullState(other.repo, other.number).state).toBe('closed');
   });
 
+  it("should clear the merge error of a cancelled ticket's pull request that a new run reports", async function () {
+    githubFake.setPull(pull.repo, pull.number, { author: 'octocat' });
+
+    const created: Ticket = await createTicket('R0');
+    const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
+    const refused: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
+    const gate: OpenGate = openGateOf(refused);
+
+    await API.decideGate(gate.id, { status: 'rejected' }, headers);
+
+    const next: Ticket = await createTicket('R0');
+    const taken: Ticket = await succeed(next, 'code', codeResultOf([pull]));
+
+    expect(taken.pull_requests).toEqual([
+      shownPullRequestOf(pull, { merged: null, merge_error: null }),
+    ]);
+  });
+
   it("should drop forge's own merge result when the hook finished the ticket first", async function () {
     const waiting: Ticket = await atCodeReview([pull]);
     const gate: OpenGate = openGateOf(waiting);
