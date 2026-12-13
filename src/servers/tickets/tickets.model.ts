@@ -251,7 +251,7 @@ export class TicketsModel {
   }
 
   async hasArtifact(ticketId: string, artifactId: string): Promise<boolean> {
-    const where: SQL | undefined = this.toLink(ticketId, artifactId);
+    const where: SQL = this.whereLink(ticketId, artifactId);
 
     const [link]: Pick<TicketArtifactRow, 'artifact_id'>[] = await this.db
       .select({ artifact_id: ticketArtifacts.artifact_id })
@@ -280,7 +280,7 @@ export class TicketsModel {
 
   /** Deletes only the link, never the artifact. Answers false when the ticket has no such link. */
   async detachArtifact(ticketId: string, artifactId: string): Promise<boolean> {
-    const where: SQL | undefined = this.toLink(ticketId, artifactId);
+    const where: SQL = this.whereLink(ticketId, artifactId);
 
     const [link]: Pick<TicketArtifactRow, 'artifact_id'>[] = await this.db
       .delete(ticketArtifacts)
@@ -292,13 +292,16 @@ export class TicketsModel {
     return detached;
   }
 
-  private toLink(ticketId: string, artifactId: string): SQL | undefined {
+  // NOTE: never undefined, so a delete of one link can never run without its filter
+  private whereLink(ticketId: string, artifactId: string): SQL {
     const conditions: SQL[] = [
       eq(ticketArtifacts.ticket_id, ticketId),
       eq(ticketArtifacts.artifact_id, artifactId),
     ];
 
     const where: SQL | undefined = and(...conditions);
+
+    if (!where) throw new Error('The WHERE clause of a ticket artifact link is empty');
 
     return where;
   }
