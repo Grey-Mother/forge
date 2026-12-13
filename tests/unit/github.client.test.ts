@@ -135,6 +135,7 @@ describe('GitHubClient', function () {
     await expect(client.getPullRequest(repo, 8)).rejects.toMatchObject({
       response: { status: HttpStatusCodes.UNAUTHORIZED },
     });
+
     await client.getPullRequest(repo, 9);
 
     expect(tokenRequests()).toHaveLength(2);
@@ -149,6 +150,7 @@ describe('GitHubClient', function () {
         body: { merge_method: 'squash', commit_title: 'feat: remove the flag' },
       }),
     ]);
+
     expect(github.getPullState(repo, 7).merged).toBe(true);
   });
 
@@ -196,6 +198,7 @@ describe('GitHubClient', function () {
         authorization: 'Bearer token-1',
         body: { variables: { id: node_id } },
       });
+
       expect(github.requests.at(-2)?.path).toBe(`${apiPath}/repos/grey-mother/forge/pulls/7`);
       expect(github.getPullState(repo, 7).draft).toBe(false);
     },

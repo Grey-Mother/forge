@@ -22,10 +22,7 @@ export class HooksService {
     await this.receivePullRequest(ctx);
   }
 
-  /**
-   * A pull_request event forge cannot read is logged at warn: it may be a merge, and GitHub shows
-   * the delivery as answered, so nobody would redeliver it.
-   */
+  // NOTE: an unreadable pull_request event is a warn: it may be a merge nobody will redeliver
   private async receivePullRequest(ctx: Context): Promise<void> {
     const { context } = ctx;
     const parsed: ZodSafeParseResult<PullRequestEvent> = pullRequestEventSchema.safeParse(

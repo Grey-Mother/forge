@@ -25,8 +25,7 @@ export const Common = {
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
-  // NOTE: bodies not logged: run reports and inputs carry whole agent output documents, and GitHub's
-  // hook payloads run to megabytes
+  // NOTE: bodies not logged: run reports, run inputs and GitHub hook payloads run to megabytes
   UNLOGGED_BODY_ROUTES: [
     '/v1/tickets/:id/runs/:run_id',
     '/v1/tickets/:id/runs/:run_id/input',
@@ -110,8 +109,7 @@ export const GitHub = {
   HOOK_ACTION: 'closed',
   // NOTE: webhook_deliveries.provider of GitHub's deliveries
   PROVIDER: 'github',
-  // NOTE: gates.decided_by of a code_review closed by a merge on GitHub is this prefix and the login,
-  // or PROVIDER alone when GitHub names no one
+  // NOTE: decided_by of a code_review a GitHub merge closed: this prefix and login, or PROVIDER
   DECIDED_BY_PREFIX: 'github:',
   MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {
     markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId }

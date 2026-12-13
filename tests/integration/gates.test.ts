@@ -304,6 +304,7 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.CONFLICT,
         body: { description: `Gate '${gate.id}' was already decided` },
       });
+
       expect(await getTicket(waiting.id)).toEqual(before);
 
       const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);

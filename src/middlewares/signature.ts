@@ -34,6 +34,7 @@ function sign(secret: string, body: string): string {
   const hmac: string = createHmac(GitHub.SIGNATURE_ALGORITHM, secret)
     .update(body)
     .digest(GitHub.SIGNATURE_ENCODING);
+
   const signed: string = `${GitHub.SIGNATURE_PREFIX}${hmac}`;
 
   return signed;

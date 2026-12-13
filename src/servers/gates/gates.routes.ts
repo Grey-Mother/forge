@@ -1,8 +1,8 @@
 import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
 import { TicketsModel } from '../tickets/tickets.model';
-import GateById from '../../middlewares/gate-by-id';
 import { validate } from '../../middlewares/swagger';
 import { GatesController } from './gates.controller';
+import GateById from '../../middlewares/gate-by-id';
 import { Context, Middleware, Next } from 'koa';
 import Router from '@koa/router';
 

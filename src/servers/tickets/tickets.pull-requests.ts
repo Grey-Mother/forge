@@ -3,6 +3,7 @@ import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
+import { isEmpty } from '../../helpers/utils';
 
 /**
  * A ticket's pull requests on GitHub: those of its latest succeeded build run. Called only after a
@@ -22,20 +23,20 @@ export class TicketsPullRequests {
     const pulls: PullRequestRow[] = await this.ticketsModel.listPullRequests(ticketId);
 
     // NOTE: another ticket's run reported them all since: nothing is merged, so a person decides
-    if (this.isEmpty(pulls)) {
+    if (isEmpty(pulls)) {
       logger.error(log, 'The ticket has no pull requests left to merge');
 
       return false;
     }
 
-    const unmerged: PullRequestRow[] = pulls.filter((pull) => !isMerged(pull));
+    const unmerged: PullRequestRow[] = this.toUnmerged(pulls);
     const merged: boolean[] = [];
 
     // NOTE: sequential, so a slow GitHub sees one call of forge's at a time
     for (const pull of unmerged) {
-      const isMerged: boolean = await this.mergeOne(log, pull);
+      const mergedOne: boolean = await this.mergeOne(log, pull);
 
-      merged.push(isMerged);
+      merged.push(mergedOne);
     }
 
     const allMerged: boolean = merged.every(Boolean);
@@ -54,6 +55,12 @@ export class TicketsPullRequests {
 
   private async listUnmerged(ticketId: string): Promise<PullRequestRow[]> {
     const pulls: PullRequestRow[] = await this.ticketsModel.listPullRequests(ticketId);
+    const unmerged: PullRequestRow[] = this.toUnmerged(pulls);
+
+    return unmerged;
+  }
+
+  private toUnmerged(pulls: PullRequestRow[]): PullRequestRow[] {
     const unmerged: PullRequestRow[] = pulls.filter((pull) => !isMerged(pull));
 
     return unmerged;
@@ -122,10 +129,6 @@ export class TicketsPullRequests {
 
       logger.warn({ ...log, repo, number, error }, 'Failed to close a pull request');
     }
-  }
-
-  private isEmpty(pulls: PullRequestRow[]): boolean {
-    return pulls.length === 0;
   }
 }
 

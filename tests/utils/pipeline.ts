@@ -1,6 +1,6 @@
+import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { StationRecord } from '../../src/servers/tickets/tickets.types';
-import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';

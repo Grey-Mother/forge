@@ -12,10 +12,7 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-// NOTE: direct access to forge's Postgres, only for what the API cannot do: backdate a run or a
-// ticket, end a run without moving its ticket, hold a ticket's lock, delete hook deliveries, and
-// read a run's reason and output, a
-// ticket's gates or a pull request
+// NOTE: direct access to forge's Postgres, only for what no API can do; each method says what
 class DB {
   private readonly pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
   private readonly db: Postgres = drizzle(this.pool);
@@ -47,8 +44,6 @@ class DB {
   }
 
   async deleteDeliveries(deliveryIds: string[]): Promise<void> {
-    if (deliveryIds.length === 0) return;
-
     await this.db
       .delete(webhookDeliveries)
       .where(inArray(webhookDeliveries.delivery_id, deliveryIds));
