@@ -296,6 +296,25 @@ export const codeOutputSchema = z
 
 export type CodeOutput = z.infer<typeof codeOutputSchema>;
 
+// NOTE: what a fix run needs from the code run before it: the branch it pushed and its open PRs
+export const fixSourceSchema = z
+  .object({
+    result: z
+      .object({
+        branch: z.string().min(1),
+        pull_requests: z.array(reportedPullRequestSchema.extend({ state: z.string() })),
+      })
+      .loose(),
+  })
+  .loose();
+
+export type FixSource = z.infer<typeof fixSourceSchema>;
+
+export interface Fix {
+  branch: string;
+  pull_requests: ReportedPullRequest[];
+}
+
 export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
 
 // NOTE: the risk any succeeded agent run may report; optional, and forge only ever raises with it
@@ -347,6 +366,7 @@ export interface RiskPipeline {
 
 export interface PipelineDefaults {
   MAX_ATTEMPTS: number;
+  MAX_FIX_ROUNDS: number;
   UNSET_RISK: RiskLevel;
   RISKS: Record<RiskLevel, RiskPipeline>;
 }
@@ -366,6 +386,8 @@ export interface RunEndedInput {
   status: EndedRunStatus;
   failures: number;
   verdicts?: readonly ReviewVerdict[];
+  // NOTE: the ticket's succeeded review runs, this one included; set on review runs
+  reviews?: number;
 }
 
 export interface GateDecidedInput {

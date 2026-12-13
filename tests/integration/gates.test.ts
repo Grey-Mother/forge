@@ -147,11 +147,11 @@ describe('PATCH /v1/gates/:id', function () {
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
       {
-        name: 'a code_review with changes requested keeps the ticket waiting, with no gate',
+        name: 'a code_review with changes requested requests build again, to fix them',
         kind: 'code_review',
         decision: 'changes_requested',
-        moved: { status: 'waiting', station: 'review' },
-        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
+        moved: { status: 'in_progress', station: 'build' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1', 'build:requested:2'],
       },
       {
         name: 'a rejected code_review cancels the ticket',

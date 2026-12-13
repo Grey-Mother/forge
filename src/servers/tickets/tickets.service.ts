@@ -1,6 +1,8 @@
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
 import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
+import { Fix, FixSource, fixSourceSchema } from './tickets.types';
+import { ZodSafeParseResult } from 'zod';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { RequestContext } from '../../middlewares/context';
@@ -23,8 +25,9 @@ export class TicketsService {
   /**
    * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
    * succeeded plan run's output document, or the task when the ticket skipped plan (R0); a review
-   * run the latest succeeded code run's output document. A run that has ended, or a run of a
-   * cancelled ticket, has no input.
+   * run the latest succeeded code run's output document. A code run on a ticket whose earlier code
+   * run left open PRs is a fix run: its plan carries result.fix, the branch and PRs to fix. A run
+   * that has ended, or a run of a cancelled ticket, has no input.
    */
   async getRunInput(ctx: Context): Promise<RunInput> {
     const ticket: Ticket = ctx.state.ticket;
@@ -35,6 +38,8 @@ export class TicketsService {
     if (isPlanRun) return this.getPlanRunInput(ticket);
 
     const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
+
+    if (output && isCodeRun) return this.withFix(ticket, output);
 
     if (output) return output;
 
@@ -144,6 +149,37 @@ export class TicketsService {
       await this.ticketsModel.getLatestSucceededOutput(ticket.id, from);
 
     return output;
+  }
+
+  // NOTE: the plan as is, unless an earlier code run left open PRs; then the plan plus result.fix
+  private async withFix(
+    ticket: Ticket,
+    plan: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const earlier: Record<string, unknown> | undefined =
+      await this.ticketsModel.getLatestSucceededOutput(ticket.id, 'build');
+    const fix: Fix | undefined = this.toFix(earlier);
+
+    if (!fix) return plan;
+
+    const result: Record<string, unknown> = { ...(plan.result as object), fix };
+
+    return { ...plan, result };
+  }
+
+  private toFix(output: Record<string, unknown> | undefined): Fix | undefined {
+    const parsed: ZodSafeParseResult<FixSource> = fixSourceSchema.safeParse(output);
+
+    if (!parsed.success) return undefined;
+
+    const { branch, pull_requests } = parsed.data.result;
+    const open: Fix['pull_requests'] = pull_requests
+      .filter(({ state }) => state === 'open')
+      .map(({ repo, number, url }) => ({ repo, number, url }));
+
+    if (open.length === 0) return undefined;
+
+    return { branch, pull_requests: open };
   }
 
   // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing

@@ -615,7 +615,7 @@ describe('TicketsOrchestrator', function () {
       expect(pullRequests.merge).not.toHaveBeenCalled();
       expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
         ticket.id,
-        { status: 'waiting', station: 'review', risk: 'R0' },
+        { status: 'in_progress', station: 'build', risk: 'R0' },
         expect.any(Array),
       );
       expect(logger.info).toHaveBeenCalledWith(
@@ -625,12 +625,24 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
-      { name: 'approves it, then asks for changes', verdicts: ['approve', 'request_changes'] },
-      { name: 'asks for changes, then approves it', verdicts: ['request_changes', 'approve'] },
-      { name: 'approves it, then comments', verdicts: ['approve', 'comment'] },
+      {
+        name: 'approves it, then asks for changes',
+        verdicts: ['approve', 'request_changes'],
+        state: { status: 'in_progress', station: 'build' },
+      },
+      {
+        name: 'asks for changes, then approves it',
+        verdicts: ['request_changes', 'approve'],
+        state: { status: 'in_progress', station: 'build' },
+      },
+      {
+        name: 'approves it, then comments',
+        verdicts: ['approve', 'comment'],
+        state: { status: 'waiting', station: 'review' },
+      },
     ])(
       'should not merge an R0 run when its review lists a pull request twice and $name',
-      async function ({ verdicts }) {
+      async function ({ verdicts, state }) {
         const run: Run = buildRun({ name: 'review', status: 'running' });
         const ticket: PipelineTicket = buildPipelineTicket({
           station: 'review',
@@ -652,7 +664,7 @@ describe('TicketsOrchestrator', function () {
         expect(pullRequests.merge).not.toHaveBeenCalled();
         expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
           ticket.id,
-          { status: 'waiting', station: 'review', risk: 'R0' },
+          { ...state, risk: 'R0' },
           expect.any(Array),
         );
       },
@@ -1270,9 +1282,9 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
-    // NOTE: unreachable over the API: a ticket with a succeeded build run is always at review
+    // NOTE: a fix round whose build failed twice waits at build
     it('should log a merge the ticket cannot take, record the pull request merged and not throw', async function () {
-      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'build' });
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'build' });
 
       await expect(orchestrator.mergedOnGitHub(context, merged)).resolves.toBeUndefined();
 
@@ -1284,7 +1296,7 @@ describe('TicketsOrchestrator', function () {
           context,
           ticket_id: ticket.id,
           ticket_key: ticket.key,
-          status: 'in_progress',
+          status: 'waiting',
           station: 'build',
         },
         'Refused a pull request merged on GitHub that the ticket cannot take',

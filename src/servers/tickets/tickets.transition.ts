@@ -8,6 +8,8 @@ import { GateKind } from './tickets.types';
 export const PIPELINE_DEFAULTS: PipelineDefaults = {
   // NOTE: a run and one retry
   MAX_ATTEMPTS: 2,
+  // NOTE: build runs a review's changes requested start; after that a person decides
+  MAX_FIX_ROUNDS: 2,
   // NOTE: a ticket whose risk has not been assessed yet gets the most careful pipeline
   UNSET_RISK: 'R3',
   RISKS: {
@@ -143,7 +145,7 @@ function onRunEnded(state: PipelineState, input: RunEndedInput): Transition | un
     case 'build':
       return requestRun(state, 'review');
     case 'review':
-      return onReviewed(state, input.verdicts ?? []);
+      return onReviewed(state, input.verdicts ?? [], input.reviews ?? 0);
     default: {
       const unhandled: never = station;
 
@@ -180,14 +182,28 @@ function onRunNotSucceeded(
 }
 
 /**
- * Approved only when every pull request's verdict is approve; comment counts as changes requested.
- * There are no automatic fix rounds yet, so changes requested waits for a person.
+ * Approved only when every pull request's verdict is approve. A request_changes goes back to
+ * build to fix the review threads, MAX_FIX_ROUNDS times per ticket; after that, and on comment (the
+ * reviewer could not judge), a person decides.
  */
-function onReviewed(state: PipelineState, verdicts: readonly ReviewVerdict[]): Transition {
+function onReviewed(
+  state: PipelineState,
+  verdicts: readonly ReviewVerdict[],
+  reviews: number,
+): Transition {
   const approved: boolean = verdicts.length > 0 && verdicts.every((v) => v === 'approve');
 
-  if (!approved) return wait(state);
+  if (approved) return onApproved(state);
 
+  const changesRequested: boolean = verdicts.includes('request_changes');
+  const canFix: boolean = reviews > 0 && reviews <= PIPELINE_DEFAULTS.MAX_FIX_ROUNDS;
+
+  if (changesRequested && canFix) return requestRun(state, 'build');
+
+  return wait(state);
+}
+
+function onApproved(state: PipelineState): Transition {
   const { codeReview }: RiskPipeline = pipelineOf(state.risk);
 
   if (codeReview) return wait(state, 'code_review');
@@ -223,24 +239,26 @@ function onPlanDecided(state: PipelineState, decision: GateDecision): Transition
   return requestRun(state, next);
 }
 
-// NOTE: changes requested on code review keeps waiting until fix rounds exist
+// NOTE: changes requested on code review goes back to build to fix the person's review threads
 function onCodeReviewDecided(state: PipelineState, decision: GateDecision): Transition {
   if (isRejected(decision)) return cancelAndClosePullRequests(state);
 
   if (isApproved(decision)) return merge(state);
 
-  return wait(state);
+  return requestRun(state, 'build');
 }
 
 /**
  * Done from in progress at review (forge's merge, or a person who merged while a review run was
  * still open) and from waiting at review (a person who merged on GitHub instead of at the gate).
  */
+// NOTE: in progress at build with a pull request open is a fix round; a merge by hand ends it
 function onMerged(state: PipelineState): Transition | undefined {
   const isAtReview: boolean =
     isReview(state.station) && (isInProgress(state.status) || isWaiting(state.status));
+  const isFixing: boolean = state.station === 'build' && isInProgress(state.status);
 
-  if (!isAtReview) return undefined;
+  if (!isAtReview && !isFixing) return undefined;
 
   return done(state);
 }

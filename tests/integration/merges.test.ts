@@ -66,12 +66,12 @@ describe('Merging a ticket', function () {
     ]);
   });
 
-  it('should not merge an R0 run of two pull requests when its review approves only one', async function () {
+  it('should not merge an R0 run of two pull requests when its review approves only one, and build again to fix', async function () {
     const created: Ticket = await createTicket('R0');
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
-    expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate: null });
+    expect(stateOf(reviewed)).toEqual({ status: 'in_progress', station: 'build', gate: null });
     expect([githubFake.mergesOf(pull), githubFake.mergesOf(other)]).toEqual([[], []]);
   });
 

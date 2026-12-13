@@ -181,6 +181,47 @@ describe('When moving a ticket through the pipeline', function () {
         } as const,
         expected: waiting(review('R0')),
       })),
+      ...[1, 2].flatMap((reviews) =>
+        [['request_changes'], ['approve', 'request_changes']].map((verdicts) => ({
+          name: `verdicts [${verdicts.join(', ')}] in review round ${reviews} go back to build to fix them`,
+          state: review('R1'),
+          input: {
+            type: 'run_ended',
+            station: 'review',
+            status: 'succeeded',
+            failures: 0,
+            verdicts,
+            reviews,
+          } as PipelineInput,
+          expected: requested(review('R1'), 'build'),
+        })),
+      ),
+      {
+        name: 'request_changes after the last fix round waits for a person',
+        state: review('R1'),
+        input: {
+          type: 'run_ended',
+          station: 'review',
+          status: 'succeeded',
+          failures: 0,
+          verdicts: ['request_changes'],
+          reviews: 3,
+        } as const,
+        expected: waiting(review('R1')),
+      },
+      {
+        name: 'comment, where the reviewer could not judge, waits for a person even with rounds left',
+        state: review('R1'),
+        input: {
+          type: 'run_ended',
+          station: 'review',
+          status: 'succeeded',
+          failures: 0,
+          verdicts: ['approve', 'comment'],
+          reviews: 1,
+        } as const,
+        expected: waiting(review('R1')),
+      },
       ...(['incomplete', 'failed'] as const).flatMap((status) => [
         {
           name: `a first ${status} retries review`,
@@ -261,10 +302,10 @@ describe('When moving a ticket through the pipeline', function () {
         expected: merging(reviewGate),
       },
       {
-        name: 'a code review with changes requested keeps waiting',
+        name: 'a code review with changes requested goes back to build to fix them',
         state: reviewGate,
         input: { type: 'gate_decided', kind: 'code_review', decision: 'changes_requested' },
-        expected: waiting(reviewGate),
+        expected: requested(reviewGate, 'build'),
       },
       {
         name: 'a rejected code review cancels the ticket and closes its pull requests',
@@ -307,8 +348,14 @@ describe('When moving a ticket through the pipeline', function () {
         expected: done(at('review', 'R1', 'waiting')),
       },
       {
-        name: 'a ticket in progress at build is refused',
+        name: 'a ticket in progress at build (a fix round) is done at deploy',
         state: at('build', 'R1'),
+        input: { type: 'merged' },
+        expected: done(at('build', 'R1')),
+      },
+      {
+        name: 'a ticket waiting at build is refused',
+        state: at('build', 'R1', 'waiting'),
         input: { type: 'merged' },
         expected: undefined,
       },

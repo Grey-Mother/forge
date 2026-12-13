@@ -205,6 +205,67 @@ describe('When getting the input of a run', function () {
     },
   );
 
+  it('should give a code run after an earlier code run the plan plus the open PRs to fix', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const plan: Record<string, unknown> = {
+      status: 'succeeded',
+      result: { repos: [], plan_md: 'x' },
+    };
+    const pr = (repo: string, number: number, state: string): Record<string, unknown> => ({
+      repo,
+      number,
+      url: `https://github.com/${repo}/pull/${number}`,
+      title: 't',
+      draft: true,
+      state,
+    });
+    const earlier: Record<string, unknown> = {
+      status: 'succeeded',
+      result: {
+        branch: 'agent/code-1',
+        pull_requests: [pr('acme/orders', 12, 'open'), pr('acme/web', 3, 'merged')],
+      },
+    };
+
+    model.getLatestSucceededOutput.mockImplementation((_id: string, station: string) =>
+      Promise.resolve(station === 'plan' ? plan : earlier),
+    );
+
+    const input: RunInput = await inputOf(run);
+
+    expect(input).toEqual({
+      status: 'succeeded',
+      result: {
+        repos: [],
+        plan_md: 'x',
+        fix: {
+          branch: 'agent/code-1',
+          pull_requests: [
+            { repo: 'acme/orders', number: 12, url: 'https://github.com/acme/orders/pull/12' },
+          ],
+        },
+      },
+    });
+    expect(model.getLatestSucceededOutput).toHaveBeenCalledWith(ticket.id, 'build');
+  });
+
+  it('should give a code run the plan as is when the earlier code run has no open PR', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const plan: Record<string, unknown> = { status: 'succeeded', result: { plan_md: 'x' } };
+    const earlier: Record<string, unknown> = {
+      result: {
+        branch: 'agent/code-1',
+        pull_requests: [{ repo: 'acme/orders', number: 12, url: 'u', state: 'closed' }],
+      },
+    };
+
+    model.getLatestSucceededOutput.mockImplementation((_id: string, station: string) =>
+      Promise.resolve(station === 'plan' ? plan : earlier),
+    );
+
+    expect(await inputOf(run)).toEqual(plan);
+  });
+
   it('should quietly give the code run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
     const expected: PlanRunInput = { task };

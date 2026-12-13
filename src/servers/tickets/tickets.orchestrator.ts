@@ -1,7 +1,7 @@
 import { DecideGateInput, Gate, Applied, CheckedReport, CreateTicketInput } from './tickets.types';
 import { PipelineTicket, isEnded, RISK_LEVELS, Recorded, Run, RunReport } from './tickets.types';
 import { ReportedPullRequest, Risk, RiskLevel, EndedRun, LogFields } from './tickets.types';
-import { Cutoffs, RunEndedInput, StationRecord, Ticket } from './tickets.types';
+import { Cutoffs, RunEndedInput, Station, StationRecord, Ticket } from './tickets.types';
 import { MergedPullRequest, OverdueRun, EndedRunStatus } from './tickets.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
@@ -263,6 +263,7 @@ export class TicketsOrchestrator {
       status,
       failures: this.countFailures(current.stations, run),
       verdicts: checked.verdicts,
+      reviews: this.countSucceeded(current.stations, 'review'),
     };
 
     const applied: Applied = await apply(model, context, current, input, checked.report.reason);
@@ -315,6 +316,14 @@ export class TicketsOrchestrator {
   }
 
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended
+  private countSucceeded(runs: Run[], station: Station): number {
+    const succeeded: number = runs.filter(
+      ({ name, status }) => name === station && status === 'succeeded',
+    ).length;
+
+    return succeeded;
+  }
+
   private countFailures(runs: Run[], ended: Run): number {
     const history: Run[] = runs
       .filter(({ name }) => name === ended.name)
