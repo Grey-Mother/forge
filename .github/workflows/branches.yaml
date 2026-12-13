@@ -123,6 +123,41 @@ jobs:
             echo "::error::The Ingress must route only the exact path /v1/hooks/github, got: $paths"
             exit 1
           fi
+      - name: The NetworkPolicy is off by default, and on lets only its peers into port 3000
+        run: |
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
+          if grep -q '^kind: NetworkPolicy' rendered.yaml; then
+            echo "::error::The NetworkPolicy must be off by default."
+            exit 1
+          fi
+          np() {
+            helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
+              --set networkPolicy.ingressController.namespaceSelector.matchLabels.name=ingress-nginx \
+              "$@" --show-only templates/networkpolicy.yaml | sed -n '/^  ingress:/,$p' | grep -v '^$'
+          }
+          # The ingress controller's peer is set, but ingress.enabled is not: it must not be let in.
+          cat > expected.yaml <<'YAML'
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: agent
+                ports:
+                  - { port: 3000, protocol: TCP } # the container port, see deployment.yaml
+          YAML
+          if ! np | diff expected.yaml -; then
+            echo "::error::Enabled, the NetworkPolicy must let only the agent pods into port 3000."
+            exit 1
+          fi
+          if ! np --set ingress.enabled=true --set ingress.host=forge.example.com | grep -q 'name: ingress-nginx'; then
+            echo "::error::With ingress.enabled, the NetworkPolicy must let the ingress controller in."
+            exit 1
+          fi
+          if ! helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
+            --set networkPolicy.agents.podSelector=null 2>&1 > /dev/null | grep -q 'no peer may reach Forge'; then
+            echo "::error::Enabled with no peer at all, the NetworkPolicy must fail to render, naming why."
+            exit 1
+          fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 \

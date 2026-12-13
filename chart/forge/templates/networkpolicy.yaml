@@ -1,0 +1,46 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $peers := list .Values.networkPolicy.agents .Values.networkPolicy.ui }}
+{{- if .Values.ingress.enabled }}
+{{- $peers = append $peers .Values.networkPolicy.ingressController }}
+{{- end }}
+{{- $from := list }}
+{{- /* A peer with both selectors empty is skipped: an empty selector would match every pod. */}}
+{{- range $peers }}
+{{- $peer := dict }}
+{{- with .namespaceSelector }}
+{{- $_ := set $peer "namespaceSelector" . }}
+{{- end }}
+{{- with .podSelector }}
+{{- $_ := set $peer "podSelector" . }}
+{{- end }}
+{{- if $peer }}
+{{- $from = append $from $peer }}
+{{- end }}
+{{- end }}
+{{- if not (or $from .Values.networkPolicy.extraIngress) }}
+{{- fail "networkPolicy.enabled is true but no peer may reach Forge: set the selectors of networkPolicy.agents, networkPolicy.ui or networkPolicy.ingressController (with ingress.enabled), or add networkPolicy.extraIngress" }}
+{{- end }}
+# Forge's pods: inbound traffic only on the API's port, and only from the peers in
+# networkPolicy. Outbound is not limited. Needs a CNI that enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "forge.fullname" . }}
+  labels:
+    {{- include "forge.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "forge.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- with $from }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - { port: 3000, protocol: TCP } # the container port, see deployment.yaml
+    {{- end }}
+    {{- with .Values.networkPolicy.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

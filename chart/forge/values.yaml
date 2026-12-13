@@ -102,6 +102,38 @@ ingress:
   # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-tls }].
   tls: []
 
+# A NetworkPolicy that lets into Forge's port only the peers below. Forge's API trusts X-User-Id
+# and its run routes have no auth, so anything that reaches the port can act as anyone. Works only
+# with a network plugin (CNI) that enforces NetworkPolicy; the others ignore it. Most still let the
+# kubelet's probes through, but not all: check yours.
+# Each peer is a namespaceSelector and a podSelector. An empty namespaceSelector means the
+# release's namespace. A peer with both empty is skipped, since it would match every pod; enabling
+# the policy with no peer at all fails the install.
+networkPolicy:
+  enabled: false
+  # The agent pods, which read a run's input and report it back. The default matches the agent
+  # chart's pods in the release's namespace. To drop this peer, set its podSelector to null.
+  agents:
+    namespaceSelector: {}
+    podSelector:
+      matchLabels: { app.kubernetes.io/name: agent }
+  # forge-ui's nginx, which sends the UI's API calls to Forge. For example:
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
+  ui:
+    namespaceSelector: {}
+    podSelector: {}
+  # The ingress controller's pods. Used only when ingress.enabled; without it, GitHub's webhook
+  # deliveries are blocked. For example, for ingress-nginx:
+  #   namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: ingress-nginx } }
+  ingressController:
+    namespaceSelector: {}
+    podSelector: {}
+  # More ingress rules, as NetworkPolicy ingress entries. For example, Prometheus scraping /metrics:
+  #   - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
+  #     ports: [{ port: 3000, protocol: TCP }]
+  extraIngress: []
+
 # What happens when the pod is asked to stop.
 shutdown:
   # Keep serving this long first, so the cluster can stop sending requests to the pod.
