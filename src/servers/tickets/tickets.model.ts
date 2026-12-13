@@ -1,4 +1,11 @@
-import { gates, pullRequests, stations } from '../../integrations/postgres/postgres.definitions';
+import {
+  webhookDeliveries,
+  ticketsKeySeq,
+  pullRequests,
+  stations,
+  tickets,
+  gates,
+} from '../../integrations/postgres/postgres.definitions';
 import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
@@ -6,10 +13,7 @@ import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/post
 import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './tickets.types';
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
-import { webhookDeliveries } from '../../integrations/postgres/postgres.definitions';
-import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
-import { tickets } from '../../integrations/postgres/postgres.definitions';
 import { DecideGateInput, Gate, gateSchema } from './tickets.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { OpenGate, openGateSchema } from './tickets.types';
@@ -18,6 +22,7 @@ import { Database, Runs } from '../../helpers/constants';
 import { LIVE_TICKET_STATUSES } from './tickets.types';
 import { Postgres } from '../../integrations/postgres';
 import { ConflictError } from '../../helpers/errors';
+import { isEmpty } from '../../helpers/utils';
 import { sql, SQL, SQLWrapper } from 'drizzle-orm';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
@@ -450,7 +455,7 @@ export class TicketsModel {
       .onConflictDoNothing({ target: [webhookDeliveries.provider, webhookDeliveries.delivery_id] })
       .returning({ id: webhookDeliveries.id });
 
-    const isNew: boolean = saved.length > 0;
+    const isNew: boolean = !isEmpty(saved);
 
     return isNew;
   }
@@ -551,6 +556,7 @@ export class TicketsModel {
   /**
    * Tickets still waiting for their merge (in progress at review with no open run) that last moved
    * before `modifiedBefore`, up to Runs.SWEEP_LIMIT: their merge was cut short, e.g. by a crash.
+   * TicketsOrchestrator.isMergePending defines merge-pending too; change both together.
    */
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const openRun: SQLWrapper = this.db
