@@ -15,7 +15,7 @@ const logger: Logger = pino({
 });
 
 /*
-  Runs as the ArgoCD PreSync hook (DB_MIGRATE_CMD) before each rollout, and locally via
+  Runs as the Helm chart's pre-install/pre-upgrade Job before each rollout, and locally via
   `pnpm migrate`. Migrations are generated with `pnpm db:generate` and committed; the
   Dockerfile copies the folder next to this file in dist/.
  */
