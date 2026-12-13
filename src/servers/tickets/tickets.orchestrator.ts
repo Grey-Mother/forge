@@ -115,11 +115,18 @@ export class TicketsOrchestrator {
 
   /**
    * Fails every run that is still requested or running past its timeout, as if its pod had
-   * reported failed, so the normal retry rules apply. Safe to run on several replicas at once.
-   * Stops between runs once the orchestrator is closing.
+   * reported failed, so the normal retry rules apply, then merges again every ticket left
+   * merge-pending past RUN_MERGE_TIMEOUT. Safe to run on several replicas at once. Stops between
+   * tickets once the orchestrator is closing.
    */
   async sweep(): Promise<void> {
     const now: number = Date.now();
+
+    await this.sweepRuns(now);
+    await this.sweepMerges(now - env.RUN_MERGE_TIMEOUT);
+  }
+
+  private async sweepRuns(now: number): Promise<void> {
     const cutoffs: Cutoffs = {
       requested: now - env.RUN_REQUESTED_TIMEOUT,
       running: now - env.RUN_RUNNING_TIMEOUT,
@@ -146,6 +153,63 @@ export class TicketsOrchestrator {
         logger.error({ err, context, run_id: run.id }, 'Failed to time out a run');
       }
     }
+  }
+
+  // NOTE: the backstop for a merge cut short between the commit and GitHub, e.g. by a crash
+  private async sweepMerges(cutoff: number): Promise<void> {
+    const pending: string[] = await this.ticketsModel.listMergePending(cutoff);
+
+    // NOTE: sequential on purpose: each ticket takes its lock, and its merge calls GitHub
+    for (const ticketId of pending) {
+      if (this.closing) return;
+
+      const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID(), ticket_id: ticketId };
+
+      try {
+        await this.mergeAgain(context, ticketId, cutoff);
+      } catch (err) {
+        logger.error({ err, context }, 'Failed to merge again a ticket left waiting for its merge');
+      }
+    }
+  }
+
+  /**
+   * Merges a ticket still merge-pending past the cutoff when read again under its lock. A ticket
+   * another transaction holds is skipped (SKIP LOCKED); one it claims has its modified bumped, so
+   * other replicas skip it too. Safe to repeat: merged pull requests are skipped.
+   */
+  private async mergeAgain(
+    context: RequestContext,
+    ticketId: string,
+    cutoff: number,
+  ): Promise<void> {
+    const claimed: PipelineTicket | undefined = await this.ticketsModel.transaction(
+      async (model) => {
+        const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, true);
+
+        if (!ticket || !this.isMergePending(ticket) || !this.isModifiedBefore(ticket, cutoff))
+          return undefined;
+
+        await model.touch(ticketId);
+
+        return ticket;
+      },
+    );
+
+    if (!claimed) return;
+
+    logger.warn(
+      this.logFields(context, claimed),
+      'Merging again a ticket left waiting for its merge',
+    );
+
+    await this.merge(context, claimed);
+  }
+
+  private isModifiedBefore(ticket: PipelineTicket, cutoff: number): boolean {
+    const before: boolean = Date.parse(ticket.modified) < cutoff;
+
+    return before;
   }
 
   // NOTE: skips a tick while the last sweep is still running
