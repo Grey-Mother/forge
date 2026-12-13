@@ -4,12 +4,14 @@ import { codeOutputSchema, CodeOutput, ReviewOutput, RiskOutput } from './ticket
 import { RequestedRun, Recorded, ReviewVerdict, Run, RunReport } from './tickets.types';
 import { DecidedGate, DecideGateInput, Gate, GateDecidedInput } from './tickets.types';
 import { Applied, CheckedReport, CreateTicketInput, Cutoffs } from './tickets.types';
+import { GitHub, Headers, RunReasons, Runs } from '../../helpers/constants';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { RunEndedInput, StationRecord, Ticket } from './tickets.types';
 import { ReportedPullRequest, Risk, RiskLevel } from './tickets.types';
-import { Headers, RunReasons, Runs } from '../../helpers/constants';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { STATION_AGENT_TYPES, Transition } from './tickets.types';
 import { isAgentStation, transition } from './tickets.transition';
+import { MergedPullRequest, OpenGate } from './tickets.types';
 import { TicketsPullRequests } from './tickets.pull-requests';
 import { RequestContext } from '../../middlewares/context';
 import { LoggedTicket, OverdueRun } from './tickets.types';
@@ -111,6 +113,138 @@ export class TicketsOrchestrator {
     await this.afterCommit(context, decided.applied);
 
     return decided.gate;
+  }
+
+  /**
+   * Applies a pull request merged on GitHub in one transaction with its delivery, so a redelivery
+   * changes nothing and a failure saves neither. The ticket is locked before its pull requests are
+   * counted, so two deliveries at once for a two-repo run cannot each miss the other's merge.
+   */
+  async mergedOnGitHub(context: RequestContext, merged: MergedPullRequest): Promise<void> {
+    const applied: Applied | undefined = await this.ticketsModel.transaction(async (model) => {
+      const isNew: boolean = await model.saveDelivery(GitHub.PROVIDER, merged.delivery_id);
+
+      if (!isNew) {
+        logger.info({ context }, 'Ignored a GitHub delivery already applied');
+
+        return undefined;
+      }
+
+      const merging: Applied | undefined = await this.applyMergedPullRequest(
+        model,
+        context,
+        merged,
+      );
+
+      return merging;
+    });
+
+    if (applied) await this.afterCommit(context, applied);
+  }
+
+  // NOTE: only a pull request of the latest succeeded build run of a ticket still open counts
+  private async applyMergedPullRequest(
+    model: TicketsModel,
+    context: RequestContext,
+    merged: MergedPullRequest,
+  ): Promise<Applied | undefined> {
+    const log = { context, repo: merged.repo, number: merged.number };
+    const ticket: PipelineTicket | undefined = await this.lockPullRequestTicket(model, merged);
+
+    if (!ticket) {
+      logger.info(log, 'Ignored a merged pull request of no open ticket');
+
+      return undefined;
+    }
+
+    const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
+    const pull: PullRequestRow | undefined = pulls.find((p) => this.isPullRequest(p, merged));
+
+    if (!pull) {
+      logger.info(
+        { ...log, ticket_id: ticket.id },
+        'Ignored a merged pull request of an older run',
+      );
+
+      return undefined;
+    }
+
+    await model.setMerged(pull.id);
+
+    const allMerged: boolean = pulls.every((p) => p.id === pull.id || this.isMerged(p));
+
+    if (!allMerged) return undefined;
+
+    const applied: Applied | undefined = await this.applyMerged(model, context, ticket, merged);
+
+    return applied;
+  }
+
+  // NOTE: the pull request's ticket, locked, unless it is done or cancelled
+  private async lockPullRequestTicket(
+    model: TicketsModel,
+    { repo, number }: MergedPullRequest,
+  ): Promise<PipelineTicket | undefined> {
+    const pull: PullRequestRow | undefined = await model.getPullRequest(repo, number);
+
+    if (!pull) return undefined;
+
+    const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(pull.ticket_id, false);
+
+    if (!ticket || this.isDone(ticket) || this.isCancelled(ticket)) return undefined;
+
+    return ticket;
+  }
+
+  /**
+   * Feeds merged once every pull request is merged, closing an open code_review gate as approved by
+   * the person who merged. A state that cannot take it is logged, not refused: GitHub would show
+   * the delivery as failed.
+   */
+  private async applyMerged(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: PipelineTicket,
+    { merged_by }: MergedPullRequest,
+  ): Promise<Applied | undefined> {
+    const input: PipelineInput = { type: 'merged' };
+    const fits: Transition | undefined = transition(this.toState(ticket), input);
+
+    if (!fits) {
+      logger.warn(
+        { ...this.logFields(context, ticket), status: ticket.status, station: ticket.station },
+        'Refused a pull request merged on GitHub that the ticket cannot take',
+      );
+
+      return undefined;
+    }
+
+    if (this.isCodeReview(ticket.gate))
+      await model.decideGate(ticket.gate.id, { status: 'approved' }, this.toDecidedBy(merged_by));
+
+    const applied: Applied = await this.apply(model, context, ticket, input);
+
+    return applied;
+  }
+
+  private isPullRequest(pull: PullRequestRow, { repo, number }: MergedPullRequest): boolean {
+    const same: boolean = pull.repo === repo.toLowerCase() && pull.number === number;
+
+    return same;
+  }
+
+  private isMerged(pull: PullRequestRow): boolean {
+    return pull.merged_at !== null;
+  }
+
+  private isCodeReview(gate: OpenGate | null): gate is OpenGate {
+    return gate?.kind === 'code_review';
+  }
+
+  private toDecidedBy(login: string): string {
+    const decidedBy: string = `${GitHub.DECIDED_BY_PREFIX}${login}`;
+
+    return decidedBy;
   }
 
   /**
@@ -334,6 +468,10 @@ export class TicketsOrchestrator {
 
   private isDone(ticket: PipelineTicket): boolean {
     return ticket.status === 'done';
+  }
+
+  private isCancelled(ticket: PipelineTicket): boolean {
+    return ticket.status === 'cancelled';
   }
 
   // NOTE: the gate's ticket, locked, while the gate is still the one it waits at

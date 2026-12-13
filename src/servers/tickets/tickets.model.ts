@@ -6,6 +6,7 @@ import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/post
 import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './tickets.types';
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
+import { webhookDeliveries } from '../../integrations/postgres/postgres.definitions';
 import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
 import { tickets } from '../../integrations/postgres/postgres.definitions';
@@ -458,6 +459,18 @@ export class TicketsModel {
       .update(pullRequests)
       .set({ merge_error: mergeError, modified: Date.now() })
       .where(eq(pullRequests.id, pullRequestId));
+  }
+
+  // NOTE: answers false for a delivery already saved, so a redelivery changes nothing
+  async saveDelivery(provider: string, deliveryId: string): Promise<boolean> {
+    const saved: { id: string }[] = await this.db
+      .insert(webhookDeliveries)
+      .values({ id: randomUUID(), provider, delivery_id: deliveryId, created: Date.now() })
+      .onConflictDoNothing({ target: [webhookDeliveries.provider, webhookDeliveries.delivery_id] })
+      .returning({ id: webhookDeliveries.id });
+    const isNew: boolean = saved.length > 0;
+
+    return isNew;
   }
 
   async createGate(ticketId: string, kind: GateKind): Promise<Gate> {
