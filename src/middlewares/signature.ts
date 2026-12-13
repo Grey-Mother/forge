@@ -4,10 +4,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { env } from '../helpers/env';
 import { Context, Next } from 'koa';
 
-/**
- * Lets through only a body GitHub signed with GITHUB_WEBHOOK_SECRET: X-Hub-Signature-256 is the
- * HMAC-SHA256 of the raw body. Runs before validation, so unsigned junk is 401, not 400.
- */
+// NOTE: only a raw body GitHub signed (HMAC-SHA256, X-Hub-Signature-256) with GITHUB_WEBHOOK_SECRET
 export async function signature(ctx: Context, next: Next): Promise<void> {
   if (!isSigned(ctx)) throw new UnauthorizedError('The signature is missing or does not match');
 
@@ -21,7 +18,8 @@ function isSigned(ctx: Context): boolean {
   if (!secret) return false;
 
   const header: string = ctx.get(Headers.X_HUB_SIGNATURE_256);
-  const signature: string = sign(secret, ctx.request.rawBody ?? Common.EMPTY_STRING);
+  const body: string = ctx.request.rawBody ?? Common.EMPTY_STRING;
+  const signature: string = sign(secret, body);
   const sent: Buffer = Buffer.from(header);
   const expected: Buffer = Buffer.from(signature);
   // NOTE: timingSafeEqual throws on buffers of different lengths

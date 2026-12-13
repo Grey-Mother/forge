@@ -1,17 +1,13 @@
 import { AccessToken, GitHubPullRequest, GraphqlResponse, Installation } from './github.types';
 import { Common, GitHub, Headers } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
-import axios, { AxiosInstance, isAxiosError } from 'axios';
+import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { InstallationToken } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
 import { env } from '../../helpers/env';
 
-/**
- * Calls GitHub as the customer's GitHub App installation: signs the App JWT, finds the installation
- * of GITHUB_ORG and caches its token until shortly before it expires. REST and GraphQL go to
- * GITHUB_API_URL, so GitHub Enterprise works too.
- */
+// NOTE: calls GitHub as the App's GITHUB_ORG installation, token cached; REST and GraphQL
 export class GitHubClient {
   private readonly http: AxiosInstance;
   private readonly key: KeyObject;
@@ -27,6 +23,7 @@ export class GitHubClient {
         [Headers.GITHUB_API_VERSION]: GitHub.API_VERSION,
       },
     });
+
     // NOTE: a token GitHub refuses (the App was reinstalled, the token revoked) is not used again
     this.http.interceptors.response.use(undefined, (err: unknown) => this.forgetRefused(err));
 
@@ -39,9 +36,12 @@ export class GitHubClient {
   async getPullRequest(repo: string, number: number): Promise<GitHubPullRequest> {
     const headers: Record<string, string> = await this.authorize();
 
-    const { data } = await this.http.get<GitHubPullRequest>(`${toRepoPath(repo)}/pulls/${number}`, {
-      headers,
-    });
+    const { data }: AxiosResponse<GitHubPullRequest> = await this.http.get<GitHubPullRequest>(
+      `${toRepoPath(repo)}/pulls/${number}`,
+      {
+        headers,
+      },
+    );
 
     return data;
   }
@@ -54,7 +54,11 @@ export class GitHubClient {
       variables: { id: nodeId },
     };
 
-    const { data } = await this.http.post<GraphqlResponse>(this.graphqlUrl, body, { headers });
+    const { data }: AxiosResponse<GraphqlResponse> = await this.http.post<GraphqlResponse>(
+      this.graphqlUrl,
+      body,
+      { headers },
+    );
 
     if (!data.errors?.length) return;
 
@@ -99,7 +103,7 @@ export class GitHubClient {
     const headers: Record<string, string> = bearer(jwt);
     const installation: number = await this.getInstallationId(headers);
 
-    const { data } = await this.http.post<AccessToken>(
+    const { data }: AxiosResponse<AccessToken> = await this.http.post<AccessToken>(
       `/app/installations/${installation}/access_tokens`,
       undefined,
       { headers },
@@ -116,7 +120,7 @@ export class GitHubClient {
   // NOTE: GITHUB_ORG is an organization, or a personal account when the org lookup is 404
   private async getInstallationId(headers: Record<string, string>): Promise<number> {
     try {
-      const { data: org } = await this.http.get<Installation>(
+      const { data: org }: AxiosResponse<Installation> = await this.http.get<Installation>(
         `/orgs/${env.GITHUB_ORG}/installation`,
         { headers },
       );
@@ -126,7 +130,7 @@ export class GitHubClient {
       if (!isNotFound(err)) throw err;
     }
 
-    const { data: user } = await this.http.get<Installation>(
+    const { data: user }: AxiosResponse<Installation> = await this.http.get<Installation>(
       `/users/${env.GITHUB_ORG}/installation`,
       { headers },
     );
@@ -135,7 +139,8 @@ export class GitHubClient {
   }
 
   private signJwt(): string {
-    const now: number = Math.floor(Date.now() / GitHub.MS_PER_S);
+    const nowMs: number = Date.now();
+    const now: number = Math.floor(nowMs / GitHub.MS_PER_S);
     const header: string = toBase64Url(GitHub.JWT_HEADER);
     const payload: string = toBase64Url({
       iat: now - GitHub.JWT_BACKDATE_S,
@@ -154,10 +159,7 @@ export class GitHubClient {
   }
 }
 
-/**
- * GitHub's own message for a failed call, e.g. "Pull Request is not mergeable", else the error's.
- * Log this, never the error itself: its request carries the installation token.
- */
+// NOTE: GitHub's message for a failed call, else the error's; log this, never the error itself
 export function toGitHubError(err: unknown): string {
   const answered: string | undefined = isAxiosError<GitHubError>(err)
     ? err.response?.data?.message
@@ -169,8 +171,7 @@ export function toGitHubError(err: unknown): string {
   return message;
 }
 
-/** GitHub's GraphQL URL for a REST API URL: /graphql beside it, or /api/graphql on Enterprise. */
-// NOTE: a PEM (on one line with \n, as a k8s Secret may hold it) or the PEM base64-encoded, as .env holds it
+// NOTE: a PEM (with newlines or \n, as a k8s Secret holds it) or a base64 PEM (as .env holds it)
 export function toPem(key: string): string {
   if (key.startsWith(GitHub.PEM_PREFIX)) {
     const pem: string = key.replaceAll(GitHub.ESCAPED_NEWLINE, GitHub.NEWLINE);
@@ -186,13 +187,16 @@ export function toPem(key: string): string {
 // NOTE: owner and name encoded, so a repo name can never change which API path is called
 function toRepoPath(repo: string): string {
   const separator: number = repo.indexOf(GitHub.REPO_SEPARATOR);
-  const owner: string = encodeURIComponent(repo.slice(0, separator));
-  const name: string = encodeURIComponent(repo.slice(separator + 1));
+  const rawOwner: string = repo.slice(0, separator);
+  const rawName: string = repo.slice(separator + 1);
+  const owner: string = encodeURIComponent(rawOwner);
+  const name: string = encodeURIComponent(rawName);
   const path: string = `/repos/${owner}/${name}`;
 
   return path;
 }
 
+// NOTE: GitHub's GraphQL URL for a REST API URL: /graphql beside it, or /api/graphql on Enterprise
 export function toGraphqlUrl(apiUrl: string): string {
   const base: string = apiUrl.replace(GitHub.TRAILING_SLASHES, Common.EMPTY_STRING);
   const url: string = isEnterprise(base)

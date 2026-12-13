@@ -48,5 +48,7 @@ function isDocument(value: unknown): value is Record<string, unknown> {
 }
 
 export function isEmpty(items: readonly unknown[]): boolean {
-  return items.length === 0;
+  const empty: boolean = items.length === 0;
+
+  return empty;
 }

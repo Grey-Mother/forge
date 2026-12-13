@@ -87,23 +87,33 @@ function cancelAndClosePullRequests(state: PipelineState): Transition {
 }
 
 function isApproved(decision: GateDecision): boolean {
-  return decision === 'approved';
+  const approved: boolean = decision === 'approved';
+
+  return approved;
 }
 
 function isRejected(decision: GateDecision): boolean {
-  return decision === 'rejected';
+  const rejected: boolean = decision === 'rejected';
+
+  return rejected;
 }
 
 export function isInProgress(status: TicketStatus): boolean {
-  return status === 'in_progress';
+  const inProgress: boolean = status === 'in_progress';
+
+  return inProgress;
 }
 
 function isWaiting(status: TicketStatus): boolean {
-  return status === 'waiting';
+  const waiting: boolean = status === 'waiting';
+
+  return waiting;
 }
 
 export function isReview(station: Station): boolean {
-  return station === 'review';
+  const review: boolean = station === 'review';
+
+  return review;
 }
 
 function onCreated(state: PipelineState): Transition | undefined {

@@ -1,6 +1,7 @@
 import { pullRequestEventSchema, PullRequestEvent } from './hooks.types';
 import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
 import { MergedPullRequest } from '../tickets/tickets.types';
+import { RequestContext } from '../../middlewares/context';
 import { GitHub, Headers } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { ZodSafeParseResult } from 'zod';
@@ -24,7 +25,7 @@ export class HooksService {
 
   // NOTE: an unreadable pull_request event is a warn: it may be a merge nobody will redeliver
   private async receivePullRequest(ctx: Context): Promise<void> {
-    const { context } = ctx;
+    const context: RequestContext = ctx.context;
     const parsed: ZodSafeParseResult<PullRequestEvent> = pullRequestEventSchema.safeParse(
       ctx.request.body,
     );
@@ -38,7 +39,7 @@ export class HooksService {
       return;
     }
 
-    const { action, pull_request } = parsed.data;
+    const { action, pull_request }: PullRequestEvent = parsed.data;
 
     if (!this.isClosed(action) || !pull_request.merged) {
       logger.info({ context, action }, 'Ignored a pull request that was not merged');
@@ -52,11 +53,15 @@ export class HooksService {
   }
 
   private isPullRequestEvent(event: string): boolean {
-    return event === GitHub.HOOK_EVENT;
+    const isPullRequest: boolean = event === GitHub.HOOK_EVENT;
+
+    return isPullRequest;
   }
 
   private isClosed(action: string): boolean {
-    return action === GitHub.HOOK_ACTION;
+    const closed: boolean = action === GitHub.HOOK_ACTION;
+
+    return closed;
   }
 
   private toMerged(

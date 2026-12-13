@@ -5,20 +5,14 @@ import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { isEmpty } from '../../helpers/utils';
 
-/**
- * A ticket's pull requests on GitHub: those of its latest succeeded build run. Called only after a
- * commit, never inside a transaction. Each pull request's merge is recorded on its row.
- */
+// NOTE: the pull requests of a ticket's latest succeeded build run on GitHub; only after a commit
 export class TicketsPullRequests {
   constructor(
     private readonly ticketsModel: TicketsModel,
     private readonly github: GitHubClient,
   ) {}
 
-  /**
-   * Squash-merges each pull request not merged yet, and answers whether every one is merged now. One
-   * that fails keeps GitHub's error as its merge_error; the others are still merged.
-   */
+  // NOTE: squash-merges each one not merged yet; one that fails keeps GitHub's error as merge_error
   async merge(log: object, ticketId: string): Promise<boolean> {
     const pulls: PullRequestRow[] = await this.ticketsModel.listPullRequests(ticketId);
 
@@ -93,8 +87,8 @@ export class TicketsPullRequests {
 
   // NOTE: another replica or a person may have merged it first, so it counts as merged if it is now
   private async recordFailure(log: object, pull: PullRequestRow, err: unknown): Promise<boolean> {
-    const { id, repo, number } = pull;
-    const merged: boolean = await this.isMerged(pull);
+    const { id, repo, number }: PullRequestRow = pull;
+    const merged: boolean = await this.isMergedOnGitHub(pull);
 
     if (merged) {
       await this.ticketsModel.setMerged(id);
@@ -111,7 +105,7 @@ export class TicketsPullRequests {
   }
 
   // NOTE: a read that fails counts as not merged
-  private async isMerged({ repo, number }: PullRequestRow): Promise<boolean> {
+  private async isMergedOnGitHub({ repo, number }: PullRequestRow): Promise<boolean> {
     try {
       const { merged }: GitHubPullRequest = await this.github.getPullRequest(repo, number);
 
@@ -133,5 +127,7 @@ export class TicketsPullRequests {
 }
 
 export function isMerged(pull: PullRequestRow): boolean {
-  return pull.merged !== null;
+  const merged: boolean = pull.merged !== null;
+
+  return merged;
 }

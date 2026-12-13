@@ -1,6 +1,6 @@
-import { PayloadTooLargeError, UnsupportedMediaTypeError } from '../../helpers/errors';
 import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
-import { Common, GitHub, Headers } from '../../helpers/constants';
+import { json, limit } from '../../middlewares/github-body';
+import { Common, Headers } from '../../helpers/constants';
 import { signature } from '../../middlewares/signature';
 import { validate } from '../../middlewares/swagger';
 import { HooksController } from './hooks.controller';
@@ -12,7 +12,7 @@ import Router from '@koa/router';
 async function context(ctx: Context, next: Next): Promise<void> {
   const deliveryId: string = ctx.get(Headers.X_GITHUB_DELIVERY);
 
-  if (deliveryId !== Common.EMPTY_STRING) {
+  if (isSent(deliveryId)) {
     ctx.context[Headers.X_REQUEST_ID] = deliveryId;
     ctx.set(Headers.X_REQUEST_ID, deliveryId);
   }
@@ -20,22 +20,10 @@ async function context(ctx: Context, next: Next): Promise<void> {
   await next();
 }
 
-// NOTE: GitHub's form-encoded deliveries would parse but never match, so they fail loudly instead
-async function json(ctx: Context, next: Next): Promise<void> {
-  if (!ctx.is(Common.JSON_TYPE))
-    throw new UnsupportedMediaTypeError('The body must be application/json');
+function isSent(header: string): boolean {
+  const sent: boolean = header !== Common.EMPTY_STRING;
 
-  await next();
-}
-
-// NOTE: the body parser takes bodies up to the run report's limit; the hook takes less
-async function limit(ctx: Context, next: Next): Promise<void> {
-  const body: string = ctx.request.rawBody ?? Common.EMPTY_STRING;
-  const size: number = Buffer.byteLength(body);
-
-  if (size > GitHub.HOOK_BODY_LIMIT_BYTES) throw new PayloadTooLargeError('The body is over 5 MB');
-
-  await next();
+  return sent;
 }
 
 export function hooksRouter(orchestrator: TicketsOrchestrator): Middleware {
@@ -43,7 +31,7 @@ export function hooksRouter(orchestrator: TicketsOrchestrator): Middleware {
   const hooksService: HooksService = new HooksService(orchestrator);
   const hooksController: HooksController = new HooksController(hooksService);
 
-  // NOTE: the signature before validate, so unsigned junk is 401, not 400
+  // NOTE: size, then signature, then JSON, then validate: unsigned junk is 401, not 400
   router.post('/github', context, limit, signature, json, validate, (ctx: Context): Promise<void> =>
     hooksController.receiveGitHub(ctx),
   );

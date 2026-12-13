@@ -282,7 +282,9 @@ export class TicketsOrchestrator {
   }
 
   private isCodeReview(gate: OpenGate | null): gate is OpenGate {
-    return gate?.kind === 'code_review';
+    const codeReview: boolean = gate?.kind === 'code_review';
+
+    return codeReview;
   }
 
   // NOTE: github:<login>, or github alone when GitHub names no one
@@ -540,11 +542,15 @@ export class TicketsOrchestrator {
   }
 
   private isDone(ticket: PipelineTicket): boolean {
-    return ticket.status === 'done';
+    const done: boolean = ticket.status === 'done';
+
+    return done;
   }
 
   private isCancelled(ticket: PipelineTicket): boolean {
-    return ticket.status === 'cancelled';
+    const cancelled: boolean = ticket.status === 'cancelled';
+
+    return cancelled;
   }
 
   // NOTE: the gate's ticket, locked, while the gate is still the one it waits at
@@ -564,7 +570,9 @@ export class TicketsOrchestrator {
   }
 
   private isOpenGate(ticket: PipelineTicket, gateId: string): boolean {
-    return ticket.gate?.id === gateId;
+    const openGate: boolean = ticket.gate?.id === gateId;
+
+    return openGate;
   }
 
   // NOTE: still requested or running past its timeout, as read under the lock
@@ -708,11 +716,15 @@ export class TicketsOrchestrator {
   }
 
   private isMerge(action: PipelineAction): boolean {
-    return action.type === 'merge';
+    const merge: boolean = action.type === 'merge';
+
+    return merge;
   }
 
   private isClose(action: PipelineAction): boolean {
-    return action.type === 'close_pull_requests';
+    const close: boolean = action.type === 'close_pull_requests';
+
+    return close;
   }
 
   /**
@@ -771,7 +783,7 @@ export class TicketsOrchestrator {
     return input;
   }
 
-  // NOTE: in progress at review with no open run: review approved, and the merge not applied yet
+  // NOTE: in progress at review with no open run (also TicketsModel.listMergePending; change both)
   private isMergePending(ticket: PipelineTicket): boolean {
     const pending: boolean =
       isInProgress(ticket.status) && isReview(ticket.station) && !this.hasOpenRun(ticket);
@@ -1104,7 +1116,9 @@ export class TicketsOrchestrator {
   }
 
   private isMissing(value: unknown): boolean {
-    return value === undefined;
+    const missing: boolean = value === undefined;
+
+    return missing;
   }
 
   private toFailed(report: RunReport, reason: string): RunReport {
@@ -1114,6 +1128,8 @@ export class TicketsOrchestrator {
   }
 
   private isSucceeded(report: RunReport): boolean {
-    return report.status === 'succeeded';
+    const succeeded: boolean = report.status === 'succeeded';
+
+    return succeeded;
   }
 }
