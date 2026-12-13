@@ -427,7 +427,7 @@ limited.
 With the hook's Ingress on ingress-nginx, for example:
 
 ```bash
-helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reuse-values \
+helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reset-then-reuse-values \
   --set networkPolicy.enabled=true \
   --set 'networkPolicy.ui.podSelector.matchLabels.app\.kubernetes\.io/name=forge-ui' \
   --set 'networkPolicy.ingressController.namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=ingress-nginx' \
@@ -435,6 +435,9 @@ helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mothe
 ```
 
 Without the hook's Ingress, leave out the two `ingressController` lines.
+
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps your values and takes the new chart's
+defaults: `--reuse-values` fails on a release installed from an older chart that lacks a value.
 
 **It works only with a network plugin (CNI) that enforces NetworkPolicy,** such as Calico or
 Cilium; with any other, the policy is accepted and does nothing. Most enforcing CNIs still let the
@@ -456,7 +459,7 @@ merged by hand:
    Without that key Forge still starts, and answers every delivery `401`.
 3. Enable the Ingress. ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
    ```bash
-   helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reuse-values \
+   helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reset-then-reuse-values \
      --set ingress.enabled=true --set ingress.host=forge.example.com --set ingress.className=nginx \
      --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=10m'
    ```
