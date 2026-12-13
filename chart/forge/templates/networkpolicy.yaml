@@ -42,7 +42,7 @@ spec:
     - from:
         {{- toYaml . | nindent 8 }}
       ports:
-        - { port: 3000, protocol: TCP } # the container port, see deployment.yaml
+        - { port: {{ include "forge.containerPort" . }}, protocol: TCP }
     {{- end }}
     {{- with .Values.networkPolicy.extraIngress }}
     {{- toYaml . | nindent 4 }}

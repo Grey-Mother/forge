@@ -19,6 +19,11 @@ chart name, so a release called "forge" is not named "forge-forge".
 {{- end }}
 {{- end }}
 
+{{/* The port Forge listens on: its PORT, the container's port and the NetworkPolicy's. */}}
+{{- define "forge.containerPort" -}}
+3000
+{{- end }}
+
 {{- define "forge.image" -}}
 {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
 {{- end }}
@@ -93,7 +98,7 @@ not the code's defaults, are what runs.
 - { name: APP_NAME, value: {{ include "forge.name" . | quote }} }
 - { name: CLUSTER, value: "production" }
 - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
-- { name: PORT, value: "3000" }
+- { name: PORT, value: {{ include "forge.containerPort" . | quote }} }
 - { name: HTTP_TIMEOUT, value: "30000" }
 - { name: SERVER_KEEP_ALIVE_TIMEOUT, value: "60000" }
 - { name: SERVER_SHUTDOWN_DELAY, value: {{ int64 .Values.shutdown.delayMs | quote }} }

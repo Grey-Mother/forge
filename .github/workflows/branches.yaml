@@ -171,7 +171,7 @@ jobs:
                       matchLabels:
                         app.kubernetes.io/name: agent
                 ports:
-                  - { port: 3000, protocol: TCP } # the container port, see deployment.yaml
+                  - { port: 3000, protocol: TCP }
           YAML
           if ! np | diff expected.yaml -; then
             echo "::error::Enabled, the NetworkPolicy must let only the agent pods into port 3000, ingress only."
