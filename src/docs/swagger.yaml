@@ -10,11 +10,11 @@ info:
     done. An artifact is a reference to a resource, such as a plan or a design: Forge stores its URL,
     not its content. Use this API to manage tickets and artifacts.
 
-    Every ticket and artifact request needs an `X-Request-Id` header, which is used to follow the
-    request in the logs. Every artifact request and some ticket requests also need `X-User-Id`, the
-    user who makes the request. The agent pod's run
-    routes (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and
-    forge makes one up when it is not.
+    Every ticket, gate and artifact request needs an `X-Request-Id` header, which is used to follow
+    the request in the logs. Every gate and artifact request and some ticket requests also need
+    `X-User-Id`, the user who makes the request. The agent pod's run routes
+    (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and forge
+    makes one up when it is not.
 servers:
   - url: http://localhost:3000
 
@@ -131,6 +131,7 @@ paths:
                     pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
+                    gate: null
                     auto_approve: false
                     config_version: 1
                     created: '2026-12-08T10:15:00.000Z'
@@ -308,6 +309,75 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/gates/{id}:
+    get:
+      operationId: getGateById
+      summary: Get a gate by ID
+      description: >-
+        A decision point a ticket waits at. A ticket's `gate` gives the ID of the gate it waits at
+        now.
+      tags:
+        - Gates
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/GateId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Gate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      operationId: decideGate
+      summary: Decide a gate
+      description: |
+        Closes an open gate with a decision and moves its ticket on, in one transaction: the gate
+        closes with the move or not at all. `X-User-Id` is saved as `decided_by`, with `decided`.
+        Anyone who sends `X-User-Id` can decide a gate; there are no roles yet.
+
+        - `plan_approval` approved: build is requested. changes_requested: plan is requested again,
+          and its task carries the comment; it does not count as a failure. rejected: the ticket is
+          cancelled.
+        - `code_review` approved: forge merges the run's pull requests. rejected: the ticket is
+          cancelled and forge closes the run's unmerged pull requests. changes_requested: the
+          comment is kept on the gate and the ticket stays waiting with no gate; no agent reads the
+          comment yet, so a person fixes the pull requests by hand and merges them on GitHub, and
+          the GitHub hook finishes the ticket.
+
+        Only an open gate can be decided: one already decided, also by a request sent at the same
+        time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
+        be sent again.
+      tags:
+        - Gates
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/GateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideGate'
+      responses:
+        '200':
+          $ref: '#/components/responses/DecidedGate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/GateDecided'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /v1/artifacts:
     get:
       operationId: listArtifacts
@@ -462,6 +532,15 @@ components:
         format: uuid
       description: Run ID, the ID of the run's station record
 
+    GateId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Gate ID
+
     ArtifactId:
       in: path
       name: id
@@ -512,6 +591,27 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    GateDecided:
+      description: The gate was already decided
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Gate:
+      description: Retrieved gate
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Gate'
+
+    DecidedGate:
+      description: The gate with its decision; its ticket has moved on
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Gate'
 
     PayloadTooLarge:
       description: The body is over 10 MB
@@ -731,6 +831,7 @@ components:
         - pipeline_id
         - user_id
         - station
+        - gate
         - auto_approve
         - config_version
         - created
@@ -799,6 +900,11 @@ components:
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         station:
           $ref: '#/components/schemas/Station'
+        gate:
+          allOf:
+            - $ref: '#/components/schemas/OpenGate'
+          nullable: true
+          description: The gate the ticket waits at, or null when it waits at none
         # TODO: add `artifacts` once the Artifact shape is agreed
         auto_approve:
           type: boolean
@@ -817,6 +923,105 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+
+    GateKind:
+      type: string
+      enum: [plan_approval, code_review]
+      example: code_review
+
+    GateStatus:
+      type: string
+      enum: [open, approved, rejected, changes_requested]
+      example: open
+
+    OpenGate:
+      type: object
+      description: The gate a ticket waits at; decide it with `PATCH /v1/gates/{id}`
+      required:
+        - id
+        - kind
+        - created
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 8e2a1c4f-3b7d-4f6a-9c15-7d0e2b6a4f31
+        kind:
+          $ref: '#/components/schemas/GateKind'
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+      additionalProperties: false
+
+    Gate:
+      type: object
+      description: >-
+        A decision point on a ticket: plan_approval after plan, code_review after review. Forge
+        opens it from the ticket's risk; a person decides it.
+      required:
+        - id
+        - ticket_id
+        - kind
+        - status
+        - decided_by
+        - decided
+        - comment
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 8e2a1c4f-3b7d-4f6a-9c15-7d0e2b6a4f31
+        ticket_id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        kind:
+          $ref: '#/components/schemas/GateKind'
+        status:
+          $ref: '#/components/schemas/GateStatus'
+        decided_by:
+          type: string
+          nullable: true
+          description: The user who decided it, or null while it is open
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        decided:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was decided, or null while it is open
+          example: '2026-12-08T11:00:00.000Z'
+        comment:
+          type: string
+          nullable: true
+          example: Split the migration into two steps
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T11:00:00.000Z'
+      additionalProperties: false
+
+    DecideGate:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [approved, rejected, changes_requested]
+          example: approved
+        comment:
+          type: string
+          description: >-
+            Why. On a plan_approval with changes_requested, the next plan run's task carries it.
+          example: Split the migration into two steps
+      additionalProperties: false
 
     TicketList:
       type: object

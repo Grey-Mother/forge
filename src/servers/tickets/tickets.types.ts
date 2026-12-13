@@ -89,6 +89,38 @@ export const stationRecordSchema = z
 
 export type StationRecord = z.infer<typeof stationRecordSchema>;
 
+// NOTE: the gate a ticket waits at, so a person can find its id to decide it
+export const openGateSchema = z
+  .object({ id: z.uuid(), kind: z.enum(GATE_KINDS), created: z.iso.datetime() })
+  .strict();
+
+export type OpenGate = z.infer<typeof openGateSchema>;
+
+// NOTE: decided_by, decided and comment are null until the gate is decided
+export const gateSchema = z
+  .object({
+    id: z.uuid(),
+    ticket_id: z.uuid(),
+    kind: z.enum(GATE_KINDS),
+    status: z.enum(GATE_STATUSES),
+    decided_by: z.string().nullable(),
+    decided: z.iso.datetime().nullable(),
+    comment: z.string().nullable(),
+    created: z.iso.datetime(),
+    modified: z.iso.datetime(),
+  })
+  .strict();
+
+export type Gate = z.infer<typeof gateSchema>;
+
+// NOTE: mirrors DecideGate in swagger.yaml, which already validated the body; parsing only narrows the type
+export const decideGateSchema = z.object({
+  status: z.enum(GATE_STATUSES).exclude(['open']),
+  comment: z.string().optional(),
+});
+
+export type DecideGateInput = z.infer<typeof decideGateSchema>;
+
 // Do not use ZodObject as a type here, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
@@ -109,6 +141,7 @@ export const ticketSchema = z
     user_id: z.string(),
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
+    gate: openGateSchema.nullable(),
     // TODO: add `artifacts` once the Artifact shape is agreed
     auto_approve: z.boolean(),
     config_version: z.number().int().nullable(),
@@ -319,6 +352,11 @@ export interface RequestedRun extends Run {
 export interface Applied {
   ticket: Ticket;
   requested: RequestedRun[];
+}
+
+export interface DecidedGate {
+  gate: Gate;
+  applied: Applied;
 }
 
 export interface Recorded {

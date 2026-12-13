@@ -9,6 +9,7 @@ export interface RequestContext {
   ticket_id?: string;
   run_id?: string;
   artifact_id?: string;
+  gate_id?: string;
 }
 
 declare module 'koa' {

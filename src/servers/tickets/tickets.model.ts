@@ -9,7 +9,9 @@ import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions'
 import { NewPullRequestRow } from '../../integrations/postgres/postgres.types';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
 import { tickets } from '../../integrations/postgres/postgres.definitions';
+import { DecideGateInput, Gate, gateSchema } from './tickets.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { OpenGate, openGateSchema } from './tickets.types';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
@@ -17,6 +19,11 @@ import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
 type RunColumns = Pick<StationRow, 'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'>;
+
+type TicketWithGate = { ticket: TicketRow; gate: GateRow | null };
+
+// NOTE: the list's join of each ticket to its open gate; the orchestrator keeps at most one open
+const openGateOf: SQL | undefined = and(eq(gates.ticket_id, tickets.id), eq(gates.status, 'open'));
 
 // NOTE: the station columns a run carries; `output` is read only where it is needed
 const runColumns = {
@@ -84,7 +91,7 @@ export class TicketsModel {
       })
       .returning();
 
-    const ticket: PipelineTicket = { ...this.toSummary(row), stations: [] };
+    const ticket: PipelineTicket = { ...this.toSummary({ ticket: row, gate: null }), stations: [] };
 
     return ticket;
   }
@@ -95,7 +102,8 @@ export class TicketsModel {
     if (!row) return undefined;
 
     const runs: Run[] = await this.listRuns(ticketId);
-    const ticket: Ticket = this.toTicket(row, runs);
+    const gate: GateRow | null = await this.getOpenGate(ticketId);
+    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs);
 
     return ticket;
   }
@@ -120,9 +128,20 @@ export class TicketsModel {
     if (!row) return undefined;
 
     const runs: Run[] = await this.listRuns(ticketId);
-    const ticket: PipelineTicket = { ...this.toSummary(row), stations: runs };
+    // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
+    const gate: GateRow | null = await this.getOpenGate(ticketId);
+    const ticket: PipelineTicket = { ...this.toSummary({ ticket: row, gate }), stations: runs };
 
     return ticket;
+  }
+
+  private async getOpenGate(ticketId: string): Promise<GateRow | null> {
+    const [row]: GateRow[] = await this.db
+      .select()
+      .from(gates)
+      .where(and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open')));
+
+    return row ?? null;
   }
 
   private async listRuns(ticketId: string): Promise<Run[]> {
@@ -150,15 +169,16 @@ export class TicketsModel {
     const order: typeof asc = this.isAsc(sort) ? asc : desc;
     const where: SQL | undefined = this.toWhere(filters);
 
-    const rows: { ticket: TicketRow; total: number }[] = await this.db
-      .select({ ticket: tickets, total: sql<number>`count(*) over()`.mapWith(Number) })
+    const rows: (TicketWithGate & { total: number })[] = await this.db
+      .select({ ticket: tickets, gate: gates, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(tickets)
+      .leftJoin(gates, openGateOf)
       .where(where)
       .orderBy(order(column), order(tickets.id))
       .limit(limit)
       .offset(offset);
 
-    const data: TicketSummary[] = rows.map(({ ticket }) => this.toSummary(ticket));
+    const data: TicketSummary[] = rows.map((row) => this.toSummary(row));
 
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
@@ -203,7 +223,7 @@ export class TicketsModel {
     return deleted.length > 0;
   }
 
-  /** Moves the ticket and answers it with `runs`, its runs after the move. */
+  /** Moves the ticket and answers it with `runs`, its runs after the move, and its open gate. */
   async updateState(ticketId: string, state: TicketState, runs: Run[]): Promise<Ticket> {
     const { status, station } = state;
 
@@ -213,7 +233,8 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId))
       .returning();
 
-    const ticket: Ticket = this.toTicket(row, runs);
+    const gate: GateRow | null = await this.getOpenGate(ticketId);
+    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs);
 
     return ticket;
   }
@@ -314,17 +335,50 @@ export class TicketsModel {
       });
   }
 
-  async createGate(ticketId: string, kind: GateKind): Promise<void> {
+  async createGate(ticketId: string, kind: GateKind): Promise<Gate> {
     const created: number = Date.now();
 
-    await this.db.insert(gates).values({
-      id: randomUUID(),
-      ticket_id: ticketId,
-      kind,
-      status: 'open',
-      created,
-      modified: created,
-    });
+    const [row]: GateRow[] = await this.db
+      .insert(gates)
+      .values({
+        id: randomUUID(),
+        ticket_id: ticketId,
+        kind,
+        status: 'open',
+        created,
+        modified: created,
+      })
+      .returning();
+
+    const gate: Gate = this.toGate(row);
+
+    return gate;
+  }
+
+  async getGate(gateId: string): Promise<Gate | undefined> {
+    const [row]: GateRow[] = await this.db.select().from(gates).where(eq(gates.id, gateId));
+
+    if (!row) return undefined;
+
+    const gate: Gate = this.toGate(row);
+
+    return gate;
+  }
+
+  /** Closes an open gate with a person's decision; the orchestrator checked it is open under the lock. */
+  async decideGate(gateId: string, input: DecideGateInput, decidedBy: string): Promise<Gate> {
+    const { status, comment } = input;
+    const decided: number = Date.now();
+
+    const [row]: GateRow[] = await this.db
+      .update(gates)
+      .set({ status, decided_by: decidedBy, decided, comment, modified: decided })
+      .where(and(eq(gates.id, gateId), eq(gates.status, 'open')))
+      .returning();
+
+    const gate: Gate = this.toGate(row);
+
+    return gate;
   }
 
   async getLatestGate(
@@ -381,18 +435,45 @@ export class TicketsModel {
     return record;
   }
 
-  private toTicket(row: TicketRow, runs: Run[]): Ticket {
+  private toGate(row: GateRow): Gate {
+    const { decided, created, modified, ...rest } = row;
+
+    const gate: Gate = gateSchema.parse({
+      ...rest,
+      decided: decided ? new Date(decided).toISOString() : null,
+      created: new Date(created).toISOString(),
+      modified: new Date(modified).toISOString(),
+    });
+
+    return gate;
+  }
+
+  private toOpenGate(row: GateRow | null): OpenGate | null {
+    if (!row) return null;
+
+    const { id, kind, created } = row;
+    const gate: OpenGate = openGateSchema.parse({
+      id,
+      kind,
+      created: new Date(created).toISOString(),
+    });
+
+    return gate;
+  }
+
+  private toTicket(row: TicketWithGate, runs: Run[]): Ticket {
     const stationRecords: StationRecord[] = runs.map((run) => this.toStationRecord(run));
     const ticket: Ticket = ticketSchema.parse({ ...this.toSummary(row), stations: stationRecords });
 
     return ticket;
   }
 
-  private toSummary(row: TicketRow): TicketSummary {
-    const { risk_level, risk_reason, priority, project_id, created, modified, ...rest } = row;
+  private toSummary({ ticket, gate }: TicketWithGate): TicketSummary {
+    const { risk_level, risk_reason, priority, project_id, created, modified, ...rest } = ticket;
 
     const summary: TicketSummary = ticketSummarySchema.parse({
       ...rest,
+      gate: this.toOpenGate(gate),
       ...(risk_level && {
         risk: { level: risk_level, ...(risk_reason && { reason: risk_reason }) },
       }),

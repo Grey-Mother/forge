@@ -2,6 +2,7 @@ import { PipelineAction, PipelineInput, PipelineState, PipelineTicket } from './
 import { isEnded, reviewOutputSchema, riskOutputSchema, RISK_LEVELS } from './tickets.types';
 import { codeOutputSchema, CodeOutput, ReviewOutput, RiskOutput } from './tickets.types';
 import { RequestedRun, Recorded, ReviewVerdict, Run, RunReport } from './tickets.types';
+import { DecidedGate, DecideGateInput, Gate, GateDecidedInput } from './tickets.types';
 import { Applied, CheckedReport, CreateTicketInput, Cutoffs } from './tickets.types';
 import { RunEndedInput, StationRecord, Ticket } from './tickets.types';
 import { ReportedPullRequest, Risk, RiskLevel } from './tickets.types';
@@ -79,6 +80,34 @@ export class TicketsOrchestrator {
     if (recorded.applied) await this.publish(context, recorded.applied);
 
     return recorded;
+  }
+
+  /**
+   * Decides an open gate and moves its ticket on, in one transaction under the ticket's lock, so the
+   * gate closes with the move or not at all. Only the ticket's open gate can be decided: a gate
+   * decided since, also by a request at the same time, is 409.
+   */
+  async decideGate(ctx: Context, input: DecideGateInput): Promise<Gate> {
+    const context: RequestContext = ctx.context;
+    const gateId: string = ctx.params.id;
+    const userId: string = ctx.get(Headers.X_USER_ID);
+
+    const decided: DecidedGate = await this.ticketsModel.transaction(async (model) => {
+      const ticket: PipelineTicket = await this.lockGateTicket(model, gateId);
+      const gate: Gate = await model.decideGate(gateId, input, userId);
+      const decision: GateDecidedInput = {
+        type: 'gate_decided',
+        kind: gate.kind,
+        decision: input.status,
+      };
+      const applied: Applied = await this.apply(model, context, ticket, decision);
+
+      return { gate, applied };
+    });
+
+    await this.publish(context, decided.applied);
+
+    return decided.gate;
   }
 
   /**
@@ -238,6 +267,27 @@ export class TicketsOrchestrator {
 
   private isDone(ticket: PipelineTicket): boolean {
     return ticket.status === 'done';
+  }
+
+  // NOTE: the gate's ticket, locked, while the gate is still the one it waits at
+  private async lockGateTicket(model: TicketsModel, gateId: string): Promise<PipelineTicket> {
+    const gate: Gate | undefined = await model.getGate(gateId);
+
+    if (!gate) throw new NotFoundError(`Gate '${gateId}' does not exist`);
+
+    const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(gate.ticket_id, false);
+
+    // NOTE: the ticket was deleted since the gate was read, and its gates with it
+    if (!ticket) throw new NotFoundError(`Gate '${gateId}' does not exist`);
+
+    if (!this.isOpenGate(ticket, gateId))
+      throw new ConflictError(`Gate '${gateId}' was already decided`);
+
+    return ticket;
+  }
+
+  private isOpenGate(ticket: PipelineTicket, gateId: string): boolean {
+    return ticket.gate?.id === gateId;
   }
 
   // NOTE: still requested or running past its timeout, as read under the lock

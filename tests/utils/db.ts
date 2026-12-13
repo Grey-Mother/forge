@@ -2,8 +2,10 @@ import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/p
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { stations } from '../../src/integrations/postgres/postgres.definitions';
+import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { and, eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
 import { Pool } from 'pg';
 
@@ -47,6 +49,20 @@ class DB {
     const rows: GateRow[] = await this.db.select().from(gates).where(eq(gates.ticket_id, ticketId));
 
     return rows;
+  }
+
+  // NOTE: a gate the orchestrator would never open, to check what the database itself refuses
+  async insertOpenGate(ticketId: string, kind: GateKind): Promise<void> {
+    const now: number = Date.now();
+
+    await this.db.insert(gates).values({
+      id: randomUUID(),
+      ticket_id: ticketId,
+      kind,
+      status: 'open',
+      created: now,
+      modified: now,
+    });
   }
 
   async getPullRequest(repo: string, number: number): Promise<PullRequestRow | undefined> {

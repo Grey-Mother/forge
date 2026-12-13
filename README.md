@@ -25,6 +25,8 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records; `204`, or `404` when it does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
+- `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
 - `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
@@ -66,6 +68,12 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   A succeeded plan, code or review run may raise it (`result.risk` in its output), never lower it;
   people lower it, with a reason (GM-026).
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
+- **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
+  the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
+  `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
+  `code_review` with changes requested keeps its comment on the gate only: no agent reads it yet,
+  so a person fixes the pull requests by hand and merges them, and the GitHub hook finishes the
+  ticket. At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
@@ -100,7 +108,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Merge failed                             | Open a `code_review` gate and wait, `R0` too                             |
 | `code_review` rejected                   | Cancel, and close the run's unmerged pull requests                       |
 
-The table also holds the gate decisions and the merge, which the next tickets wire to endpoints.
+Gate decisions come from `PATCH /v1/gates/:id`; the merge and the GitHub hook are wired next.
 
 The same pipeline as a flow. Each box is the ticket's station and status. A miss is a run that ended
 `incomplete` or `failed`, or timed out. Edges marked GM-025 come from gate decisions and the GitHub
