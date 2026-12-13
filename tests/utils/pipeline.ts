@@ -1,6 +1,6 @@
 import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
+import { Gate, GateDecision, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
-import { Gate, GateDecision } from '../../src/servers/tickets/tickets.types';
 import { StationRecord } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -90,6 +90,21 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   const result: Record<string, unknown> = { ...results.code, pull_requests: pullRequests };
 
   return result;
+}
+
+// NOTE: a pull request as the ticket shows it, by its repo lower-cased
+export function shownPullRequestOf(
+  { repo, number }: PullRequestRef,
+  merge: Pick<TicketPullRequest, 'merged' | 'merge_error'> = { merged: null, merge_error: null },
+): TicketPullRequest {
+  const shown: TicketPullRequest = {
+    repo: repo.toLowerCase(),
+    number,
+    url: `https://github.com/${repo}/pull/${number}`,
+    ...merge,
+  };
+
+  return shown;
 }
 
 // NOTE: a review run's result that approves each of these pull requests

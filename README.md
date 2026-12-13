@@ -229,6 +229,11 @@ cancel the ticket, or merge by hand on GitHub. A merge cut short (a pod stopped 
 again by the sweep after `RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too:
 the ticket waits at a `code_review` gate for a person, it is not retried on its own.
 
+**The ticket shows its pull requests.** A ticket, read alone or in the list, carries
+`pull_requests`: those of its latest succeeded build run, each with `repo` (lower-cased), `number`,
+`url`, `merged` (when Forge or the hook first saw it merged, or null) and `merge_error` (GitHub's
+answer to the last failed merge, or null), ordered by repo, then number; `[]` before any.
+
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
 approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it
 again changes nothing: the report or decision was already applied, and the merge goes on.

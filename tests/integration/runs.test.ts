@@ -1,14 +1,18 @@
 import { STATION_AGENT_TYPES, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { TicketList, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AgentStation, AgentType } from '../../src/servers/tickets/tickets.types';
 import { codeResultOf, newPullRequest, PullRequestRef } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
 import { createTicket, getTicket, ticketInput } from '../utils/pipeline';
+import { headers, shownPullRequestOf } from '../utils/pipeline';
 import { setTimeout as sleep } from 'timers/promises';
+import { Common } from '../../src/helpers/constants';
 import { reviewResultOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
+import { AxiosResponse } from 'axios';
 import listener from '../utils/kafka';
 import API from '../utils/api';
 import DB from '../utils/db';
@@ -398,7 +402,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       await API.reportRun(first.id, firstRun.id, outputOf(first, firstRun, 'code', result));
 
-      // NOTE: read from the database: no API returns pull requests
+      // NOTE: read from the database: the ticket shows neither ticket_id nor run_id
       expect(await DB.getPullRequest(pull)).toMatchObject({
         ticket_id: first.id,
         run_id: firstRun.id,
@@ -421,6 +425,32 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       expect(await DB.getPullRequest(pull)).toMatchObject({
         ticket_id: first.id,
         run_id: firstRun.id,
+      });
+    });
+
+    it('should show the pull requests of a code run on the ticket and in the list, unmerged, by repo', async function () {
+      const other: PullRequestRef = newPullRequest('Grey-Mother/agent');
+      const ticket: Ticket = await createTicket('R0');
+      const [buildRun] = ticket.stations;
+      const result: Record<string, unknown> = codeResultOf([pull, other]);
+
+      expect(ticket.pull_requests).toEqual([]);
+
+      await API.reportRun(ticket.id, buildRun.id, outputOf(ticket, buildRun, 'code', result));
+
+      const shown: TicketPullRequest[] = [shownPullRequestOf(other), shownPullRequestOf(pull)];
+      const read: Ticket = await getTicket(ticket.id);
+      const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
+        { user_id: ticket.user_id },
+        headers(),
+      );
+
+      const { stations: _stations, ...summary }: Ticket = read;
+
+      expect(read.pull_requests).toEqual(shown);
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 }, data: [summary] },
       });
     });
 

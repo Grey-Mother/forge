@@ -126,6 +126,19 @@ export const decideGateSchema = z.object({
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
 
 // Do not use ZodObject as a type here, so ticketSchema keeps its full inferred type
+// NOTE: a pull request of the ticket's latest succeeded build run, as the ticket shows it
+export const ticketPullRequestSchema = z
+  .object({
+    repo: z.string(),
+    number: z.number().int().positive(),
+    url: z.string(),
+    merged: z.iso.datetime().nullable(),
+    merge_error: z.string().nullable(),
+  })
+  .strict();
+
+export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
+
 export const ticketSchema = z
   .object({
     id: z.uuid(),
@@ -145,6 +158,7 @@ export const ticketSchema = z
     user_id: z.string(),
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
+    pull_requests: z.array(ticketPullRequestSchema),
     gate: openGateSchema.nullable(),
     // TODO: add `artifacts` once the Artifact shape is agreed
     auto_approve: z.boolean(),
@@ -160,6 +174,11 @@ export type Ticket = z.infer<typeof ticketSchema>;
 export const ticketSummarySchema = ticketSchema.omit({ stations: true });
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
+
+// NOTE: a ticket's own fields, without what other tables hold for it
+export const ticketFieldsSchema = ticketSchema.omit({ stations: true, pull_requests: true });
+
+export type TicketFields = z.infer<typeof ticketFieldsSchema>;
 
 // NOTE: only narrows the type; swagger validated the filters, paginate reads page, limit and sort
 export const ticketFiltersSchema = z.object({
@@ -313,7 +332,7 @@ export interface Run extends StationRecord {
 }
 
 // NOTE: a ticket inside an orchestrator transaction, locked or just created, with its runs' times
-export interface PipelineTicket extends Omit<Ticket, 'stations'> {
+export interface PipelineTicket extends TicketFields {
   stations: Run[];
 }
 
