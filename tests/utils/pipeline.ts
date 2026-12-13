@@ -14,7 +14,7 @@ const ticketInput: CreateTicketInput = {
   title: 'Remove the legacy checkout flag',
   description: 'The flag has been fully rolled out since March.',
   origin: 'api',
-  repositories: ['Grey-Mother/forge'],
+  repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
   dod: ['The flag is removed from the code and the config'],
 };
 
@@ -85,6 +85,19 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   return result;
 }
 
+// NOTE: a review run's result that approves each of these pull requests
+export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
+  const reviews: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
+    repo,
+    number,
+    verdict: 'approve',
+  }));
+
+  const result: Record<string, unknown> = { reviews };
+
+  return result;
+}
+
 /**
  * Ends the ticket's open run as succeeded, with the output its agent type sends, or `result`
  * instead of its usual result; answers the ticket.
@@ -145,7 +158,7 @@ export async function atCodeReview(pulls: PullRequestRef[] = [newPullRequest()])
   const created: Ticket = await createTicket('R1');
   const planned: Ticket = await succeed(created, 'plan');
   const built: Ticket = await succeed(planned, 'code', codeResultOf(pulls));
-  const waiting: Ticket = await succeed(built, 'review');
+  const waiting: Ticket = await succeed(built, 'review', reviewResultOf(pulls));
 
   return waiting;
 }

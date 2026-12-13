@@ -1,11 +1,12 @@
 import { STATION_AGENT_TYPES, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AgentStation, AgentType } from '../../src/servers/tickets/tickets.types';
+import { codeResultOf, newPullRequest, PullRequestRef } from '../utils/pipeline';
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
-import { newPullRequest, PullRequestRef } from '../utils/pipeline';
 import { Headers } from '../../src/helpers/constants';
 import { setTimeout as sleep } from 'timers/promises';
+import { reviewResultOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
@@ -40,17 +41,13 @@ const planResult: Record<string, unknown> = {
   repos: [],
   plan_md: '## Goal',
 };
-const codeResult: Record<string, unknown> = {
-  branch: 'agent/code-1',
-  pull_requests: [
-    { repo: 'Grey-Mother/forge', number: 87, url: 'https://github.com/Grey-Mother/forge/pull/87' },
-  ],
-  unpublished: [],
-};
-const approved: Record<string, unknown> = {
-  reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'approve' }],
-  missing: [],
-};
+
+// NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
+let pull: PullRequestRef;
+
+beforeEach(function () {
+  pull = newPullRequest('Grey-Mother/Forge');
+});
 
 function headers(): Record<string, string> {
   return { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
@@ -195,7 +192,12 @@ describe('When a ticket goes through its pipeline', function () {
     });
 
     // NOTE: code finished: review requested, and its input is the code run's output
-    const codeOutput: Record<string, unknown> = outputOf(created, buildRun, 'code', codeResult);
+    const codeOutput: Record<string, unknown> = outputOf(
+      created,
+      buildRun,
+      'code',
+      codeResultOf([pull]),
+    );
 
     await API.reportRun(created.id, buildRun.id, codeOutput);
 
@@ -219,7 +221,11 @@ describe('When a ticket goes through its pipeline', function () {
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits
-    await API.reportRun(created.id, reviewRun.id, outputOf(created, reviewRun, 'review', approved));
+    await API.reportRun(
+      created.id,
+      reviewRun.id,
+      outputOf(created, reviewRun, 'review', reviewResultOf([pull])),
+    );
 
     const waiting: Ticket = await getTicket(created.id);
 
@@ -234,13 +240,6 @@ describe('When a ticket goes through its pipeline', function () {
 
 describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
   describe('2xx', function () {
-    let pull: PullRequestRef;
-
-    beforeEach(function () {
-      // NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
-      pull = newPullRequest('Grey-Mother/Forge');
-    });
-
     it('should change state once for a duplicate report', async function () {
       const ticket: Ticket = await createTicket();
       const [planRun] = ticket.stations;
@@ -329,7 +328,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         const r0: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
         const [buildRun] = r0.stations;
 
-        await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', codeResult));
+        await API.reportRun(
+          r0.id,
+          buildRun.id,
+          outputOf(r0, buildRun, 'code', codeResultOf([pull])),
+        );
 
         const reviewRun: StationRecord = (await getTicket(r0.id)).stations[1];
         const output: Record<string, unknown> = outputOf(r0, reviewRun, 'review', result);
@@ -363,6 +366,17 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         name: 'with a pull request without a url',
         result: { pull_requests: [{ repo: 'Grey-Mother/forge', number: 87 }] },
       },
+      {
+        name: "with a pull request outside the ticket's repositories",
+        result: codeResultOf([{ repo: 'Grey-Mother/billing', number: 1 }]),
+      },
+      {
+        name: 'with a pull request listed twice, in other letters',
+        result: codeResultOf([
+          { repo: 'Grey-Mother/forge', number: 1 },
+          { repo: 'grey-mother/FORGE', number: 1 },
+        ]),
+      },
     ])(
       'should record a succeeded code run $name as failed and retry it',
       async function ({ result }) {
@@ -391,13 +405,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       },
     );
 
-    it('should save the pull requests of a code run, and move one a newer run reports again to that run', async function () {
+    it('should save the pull requests of a code run, and refuse them to another live ticket', async function () {
       const { repo, number } = pull;
       const url: string = `https://github.com/${repo}/pull/${number}`;
-      const result: Record<string, unknown> = {
-        ...codeResult,
-        pull_requests: [{ repo, number, url }],
-      };
+      const result: Record<string, unknown> = codeResultOf([pull]);
 
       const first: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
       const second: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
@@ -423,11 +434,12 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...secondRun, status: 'succeeded' },
+        body: { ...secondRun, status: 'failed' },
       });
+      expect(await DB.getRun(secondRun.id)).toMatchObject({ reason: 'invalid code output' });
       expect(await DB.getPullRequest('grey-mother/forge', number)).toMatchObject({
-        ticket_id: second.id,
-        run_id: secondRun.id,
+        ticket_id: first.id,
+        run_id: firstRun.id,
       });
     });
 

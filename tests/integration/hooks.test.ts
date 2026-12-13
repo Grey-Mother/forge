@@ -4,6 +4,7 @@ import { deleteDeliveries, deliver, pullRequestEvent, sign } from '../utils/hook
 import { openGateOf, PullRequestRef, stateOf, succeed } from '../utils/pipeline';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { GitHub as Constants, Headers } from '../../src/helpers/constants';
+import { reviewResultOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -116,7 +117,7 @@ describe('POST /v1/hooks/github', function () {
 
       const done: Ticket = await getTicket(reviewing.id);
       const reviewRun: StationRecord = done.stations[1];
-      const after: Ticket = await succeed(done, 'review');
+      const after: Ticket = await succeed(done, 'review', reviewResultOf([pull]));
 
       expect(after).toEqual({
         ...done,

@@ -15,6 +15,7 @@ import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { OpenGate, openGateSchema } from './tickets.types';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
+import { LIVE_TICKET_STATUSES } from './tickets.types';
 import { Postgres } from '../../integrations/postgres';
 import { sql, SQL, SQLWrapper } from 'drizzle-orm';
 import { env } from '../../helpers/env';
@@ -427,24 +428,40 @@ export class TicketsModel {
     return taken;
   }
 
-  // NOTE: the reported pull requests another ticket holds
+  // NOTE: the reported pull requests a ticket still in the pipeline holds; a run cannot take them
+  async listHeldByLiveTickets(
+    ticketId: string,
+    reported: ReportedPullRequest[],
+  ): Promise<PullRequestRow[]> {
+    const live: SQL = inArray(tickets.status, [...LIVE_TICKET_STATUSES]);
+    const held: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported, live);
+
+    return held;
+  }
+
+  // NOTE: the reported pull requests another ticket holds, of a ticket that also matches `where`
   private async listHeldElsewhere(
     ticketId: string,
     reported: ReportedPullRequest[],
+    where?: SQL,
   ): Promise<PullRequestRow[]> {
     const repos: string[] = reported.map(({ repo }) => repo.toLowerCase());
     const numbers: number[] = reported.map(({ number }) => number);
 
-    const rows: PullRequestRow[] = await this.db
-      .select()
+    const joined: { pull_requests: PullRequestRow }[] = await this.db
+      .select({ pull_requests: pullRequests })
       .from(pullRequests)
+      .innerJoin(tickets, eq(tickets.id, pullRequests.ticket_id))
       .where(
         and(
           inArray(pullRequests.repo, repos),
           inArray(pullRequests.number, numbers),
           ne(pullRequests.ticket_id, ticketId),
+          where,
         ),
       );
+
+    const rows: PullRequestRow[] = joined.map(({ pull_requests }) => pull_requests);
 
     // NOTE: the query matches every repo with every number; keep the pairs reported
     const held: PullRequestRow[] = rows.filter((row) =>

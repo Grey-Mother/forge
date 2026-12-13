@@ -65,6 +65,14 @@ export const RunReasons = {
   INVALID_CODE_OUTPUT: 'invalid code output',
 } as const;
 
+// NOTE: why a code run's pull requests are refused; logged, and the run fails as invalid code output
+export const CodeOutputProblems = {
+  NO_PULL_REQUESTS: 'no valid pull requests',
+  OUTSIDE_REPOSITORIES: "a pull request outside the ticket's repositories",
+  DUPLICATE: 'a pull request listed twice',
+  HELD_BY_LIVE_TICKET: 'a pull request another live ticket holds',
+} as const;
+
 export const Runs = {
   // NOTE: the agent's error is stored up to MAX_REASON_LENGTH, and logged up to LOGGED_REASON_LENGTH
   MAX_REASON_LENGTH: 2_000,
