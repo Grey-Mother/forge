@@ -1,18 +1,21 @@
+import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { stations } from '../../src/integrations/postgres/postgres.definitions';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-// NOTE: direct access to forge's Postgres, only for what the API cannot do: backdate a run, hold a
-// ticket's lock, and read a run's reason and output, a ticket's gates or a pull request
+// NOTE: direct access to forge's Postgres, only for what the API cannot do: backdate a run or a
+// ticket, end a run without moving its ticket, hold a ticket's lock, delete hook deliveries, and
+// read a run's reason and output, a
+// ticket's gates or a pull request
 class DB {
   private readonly pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
   private readonly db: Postgres = drizzle(this.pool);
@@ -28,6 +31,27 @@ class DB {
     );
 
     await this.db.update(stations).set(changes).where(eq(stations.id, runId));
+  }
+
+  // NOTE: moves a ticket's `modified`, when it last moved, `ms` back, as if it had waited that long
+  async backdateTicket(ticketId: string, ms: number): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ modified: sql`${tickets.modified} - ${ms}` })
+      .where(eq(tickets.id, ticketId));
+  }
+
+  // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it
+  async succeedRun(runId: string): Promise<void> {
+    await this.db.update(stations).set({ status: 'succeeded' }).where(eq(stations.id, runId));
+  }
+
+  async deleteDeliveries(deliveryIds: string[]): Promise<void> {
+    if (deliveryIds.length === 0) return;
+
+    await this.db
+      .delete(webhookDeliveries)
+      .where(inArray(webhookDeliveries.delivery_id, deliveryIds));
   }
 
   async getRun(runId: string): Promise<StationRow> {

@@ -154,11 +154,17 @@ describe('GitHubClient', function () {
 
   it('should throw the merge error GitHub answers', async function () {
     github.setPull(repo, 7, {
-      failMerge: { status: 405, message: 'Pull Request is not mergeable' },
+      failMerge: {
+        status: HttpStatusCodes.METHOD_NOT_ALLOWED,
+        message: 'Pull Request is not mergeable',
+      },
     });
 
     await expect(new GitHubClient().squashMerge(repo, 7, 'feat: x')).rejects.toMatchObject({
-      response: { status: 405, data: { message: 'Pull Request is not mergeable' } },
+      response: {
+        status: HttpStatusCodes.METHOD_NOT_ALLOWED,
+        data: { message: 'Pull Request is not mergeable' },
+      },
     });
   });
 

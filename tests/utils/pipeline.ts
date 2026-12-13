@@ -1,13 +1,12 @@
-import {
-  AgentType,
-  CreateTicketInput,
-  StationRecord,
-} from '../../src/servers/tickets/tickets.types';
+import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { StationRecord } from '../../src/servers/tickets/tickets.types';
 import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';
 import API from './api';
+
+type EndedStatus = 'succeeded' | 'failed';
 
 // NOTE: moves tickets through the pipeline over the API, reporting their runs as agent pods would
 
@@ -80,6 +79,7 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
     number,
     url: `https://github.com/${repo}/pull/${number}`,
   }));
+
   const result: Record<string, unknown> = { ...results.code, pull_requests: pullRequests };
 
   return result;
@@ -94,14 +94,34 @@ export async function succeed(
   agentType: AgentType,
   result: Record<string, unknown> = results[agentType],
 ): Promise<Ticket> {
+  const next: Ticket = await end(ticket, agentType, 'succeeded', result);
+
+  return next;
+}
+
+// NOTE: ends the ticket's open run as failed; answers the ticket
+export async function fail(ticket: Ticket, agentType: AgentType): Promise<Ticket> {
+  const next: Ticket = await end(ticket, agentType, 'failed', {});
+
+  return next;
+}
+
+const errors: Record<EndedStatus, string | null> = { succeeded: null, failed: 'The agent stopped' };
+
+async function end(
+  ticket: Ticket,
+  agentType: AgentType,
+  status: EndedStatus,
+  result: Record<string, unknown>,
+): Promise<Ticket> {
   const run: StationRecord = ticket.stations[ticket.stations.length - 1];
   const output: Record<string, unknown> = {
     version: 1,
     run_id: run.id,
     ticket_id: ticket.id,
     agent_type: agentType,
-    status: 'succeeded',
-    error: null,
+    status,
+    error: errors[status],
     result,
   };
 
@@ -121,9 +141,7 @@ export async function atPlanApproval(): Promise<Ticket> {
 }
 
 // NOTE: an R1 ticket whose review approved every pull request, waiting at its code_review gate
-export async function atCodeReview(
-  pulls: PullRequestRef[] = [{ repo: 'Grey-Mother/forge', number: 87 }],
-): Promise<Ticket> {
+export async function atCodeReview(pulls: PullRequestRef[] = [newPullRequest()]): Promise<Ticket> {
   const created: Ticket = await createTicket('R1');
   const planned: Ticket = await succeed(created, 'plan');
   const built: Ticket = await succeed(planned, 'code', codeResultOf(pulls));
