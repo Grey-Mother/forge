@@ -28,6 +28,8 @@ export const Database = {
   CONNECTION_TIMEOUT_MS: 5_000,
   // NOTE: bounds lock waits inside a transaction, so a stuck lock fails a request instead of hanging it
   LOCK_TIMEOUT_MS: 5_000,
+  // NOTE: not in ERROR_CODES, which lists the codes a caller may retry
+  FOREIGN_KEY_VIOLATION: '23503',
   ERROR_CODES: {
     LOCK_NOT_AVAILABLE: '55P03',
     QUERY_CANCELED: '57014',
@@ -37,6 +39,10 @@ export const Database = {
 export const Kafka = {
   // NOTE: bounds a send that fails, so a broker outage cannot hold a request or the sweep for minutes
   PRODUCER_RETRY: { retries: 3, maxRetryTime: 1_000 },
+};
+
+export const Artifacts = {
+  MAX_PER_TICKET: 20,
 };
 
 // NOTE: why forge, not the agent, ended a run

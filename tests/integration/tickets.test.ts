@@ -72,6 +72,7 @@ describe('POST /v1/tickets', function () {
             attempt: 1,
           },
         ],
+        artifacts: [],
         auto_approve: false,
         config_version: 1,
         created: expect.any(String),
@@ -274,7 +275,11 @@ describe('GET /v1/tickets', function () {
   const listTickets = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listTickets({ user_id: userId, ...params }, headers);
 
-  const toSummary = ({ stations: _stations, ...summary }: Ticket): TicketSummary => summary;
+  const toSummary = (ticket: Ticket): TicketSummary => {
+    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = ticket;
+
+    return summary;
+  };
 
   // NOTE: in the order the API should return for a sort: by the field, then by id
   const sortBy = (summaries: TicketSummary[], sort: string = '-created'): TicketSummary[] => {
@@ -596,6 +601,15 @@ describe('GET /v1/tickets/:id', function () {
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: ticket });
     });
+
+    it('should accept the X-User-Id of an agent', async function () {
+      const agentHeaders: Record<string, string> = { ...headers, [Headers.X_USER_ID]: '*' };
+      const { data: ticket }: AxiosResponse<Ticket> = await API.createTicket(ticketInput, headers);
+      const response: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, agentHeaders);
+      const { status, data: body }: AxiosResponse<Ticket> = response;
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: ticket });
+    });
   });
 
   describe('4xx', function () {
@@ -619,12 +633,28 @@ describe('GET /v1/tickets/:id', function () {
       });
     });
 
-    it('should reject a missing X-Request-Id with 400', async function () {
-      const { status, data: body } = await API.getTicketById(uuid());
+    it.each([{ header: Headers.X_REQUEST_ID }, { header: Headers.X_USER_ID }])(
+      'should reject a missing $header with 400',
+      async function ({ header }) {
+        const { [header]: _missing, ...rest }: Record<string, string> = headers;
+        const ticketId: string = uuid();
+        const { status, data: body }: AxiosResponse<any> = await API.getTicketById(ticketId, rest);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: `["headers should have required property '${header}'"]` },
+        });
+      },
+    );
+
+    it('should reject an empty X-User-Id with 400', async function () {
+      const sent: Record<string, string> = { ...headers, [Headers.X_USER_ID]: Common.EMPTY_STRING };
+      const ticketId: string = uuid();
+      const { status, data: body }: AxiosResponse<any> = await API.getTicketById(ticketId, sent);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers should have required property 'x-request-id'"]` },
+        body: { description: '["headers/x-user-id should NOT be shorter than 1 characters"]' },
       });
     });
   });

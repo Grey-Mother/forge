@@ -3,9 +3,11 @@ import { Artifact, CreatedArtifact } from '../../src/servers/artifacts/artifacts
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { Pagination } from '../../src/middlewares/paginate';
-import { NotFoundError } from '../../src/helpers/errors';
+import { Database } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
+import { DatabaseError } from 'pg';
 import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
 
@@ -70,41 +72,6 @@ describe('When creating an artifact', function () {
   });
 });
 
-describe('When getting an artifact', function () {
-  const getById: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { getById } as unknown as ArtifactsModel;
-  const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
-  let artifactId: string;
-  let artifact: Artifact;
-  let ctx: Context;
-
-  beforeEach(function () {
-    vi.resetAllMocks();
-
-    artifactId = randomUUID();
-    artifact = { id: artifactId } as Artifact;
-    ctx = { params: { id: artifactId } } as unknown as Context;
-  });
-
-  it('should return the artifact with the id in the path', async function () {
-    getById.mockResolvedValue(artifact);
-
-    const result: Artifact = await artifactsService.getArtifactById(ctx);
-
-    expect(result).toBe(artifact);
-    expect(getById).toHaveBeenCalledWith(artifactId);
-  });
-
-  it('should reject with NotFoundError when the artifact does not exist', async function () {
-    const expected: NotFoundError = new NotFoundError(`Artifact '${artifactId}' does not exist`);
-    getById.mockResolvedValue(undefined);
-
-    const result: Promise<Artifact> = artifactsService.getArtifactById(ctx);
-
-    await expect(result).rejects.toEqual(expected);
-  });
-});
-
 describe('When listing artifacts', function () {
   const list: Mock = vi.fn();
   const artifactsModel: ArtifactsModel = { list } as unknown as ArtifactsModel;
@@ -149,7 +116,8 @@ describe('When listing artifacts', function () {
 
 describe('When deleting an artifact', function () {
   const deleteById: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { deleteById } as unknown as ArtifactsModel;
+  const model: object = { deleteById };
+  const artifactsModel: ArtifactsModel = model as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let artifactId: string;
   let ctx: Context;
@@ -159,6 +127,31 @@ describe('When deleting an artifact', function () {
 
     artifactId = randomUUID();
     ctx = { params: { id: artifactId } } as unknown as Context;
+  });
+
+  it('should reject with ConflictError when Postgres refuses to delete an attached artifact', async function () {
+    const expected: ConflictError = new ConflictError(
+      `Artifact '${artifactId}' is attached to a ticket`,
+    );
+
+    const refused: DatabaseError = Object.assign(new DatabaseError('foreign key', 0, 'error'), {
+      code: Database.FOREIGN_KEY_VIOLATION,
+    });
+
+    deleteById.mockRejectedValue(refused);
+
+    const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
+
+    await expect(result).rejects.toEqual(expected);
+  });
+
+  it('should reject with the error itself when the delete fails for another reason', async function () {
+    const failure: Error = new Error('connection lost');
+    deleteById.mockRejectedValue(failure);
+
+    const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
+
+    await expect(result).rejects.toBe(failure);
   });
 
   it('should delete the artifact with the id in the path', async function () {

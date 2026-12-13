@@ -1,5 +1,6 @@
 import {
   uniqueIndex,
+  primaryKey,
   pgSequence,
   pgTable,
   boolean,
@@ -112,3 +113,24 @@ export const artifacts = pgTable('artifacts', {
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
+
+// One row per link between a ticket and an artifact; `created` is when it was attached and orders a
+// ticket's artifacts. `user_id` is the user who attached it.
+// NOTE: artifact_id has no cascade on purpose, so Postgres refuses to delete an attached artifact
+export const ticketArtifacts = pgTable(
+  'ticket_artifacts',
+  {
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    artifact_id: uuid('artifact_id')
+      .notNull()
+      .references(() => artifacts.id),
+    user_id: text('user_id').notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ticket_id, table.artifact_id] }),
+    index('ticket_artifacts_artifact_id_idx').on(table.artifact_id),
+  ],
+);

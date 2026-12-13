@@ -1,3 +1,4 @@
+import { Artifact, artifactSchema } from '../artifacts/artifacts.types';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -108,7 +109,7 @@ export const ticketSchema = z
     user_id: z.string(),
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
-    // TODO: add `artifacts` once the Artifact shape is agreed
+    artifacts: z.array(artifactSchema),
     auto_approve: z.boolean(),
     config_version: z.number().int().nullable(),
     created: z.iso.datetime(),
@@ -118,8 +119,8 @@ export const ticketSchema = z
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
-// NOTE: a ticket as the list returns it, without its station records
-export const ticketSummarySchema = ticketSchema.omit({ stations: true });
+// NOTE: a ticket as the list returns it, without its station records and its artifacts
+export const ticketSummarySchema = ticketSchema.omit({ stations: true, artifacts: true });
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
@@ -162,6 +163,17 @@ export const createTicketSchema = ticketSchema
   .required({ title: true, description: true, origin: true, repositories: true, dod: true });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
+
+// NOTE: mirrors AttachArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
+export const attachArtifactSchema = z.object({ id: z.string() });
+
+export type AttachArtifactInput = z.infer<typeof attachArtifactSchema>;
+
+// NOTE: created is false when the artifact was already attached to the ticket
+export interface AttachedArtifact {
+  artifact: Artifact;
+  created: boolean;
+}
 
 // NOTE: the Kafka event that makes forge-controller deploy an agent; intake never runs as an agent
 export const stationRequestedSchema = z
@@ -223,7 +235,7 @@ export interface Run extends StationRecord {
 }
 
 // NOTE: a ticket inside an orchestrator transaction, locked or just created, with its runs' times
-export interface PipelineTicket extends Omit<Ticket, 'stations'> {
+export interface PipelineTicket extends Omit<Ticket, 'stations' | 'artifacts'> {
   stations: Run[];
 }
 

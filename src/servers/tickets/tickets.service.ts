@@ -1,12 +1,15 @@
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
+import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
 import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
+import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { ArtifactsModel } from '../artifacts/artifacts.model';
+import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
-import { NotFoundError } from '../../helpers/errors';
-import { Headers } from '../../helpers/constants';
+import { Artifact } from '../artifacts/artifacts.types';
 import { pipelineOf } from './tickets.transition';
 import { RiskPipeline } from './tickets.types';
 import { TicketsModel } from './tickets.model';
@@ -17,14 +20,17 @@ import { Context } from 'koa';
 export class TicketsService {
   constructor(
     private readonly ticketsModel: TicketsModel,
+    private readonly artifactsModel: ArtifactsModel,
     private readonly producer: KafkaProducer,
   ) {}
 
   /**
-   * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
-   * succeeded plan run's output document, or the task when the ticket skipped plan (R0); a review
-   * run the latest succeeded code run's output document. A run that has ended, or a run of a
-   * cancelled ticket, has no input.
+   * Returns the input a run starts from:
+   * - plan run: a task built from the ticket.
+   * - code run: the output of the latest succeeded plan run, or the task if the ticket has no plan
+   *   station (R0).
+   * - review run: the output of the latest succeeded code run.
+   * A run that has ended, or a run of a cancelled ticket, has no input.
    */
   async getRunInput(ctx: Context): Promise<RunInput> {
     const ticket: Ticket = ctx.state.ticket;
@@ -57,6 +63,46 @@ export class TicketsService {
     const deleted: boolean = await this.ticketsModel.deleteById(ticketId);
 
     if (!deleted) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
+  }
+
+  /**
+   * Attaches an artifact to the ticket under the ticket's lock, so parallel attaches to one ticket
+   * cannot pass Artifacts.MAX_PER_TICKET together. Attaching an artifact the ticket already has
+   * changes nothing.
+   */
+  async attachArtifact(ctx: Context, input: AttachArtifactInput): Promise<AttachedArtifact> {
+    const ticketId: string = ctx.params.id;
+    const userId: string = ctx.get(Headers.X_USER_ID);
+    const { id: artifactId }: AttachArtifactInput = input;
+    // NOTE: read before the transaction, so an attach never holds two connections of the pool
+    const artifact: Artifact | undefined = await this.artifactsModel.getById(artifactId);
+
+    const attached: AttachedArtifact = await this.ticketsModel.transaction(
+      async (model: TicketsModel): Promise<AttachedArtifact> => {
+        const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
+
+        if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
+
+        if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
+
+        const created: boolean = await this.attachOnce(model, ticketId, artifactId, userId);
+        const result: AttachedArtifact = { artifact, created };
+
+        return result;
+      },
+    );
+
+    return attached;
+  }
+
+  async detachArtifact(ctx: Context): Promise<void> {
+    const ticketId: string = ctx.params.id;
+    const artifactId: string = ctx.params.artifact_id;
+    const detached: boolean = await this.ticketsModel.detachArtifact(ticketId, artifactId);
+
+    if (!detached) {
+      throw new NotFoundError(`Artifact '${artifactId}' is not attached to ticket '${ticketId}'`);
+    }
   }
 
   /**
@@ -94,6 +140,33 @@ export class TicketsService {
 
       throw err;
     }
+  }
+
+  // NOTE: false when the ticket already has the artifact; only a new link counts against the limit
+  private async attachOnce(
+    model: TicketsModel,
+    ticketId: string,
+    artifactId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const exists: boolean = await model.hasArtifact(ticketId, artifactId);
+
+    if (exists) return false;
+
+    const count: number = await model.countArtifacts(ticketId);
+    const isFull: boolean = this.isFull(count);
+
+    if (isFull) {
+      throw new ConflictError(`Ticket '${ticketId}' has ${Artifacts.MAX_PER_TICKET} artifacts`);
+    }
+
+    await model.attachArtifact(ticketId, artifactId, userId);
+
+    return true;
+  }
+
+  private isFull(count: number): boolean {
+    return count >= Artifacts.MAX_PER_TICKET;
   }
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan

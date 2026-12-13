@@ -39,6 +39,14 @@ export function ticketsRouter(
     ticketsController.deleteTicketById(ctx),
   );
 
+  router.post('/:id/artifacts', validate, (ctx: Context): Promise<void> =>
+    ticketsController.attachArtifact(ctx),
+  );
+
+  router.delete('/:id/artifacts/:artifact_id', validate, (ctx: Context): Promise<void> =>
+    ticketsController.detachArtifact(ctx),
+  );
+
   // NOTE: the agent pod's State API
   router.get(
     '/:id/runs/:run_id/input',
