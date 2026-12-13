@@ -20,8 +20,10 @@ function isSigned(ctx: Context): boolean {
 
   if (!secret) return false;
 
-  const sent: Buffer = Buffer.from(ctx.get(Headers.X_HUB_SIGNATURE_256));
-  const expected: Buffer = Buffer.from(sign(secret, ctx.request.rawBody ?? Common.EMPTY_STRING));
+  const header: string = ctx.get(Headers.X_HUB_SIGNATURE_256);
+  const signature: string = sign(secret, ctx.request.rawBody ?? Common.EMPTY_STRING);
+  const sent: Buffer = Buffer.from(header);
+  const expected: Buffer = Buffer.from(signature);
   // NOTE: timingSafeEqual throws on buffers of different lengths
   const matches: boolean = sent.length === expected.length && timingSafeEqual(sent, expected);
 
@@ -29,7 +31,9 @@ function isSigned(ctx: Context): boolean {
 }
 
 function sign(secret: string, body: string): string {
-  const hmac: string = createHmac(GitHub.SIGNATURE_ALGORITHM, secret).update(body).digest('hex');
+  const hmac: string = createHmac(GitHub.SIGNATURE_ALGORITHM, secret)
+    .update(body)
+    .digest(GitHub.SIGNATURE_ENCODING);
   const signed: string = `${GitHub.SIGNATURE_PREFIX}${hmac}`;
 
   return signed;

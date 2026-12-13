@@ -54,7 +54,6 @@ describe('TicketsOrchestrator', function () {
     listOverdueRuns: vi.fn(),
     upsertPullRequests: vi.fn(),
     updateRisk: vi.fn(),
-    getGate: vi.fn(),
     decideGate: vi.fn(),
     listMergePending: vi.fn(),
     touch: vi.fn(),
@@ -75,8 +74,8 @@ describe('TicketsOrchestrator', function () {
   }
 
   // NOTE: the request of a person who decides a gate
-  function decisionFor(gateId: string): Context {
-    const ctx = { context, params: { id: gateId }, get: () => userId };
+  function decisionFor(gate: Gate): Context {
+    const ctx = { context, params: { id: gate.id }, state: { gate }, get: () => userId };
 
     return ctx as unknown as Context;
   }
@@ -109,6 +108,7 @@ describe('TicketsOrchestrator', function () {
 
     model.transaction.mockImplementation((work) => work(model));
     model.listMergePending.mockResolvedValue([]);
+    model.upsertPullRequests.mockResolvedValue([]);
     pullRequests.merge.mockResolvedValue(true);
     model.createRun.mockImplementation(async (_ticketId, name, attempt) =>
       buildRun({ name, attempt }),
@@ -350,6 +350,33 @@ describe('TicketsOrchestrator', function () {
       await expect(
         orchestrator.reportRun(requestFor(ticket.id, runId), { status: 'running' }),
       ).rejects.toEqual(new NotFoundError(`Run '${runId}' does not exist`));
+    });
+
+    it('should log a pull request the code run took from another ticket', async function () {
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const taken: PullRequestRow = buildPullRequest();
+      const output: Record<string, unknown> = {
+        status: 'succeeded',
+        result: { pull_requests: [{ repo: taken.repo, number: taken.number, url: taken.url }] },
+      };
+
+      reads(ticket);
+      model.upsertPullRequests.mockResolvedValue([taken]);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          repo: taken.repo,
+          number: taken.number,
+          from_ticket_id: taken.ticket_id,
+        },
+        'Moved a pull request another ticket held to this one',
+      );
     });
 
     it('should store the output, request the next station and log the move', async function () {
@@ -744,29 +771,40 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
-      { name: 'a lower level', risk: { level: 'R1', reason: 'Small' } },
-      { name: 'the same level', risk: { level: 'R2', reason: 'Same' } },
-      { name: 'no risk', risk: undefined },
-      { name: 'an unknown level', risk: { level: 'R9', reason: 'Huge' } },
-      { name: 'a risk without a reason', risk: { level: 'R3' } },
-      { name: 'a risk that is not an object', risk: 'R3' },
-    ])('should change nothing for $name, and the run still succeeds', async function ({ risk }) {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({
-        station: 'plan',
-        risk: { level: 'R2' },
-        stations: [run],
-      });
-      const output: Record<string, unknown> = outputWith({}, risk);
+      { name: 'a lower level', risk: { level: 'R1', reason: 'Small' }, invalid: false },
+      { name: 'the same level', risk: { level: 'R2', reason: 'Same' }, invalid: false },
+      { name: 'no risk', risk: undefined, invalid: false },
+      { name: 'an unknown level', risk: { level: 'R9', reason: 'Huge' }, invalid: true },
+      { name: 'a risk without a reason', risk: { level: 'R3' }, invalid: true },
+      { name: 'a risk that is not an object', risk: 'R3', invalid: true },
+    ])(
+      'should change nothing for $name, and the run still succeeds',
+      async function ({ risk, invalid }) {
+        const run: Run = buildRun({ name: 'plan', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          station: 'plan',
+          risk: { level: 'R2' },
+          stations: [run],
+        });
+        const output: Record<string, unknown> = outputWith({}, risk);
 
-      reads(ticket);
+        reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output });
+        await report(ticket, run, { status: 'succeeded', output });
 
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
-      expect(model.updateRisk).not.toHaveBeenCalled();
-      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
-    });
+        expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
+        expect(model.updateRisk).not.toHaveBeenCalled();
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+        // NOTE: only a risk that was sent and does not parse is logged
+        expect(
+          vi
+            .mocked(logger.warn)
+            .mock.calls.some(
+              ([, message]) => message === 'Ignored a risk the run reported that is not valid',
+            ),
+        ).toBe(invalid);
+      },
+    );
 
     it('should leave an unset risk unset', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
@@ -830,7 +868,6 @@ describe('TicketsOrchestrator', function () {
         gate: { id: gate.id, kind, created: gate.created },
       };
 
-      model.getGate.mockResolvedValue(gate);
       model.getByIdForUpdate.mockResolvedValue(locked);
       model.decideGate.mockImplementation(async (_id: string, { status, comment }) => ({
         ...gate,
@@ -846,7 +883,7 @@ describe('TicketsOrchestrator', function () {
       const { gate, ticket } = waitingAt('plan_approval');
       const input: DecideGateInput = { status: 'approved', comment: 'Looks right' };
 
-      const decided: Gate = await orchestrator.decideGate(decisionFor(gate.id), input);
+      const decided: Gate = await orchestrator.decideGate(decisionFor(gate), input);
 
       expect(decided).toEqual({
         ...gate,
@@ -871,7 +908,7 @@ describe('TicketsOrchestrator', function () {
     it('should cancel the ticket on a rejected code_review, then close its pull requests', async function () {
       const { gate, ticket } = waitingAt('code_review');
 
-      await orchestrator.decideGate(decisionFor(gate.id), { status: 'rejected' });
+      await orchestrator.decideGate(decisionFor(gate), { status: 'rejected' });
 
       expect(model.updateState).toHaveBeenCalledWith(
         ticket.id,
@@ -895,7 +932,7 @@ describe('TicketsOrchestrator', function () {
       pullRequests.close.mockRejectedValue(err);
 
       await expect(
-        orchestrator.decideGate(decisionFor(gate.id), { status: 'rejected' }),
+        orchestrator.decideGate(decisionFor(gate), { status: 'rejected' }),
       ).resolves.toMatchObject({ status: 'rejected' });
 
       expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
@@ -920,7 +957,7 @@ describe('TicketsOrchestrator', function () {
         stations: reviewed,
       });
 
-      await orchestrator.decideGate(decisionFor(gate.id), { status: 'approved' });
+      await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
 
       expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ ticket_id: ticket.id }),
@@ -932,24 +969,13 @@ describe('TicketsOrchestrator', function () {
       ]);
     });
 
-    it('should answer not found for a gate that does not exist', async function () {
-      const gateId: string = randomUUID();
-
-      model.getGate.mockResolvedValue(undefined);
-
-      await expect(
-        orchestrator.decideGate(decisionFor(gateId), { status: 'approved' }),
-      ).rejects.toEqual(new NotFoundError(`Gate '${gateId}' does not exist`));
-      expect(model.getByIdForUpdate).not.toHaveBeenCalled();
-    });
-
     it('should answer not found when the ticket was deleted since the gate was read', async function () {
       const { gate } = waitingAt('plan_approval');
 
       model.getByIdForUpdate.mockResolvedValue(undefined);
 
       await expect(
-        orchestrator.decideGate(decisionFor(gate.id), { status: 'approved' }),
+        orchestrator.decideGate(decisionFor(gate), { status: 'approved' }),
       ).rejects.toEqual(new NotFoundError(`Gate '${gate.id}' does not exist`));
       expect(model.decideGate).not.toHaveBeenCalled();
     });
@@ -960,7 +986,7 @@ describe('TicketsOrchestrator', function () {
       model.getByIdForUpdate.mockResolvedValue({ ...ticket, gate: null });
 
       await expect(
-        orchestrator.decideGate(decisionFor(gate.id), { status: 'approved' }),
+        orchestrator.decideGate(decisionFor(gate), { status: 'approved' }),
       ).rejects.toEqual(new ConflictError(`Gate '${gate.id}' was already decided`));
       expect(model.decideGate).not.toHaveBeenCalled();
       expect(model.updateState).not.toHaveBeenCalled();
@@ -1143,6 +1169,24 @@ describe('TicketsOrchestrator', function () {
       expect(logger.info).toHaveBeenCalledWith(
         { context, repo: 'Grey-Mother/Forge', number: 87, ticket_id: ticket.id },
         'Ignored a merged pull request of an older run',
+      );
+    });
+
+    it('should close the code_review gate as github when GitHub names no one', async function () {
+      const gate: OpenGate = {
+        id: randomUUID(),
+        kind: 'code_review',
+        created: new Date().toISOString(),
+      };
+
+      delivers({ status: 'waiting', station: 'review', gate });
+
+      await orchestrator.mergedOnGitHub(context, { ...merged, merged_by: null });
+
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+        gate.id,
+        { status: 'approved' },
+        'github',
       );
     });
 
