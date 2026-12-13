@@ -14,21 +14,23 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 > **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
 > which report back through the run endpoints. A ticket can be listed, read back by ID and deleted.
 > Human gate decisions and merging come next.
-> Artifacts can be created, listed, read back by ID and deleted; nothing links them to tickets yet.
+> Artifacts can be created, listed, read back by ID and deleted, and attached to tickets.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
-- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records; `404` when it does not exist
-- `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records; `204`, or `404` when it does not exist
+- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records and artifacts; `404` when it does not exist
+- `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
+- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
+- `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
 - `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
-- `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, or `404` when it does not exist
+- `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
 ### Health check
@@ -58,6 +60,10 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
   already shows the ticket `in_progress` at `plan` (`build` for `R0`) with one `requested` run.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
+- **Headers:** every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
+  included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
+- **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
+  attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
 - **Read-only:** fields such as `key`, `status`, `pipeline_id`, `station` and `stations` are set by
   Forge; sending one is a `400`.
 - **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
@@ -209,7 +215,25 @@ in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the
   and `limit` work as in the tickets list.
 - **No edit:** there is no endpoint that changes an artifact. No access check, and no Kafka event.
 
-Not built yet: links between artifacts and tickets.
+### Artifacts on a ticket
+
+A link between a ticket and an artifact is a row of `ticket_artifacts`. One artifact can be on many
+tickets, and a ticket has at most 20 artifacts.
+
+- **Attach:** `POST /v1/tickets/:id/artifacts` with `{ artifact_id }`. A new link answers `201` with
+  the artifact and saves `X-User-Id` as the user who attached it. An artifact the ticket already has
+  answers `200` and changes nothing. A new link on a ticket with 20 artifacts is a `409`. An unknown
+  ticket or artifact is a `404`. The attach runs under the ticket's row lock, so parallel attaches
+  cannot pass the limit.
+- **Remove:** `DELETE /v1/tickets/:id/artifacts/:artifact_id` deletes the link and keeps the
+  artifact; `404` when the ticket or the link does not exist.
+- **Delete an artifact:** `DELETE /v1/artifacts/:id` is a `409` while one or more tickets have the
+  artifact. Remove it from those tickets first.
+- **Delete a ticket:** its links go with it; its artifacts stay and can then be deleted.
+- The ticket's status is not checked, no Kafka event is sent, and a run's input does not carry
+  artifacts: an agent reads them with `GET /v1/tickets/:id`.
+- **Not handled:** an artifact deleted in the middle of an attach, or attached in the middle of its
+  delete, hits the foreign key and answers `500`; a retry gives the right answer.
 
 ## Deploying with Helm
 
@@ -544,17 +568,19 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table       | Holds                                        | Notes                                                                                                                  |
-| ----------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `tickets`   | One row per ticket                           | `key` is unique. No foreign keys to projects yet.                                                                      |
-| `stations`  | One row per run (attempt of a station)       | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`. |
-| `gates`     | One row per human decision point on a ticket | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).       |
-| `artifacts` | One row per artifact                         | `url` is unique. No foreign keys to tickets yet.                                                                       |
+| Table              | Holds                                             | Notes                                                                                                                                 |
+| ------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                | `key` is unique. No foreign keys to projects yet.                                                                                     |
+| `stations`         | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                |
+| `gates`            | One row per human decision point on a ticket      | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                      |
+| `artifacts`        | One row per artifact                              | `url` is unique.                                                                                                                      |
+| `ticket_artifacts` | One row per link between a ticket and an artifact | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`. |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
-Deleting a ticket is a hard delete of its row; `stations.ticket_id` and `gates.ticket_id` are
-`ON DELETE CASCADE`, so its station and gate rows go in the same statement. A deleted ticket's key
+Deleting a ticket is a hard delete of its row; `stations.ticket_id`, `gates.ticket_id` and
+`ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its station, gate and link rows go in the
+same statement. A deleted ticket's key
 number is not reused.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
