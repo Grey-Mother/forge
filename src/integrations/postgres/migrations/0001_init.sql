@@ -29,7 +29,7 @@ CREATE TABLE "pull_requests" (
 	"repo" text NOT NULL,
 	"number" integer NOT NULL,
 	"url" text NOT NULL,
-	"merged_at" bigint,
+	"merged" bigint,
 	"merge_error" text,
 	"created" bigint NOT NULL,
 	"modified" bigint NOT NULL,

@@ -402,7 +402,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         ticket_id: first.id,
         run_id: firstRun.id,
         url: pullRequest.url,
-        merged_at: null,
+        merged: null,
         merge_error: null,
       });
 

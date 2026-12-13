@@ -120,7 +120,7 @@ export const pullRequests = pgTable(
     repo: text('repo').notNull(),
     number: integer('number').notNull(),
     url: text('url').notNull(),
-    merged_at: bigint('merged_at', { mode: 'number' }),
+    merged: bigint('merged', { mode: 'number' }),
     merge_error: text('merge_error'),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),

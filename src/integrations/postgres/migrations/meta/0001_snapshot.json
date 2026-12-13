@@ -1,5 +1,5 @@
 {
-  "id": "84b1519c-38e6-4596-aa84-3b037e0f121c",
+  "id": "0b968b40-bdde-435f-ae87-ffba0f9ff488",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -244,8 +244,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "merged_at": {
-          "name": "merged_at",
+        "merged": {
+          "name": "merged",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false

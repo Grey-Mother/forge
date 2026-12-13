@@ -67,7 +67,7 @@ describe('Merging a ticket', function () {
 
     expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy', gate: null });
     expect(mergesOf(pull)).toEqual([{ merge_method: 'squash', commit_title: title }]);
-    expect(await rowOf(pull)).toMatchObject({ merged_at: expect.any(Number), merge_error: null });
+    expect(await rowOf(pull)).toMatchObject({ merged: expect.any(Number), merge_error: null });
   });
 
   it('should merge an R1 ticket once a person approves its code_review, read from GET ticket', async function () {
@@ -101,9 +101,9 @@ describe('Merging a ticket', function () {
 
     expect(stateOf(failed)).toEqual({ status: 'waiting', station: 'review', gate });
     expect(gate.kind).toBe('code_review');
-    expect(await rowOf(pull)).toMatchObject({ merged_at: expect.any(Number), merge_error: null });
+    expect(await rowOf(pull)).toMatchObject({ merged: expect.any(Number), merge_error: null });
     expect(await rowOf(other)).toMatchObject({
-      merged_at: null,
+      merged: null,
       merge_error: expect.stringContaining('Required status check'),
     });
 
@@ -118,7 +118,7 @@ describe('Merging a ticket', function () {
     });
     expect(mergesOf(pull)).toHaveLength(1);
     expect(mergesOf(other)).toHaveLength(2);
-    expect(await rowOf(other)).toMatchObject({ merged_at: expect.any(Number), merge_error: null });
+    expect(await rowOf(other)).toMatchObject({ merged: expect.any(Number), merge_error: null });
   });
 
   it('should cancel a ticket whose code_review is rejected and close its unmerged pull requests', async function () {
