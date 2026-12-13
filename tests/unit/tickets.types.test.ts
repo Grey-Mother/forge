@@ -18,7 +18,7 @@ const valid: Ticket = {
   user_id: 'user-123',
   station: 'plan',
   stations: [],
-  artifacts: [],
+  gate: null,
   auto_approve: false,
   config_version: null,
   created: now,

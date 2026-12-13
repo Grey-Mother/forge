@@ -79,6 +79,14 @@ class API {
     return this.client.patch(`v1/tickets/${id}/runs/${runId}`, body);
   }
 
+  async getGateById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get(`v1/gates/${id}`, { headers });
+  }
+
+  async decideGate(id: string, body: any, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.patch(`v1/gates/${id}`, body, { headers });
+  }
+
   async createArtifact(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
     const response: AxiosResponse<any> = await this.client.post('v1/artifacts', body, { headers });
     const isCreated: boolean = response.status === HttpStatusCodes.CREATED;

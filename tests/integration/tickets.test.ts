@@ -72,7 +72,7 @@ describe('POST /v1/tickets', function () {
             attempt: 1,
           },
         ],
-        artifacts: [],
+        gate: null,
         auto_approve: false,
         config_version: 1,
         created: expect.any(String),

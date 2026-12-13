@@ -1,0 +1,362 @@
+import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { atGate, atPlanApproval, getTicket, openGateOf } from '../utils/pipeline';
+import { Headers } from '../../src/helpers/constants';
+import HttpStatusCodes from 'http-status-codes';
+import { randomUUID as uuid } from 'crypto';
+import API from '../utils/api';
+import DB from '../utils/db';
+
+afterAll(async function () {
+  await API.deleteCreatedTickets();
+  await DB.close();
+});
+
+describe('GET /v1/gates/:id', function () {
+  let headers: Record<string, string>;
+  let ticket: Ticket;
+  let gate: OpenGate;
+
+  beforeAll(async function () {
+    ticket = await atPlanApproval();
+    gate = openGateOf(ticket);
+  });
+
+  beforeEach(function () {
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
+  });
+
+  describe('2xx', function () {
+    it('should return an open gate', async function () {
+      const { status, data: body } = await API.getGateById(gate.id, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          id: gate.id,
+          ticket_id: ticket.id,
+          kind: 'plan_approval',
+          status: 'open',
+          decided_by: null,
+          decided: null,
+          comment: null,
+          created: gate.created,
+          modified: gate.created,
+        },
+      });
+    });
+  });
+
+  describe('4xx', function () {
+    it('should return 404 for a gate that does not exist', async function () {
+      const gateId: string = uuid();
+
+      const { status, data: body } = await API.getGateById(gateId, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Gate '${gateId}' does not exist` },
+      });
+    });
+
+    it.each([
+      {
+        name: 'a non-uuid id',
+        id: () => '__not_a_uuid__',
+        headers: (sent: Record<string, string>) => sent,
+        description: '["path/id should match format \\"uuid\\""]',
+      },
+      {
+        name: 'a missing X-User-Id',
+        id: () => gate.id,
+        headers: (sent: Record<string, string>) => ({
+          [Headers.X_REQUEST_ID]: sent[Headers.X_REQUEST_ID],
+        }),
+        description: `["headers should have required property 'x-user-id'"]`,
+      },
+      {
+        name: 'a missing X-Request-Id',
+        id: () => gate.id,
+        headers: (sent: Record<string, string>) => ({
+          [Headers.X_USER_ID]: sent[Headers.X_USER_ID],
+        }),
+        description: `["headers should have required property 'x-request-id'"]`,
+      },
+    ])('should reject $name with 400', async function ({ id, headers: toSend, description }) {
+      const { status, data: body } = await API.getGateById(id(), toSend(headers));
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description },
+      });
+    });
+  });
+});
+
+describe('PATCH /v1/gates/:id', function () {
+  const comment: string = 'Split the migration into two steps';
+
+  let headers: Record<string, string>;
+  let userId: string;
+
+  beforeEach(function () {
+    userId = uuid();
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: userId };
+  });
+
+  describe('2xx', function () {
+    it.each([
+      {
+        name: 'an approved plan_approval requests build',
+        kind: 'plan_approval',
+        decision: 'approved',
+        moved: { status: 'in_progress', station: 'build' },
+        runs: ['plan:succeeded:1', 'build:requested:1'],
+      },
+      {
+        name: 'a plan_approval with changes requested requests plan again',
+        kind: 'plan_approval',
+        decision: 'changes_requested',
+        moved: { status: 'in_progress', station: 'plan' },
+        runs: ['plan:succeeded:1', 'plan:requested:2'],
+      },
+      {
+        name: 'a rejected plan_approval cancels the ticket',
+        kind: 'plan_approval',
+        decision: 'rejected',
+        moved: { status: 'cancelled', station: 'plan' },
+        runs: ['plan:succeeded:1'],
+      },
+      {
+        name: 'an approved code_review leaves the ticket waiting for its merge',
+        kind: 'code_review',
+        decision: 'approved',
+        moved: { status: 'in_progress', station: 'review' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
+      },
+      {
+        name: 'a code_review with changes requested keeps the ticket waiting, with no gate',
+        kind: 'code_review',
+        decision: 'changes_requested',
+        moved: { status: 'waiting', station: 'review' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
+      },
+      {
+        name: 'a rejected code_review cancels the ticket',
+        kind: 'code_review',
+        decision: 'rejected',
+        moved: { status: 'cancelled', station: 'review' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
+      },
+    ] as const)('$name', async function ({ kind, decision, moved, runs }) {
+      const waiting: Ticket = await atGate(kind);
+      const gate: OpenGate = openGateOf(waiting);
+
+      expect(gate).toEqual({ id: expect.any(String), kind, created: expect.any(String) });
+
+      const { status, data: body } = await API.decideGate(
+        gate.id,
+        { status: decision, comment },
+        headers,
+      );
+      const decided: Gate = {
+        id: gate.id,
+        ticket_id: waiting.id,
+        kind,
+        status: decision,
+        decided_by: userId,
+        decided: expect.any(String),
+        comment,
+        created: gate.created,
+        modified: body.decided,
+      };
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: decided });
+      expect((await API.getGateById(gate.id, headers)).data).toEqual(decided);
+
+      const after: Ticket = await getTicket(waiting.id);
+
+      expect({ status: after.status, station: after.station, gate: after.gate }).toEqual({
+        ...moved,
+        gate: null,
+      });
+      expect(
+        after.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
+      ).toEqual(runs);
+    });
+
+    it("should give the plan run requested by changes requested the gate's comment", async function () {
+      const waiting: Ticket = await atPlanApproval();
+      const gate: OpenGate = openGateOf(waiting);
+
+      await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
+
+      const replan: Ticket = await getTicket(waiting.id);
+      const { status, data: body } = await API.getRunInput(replan.id, replan.stations[1].id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
+        },
+      });
+    });
+
+    it('should decide a gate without a comment', async function () {
+      const waiting: Ticket = await atPlanApproval();
+      const gate: OpenGate = openGateOf(waiting);
+
+      const { status, data: body } = await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+      expect({ status, body: { status: body.status, comment: body.comment } }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { status: 'approved', comment: null },
+      });
+    });
+
+    it('should show the open gate on the ticket and in the list while it waits, and null after', async function () {
+      const waiting: Ticket = await atPlanApproval();
+      const gate: OpenGate = openGateOf(waiting);
+      const listed = async (): Promise<unknown> => {
+        const { data } = await API.listTickets({ user_id: waiting.user_id }, headers);
+
+        return data.data[0].gate;
+      };
+
+      expect(gate).toEqual({
+        id: expect.any(String),
+        kind: 'plan_approval',
+        created: expect.any(String),
+      });
+      expect(await listed()).toEqual(gate);
+
+      await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+      expect((await getTicket(waiting.id)).gate).toBeNull();
+      expect(await listed()).toBeNull();
+    });
+
+    it('should take one of two decisions sent at the same time: one 200, one 409', async function () {
+      const waiting: Ticket = await atPlanApproval();
+      const gate: OpenGate = openGateOf(waiting);
+
+      const responses = await Promise.all([
+        API.decideGate(gate.id, { status: 'approved' }, headers),
+        API.decideGate(gate.id, { status: 'approved' }, headers),
+      ]);
+
+      expect(responses.map(({ status }) => status).toSorted()).toEqual([
+        HttpStatusCodes.OK,
+        HttpStatusCodes.CONFLICT,
+      ]);
+
+      const after: Ticket = await getTicket(waiting.id);
+
+      expect(after.stations.map(({ name, attempt }) => `${name}:${attempt}`)).toEqual([
+        'plan:1',
+        'build:1',
+      ]);
+    });
+  });
+
+  describe('4xx', function () {
+    it('should return 409 for a gate that was already decided, and change nothing', async function () {
+      const waiting: Ticket = await atPlanApproval();
+      const gate: OpenGate = openGateOf(waiting);
+
+      await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+      const before: Ticket = await getTicket(waiting.id);
+      const { status, data: body } = await API.decideGate(gate.id, { status: 'rejected' }, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: `Gate '${gate.id}' was already decided` },
+      });
+      expect(await getTicket(waiting.id)).toEqual(before);
+      expect((await API.getGateById(gate.id, headers)).data.status).toBe('approved');
+    });
+
+    it('should return 404 for a gate that does not exist', async function () {
+      const gateId: string = uuid();
+
+      const { status, data: body } = await API.decideGate(gateId, { status: 'approved' }, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Gate '${gateId}' does not exist` },
+      });
+    });
+
+    it.each([
+      {
+        name: 'a missing X-User-Id',
+        headers: (sent: Record<string, string>) => ({
+          [Headers.X_REQUEST_ID]: sent[Headers.X_REQUEST_ID],
+        }),
+        body: { status: 'approved' },
+        description: `["headers should have required property 'x-user-id'"]`,
+      },
+      {
+        name: 'an empty X-User-Id',
+        headers: (sent: Record<string, string>) => ({ ...sent, [Headers.X_USER_ID]: '' }),
+        body: { status: 'approved' },
+        description: '["headers/x-user-id should NOT be shorter than 1 characters"]',
+      },
+      {
+        name: 'a missing X-Request-Id',
+        headers: (sent: Record<string, string>) => ({
+          [Headers.X_USER_ID]: sent[Headers.X_USER_ID],
+        }),
+        body: { status: 'approved' },
+        description: `["headers should have required property 'x-request-id'"]`,
+      },
+      {
+        name: 'the open status',
+        headers: (sent: Record<string, string>) => sent,
+        body: { status: 'open' },
+        description:
+          '["body/status should be equal to one of the allowed values [approved,rejected,changes_requested]"]',
+      },
+      {
+        name: 'a missing status',
+        headers: (sent: Record<string, string>) => sent,
+        body: { comment: 'Looks right' },
+        description: `["body should have required property 'status'"]`,
+      },
+      {
+        name: 'a field a person cannot set',
+        headers: (sent: Record<string, string>) => sent,
+        body: { status: 'approved', decided_by: 'someone' },
+        description: `["body should NOT have additional properties 'decided_by'"]`,
+      },
+    ])(
+      'should reject $name with 400 and leave the gate open',
+      async function ({ headers: toSend, body: sent, description }) {
+        const waiting: Ticket = await atPlanApproval();
+        const gate: OpenGate = openGateOf(waiting);
+
+        const { status, data: body } = await API.decideGate(gate.id, sent, toSend(headers));
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description },
+        });
+        expect((await getTicket(waiting.id)).gate).toEqual(gate);
+      },
+    );
+  });
+});
+
+describe('The gates table', function () {
+  // NOTE: straight to the database: the orchestrator never opens a second gate, so no API can
+  it.each(['plan_approval', 'code_review'] as GateKind[])(
+    'should refuse a second open %s gate on a ticket',
+    async function (kind) {
+      const waiting: Ticket = await atGate(kind);
+
+      await expect(DB.insertOpenGate(waiting.id, kind)).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: '23505', constraint: 'gates_open_idx' }),
+      });
+    },
+  );
+});

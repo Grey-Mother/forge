@@ -1,6 +1,4 @@
-import { PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
-import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { randomUUID } from 'crypto';
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
@@ -21,7 +19,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
-    artifacts: [],
+    gate: null,
     auto_approve: false,
     config_version: 1,
     created: now,
@@ -45,6 +43,24 @@ export function buildRun(overrides: Partial<Run> = {}): Run {
     name: 'plan',
     status: 'requested',
     attempt: 1,
+    created: now,
+    modified: now,
+    ...overrides,
+  };
+}
+
+// NOTE: an open gate, as the model answers it
+export function buildGate(overrides: Partial<Gate> = {}): Gate {
+  const now: string = new Date().toISOString();
+
+  return {
+    id: randomUUID(),
+    ticket_id: randomUUID(),
+    kind: 'plan_approval',
+    status: 'open',
+    decided_by: null,
+    decided: null,
+    comment: null,
     created: now,
     modified: now,
     ...overrides,

@@ -1,8 +1,9 @@
+import { DecideGateInput, Gate, GATE_STATIONS } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { RunReport, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { ReportedPullRequest, Risk } from '../../src/servers/tickets/tickets.types';
-import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { Recorded, Run } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
@@ -47,6 +48,8 @@ describe('TicketsOrchestrator', function () {
     listOverdueRuns: vi.fn(),
     upsertPullRequests: vi.fn(),
     updateRisk: vi.fn(),
+    getGate: vi.fn(),
+    decideGate: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   let orchestrator: TicketsOrchestrator;
@@ -54,6 +57,13 @@ describe('TicketsOrchestrator', function () {
   // NOTE: the request of a run's pod, or of the person who creates a ticket
   function requestFor(ticketId: string = randomUUID(), runId: string = randomUUID()): Context {
     const ctx = { context, params: { id: ticketId, run_id: runId }, get: () => userId };
+
+    return ctx as unknown as Context;
+  }
+
+  // NOTE: the request of a person who decides a gate
+  function decisionFor(gateId: string): Context {
+    const ctx = { context, params: { id: gateId }, get: () => userId };
 
     return ctx as unknown as Context;
   }
@@ -782,6 +792,113 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRisk).not.toHaveBeenCalled();
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
+    });
+  });
+
+  describe('When a person decides a gate', function () {
+    // NOTE: a ticket waiting at its open gate, as the model reads it under the lock
+    function waitingAt(kind: Gate['kind']): { gate: Gate; ticket: PipelineTicket } {
+      const station: Run['name'] = GATE_STATIONS[kind];
+      const ticket: PipelineTicket = buildPipelineTicket({
+        status: 'waiting',
+        station,
+        risk: { level: 'R2' },
+        stations: [buildRun({ name: station, status: 'succeeded' })],
+      });
+      const gate: Gate = buildGate({ ticket_id: ticket.id, kind });
+      const locked: PipelineTicket = {
+        ...ticket,
+        gate: { id: gate.id, kind, created: gate.created },
+      };
+
+      model.getGate.mockResolvedValue(gate);
+      model.getByIdForUpdate.mockResolvedValue(locked);
+      model.decideGate.mockImplementation(async (_id: string, { status, comment }) => ({
+        ...gate,
+        status,
+        comment: comment ?? null,
+        decided_by: userId,
+      }));
+
+      return { gate, ticket: locked };
+    }
+
+    it('should close an approved plan_approval, request build and publish it after the commit', async function () {
+      const { gate, ticket } = waitingAt('plan_approval');
+      const input: DecideGateInput = { status: 'approved', comment: 'Looks right' };
+
+      const decided: Gate = await orchestrator.decideGate(decisionFor(gate.id), input);
+
+      expect(decided).toEqual({
+        ...gate,
+        status: 'approved',
+        comment: 'Looks right',
+        decided_by: userId,
+      });
+      expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, false);
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(gate.id, input, userId);
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, 'build', 1);
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'in_progress', station: 'build', risk: 'R2' },
+        expect.any(Array),
+      );
+      expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
+        context,
+        expect.objectContaining({ ticket_id: ticket.id, station: 'build' }),
+      );
+    });
+
+    it('should cancel the ticket on a rejected code_review and leave its pull requests to close', async function () {
+      const { gate, ticket } = waitingAt('code_review');
+
+      await orchestrator.decideGate(decisionFor(gate.id), { status: 'rejected' });
+
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'cancelled', station: 'review', risk: 'R2' },
+        expect.any(Array),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        'Pull requests left open (GM-025)',
+      );
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it('should answer not found for a gate that does not exist', async function () {
+      const gateId: string = randomUUID();
+
+      model.getGate.mockResolvedValue(undefined);
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gateId), { status: 'approved' }),
+      ).rejects.toEqual(new NotFoundError(`Gate '${gateId}' does not exist`));
+      expect(model.getByIdForUpdate).not.toHaveBeenCalled();
+    });
+
+    it('should answer not found when the ticket was deleted since the gate was read', async function () {
+      const { gate } = waitingAt('plan_approval');
+
+      model.getByIdForUpdate.mockResolvedValue(undefined);
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gate.id), { status: 'approved' }),
+      ).rejects.toEqual(new NotFoundError(`Gate '${gate.id}' does not exist`));
+      expect(model.decideGate).not.toHaveBeenCalled();
+    });
+
+    it('should answer conflict for a gate that is no longer the open one, and change nothing', async function () {
+      const { gate, ticket } = waitingAt('plan_approval');
+
+      model.getByIdForUpdate.mockResolvedValue({ ...ticket, gate: null });
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gate.id), { status: 'approved' }),
+      ).rejects.toEqual(new ConflictError(`Gate '${gate.id}' was already decided`));
+      expect(model.decideGate).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
     });
   });
 
