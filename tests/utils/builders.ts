@@ -20,6 +20,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
+    pull_requests: [],
     gate: null,
     auto_approve: false,
     config_version: 1,
@@ -31,7 +32,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
 
 // NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
 export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
-  const { stations: _stations, artifacts: _artifacts, ...ticket } = buildTicket();
+  const { stations: _stations, pull_requests: _pulls, ...ticket } = buildTicket();
 
   return { ...ticket, stations: [], ...overrides };
 }

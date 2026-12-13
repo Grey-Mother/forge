@@ -72,6 +72,7 @@ describe('POST /v1/tickets', function () {
             attempt: 1,
           },
         ],
+        pull_requests: [],
         gate: null,
         auto_approve: false,
         config_version: 1,

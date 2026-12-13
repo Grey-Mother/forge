@@ -1,4 +1,5 @@
 import {
+  shownPullRequestOf,
   PullRequestRef,
   newPullRequest,
   reviewResultOf,
@@ -40,7 +41,7 @@ describe('Merging a ticket', function () {
   let other: PullRequestRef;
   let login: string;
 
-  // NOTE: pull request rows are read straight from the database: no API returns them
+  // NOTE: pull request rows are read from the database where the ticket does not show enough
 
   beforeEach(function () {
     githubFake.reset();
@@ -60,10 +61,9 @@ describe('Merging a ticket', function () {
 
     expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy', gate: null });
     expect(githubFake.mergesOf(pull)).toEqual([{ merge_method: 'squash', commit_title: title }]);
-    expect(await DB.getPullRequest(pull)).toMatchObject({
-      merged: expect.any(Number),
-      merge_error: null,
-    });
+    expect(reviewed.pull_requests).toEqual([
+      shownPullRequestOf(pull, { merged: expect.any(String), merge_error: null }),
+    ]);
   });
 
   it('should not merge an R0 run of two pull requests when its review approves only one', async function () {
@@ -115,15 +115,10 @@ describe('Merging a ticket', function () {
 
     expect(stateOf(failed)).toEqual({ status: 'waiting', station: 'review', gate });
     expect(gate.kind).toBe('code_review');
-    expect(await DB.getPullRequest(pull)).toMatchObject({
-      merged: expect.any(Number),
-      merge_error: null,
-    });
-
-    expect(await DB.getPullRequest(other)).toMatchObject({
-      merged: null,
-      merge_error: expect.stringContaining('Required status check'),
-    });
+    expect(failed.pull_requests).toEqual([
+      shownPullRequestOf(other, { merged: null, merge_error: 'Required status check' }),
+      shownPullRequestOf(pull, { merged: expect.any(String), merge_error: null }),
+    ]);
 
     githubFake.setPull(other.repo, other.number, { failMerge: undefined });
 

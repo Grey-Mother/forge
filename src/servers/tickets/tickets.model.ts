@@ -10,7 +10,8 @@ import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } fro
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './tickets.types';
+import { ticketSchema, ticketFieldsSchema, stationRecordSchema } from './tickets.types';
+import { ticketPullRequestSchema, TicketFields, TicketPullRequest } from './tickets.types';
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
@@ -106,7 +107,7 @@ export class TicketsModel {
       })
       .returning();
 
-    const ticket: PipelineTicket = { ...this.toSummary({ ticket: row, gate: null }), stations: [] };
+    const ticket: PipelineTicket = { ...this.toFields({ ticket: row, gate: null }), stations: [] };
 
     return ticket;
   }
@@ -118,7 +119,8 @@ export class TicketsModel {
 
     const runs: Run[] = await this.listRuns(ticketId);
     const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs);
+    const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
+    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls);
 
     return ticket;
   }
@@ -145,7 +147,7 @@ export class TicketsModel {
     const runs: Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const ticket: PipelineTicket = { ...this.toSummary({ ticket: row, gate }), stations: runs };
+    const ticket: PipelineTicket = { ...this.toFields({ ticket: row, gate }), stations: runs };
 
     return ticket;
   }
@@ -207,7 +209,9 @@ export class TicketsModel {
       .limit(limit)
       .offset(offset);
 
-    const data: TicketSummary[] = rows.map((row) => this.toSummary(row));
+    const ids: string[] = rows.map(({ ticket }) => ticket.id);
+    const pulls: PullRequestRow[] = await this.listLatestPullRequests(ids);
+    const data: TicketSummary[] = rows.map((row) => this.toSummary(row, pulls));
 
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
@@ -263,7 +267,8 @@ export class TicketsModel {
       .returning();
 
     const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs);
+    const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
+    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls);
 
     return ticket;
   }
@@ -479,14 +484,31 @@ export class TicketsModel {
 
   /** The pull requests of the ticket's latest succeeded build run, the ones its merge waits for. */
   async listPullRequests(ticketId: string): Promise<PullRequestRow[]> {
-    const build: LatestRun | undefined = await this.getLatestSucceeded(ticketId, 'build');
+    const rows: PullRequestRow[] = await this.listLatestPullRequests([ticketId]);
 
-    if (!build) return [];
+    return rows;
+  }
+
+  // NOTE: those of each ticket's latest succeeded build run, in one query, by repo then number
+  private async listLatestPullRequests(ticketIds: string[]): Promise<PullRequestRow[]> {
+    if (isEmpty(ticketIds)) return [];
+
+    const builds: SQLWrapper = this.db
+      .selectDistinctOn([stations.ticket_id], { id: stations.id })
+      .from(stations)
+      .where(
+        and(
+          inArray(stations.ticket_id, ticketIds),
+          eq(stations.name, 'build'),
+          eq(stations.status, 'succeeded'),
+        ),
+      )
+      .orderBy(stations.ticket_id, desc(stations.attempt));
 
     const rows: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(eq(pullRequests.run_id, build.id))
+      .where(inArray(pullRequests.run_id, builds))
       .orderBy(pullRequests.repo, pullRequests.number);
 
     return rows;
@@ -502,13 +524,14 @@ export class TicketsModel {
     return row;
   }
 
-  // NOTE: also clears the merge_error a failed merge left, once a retry merged it
+  // NOTE: also clears the merge_error a failed merge left; keeps when it was first seen merged
   async setMerged(pullRequestId: string): Promise<void> {
     const now: number = Date.now();
+    const merged: SQL = sql`coalesce(${pullRequests.merged}, ${now})`;
 
     await this.db
       .update(pullRequests)
-      .set({ merged: now, merge_error: null, modified: now })
+      .set({ merged, merge_error: null, modified: now })
       .where(eq(pullRequests.id, pullRequestId));
   }
 
@@ -703,23 +726,46 @@ export class TicketsModel {
     return gate;
   }
 
-  private toTicket(row: TicketWithGate, runs: Run[]): Ticket {
+  private toTicket(row: TicketWithGate, runs: Run[], pulls: PullRequestRow[]): Ticket {
     const stationRecords: StationRecord[] = runs.map((run) => this.toStationRecord(run));
-    const summary: TicketSummary = this.toSummary(row);
-
-    const ticket: Ticket = ticketSchema.parse({
-      ...summary,
-      stations: stationRecords,
-      artifacts: attached,
-    });
+    const summary: TicketSummary = this.toSummary(row, pulls);
+    const ticket: Ticket = ticketSchema.parse({ ...summary, stations: stationRecords });
 
     return ticket;
   }
 
-  private toSummary({ ticket, gate }: TicketWithGate): TicketSummary {
+  // NOTE: `pulls` may hold other tickets' pull requests too, as the list reads them all at once
+  private toSummary(row: TicketWithGate, pulls: PullRequestRow[]): TicketSummary {
+    const ticketId: string = row.ticket.id;
+    const own: PullRequestRow[] = pulls.filter(({ ticket_id }) => ticket_id === ticketId);
+    const pull_requests: TicketPullRequest[] = own.map((pull) => this.toTicketPullRequest(pull));
+    const summary: TicketSummary = { ...this.toFields(row), pull_requests };
+
+    return summary;
+  }
+
+  private toTicketPullRequest({
+    repo,
+    number,
+    url,
+    merged,
+    merge_error,
+  }: PullRequestRow): TicketPullRequest {
+    const pull: TicketPullRequest = ticketPullRequestSchema.parse({
+      repo,
+      number,
+      url,
+      merged: merged ? new Date(merged).toISOString() : null,
+      merge_error,
+    });
+
+    return pull;
+  }
+
+  private toFields({ ticket, gate }: TicketWithGate): TicketFields {
     const { risk_level, risk_reason, priority, project_id, created, modified, ...rest } = ticket;
 
-    const summary: TicketSummary = ticketSummarySchema.parse({
+    const fields: TicketFields = ticketFieldsSchema.parse({
       ...rest,
       gate: this.toOpenGate(gate),
       ...(risk_level && {
@@ -731,6 +777,6 @@ export class TicketsModel {
       modified: new Date(modified).toISOString(),
     });
 
-    return summary;
+    return fields;
   }
 }

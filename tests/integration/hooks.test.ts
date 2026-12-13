@@ -23,7 +23,7 @@ import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 import DB from '../utils/db';
 
-// NOTE: pull request rows are read straight from the database: no API returns them
+// NOTE: pull request rows are read from the database where the ticket does not show enough
 
 beforeAll(async function () {
   await githubFake.serve();
