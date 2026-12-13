@@ -10,8 +10,8 @@ import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } fro
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { ticketSchema, ticketFieldsSchema, stationRecordSchema } from './tickets.types';
 import { ticketPullRequestSchema, TicketFields, TicketPullRequest } from './tickets.types';
+import { ticketSchema, ticketFieldsSchema, stationRecordSchema } from './tickets.types';
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
