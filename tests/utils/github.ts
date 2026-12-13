@@ -77,6 +77,8 @@ export class GitHubFake {
   ];
   private server?: Server;
   private tokens: number = 0;
+  // NOTE: while set, merge calls are recorded but not answered
+  private mergeHold?: Promise<void>;
   // NOTE: false answers 404 for the org, as GitHub does for a personal account
   isOrg: boolean = true;
   tokenTtlMs: number = 3_600_000;
@@ -111,6 +113,19 @@ export class GitHubFake {
     this.tokens = 0;
     this.isOrg = true;
     this.tokenTtlMs = 3_600_000;
+    this.mergeHold = undefined;
+  }
+
+  // NOTE: holds every merge call until the answered function is called, to race forge's own merge
+  holdMerges(): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+
+    this.mergeHold = promise;
+
+    return (): void => {
+      this.mergeHold = undefined;
+      resolve();
+    };
   }
 
   setPull(repo: string, number: number, pull: Partial<FakePullRequest>): void {
@@ -148,6 +163,9 @@ export class GitHubFake {
     const match: RegExpMatchArray | null = route ? path.match(route.pattern) : null;
 
     this.requests.push({ method, path, authorization: req.headers.authorization, body });
+
+    // NOTE: only the merge call is a PUT
+    if (method === 'PUT') await this.mergeHold;
 
     const reply: Reply =
       route && match

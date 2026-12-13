@@ -1130,6 +1130,22 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    // NOTE: unreachable over the API: a ticket has one succeeded build run until fix rounds exist
+    it('should ignore a pull request of an older build run', async function () {
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review' });
+
+      model.listPullRequests.mockResolvedValue([buildPullRequest({ number: 88 })]);
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(
+        { context, repo: 'Grey-Mother/Forge', number: 87, ticket_id: ticket.id },
+        'Ignored a merged pull request of an older run',
+      );
+    });
+
     it('should change nothing for a delivery already applied', async function () {
       delivers({ status: 'waiting', station: 'review' });
       model.saveDelivery.mockResolvedValue(false);

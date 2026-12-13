@@ -87,6 +87,11 @@ class API {
     return this.client.patch(`v1/gates/${id}`, body, { headers });
   }
 
+  // NOTE: the raw body as sent, since its signature covers its exact bytes
+  async sendGitHubHook(body: string, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.post('v1/hooks/github', body, { headers });
+  }
+
   async createArtifact(body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
     const response: AxiosResponse<any> = await this.client.post('v1/artifacts', body, { headers });
     const isCreated: boolean = response.status === HttpStatusCodes.CREATED;
