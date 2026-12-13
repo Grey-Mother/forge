@@ -43,8 +43,8 @@ export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 's
 // NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
 export const EnvDefaults = {
   CLUSTER: Common.CLUSTER.PRODUCTION,
-  // NOTE: as const, so it type-checks against LogLevels
-  LOG_LEVEL: 'info' as const,
+  // NOTE: satisfies, so a default that is not one of LogLevels fails type-check
+  LOG_LEVEL: 'info' satisfies (typeof LogLevels)[number],
   APP_NAME: 'forge',
   PORT: 3_000,
   HTTP_TIMEOUT: 30_000,
