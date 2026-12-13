@@ -133,10 +133,17 @@ jobs:
           np() {
             helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
               --set networkPolicy.ingressController.namespaceSelector.matchLabels.name=ingress-nginx \
-              "$@" --show-only templates/networkpolicy.yaml | sed -n '/^  ingress:/,$p' | grep -v '^$'
+              "$@" --show-only templates/networkpolicy.yaml | sed -n '/^  policyTypes:/,$p' | grep -v '^$'
+          }
+          fails_with() {
+            local message="$1"
+            shift
+            helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
+              "$@" 2>&1 > /dev/null | grep -q "$message"
           }
           # The ingress controller's peer is set, but ingress.enabled is not: it must not be let in.
           cat > expected.yaml <<'YAML'
+            policyTypes: [Ingress]
             ingress:
               - from:
                   - podSelector:
@@ -146,16 +153,29 @@ jobs:
                   - { port: 3000, protocol: TCP } # the container port, see deployment.yaml
           YAML
           if ! np | diff expected.yaml -; then
-            echo "::error::Enabled, the NetworkPolicy must let only the agent pods into port 3000."
+            echo "::error::Enabled, the NetworkPolicy must let only the agent pods into port 3000, ingress only."
             exit 1
           fi
           if ! np --set ingress.enabled=true --set ingress.host=forge.example.com | grep -q 'name: ingress-nginx'; then
             echo "::error::With ingress.enabled, the NetworkPolicy must let the ingress controller in."
             exit 1
           fi
-          if ! helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
-            --set networkPolicy.agents.podSelector=null 2>&1 > /dev/null | grep -q 'no peer may reach Forge'; then
+          if ! np --set 'networkPolicy.ui.podSelector.matchLabels.app\.kubernetes\.io/name=forge-ui' | grep -q 'app.kubernetes.io/name: forge-ui'; then
+            echo "::error::The NetworkPolicy must let the ui peer in when it is set."
+            exit 1
+          fi
+          prometheus='networkPolicy.extraIngress=[{"from":[{"podSelector":{"matchLabels":{"app":"prometheus"}}}],"ports":[{"port":3000}]}]'
+          if ! np --set networkPolicy.agents.podSelector=null --set-json "$prometheus" | grep -q 'app: prometheus'; then
+            echo "::error::With only networkPolicy.extraIngress, the NetworkPolicy must render its rules."
+            exit 1
+          fi
+          if ! fails_with 'no peer may reach Forge' --set networkPolicy.agents.podSelector=null; then
             echo "::error::Enabled with no peer at all, the NetworkPolicy must fail to render, naming why."
+            exit 1
+          fi
+          if ! fails_with 'networkPolicy.ingressController has no selector' \
+            --set ingress.enabled=true --set ingress.host=forge.example.com; then
+            echo "::error::With ingress.enabled and no ingress controller peer, the NetworkPolicy must fail to render, naming why."
             exit 1
           fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL

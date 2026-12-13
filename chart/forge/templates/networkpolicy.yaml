@@ -1,7 +1,11 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $peers := list .Values.networkPolicy.agents .Values.networkPolicy.ui }}
 {{- if .Values.ingress.enabled }}
-{{- $peers = append $peers .Values.networkPolicy.ingressController }}
+{{- $controller := .Values.networkPolicy.ingressController }}
+{{- if not (or $controller.namespaceSelector $controller.podSelector .Values.networkPolicy.extraIngress) }}
+{{- fail "ingress.enabled is true but networkPolicy.ingressController has no selector: the NetworkPolicy would drop GitHub's webhook deliveries. Set its namespaceSelector or podSelector to your ingress controller's pods, or let them in with networkPolicy.extraIngress" }}
+{{- end }}
+{{- $peers = append $peers $controller }}
 {{- end }}
 {{- $from := list }}
 {{- /* A peer with both selectors empty is skipped: an empty selector would match every pod. */}}

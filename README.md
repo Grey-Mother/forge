@@ -415,8 +415,9 @@ NetworkPolicy that lets in only:
 - the agent pods (`networkPolicy.agents`; by default, pods labelled `app.kubernetes.io/name: agent`
   in the release's namespace),
 - forge-ui's nginx (`networkPolicy.ui`),
-- the ingress controller, only when `ingress.enabled` (`networkPolicy.ingressController`), so
-  GitHub's deliveries reach the hook,
+- the ingress controller (`networkPolicy.ingressController`), only when `ingress.enabled`, so
+  GitHub's deliveries reach the hook. It is then required: the install fails without it, unless
+  `networkPolicy.extraIngress` lets the deliveries in,
 - whatever `networkPolicy.extraIngress` adds, such as Prometheus scraping `/metrics`.
 
 Each peer is a `namespaceSelector` and a `podSelector`. An empty `namespaceSelector` means the
@@ -424,11 +425,17 @@ release's namespace. A peer with both selectors empty is skipped, because an emp
 match every pod; enabling the policy with no peer at all fails the install. Outbound traffic is not
 limited.
 
+With the hook's Ingress on ingress-nginx, for example:
+
 ```bash
 helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reuse-values \
   --set networkPolicy.enabled=true \
-  --set 'networkPolicy.ui.podSelector.matchLabels.app\.kubernetes\.io/name=forge-ui'
+  --set 'networkPolicy.ui.podSelector.matchLabels.app\.kubernetes\.io/name=forge-ui' \
+  --set 'networkPolicy.ingressController.namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=ingress-nginx' \
+  --set 'networkPolicy.ingressController.podSelector.matchLabels.app\.kubernetes\.io/name=ingress-nginx'
 ```
+
+Without the hook's Ingress, leave out the two `ingressController` lines.
 
 **It works only with a network plugin (CNI) that enforces NetworkPolicy,** such as Calico or
 Cilium; with any other, the policy is accepted and does nothing. Most enforcing CNIs still let the
