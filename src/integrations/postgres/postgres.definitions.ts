@@ -91,7 +91,7 @@ export const gates = pgTable(
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  // NOTE: getLatestGate's lookup
+  // NOTE: getLatestGate's lookup, and at most one open gate per ticket and kind
   (table) => [
     index('gates_ticket_kind_status_created_idx').on(
       table.ticket_id,
@@ -99,7 +99,45 @@ export const gates = pgTable(
       table.status,
       table.created,
     ),
+    uniqueIndex('gates_open_idx')
+      .on(table.ticket_id, table.kind)
+      .where(sql`${table.status} = 'open'`),
   ],
+);
+
+// A pull request a code run opened, one per repository. repo is stored lower-case, since GitHub names
+// are case-insensitive. A pull request a later run reports again moves to that run.
+export const pullRequests = pgTable(
+  'pull_requests',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    run_id: uuid('run_id')
+      .notNull()
+      .references(() => stations.id, { onDelete: 'cascade' }),
+    repo: text('repo').notNull(),
+    number: integer('number').notNull(),
+    url: text('url').notNull(),
+    merged_at: bigint('merged_at', { mode: 'number' }),
+    merge_error: text('merge_error'),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  (table) => [unique().on(table.repo, table.number)],
+);
+
+// NOTE: one row per webhook delivery forge applied, so a redelivery changes nothing
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: uuid('id').primaryKey(),
+    provider: text('provider').notNull(),
+    delivery_id: text('delivery_id').notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [unique().on(table.provider, table.delivery_id)],
 );
 
 // NOTE: url is at most 512 characters, so the plain unique constraint fits a btree index entry
