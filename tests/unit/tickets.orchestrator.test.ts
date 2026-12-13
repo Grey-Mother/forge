@@ -1445,6 +1445,15 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateState).not.toHaveBeenCalled();
     });
 
+    it('should not list merge-pending tickets once the orchestrator is closing', async function () {
+      pending();
+
+      await orchestrator.close();
+      await orchestrator.sweep();
+
+      expect(model.listMergePending).not.toHaveBeenCalled();
+    });
+
     it('should merge a ticket once when two replicas sweep it', async function () {
       const ticket: PipelineTicket = pending();
       const replica: TicketsOrchestrator = new TicketsOrchestrator(

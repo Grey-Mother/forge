@@ -147,6 +147,8 @@ export class TicketsMerges {
 
   // NOTE: the backstop for a merge cut short between the commit and GitHub, e.g. by a crash
   async sweepMerges(cutoff: number, isClosing: () => boolean): Promise<void> {
+    if (isClosing()) return;
+
     const pending: string[] = await this.ticketsModel.listMergePending(cutoff);
 
     // NOTE: sequential on purpose: each ticket takes its lock, and its merge calls GitHub
