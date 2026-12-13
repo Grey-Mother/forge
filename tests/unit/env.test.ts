@@ -89,9 +89,9 @@ describe('When loading the environment', function () {
   ): Promise<Record<string, unknown>> {
     vi.resetModules();
 
-    Object.entries({ ...optional, ...base, ...overrides }).forEach(([key, value]) =>
-      vi.stubEnv(key, value),
-    );
+    Object.entries({ ...optional, ...base, ...overrides }).forEach(([key, value]): void => {
+      vi.stubEnv(key, value);
+    });
 
     // importActual: a dynamic import() of a relative path needs a file extension under nodenext.
     const { env }: { env: Record<string, unknown> } = await vi.importActual<{
