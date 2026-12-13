@@ -53,6 +53,24 @@ jobs:
             fi
           done
           exit $missing
+      # The README's table and .env.example show each optional setting at its default in constants.ts.
+      - name: README.md and .env.example show the defaults of EnvDefaults
+        run: |
+          pnpm exec tsx -e '
+            const { readFileSync } = require("fs");
+            const { EnvDefaults } = require("./src/helpers/constants");
+            const readme = readFileSync("README.md", "utf8");
+            const example = readFileSync(".env.example", "utf8");
+            const wrong = Object.entries(EnvDefaults).flatMap(([name, value]) => {
+              const literal = String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const row = new RegExp("^\\| `" + name + "` +\\| optional +\\| `" + literal + "` +\\|", "m");
+              const readmeWrong = row.test(readme) ? [] : [`README.md does not show ${name} as optional with default ${value}.`];
+              const exampleWrong = example.includes(`\n# ${name}=${value}\n`) ? [] : [`.env.example does not show # ${name}=${value}.`];
+              return [...readmeWrong, ...exampleWrong];
+            });
+            wrong.forEach((problem) => console.log(`::error::${problem}`));
+            process.exit(wrong.length ? 1 : 0);
+          '
       - name: Migrations match the table definitions
         run: |
           pnpm db:generate
