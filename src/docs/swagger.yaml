@@ -270,14 +270,17 @@ paths:
         cancelled ticket answer 200 and change nothing. A run that ends moves the ticket on; 409 when
         the ticket's state cannot take it. A run of a done ticket (someone merged while it was still
         going) is recorded and answers 200, and the ticket stays done. A succeeded review run without a
-        known verdict on every pull request is recorded as failed with reason `invalid review output`,
-        and a succeeded code run without its pull requests with reason `invalid code output`; either
+        known verdict is recorded as failed with reason `invalid review output`,
+        and a succeeded code run without pull requests it may take (see RunReport) with reason
+        `invalid code output`; either
         keeps its output and is retried like any failed run. A succeeded plan, code or review run may
         raise the ticket's risk (`result.risk`), never lower it. The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
-        `X-Request-Id` is optional here.
+        `X-Request-Id` is optional here. A review that approves an R0 ticket makes forge merge before
+        it answers, so the response waits for GitHub; a report sent again after a timeout changes
+        nothing.
       tags:
         - Runs
       parameters:
@@ -342,7 +345,8 @@ paths:
         - `plan_approval` approved: build is requested. changes_requested: plan is requested again,
           and its task carries the comment; it does not count as a failure. rejected: the ticket is
           cancelled.
-        - `code_review` approved: forge merges the run's pull requests. rejected: the ticket is
+        - `code_review` approved: forge merges the run's pull requests, and the response waits for
+          GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
           cancelled and forge closes the run's unmerged pull requests. changes_requested: the
           comment is kept on the gate and the ticket stays waiting with no gate; no agent reads the
           comment yet, so a person fixes the pull requests by hand and merges them on GitHub, and
@@ -1116,6 +1120,7 @@ components:
           example: approved
         comment:
           type: string
+          maxLength: 10000
           description: >-
             Why. On a plan_approval with changes_requested, the next plan run's task carries it.
           example: Split the migration into two steps

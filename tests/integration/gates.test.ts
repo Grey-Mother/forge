@@ -363,6 +363,12 @@ describe('PATCH /v1/gates/:id', function () {
         description: `["body should have required property 'status'"]`,
       },
       {
+        name: 'a comment over 10,000 characters',
+        headers: (sent: Record<string, string>) => sent,
+        body: { status: 'approved', comment: 'x'.repeat(10_001) },
+        description: '["body/comment should NOT be longer than 10000 characters"]',
+      },
+      {
         name: 'a field a person cannot set',
         headers: (sent: Record<string, string>) => sent,
         body: { status: 'approved', decided_by: 'someone' },
