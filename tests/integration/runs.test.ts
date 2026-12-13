@@ -41,7 +41,9 @@ const planResult: Record<string, unknown> = {
 };
 const codeResult: Record<string, unknown> = {
   branch: 'agent/code-1',
-  pull_requests: [{ repo: 'Grey-Mother/forge', number: 87 }],
+  pull_requests: [
+    { repo: 'Grey-Mother/forge', number: 87, url: 'https://github.com/Grey-Mother/forge/pull/87' },
+  ],
   unpublished: [],
 };
 const approved: Record<string, unknown> = {
@@ -345,6 +347,80 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         ]);
       },
     );
+
+    it.each([
+      { name: 'without pull requests', result: {} },
+      { name: 'with an empty pull_requests list', result: { pull_requests: [] } },
+      {
+        name: 'with a pull request without a url',
+        result: { pull_requests: [{ repo: 'Grey-Mother/forge', number: 87 }] },
+      },
+    ])(
+      'should record a succeeded code run $name as failed and retry it',
+      async function ({ result }) {
+        const r0: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
+        const [buildRun] = r0.stations;
+        const output: Record<string, unknown> = outputOf(r0, buildRun, 'code', result);
+
+        const { status, data: body } = await API.reportRun(r0.id, buildRun.id, output);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: { ...buildRun, status: 'failed' },
+        });
+        expect(await DB.getRun(buildRun.id)).toMatchObject({
+          status: 'failed',
+          reason: 'invalid code output',
+          output,
+        });
+
+        const { stations } = await getTicket(r0.id);
+
+        expect(stations.map(({ name, status, attempt }) => ({ name, status, attempt }))).toEqual([
+          { name: 'build', status: 'failed', attempt: 1 },
+          { name: 'build', status: 'requested', attempt: 2 },
+        ]);
+      },
+    );
+
+    it('should save the pull requests of a code run, and move one a newer run reports again to that run', async function () {
+      const number: number = Math.floor(Math.random() * 1_000_000_000);
+      const pullRequest: Record<string, unknown> = {
+        repo: 'Grey-Mother/Forge',
+        number,
+        url: `https://github.com/Grey-Mother/Forge/pull/${number}`,
+      };
+      const result: Record<string, unknown> = { ...codeResult, pull_requests: [pullRequest] };
+      const first: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
+      const second: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
+      const [firstRun] = first.stations;
+      const [secondRun] = second.stations;
+
+      await API.reportRun(first.id, firstRun.id, outputOf(first, firstRun, 'code', result));
+
+      expect(await DB.getPullRequest('grey-mother/forge', number)).toMatchObject({
+        ticket_id: first.id,
+        run_id: firstRun.id,
+        url: pullRequest.url,
+        merged_at: null,
+        merge_error: null,
+      });
+
+      const { status, data: body } = await API.reportRun(
+        second.id,
+        secondRun.id,
+        outputOf(second, secondRun, 'code', result),
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...secondRun, status: 'succeeded' },
+      });
+      expect(await DB.getPullRequest('grey-mother/forge', number)).toMatchObject({
+        ticket_id: second.id,
+        run_id: secondRun.id,
+      });
+    });
 
     it('should take a report over 1 MB, and store a long error cut to 2,000 characters', async function () {
       const ticket: Ticket = await createTicket();

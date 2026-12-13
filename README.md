@@ -63,6 +63,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
   `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
+  A succeeded plan, code or review run may raise it (`result.risk` in its output), never lower it;
+  people lower it, with a reason (GM-026).
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
@@ -86,14 +88,17 @@ two parts:
 
 The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
-| When                                | Then                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------ |
-| Created                             | Request plan; `R0` skips plan and requests build                         |
-| Plan succeeded                      | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
-| Build succeeded                     | Request review                                                           |
-| Review succeeded, every PR approved | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
-| Review succeeded, changes requested | Wait for a person (`comment` counts as changes requested)                |
-| A run incomplete, failed, timed out | Retry once; then wait, except a plan the agent failed twice fails it     |
+| When                                     | Then                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------ |
+| Created                                  | Request plan; `R0` skips plan and requests build                         |
+| Plan succeeded                           | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
+| Build succeeded                          | Request review                                                           |
+| Review succeeded, every PR approved      | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
+| Review succeeded, changes requested      | Wait for a person (`comment` counts as changes requested)                |
+| A run incomplete, failed, timed out      | Retry once; then wait, except a plan the agent failed twice fails it     |
+| Merged, in progress or waiting at review | Done, at station `deploy`                                                |
+| Merge failed                             | Open a `code_review` gate and wait, `R0` too                             |
+| `code_review` rejected                   | Cancel, and close the run's unmerged pull requests                       |
 
 The table also holds the gate decisions and the merge, which the next tickets wire to endpoints.
 
@@ -138,9 +143,11 @@ stateDiagram-v2
 
     reviewGate --> merging: approved (GM-025)
     reviewGate --> person: changes requested (GM-025)
-    reviewGate --> cancelled: rejected (GM-025)
+    reviewGate --> cancelled: rejected, PRs closed (GM-025)
 
-    merging --> done: PRs merged (GM-025)
+    merging --> done: PRs merged, at deploy (GM-025)
+    merging --> reviewGate: merge failed (GM-025)
+    reviewGate --> done: merged on GitHub (GM-025)
 
     done --> [*]
     failed --> [*]
@@ -163,9 +170,15 @@ plan, build and review stations). The pod only reports on that run:
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
-  nothing; the last two are logged at `warn`. A run of another ticket is `404`. A succeeded review
-  without a known verdict on every PR is recorded as `failed` with reason `invalid review output`
-  and its output kept, so it is retried like any failed run. The agent's `error` is stored as the
+  nothing; the last two are logged at `warn`. A run of a done ticket (merged while it was still
+  going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`. A
+  succeeded review without a known verdict on every PR is recorded as `failed` with reason
+  `invalid review output`, and a succeeded code run without its pull requests (`result.pull_requests`,
+  each with `repo`, `number` and `url`) with reason `invalid code output`; either keeps its output
+  and is retried like any failed run. A code run's pull requests are saved, repo lower-cased; one a
+  newer run reports again moves to that run. A higher `result.risk` raises the ticket's risk before
+  it moves, so the gates follow the new level; a lower, equal, missing or invalid one is ignored,
+  and an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.

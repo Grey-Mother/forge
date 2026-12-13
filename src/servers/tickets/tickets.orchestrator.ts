@@ -1,18 +1,21 @@
 import { PipelineAction, PipelineInput, PipelineState, PipelineTicket } from './tickets.types';
+import { isEnded, reviewOutputSchema, riskOutputSchema, RISK_LEVELS } from './tickets.types';
+import { codeOutputSchema, CodeOutput, ReviewOutput, RiskOutput } from './tickets.types';
 import { RequestedRun, Recorded, ReviewVerdict, Run, RunReport } from './tickets.types';
 import { Applied, CheckedReport, CreateTicketInput, Cutoffs } from './tickets.types';
 import { RunEndedInput, StationRecord, Ticket } from './tickets.types';
+import { ReportedPullRequest, Risk, RiskLevel } from './tickets.types';
 import { Headers, RunReasons, Runs } from '../../helpers/constants';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { STATION_AGENT_TYPES, Transition } from './tickets.types';
-import { isEnded, reviewOutputSchema } from './tickets.types';
+import { isAgentStation, transition } from './tickets.transition';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsService } from './tickets.service';
-import { transition } from './tickets.transition';
 import { EndedRunStatus } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { OverdueRun } from './tickets.types';
+import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -197,7 +200,8 @@ export class TicketsOrchestrator {
     if (this.isIgnored(ticket, run, reported, log))
       return { run: this.toRecord(run), changed: false };
 
-    const { report, verdicts }: CheckedReport = this.checkReport(run, reported, log);
+    const checked: CheckedReport = this.checkReport(run, reported, log);
+    const { report, verdicts }: CheckedReport = checked;
     const updated: Run = await model.updateRun(run.id, report);
     const recorded: Recorded = { run: this.toRecord(updated), changed: true };
     const { status } = report;
@@ -205,7 +209,8 @@ export class TicketsOrchestrator {
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
     if (!isEnded(status) || this.isDone(ticket)) return recorded;
 
-    const current: PipelineTicket = this.withRun(ticket, updated);
+    const withRun: PipelineTicket = this.withRun(ticket, updated);
+    const current: PipelineTicket = await this.saveOutput(model, withRun, updated, checked);
     const input: RunEndedInput = {
       type: 'run_ended',
       station: run.name,
@@ -437,30 +442,127 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * A succeeded review run must carry at least one verdict. One that does not is recorded as
-   * failed with its output kept, so the normal retry rules apply and the cause stays on the run.
+   * Writes what a succeeded run's output carries before the ticket moves: a code run's pull
+   * requests, and a higher risk, which the transition then reads. Answers the ticket as it now is.
    */
-  private checkReport(run: Run, report: RunReport, log: object): CheckedReport {
-    const isSucceededReview: boolean = run.name === 'review' && report.status === 'succeeded';
+  private async saveOutput(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    run: Run,
+    { pullRequests, risk }: CheckedReport,
+  ): Promise<PipelineTicket> {
+    if (pullRequests) await model.upsertPullRequests(ticket.id, run.id, pullRequests);
 
-    if (!isSucceededReview) return { report };
+    const current: PipelineTicket = await this.raiseRisk(model, ticket, risk);
 
-    const parsed = reviewOutputSchema.safeParse(report.output);
+    return current;
+  }
+
+  // NOTE: agents only raise risk and a person lowers it; an unset risk already counts as the highest
+  private async raiseRisk(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    risk?: Risk,
+  ): Promise<PipelineTicket> {
+    if (!risk || !ticket.risk || !this.isHigher(risk.level, ticket.risk.level)) return ticket;
+
+    await model.updateRisk(ticket.id, risk);
+
+    const raised: PipelineTicket = { ...ticket, risk };
+
+    return raised;
+  }
+
+  private isHigher(level: RiskLevel, than: RiskLevel): boolean {
+    const higher: boolean = RISK_LEVELS.indexOf(level) > RISK_LEVELS.indexOf(than);
+
+    return higher;
+  }
+
+  // NOTE: what forge reads from the run's output, and the risk it may report
+  private checkReport(run: Run, reported: RunReport, log: object): CheckedReport {
+    const checked: CheckedReport = this.checkOutput(run, reported, log);
+    const risk: Risk | undefined = this.readRisk(run, checked.report);
+    const withRisk: CheckedReport = { ...checked, ...(risk && { risk }) };
+
+    return withRisk;
+  }
+
+  /**
+   * A succeeded code run must list its pull requests and a succeeded review run carry a verdict.
+   * One that does not is recorded as failed with its output kept, so the normal retry rules apply
+   * and the cause stays on the run.
+   */
+  private checkOutput(run: Run, report: RunReport, log: object): CheckedReport {
+    if (!this.isSucceeded(report)) return { report };
+
+    switch (run.name) {
+      case 'build':
+        return this.checkCode(report, log);
+      case 'review':
+        return this.checkReview(report, log);
+      case 'intake':
+      case 'plan':
+      case 'deploy':
+        return { report };
+      default: {
+        const unhandled: never = run.name;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private checkCode(report: RunReport, log: object): CheckedReport {
+    const parsed: ZodSafeParseResult<CodeOutput> = codeOutputSchema.safeParse(report.output);
+    const pullRequests: ReportedPullRequest[] = parsed.success
+      ? parsed.data.result.pull_requests
+      : [];
+
+    if (!this.isEmpty(pullRequests)) return { report, pullRequests };
+
+    logger.warn(log, 'A succeeded code run has no pull requests; recording it as failed');
+
+    return { report: this.toFailed(report, RunReasons.INVALID_CODE_OUTPUT) };
+  }
+
+  private checkReview(report: RunReport, log: object): CheckedReport {
+    const parsed: ZodSafeParseResult<ReviewOutput> = reviewOutputSchema.safeParse(report.output);
     const verdicts: ReviewVerdict[] = parsed.success
       ? parsed.data.result.reviews.map(({ verdict }) => verdict)
       : [];
-    const hasVerdicts: boolean = verdicts.length > 0;
 
-    if (hasVerdicts) return { report, verdicts };
+    if (!this.isEmpty(verdicts)) return { report, verdicts };
 
     logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
 
-    const failed: RunReport = {
-      ...report,
-      status: 'failed',
-      reason: RunReasons.INVALID_REVIEW_OUTPUT,
-    };
+    return { report: this.toFailed(report, RunReasons.INVALID_REVIEW_OUTPUT) };
+  }
 
-    return { report: failed };
+  // NOTE: optional: a missing or invalid risk is ignored and never fails the run
+  private readRisk(run: Run, report: RunReport): Risk | undefined {
+    const parsed: ZodSafeParseResult<RiskOutput> = riskOutputSchema.safeParse(report.output);
+
+    if (!this.isSucceeded(report) || !parsed.success || !isAgentStation(run.name)) return undefined;
+
+    const reported: RiskOutput['result']['risk'] = parsed.data.result.risk;
+    const reason: string = `raised by the ${STATION_AGENT_TYPES[run.name]} agent: ${reported.reason}`;
+    const risk: Risk = { level: reported.level, reason: reason.slice(0, Runs.MAX_REASON_LENGTH) };
+
+    return risk;
+  }
+
+  private toFailed(report: RunReport, reason: string): RunReport {
+    const failed: RunReport = { ...report, status: 'failed', reason };
+
+    return failed;
+  }
+
+  private isSucceeded(report: RunReport): boolean {
+    return report.status === 'succeeded';
+  }
+
+  private isEmpty(items: readonly unknown[]): boolean {
+    return items.length === 0;
   }
 }

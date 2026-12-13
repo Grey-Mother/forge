@@ -1,16 +1,18 @@
+import { gates, pullRequests, stations } from '../../integrations/postgres/postgres.definitions';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
-import { gates, stations, tickets } from '../../integrations/postgres/postgres.definitions';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { and, arrayContains, asc, desc, eq, inArray, lt, or, SQL, sql } from 'drizzle-orm';
 import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './tickets.types';
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
 import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
+import { NewPullRequestRow } from '../../integrations/postgres/postgres.types';
+import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
+import { tickets } from '../../integrations/postgres/postgres.definitions';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
-import { PipelineTicket } from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
@@ -272,6 +274,44 @@ export class TicketsModel {
       .limit(1);
 
     return row?.output ?? undefined;
+  }
+
+  /** Raises the ticket's risk; only the orchestrator calls it, and only with a higher level. */
+  async updateRisk(ticketId: string, { level, reason }: Risk): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ risk_level: level, risk_reason: reason, modified: Date.now() })
+      .where(eq(tickets.id, ticketId));
+  }
+
+  /**
+   * Saves the pull requests a code run opened, repo lower-cased. One that an earlier run (of any
+   * ticket) reported moves to this run, so a report never fails on the unique (repo, number).
+   */
+  async upsertPullRequests(
+    ticketId: string,
+    runId: string,
+    reported: ReportedPullRequest[],
+  ): Promise<void> {
+    const now: number = Date.now();
+    const rows: NewPullRequestRow[] = reported.map(({ repo, number, url }) => ({
+      id: randomUUID(),
+      ticket_id: ticketId,
+      run_id: runId,
+      repo: repo.toLowerCase(),
+      number,
+      url,
+      created: now,
+      modified: now,
+    }));
+
+    await this.db
+      .insert(pullRequests)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [pullRequests.repo, pullRequests.number],
+        set: { ticket_id: ticketId, run_id: runId, url: sql`excluded.url`, modified: now },
+      });
   }
 
   async createGate(ticketId: string, kind: GateKind): Promise<void> {
