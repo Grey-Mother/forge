@@ -3,6 +3,9 @@ export const Headers = {
   IDEMPOTENCY_KEY: 'idempotency-key',
   X_USER_ID: 'x-user-id',
   CONTENT_TYPE: 'Content-Type',
+  AUTHORIZATION: 'Authorization',
+  ACCEPT: 'Accept',
+  GITHUB_API_VERSION: 'X-GitHub-Api-Version',
 };
 
 export const Common = {
@@ -62,3 +65,25 @@ export const Runs = {
   ROUTES: ['/v1/tickets/:id/runs/:run_id', '/v1/tickets/:id/runs/:run_id/input'],
   REPORT_BODY_LIMIT: '10mb',
 };
+
+export const GitHub = {
+  API_VERSION: '2022-11-28',
+  ACCEPT: 'application/vnd.github+json',
+  // NOTE: iat is backdated for clock drift; exp - iat stays within GitHub's 10-minute limit
+  JWT_BACKDATE_S: 60,
+  JWT_TTL_S: 540,
+  JWT_HEADER: { alg: 'RS256', typ: 'JWT' },
+  JWT_SIGN_ALGORITHM: 'RSA-SHA256',
+  AUTH_SCHEME: 'Bearer',
+  // NOTE: a cached installation token is replaced this long before it expires
+  TOKEN_REFRESH_MARGIN_MS: 300_000,
+  // NOTE: GitHub Enterprise serves REST under /api/v3 and GraphQL at /api/graphql
+  ENTERPRISE_REST_PATH: '/api/v3',
+  ENTERPRISE_GRAPHQL_PATH: '/api/graphql',
+  GRAPHQL_PATH: '/graphql',
+  MERGE_METHOD: 'squash',
+  STATE: { CLOSED: 'closed' },
+  MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {
+    markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId }
+  }`,
+} as const;
