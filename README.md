@@ -232,7 +232,12 @@ is only recorded. When every one is merged, the ticket is done at `deploy`. When
 protection, a required check still pending, a conflict), its `merge_error` is saved and the ticket
 waits at a new `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to
 cancel the ticket, or merge by hand on GitHub. A merge cut short (a pod stopped mid-merge) is merged
-again by the sweep after `RUN_MERGE_TIMEOUT`.
+again by the sweep after `RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too:
+the ticket waits at a `code_review` gate for a person, it is not retried on its own.
+
+The response to the request that starts a merge (the `R0` review run's report, the `code_review`
+approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it
+again changes nothing: the report or decision was already applied, and the merge goes on.
 
 **Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment, and the
 ticket waits with no gate. No agent reads the comment yet: a person fixes the pull requests by hand
@@ -243,7 +248,9 @@ ticket and closes its unmerged pull requests (best effort: a failure is logged).
 
 - `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: missing, wrong or
   malformed is `401`, and so is every request while the secret is unset or empty. Then the body is
-  validated. The body may be up to 5 MB; a larger one is `413`.
+  validated. The body may be up to 5 MB; a larger one is `413`. Forge's body parser reads up to
+  10 MB before the signature is checked, so keep the Ingress's `proxy-body-size` at `5m` (below):
+  it refuses larger bodies before they reach Forge.
 - `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id. Each delivery is applied once,
   in the same transaction as the move: a redelivery answers `200` and changes nothing.
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
