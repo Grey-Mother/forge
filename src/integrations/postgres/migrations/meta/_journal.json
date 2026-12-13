@@ -3,10 +3,10 @@
   "dialect": "postgresql",
   "entries": [
     {
-      "idx": 1,
+      "idx": 0,
       "version": "7",
       "when": 1797161059134,
-      "tag": "0001_init",
+      "tag": "0000_init",
       "breakpoints": true
     }
   ]
