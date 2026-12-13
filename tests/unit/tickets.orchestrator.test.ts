@@ -20,6 +20,7 @@ import { vi } from 'vitest';
 const SWEEP_INTERVAL: number = 60_000;
 const REQUESTED_TIMEOUT: number = 900_000;
 const RUNNING_TIMEOUT: number = 3_600_000;
+const MERGE_TIMEOUT: number = 300_000;
 
 // env.ts hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/env', () => ({
@@ -27,6 +28,7 @@ vi.mock('../../src/helpers/env', () => ({
     RUN_SWEEP_INTERVAL: 60_000,
     RUN_REQUESTED_TIMEOUT: 900_000,
     RUN_RUNNING_TIMEOUT: 3_600_000,
+    RUN_MERGE_TIMEOUT: 300_000,
   },
 }));
 vi.mock('../../src/helpers/logger', () => ({
@@ -51,6 +53,8 @@ describe('TicketsOrchestrator', function () {
     updateRisk: vi.fn(),
     getGate: vi.fn(),
     decideGate: vi.fn(),
+    listMergePending: vi.fn(),
+    touch: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
@@ -97,6 +101,7 @@ describe('TicketsOrchestrator', function () {
     );
 
     model.transaction.mockImplementation((work) => work(model));
+    model.listMergePending.mockResolvedValue([]);
     pullRequests.merge.mockResolvedValue(true);
     model.createRun.mockImplementation(async (_ticketId, name, attempt) =>
       buildRun({ name, attempt }),
@@ -1049,6 +1054,129 @@ describe('TicketsOrchestrator', function () {
       expect(logger.error).toHaveBeenCalledWith(
         expect.objectContaining({ ticket_id: ticket.id, err }),
         'Failed to merge the pull requests; the sweep merges them again',
+      );
+    });
+  });
+
+  describe('When sweeping tickets left waiting for their merge', function () {
+    const NOW: number = 10_000_000;
+    const CUTOFF: number = NOW - MERGE_TIMEOUT;
+
+    // NOTE: an R0 ticket whose review succeeded, merge-pending since `modified`, as the sweep lists it
+    function pending(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [buildRun({ name: 'review', status: 'succeeded' })],
+        modified: new Date(CUTOFF - 1_000).toISOString(),
+        ...overrides,
+      });
+
+      model.listMergePending.mockResolvedValue([ticket.id]);
+      model.getByIdForUpdate.mockResolvedValue(ticket);
+
+      return ticket;
+    }
+
+    beforeEach(function () {
+      vi.useFakeTimers({ now: NOW });
+      model.listOverdueRuns.mockResolvedValue([]);
+    });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it('should claim the ticket under SKIP LOCKED, bump its modified, then merge it after the commit', async function () {
+      const ticket: PipelineTicket = pending();
+
+      await orchestrator.sweep();
+
+      expect(model.listMergePending).toHaveBeenCalledWith(CUTOFF);
+      expect(model.getByIdForUpdate).toHaveBeenNthCalledWith(1, ticket.id, true);
+      expect(model.touch).toHaveBeenCalledExactlyOnceWith(ticket.id);
+      expect(model.touch.mock.invocationCallOrder[0]).toBeLessThan(
+        pullRequests.merge.mock.invocationCallOrder[0],
+      );
+      expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        ticket.id,
+      );
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'done', station: 'deploy', risk: 'R0' },
+        expect.any(Array),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        'Merging again a ticket left waiting for its merge',
+      );
+    });
+
+    it.each([
+      { name: 'another transaction holds', locked: undefined },
+      {
+        name: 'moved since it was listed',
+        locked: { status: 'waiting' },
+      },
+      {
+        name: 'that has an open run again',
+        locked: { stations: [buildRun({ name: 'review', status: 'requested' })] },
+      },
+      {
+        name: 'another replica claimed since it was listed',
+        locked: { modified: new Date(NOW - 1_000).toISOString() },
+      },
+    ] as const)('should skip a ticket $name', async function ({ locked }) {
+      const ticket: PipelineTicket = pending();
+
+      model.getByIdForUpdate.mockResolvedValue(locked && { ...ticket, ...locked });
+
+      await orchestrator.sweep();
+
+      expect(model.touch).not.toHaveBeenCalled();
+      expect(pullRequests.merge).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it('should merge a ticket once when two replicas sweep it', async function () {
+      const ticket: PipelineTicket = pending();
+      const replica: TicketsOrchestrator = new TicketsOrchestrator(
+        model as unknown as TicketsModel,
+        { publishStationRequested } as unknown as TicketsService,
+        pullRequests as unknown as TicketsPullRequests,
+      );
+      let claimed: PipelineTicket = ticket;
+
+      model.getByIdForUpdate.mockImplementation(async () => claimed);
+      model.touch.mockImplementation(async () => {
+        claimed = { ...ticket, modified: new Date(Date.now()).toISOString() };
+      });
+      // NOTE: the merge is cut short, so the ticket is still merge-pending when the replica sweeps
+      pullRequests.merge.mockRejectedValue(new Error('connection lost'));
+
+      await orchestrator.sweep();
+      await replica.sweep();
+
+      expect(model.touch).toHaveBeenCalledTimes(1);
+      expect(pullRequests.merge).toHaveBeenCalledTimes(1);
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it('should go on to the next ticket when one fails, and log it', async function () {
+      const first: string = randomUUID();
+      const ticket: PipelineTicket = pending();
+      const err: Error = new Error('lock timeout');
+
+      model.listMergePending.mockResolvedValue([first, ticket.id]);
+      model.getByIdForUpdate.mockRejectedValueOnce(err).mockResolvedValue(ticket);
+
+      await orchestrator.sweep();
+
+      expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(expect.any(Object), ticket.id);
+      expect(logger.error).toHaveBeenCalledWith(
+        { err, context: expect.objectContaining({ ticket_id: first }) },
+        'Failed to merge again a ticket left waiting for its merge',
       );
     });
   });

@@ -1,5 +1,5 @@
 import { gates, pullRequests, stations } from '../../integrations/postgres/postgres.definitions';
-import { and, arrayContains, asc, desc, eq, inArray, lt, or, SQL } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, inArray, lt, notExists, or, SQL } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
@@ -545,6 +545,41 @@ export class TicketsModel {
       .limit(Runs.SWEEP_LIMIT);
 
     return runs;
+  }
+
+  /**
+   * Tickets still waiting for their merge (in progress at review with no open run) that last moved
+   * before `modifiedBefore`, up to Runs.SWEEP_LIMIT: their merge was cut short, e.g. by a crash.
+   */
+  async listMergePending(modifiedBefore: number): Promise<string[]> {
+    const openRun: SQLWrapper = this.db
+      .select({ id: stations.id })
+      .from(stations)
+      .where(
+        and(eq(stations.ticket_id, tickets.id), inArray(stations.status, [...OPEN_RUN_STATUSES])),
+      );
+
+    const rows: Pick<TicketRow, 'id'>[] = await this.db
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(
+        and(
+          eq(tickets.status, 'in_progress'),
+          eq(tickets.station, 'review'),
+          lt(tickets.modified, modifiedBefore),
+          notExists(openRun),
+        ),
+      )
+      .limit(Runs.SWEEP_LIMIT);
+
+    const ids: string[] = rows.map(({ id }) => id);
+
+    return ids;
+  }
+
+  // NOTE: marks the ticket as just moved, so the merge sweep of other replicas skips it
+  async touch(ticketId: string): Promise<void> {
+    await this.db.update(tickets).set({ modified: Date.now() }).where(eq(tickets.id, ticketId));
   }
 
   private toRun(row: RunColumns): Run {
