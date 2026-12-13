@@ -133,8 +133,12 @@ class API {
   ): Promise<AxiosResponse<any>[]> {
     const responses: AxiosResponse<any>[] = [];
 
-    for (const { id: artifact_id } of artifacts) {
-      const response: AxiosResponse<any> = await this.attachArtifact(id, { artifact_id }, headers);
+    for (const { id: artifactId } of artifacts) {
+      const response: AxiosResponse<any> = await this.attachArtifact(
+        id,
+        { id: artifactId },
+        headers,
+      );
 
       responses.push(response);
     }

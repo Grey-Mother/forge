@@ -220,7 +220,7 @@ in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the
 A link between a ticket and an artifact is a row of `ticket_artifacts`. One artifact can be on many
 tickets, and a ticket has at most 20 artifacts.
 
-- **Attach:** `POST /v1/tickets/:id/artifacts` with `{ artifact_id }`. A new link answers `201` with
+- **Attach:** `POST /v1/tickets/:id/artifacts` with `{ id }`. A new link answers `201` with
   the artifact and saves `X-User-Id` as the user who attached it. An artifact the ticket already has
   answers `200` and changes nothing. A new link on a ticket with 20 artifacts is a `409`. An unknown
   ticket or artifact is a `404`. The attach runs under the ticket's row lock, so parallel attaches

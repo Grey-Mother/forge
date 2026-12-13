@@ -47,7 +47,7 @@ export class TicketsController {
     const input: AttachArtifactInput = attachArtifactSchema.parse(ctx.request.body);
 
     ctx.context.ticket_id = ctx.params.id;
-    ctx.context.artifact_id = input.artifact_id;
+    ctx.context.artifact_id = input.id;
 
     const { artifact, created }: AttachedArtifact = await this.ticketsService.attachArtifact(
       ctx,

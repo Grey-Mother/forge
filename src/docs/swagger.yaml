@@ -972,9 +972,9 @@ components:
       type: object
       description: The artifact to attach to the ticket
       required:
-        - artifact_id
+        - id
       properties:
-        artifact_id:
+        id:
           type: string
           format: uuid
           description: ID of an existing artifact

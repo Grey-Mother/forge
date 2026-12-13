@@ -407,7 +407,7 @@ describe('When attaching an artifact to a ticket', function () {
     const expected: AttachedArtifact = { artifact, created: true };
 
     const result: AttachedArtifact = await ticketsService.attachArtifact(ctx, {
-      artifact_id: artifact.id,
+      id: artifact.id,
     });
 
     expect(result).toEqual(expected);
@@ -421,7 +421,7 @@ describe('When attaching an artifact to a ticket', function () {
     countArtifacts.mockResolvedValue(last);
 
     const result: AttachedArtifact = await ticketsService.attachArtifact(ctx, {
-      artifact_id: artifact.id,
+      id: artifact.id,
     });
 
     expect(result).toEqual(expected);
@@ -434,7 +434,7 @@ describe('When attaching an artifact to a ticket', function () {
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
 
     const result: AttachedArtifact = await ticketsService.attachArtifact(ctx, {
-      artifact_id: artifact.id,
+      id: artifact.id,
     });
 
     expect(result).toEqual(expected);
@@ -450,7 +450,7 @@ describe('When attaching an artifact to a ticket', function () {
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
 
     const result: Promise<AttachedArtifact> = ticketsService.attachArtifact(ctx, {
-      artifact_id: artifact.id,
+      id: artifact.id,
     });
 
     await expect(result).rejects.toEqual(expected);
@@ -462,7 +462,7 @@ describe('When attaching an artifact to a ticket', function () {
     getByIdForUpdate.mockResolvedValue(undefined);
 
     const result: Promise<AttachedArtifact> = ticketsService.attachArtifact(ctx, {
-      artifact_id: artifact.id,
+      id: artifact.id,
     });
 
     await expect(result).rejects.toEqual(expected);
@@ -475,7 +475,7 @@ describe('When attaching an artifact to a ticket', function () {
     getArtifact.mockResolvedValue(undefined);
 
     const result: Promise<AttachedArtifact> = ticketsService.attachArtifact(ctx, {
-      artifact_id: artifact.id,
+      id: artifact.id,
     });
 
     await expect(result).rejects.toEqual(expected);

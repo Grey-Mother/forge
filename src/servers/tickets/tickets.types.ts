@@ -165,7 +165,7 @@ export const createTicketSchema = ticketSchema
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 
 // NOTE: mirrors AttachArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
-export const attachArtifactSchema = z.object({ artifact_id: z.string() });
+export const attachArtifactSchema = z.object({ id: z.string() });
 
 export type AttachArtifactInput = z.infer<typeof attachArtifactSchema>;
 

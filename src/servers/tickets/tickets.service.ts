@@ -69,7 +69,7 @@ export class TicketsService {
   async attachArtifact(ctx: Context, input: AttachArtifactInput): Promise<AttachedArtifact> {
     const ticketId: string = ctx.params.id;
     const userId: string = ctx.get(Headers.X_USER_ID);
-    const { artifact_id: artifactId }: AttachArtifactInput = input;
+    const { id: artifactId }: AttachArtifactInput = input;
 
     const attached: AttachedArtifact = await this.ticketsModel.transaction(
       async (model: TicketsModel): Promise<AttachedArtifact> => {

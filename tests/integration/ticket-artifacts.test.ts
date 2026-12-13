@@ -30,7 +30,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
   describe('2xx', function () {
     it('should attach the artifact, return it with 201 and show it on the ticket', async function () {
       const attachHeaders: Record<string, string> = { ...headers, [Headers.X_USER_ID]: uuid() };
-      const input: object = { artifact_id: artifact.id };
+      const input: object = { id: artifact.id };
       const expected: Ticket = { ...ticket, artifacts: [artifact] };
       const { status, data: body }: AxiosResponse<any> = await API.attachArtifact(
         ticket.id,
@@ -52,7 +52,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
     });
 
     it('should return 200 for an artifact the ticket has, and show it one time', async function () {
-      const input: object = { artifact_id: artifact.id };
+      const input: object = { id: artifact.id };
       const expected: Ticket = { ...ticket, artifacts: [artifact] };
 
       await API.attachArtifact(ticket.id, input, headers);
@@ -77,7 +77,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
     });
 
     it('should attach one artifact to two tickets and show it on each', async function () {
-      const input: object = { artifact_id: artifact.id };
+      const input: object = { id: artifact.id };
       const { data: other }: AxiosResponse<Ticket> = await API.createTicket(ticketInput, headers);
 
       const responses: AxiosResponse<any>[] = await Promise.all([
@@ -106,7 +106,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
 
     it('should save one link when attaches of the same artifact run in parallel', async function () {
       const attaches: number = 10;
-      const input: object = { artifact_id: artifact.id };
+      const input: object = { id: artifact.id };
       const expected: Ticket = { ...ticket, artifacts: [artifact] };
       const responses: AxiosResponse<any>[] = await Promise.all(
         Array.from({ length: attaches }, () => API.attachArtifact(ticket.id, input, headers)),
@@ -130,7 +130,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
   describe('4xx', function () {
     it('should return 404 for a ticket that does not exist', async function () {
       const ticketId: string = uuid();
-      const input: object = { artifact_id: artifact.id };
+      const input: object = { id: artifact.id };
       const { status, data: body }: AxiosResponse<any> = await API.attachArtifact(
         ticketId,
         input,
@@ -145,7 +145,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
 
     it('should return 404 for an artifact that does not exist, and attach nothing', async function () {
       const artifactId: string = uuid();
-      const input: object = { artifact_id: artifactId };
+      const input: object = { id: artifactId };
       const { status, data: body }: AxiosResponse<any> = await API.attachArtifact(
         ticket.id,
         input,
@@ -169,7 +169,7 @@ describe('POST /v1/tickets/:id/artifacts', function () {
     });
 
     it('should reject a non-uuid ticket id with 400', async function () {
-      const input: object = { artifact_id: artifact.id };
+      const input: object = { id: artifact.id };
       const { status, data: body }: AxiosResponse<any> = await API.attachArtifact(
         '__not_a_uuid__',
         input,
@@ -184,18 +184,18 @@ describe('POST /v1/tickets/:id/artifacts', function () {
 
     it.each([
       {
-        name: 'an artifact_id that is not a uuid',
-        input: { artifact_id: '__not_a_uuid__' },
-        description: '["body/artifact_id should match format \\"uuid\\""]',
+        name: 'an id that is not a uuid',
+        input: { id: '__not_a_uuid__' },
+        description: '["body/id should match format \\"uuid\\""]',
       },
       {
         name: 'an empty body',
         input: {},
-        description: `["body should have required property 'artifact_id'"]`,
+        description: `["body should have required property 'id'"]`,
       },
       {
         name: 'an unknown field',
-        input: { artifact_id: uuid(), type: 'plan' },
+        input: { id: uuid(), type: 'plan' },
         description: `["body should NOT have additional properties 'type'"]`,
       },
     ])('should reject $name with 400', async function ({ input, description }) {
@@ -237,7 +237,7 @@ describe('When a ticket reaches its limit of artifacts', function () {
   });
 
   it('should reject one more artifact with 409 and keep the ticket at the limit', async function () {
-    const input: object = { artifact_id: extra.id };
+    const input: object = { id: extra.id };
     const expected: Ticket = { ...ticket, artifacts: allowed };
     const responses: AxiosResponse<any>[] = await API.attachArtifacts(ticket.id, allowed, headers);
     const statuses: number[] = responses.map(({ status }) => status);
@@ -266,7 +266,7 @@ describe('When a ticket reaches its limit of artifacts', function () {
 
   it('should still return 200 for an artifact the full ticket has', async function () {
     const [first]: Artifact[] = allowed;
-    const input: object = { artifact_id: first.id };
+    const input: object = { id: first.id };
 
     await API.attachArtifacts(ticket.id, allowed, headers);
 
@@ -281,9 +281,7 @@ describe('When a ticket reaches its limit of artifacts', function () {
 
   it('should attach no more than the limit when attaches run in parallel', async function () {
     const responses: AxiosResponse<any>[] = await Promise.all(
-      artifacts.map(({ id: artifact_id }: Artifact) =>
-        API.attachArtifact(ticket.id, { artifact_id }, headers),
-      ),
+      artifacts.map(({ id }: Artifact) => API.attachArtifact(ticket.id, { id }, headers)),
     );
 
     const statuses: number[] = responses.map(({ status }) => status).sort();
@@ -321,7 +319,7 @@ describe('DELETE /v1/tickets/:id/artifacts/:artifact_id', function () {
     ({ data: ticket } = await API.createTicket(ticketInput, headers));
     ({ data: artifact } = await API.createArtifact(artifactInput, headers));
 
-    await API.attachArtifact(ticket.id, { artifact_id: artifact.id }, headers);
+    await API.attachArtifact(ticket.id, { id: artifact.id }, headers);
   });
 
   describe('2xx', function () {
@@ -359,7 +357,7 @@ describe('DELETE /v1/tickets/:id/artifacts/:artifact_id', function () {
       const { data: other }: AxiosResponse<Ticket> = await API.createTicket(ticketInput, headers);
       const expected: Ticket = { ...other, artifacts: [artifact] };
 
-      await API.attachArtifact(other.id, { artifact_id: artifact.id }, headers);
+      await API.attachArtifact(other.id, { id: artifact.id }, headers);
 
       const { status, data: body }: AxiosResponse<any> = await API.detachArtifact(
         ticket.id,
@@ -515,7 +513,7 @@ describe('When deleting an artifact that tickets have, or a ticket that has arti
     ({ data: ticket } = await API.createTicket(ticketInput, headers));
     ({ data: artifact } = await API.createArtifact(artifactInput, headers));
 
-    await API.attachArtifact(ticket.id, { artifact_id: artifact.id }, headers);
+    await API.attachArtifact(ticket.id, { id: artifact.id }, headers);
   });
 
   it('should reject deleting the artifact with 409 and keep it on the ticket', async function () {
@@ -593,7 +591,7 @@ describe('Ticket artifact request headers', function () {
   const endpoints: Endpoint[] = [
     {
       endpoint: 'POST /v1/tickets/:id/artifacts',
-      call: (sent: object) => API.attachArtifact(uuid(), { artifact_id: uuid() }, sent),
+      call: (sent: object) => API.attachArtifact(uuid(), { id: uuid() }, sent),
     },
     {
       endpoint: 'DELETE /v1/tickets/:id/artifacts/:artifact_id',
