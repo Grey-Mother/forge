@@ -93,6 +93,19 @@ describe('When loading the environment', function () {
     });
   });
 
+  it.each([
+    {
+      name: 'an http GITHUB_API_URL locally',
+      overrides: { GITHUB_API_URL: 'http://localhost:4501' },
+    },
+    {
+      name: 'an https GITHUB_API_URL outside local',
+      overrides: { CLUSTER: 'production', GITHUB_API_URL: 'https://api.github.com' },
+    },
+  ])('should accept $name', async function ({ overrides }) {
+    await expect(loadEnv(overrides)).resolves.toMatchObject(overrides);
+  });
+
   it('should accept RUN_MERGE_TIMEOUT at its lower bound', async function () {
     await expect(loadEnv({ RUN_MERGE_TIMEOUT: '60000' })).resolves.toMatchObject({
       RUN_MERGE_TIMEOUT: 60_000,
@@ -165,6 +178,10 @@ describe('When loading the environment', function () {
     { name: 'a missing GITHUB_APP_PRIVATE_KEY', overrides: { GITHUB_APP_PRIVATE_KEY: undefined } },
     { name: 'a missing GITHUB_API_URL', overrides: { GITHUB_API_URL: undefined } },
     { name: 'a GITHUB_API_URL that is not a URL', overrides: { GITHUB_API_URL: 'api.github' } },
+    {
+      name: 'an http GITHUB_API_URL outside local',
+      overrides: { CLUSTER: 'staging', GITHUB_API_URL: 'http://api.github.com' },
+    },
     { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
     { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },
     { name: 'KAFKA_ACKS=0, which confirms nothing', overrides: { KAFKA_ACKS: '0' } },

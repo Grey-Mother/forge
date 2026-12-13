@@ -1,4 +1,4 @@
-import { cleanEnv, str, num, bool, url, makeValidator, RequiredValidatorSpec } from 'envalid';
+import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
 import { Common } from './constants';
 import dotenv from 'dotenv';
 
@@ -23,6 +23,16 @@ function intBetween(min: number, max: number): RequiredValidatorSpec<number> {
     return coerced;
   })();
 }
+
+// NOTE: forge sends the App's tokens here, so only the local fake may be plain http
+const githubApiUrl = makeValidator<string>((input: string): string => {
+  const { protocol }: URL = new URL(input);
+  const isLocal: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
+
+  if (protocol !== 'https:' && !isLocal) throw new Error(`Expected an https URL, got "${input}"`);
+
+  return input;
+});
 
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
@@ -57,7 +67,7 @@ const env = cleanEnv(process.env, {
   GITHUB_APP_ID: str(),
   GITHUB_ORG: str(),
   GITHUB_APP_PRIVATE_KEY: str(),
-  GITHUB_API_URL: url(),
+  GITHUB_API_URL: githubApiUrl(),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
 });
