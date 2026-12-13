@@ -18,7 +18,8 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   await producer.connect();
 
   const ticketsModel: TicketsModel = new TicketsModel(pg);
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, producer);
+  const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, artifactsModel, producer);
   const github: GitHubClient = new GitHubClient();
   const pullRequests: TicketsPullRequests = new TicketsPullRequests(ticketsModel, github);
   const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(
@@ -26,10 +27,6 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     ticketsService,
     pullRequests,
   );
-
-  const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, artifactsModel, producer);
-  const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(ticketsModel, ticketsService);
 
   const app = await createApplication(ticketsModel, ticketsService, orchestrator, artifactsModel);
   const server: Server = http.createServer();

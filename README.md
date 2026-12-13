@@ -15,7 +15,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 > which report back through the run endpoints. People decide its gates; forge merges its pull
 > requests, and the GitHub hook sees the ones merged by hand. A ticket can be listed, read back by ID
 > and deleted.
-> Artifacts can be created, listed, read back by ID and deleted; nothing links them to tickets yet.
+> Artifacts can be created, listed, read back by ID and deleted, and attached to tickets.
 
 ## Endpoints
 
@@ -699,9 +699,9 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
-Deleting a ticket is a hard delete of its row; `stations.ticket_id`, `gates.ticket_id` and
-`ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its station, gate and link rows go in the
-same statement. A deleted ticket's key
+Deleting a ticket is a hard delete of its row; `stations.ticket_id`, `gates.ticket_id`,
+`pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its station,
+gate, pull request and link rows go in the same statement. A deleted ticket's key
 number is not reused.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`

@@ -1,5 +1,5 @@
 {
-  "id": "de0ef70d-9fe5-4b05-999d-319e456768d8",
+  "id": "6ef7ad1b-7098-4c8a-8a41-d2eb8657055c",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -448,6 +448,94 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ticket_artifacts": {
+      "name": "ticket_artifacts",
+      "schema": "",
+      "columns": {
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "artifact_id": {
+          "name": "artifact_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created": {
+          "name": "created",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "ticket_artifacts_artifact_id_idx": {
+          "name": "ticket_artifacts_artifact_id_idx",
+          "columns": [
+            {
+              "expression": "artifact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ticket_artifacts_ticket_id_tickets_id_fk": {
+          "name": "ticket_artifacts_ticket_id_tickets_id_fk",
+          "tableFrom": "ticket_artifacts",
+          "tableTo": "tickets",
+          "columnsFrom": [
+            "ticket_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ticket_artifacts_artifact_id_artifacts_id_fk": {
+          "name": "ticket_artifacts_artifact_id_artifacts_id_fk",
+          "tableFrom": "ticket_artifacts",
+          "tableTo": "artifacts",
+          "columnsFrom": [
+            "artifact_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "ticket_artifacts_ticket_id_artifact_id_pk": {
+          "name": "ticket_artifacts_ticket_id_artifact_id_pk",
+          "columns": [
+            "ticket_id",
+            "artifact_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

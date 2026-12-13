@@ -458,7 +458,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         headers(),
       );
 
-      const { stations: _stations, ...summary }: Ticket = read;
+      const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = read;
 
       expect(read.pull_requests).toEqual(shown);
       expect({ status, body }).toEqual({

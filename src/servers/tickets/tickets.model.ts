@@ -1,7 +1,9 @@
 import {
   webhookDeliveries,
+  ticketArtifacts,
   ticketsKeySeq,
   pullRequests,
+  artifacts,
   stations,
   tickets,
   gates,
@@ -9,6 +11,7 @@ import {
 import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
+import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { ticketPullRequestSchema, TicketFields, TicketPullRequest } from './tickets.types';
 import { ticketSchema, ticketFieldsSchema, stationRecordSchema } from './tickets.types';
@@ -16,6 +19,7 @@ import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
 import { DecideGateInput, Gate, gateSchema } from './tickets.types';
+import { Artifact, toArtifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { OpenGate, openGateSchema } from './tickets.types';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
@@ -120,7 +124,8 @@ export class TicketsModel {
     const runs: Run[] = await this.listRuns(ticketId);
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
-    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls);
+    const attached: Artifact[] = await this.listArtifacts(ticketId);
+    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
 
     return ticket;
   }
@@ -268,7 +273,8 @@ export class TicketsModel {
 
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
-    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls);
+    const attached: Artifact[] = await this.listArtifacts(ticketId);
+    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
 
     return ticket;
   }
@@ -726,10 +732,20 @@ export class TicketsModel {
     return gate;
   }
 
-  private toTicket(row: TicketWithGate, runs: Run[], pulls: PullRequestRow[]): Ticket {
+  private toTicket(
+    row: TicketWithGate,
+    runs: Run[],
+    pulls: PullRequestRow[],
+    attached: Artifact[],
+  ): Ticket {
     const stationRecords: StationRecord[] = runs.map((run) => this.toStationRecord(run));
     const summary: TicketSummary = this.toSummary(row, pulls);
-    const ticket: Ticket = ticketSchema.parse({ ...summary, stations: stationRecords });
+
+    const ticket: Ticket = ticketSchema.parse({
+      ...summary,
+      stations: stationRecords,
+      artifacts: attached,
+    });
 
     return ticket;
   }

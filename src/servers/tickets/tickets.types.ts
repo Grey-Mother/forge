@@ -1,4 +1,5 @@
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { Artifact, artifactSchema } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
@@ -159,8 +160,8 @@ export const ticketSchema = z
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
     pull_requests: z.array(ticketPullRequestSchema),
+    artifacts: z.array(artifactSchema),
     gate: openGateSchema.nullable(),
-    // TODO: add `artifacts` once the Artifact shape is agreed
     auto_approve: z.boolean(),
     config_version: z.number().int().nullable(),
     created: z.iso.datetime(),
@@ -176,7 +177,11 @@ export const ticketSummarySchema = ticketSchema.omit({ stations: true, artifacts
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
 // NOTE: a ticket's own fields, without what other tables hold for it
-export const ticketFieldsSchema = ticketSchema.omit({ stations: true, pull_requests: true });
+export const ticketFieldsSchema = ticketSchema.omit({
+  stations: true,
+  pull_requests: true,
+  artifacts: true,
+});
 
 export type TicketFields = z.infer<typeof ticketFieldsSchema>;
 

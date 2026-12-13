@@ -11,10 +11,11 @@ info:
     not its content. Use this API to manage tickets and artifacts.
 
     Every ticket, gate and artifact request needs an `X-Request-Id` header, which is used to follow
-    the request in the logs. A gate decision, every artifact request and some ticket requests also
-    need `X-User-Id`, the user who makes the request. The agent pod's run routes
-    (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and forge
-    makes one up when it is not. The GitHub hook uses `X-GitHub-Delivery` as its request id.
+    the request in the logs. Ticket and artifact requests and a gate decision also need `X-User-Id`,
+    the user who makes the request: any non-empty string; an agent sends `*`. Reading a gate needs no
+    `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) are exempt: they take no
+    `X-User-Id`, they take `X-Request-Id` when it is sent, and forge makes one up when it is not. The
+    GitHub hook uses `X-GitHub-Delivery` as its request id and is checked by its signature.
 servers:
   - url: http://localhost:3000
 
@@ -1132,7 +1133,6 @@ components:
             and the GitHub hook. Empty before any, ordered by repo, then number.
           items:
             $ref: '#/components/schemas/PullRequest'
-        # TODO: add `artifacts` once the Artifact shape is agreed
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person

@@ -73,6 +73,7 @@ describe('POST /v1/tickets', function () {
           },
         ],
         pull_requests: [],
+        artifacts: [],
         gate: null,
         auto_approve: false,
         config_version: 1,

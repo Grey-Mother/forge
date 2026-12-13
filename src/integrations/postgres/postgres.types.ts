@@ -9,5 +9,6 @@ export type TicketRow = typeof tickets.$inferSelect;
 export type StationRow = typeof stations.$inferSelect;
 export type GateRow = typeof gates.$inferSelect;
 export type ArtifactRow = typeof artifacts.$inferSelect;
+export type TicketArtifactRow = typeof ticketArtifacts.$inferSelect;
 export type PullRequestRow = typeof pullRequests.$inferSelect;
 export type NewPullRequestRow = typeof pullRequests.$inferInsert;

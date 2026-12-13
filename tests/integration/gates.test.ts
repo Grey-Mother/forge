@@ -254,7 +254,11 @@ describe('PATCH /v1/gates/:id', function () {
       const gate: OpenGate = openGateOf(waiting);
       // NOTE: checks the list answers the ticket as GET does, and gives back its gate
       const listed: () => Promise<unknown> = async (): Promise<unknown> => {
-        const { stations: _stations, ...summary }: Ticket = await getTicket(waiting.id);
+        const {
+          stations: _stations,
+          artifacts: _artifacts,
+          ...summary
+        }: Ticket = await getTicket(waiting.id);
         const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
           { user_id: waiting.user_id },
           headers,
