@@ -122,7 +122,8 @@ networkPolicy:
     namespaceSelector: {}
     podSelector:
       matchLabels: { app.kubernetes.io/name: agent }
-  # forge-ui's nginx, which sends the UI's API calls to Forge. For example:
+  # forge-ui's nginx, which sends the UI's API calls to Forge. Empty by default: enabling the
+  # policy cuts the UI off until this is set. For example:
   #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
   ui:
     namespaceSelector: {}
