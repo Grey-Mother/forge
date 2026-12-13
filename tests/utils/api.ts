@@ -142,9 +142,11 @@ class API {
       'x-request-id': randomUUID(),
       'x-user-id': randomUUID(),
     };
+
     const responses: AxiosResponse<any>[] = await Promise.all(
       this.created.map((id: string) => this.getTicketById(id, headers)),
     );
+
     const ids: string[] = responses.flatMap(({ data }: AxiosResponse<any>) =>
       (data.artifacts ?? []).map(({ id }: Artifact) => id),
     );

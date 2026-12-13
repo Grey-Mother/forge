@@ -3,10 +3,11 @@ import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artif
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
 import { codeResultOf, createTicket, getTicket, inReview } from '../utils/pipeline';
 import { newPullRequest, PullRequestRef, reviewResultOf } from '../utils/pipeline';
+import { atPlanApproval, openGateOf, shownPullRequestOf } from '../utils/pipeline';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
+import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { buildAgentArtifact } from '../utils/builders';
-import { shownPullRequestOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
@@ -43,6 +44,15 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     return waiting;
   }
 
+  async function expectTicket(expected: Ticket): Promise<void> {
+    const { status, data: body }: AxiosResponse<Ticket> = await API.getTicketById(
+      ticket.id,
+      headers,
+    );
+
+    expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+  }
+
   beforeEach(async function () {
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     ticketInput = buildTicketInput();
@@ -55,8 +65,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     it('should save a new artifact as the agent, answer the run and show the artifact on the ticket', async function () {
       const report: Record<string, unknown> = buildRunReport('succeeded', [input]);
       const saved: Artifact = buildAgentArtifact(input);
-      const expected: Ticket = waitingWith([saved]);
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -67,23 +76,32 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
+      await expectTicket(waitingWith([saved]));
+    });
+
+    it('should drop U+0000 from the name of an artifact', async function () {
+      const item: CreateArtifactInput = { ...input, name: `${input.name}\u0000` };
+      const report: Record<string, unknown> = buildRunReport('succeeded', [item]);
+      const saved: Artifact = buildAgentArtifact(input);
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
-        headers,
+        run.id,
+        report,
       );
 
-      expect({ status: getStatus, body: getBody }).toEqual({
+      expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: expected,
+        body: { ...run, status: 'succeeded' },
       });
+
+      await expectTicket(waitingWith([saved]));
     });
 
     it('should attach the artifact that has the url, unchanged, and save no other', async function () {
       const { data: existing }: AxiosResponse<Artifact> = await API.createArtifact(input, headers);
       const item: CreateArtifactInput = { type: 'link', name: 'Another name', url: input.url };
       const report: Record<string, unknown> = buildRunReport('succeeded', [item]);
-      const expected: Ticket = waitingWith([existing]);
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -94,15 +112,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: expected,
-      });
+      await expectTicket(waitingWith([existing]));
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -123,8 +133,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     ])(
       'should record a report with $name as before, and attach no artifacts',
       async function ({ report }) {
-        const expected: Ticket = waitingWith([]);
-        const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+        const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
           ticket.id,
           run.id,
           report,
@@ -135,21 +144,13 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           body: { ...run, status: 'succeeded' },
         });
 
-        const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-          ticket.id,
-          headers,
-        );
-
-        expect({ status: getStatus, body: getBody }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: expected,
-        });
+        await expectTicket(waitingWith([]));
       },
     );
 
     it('should record a running report without result.artifacts as before', async function () {
       const report: Record<string, unknown> = buildRunReport('running');
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -165,7 +166,6 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       'should attach the artifact of a report with the status $status',
       async function ({ status: reported }) {
         const report: Record<string, unknown> = buildRunReport(reported, [input]);
-        const saved: Artifact = buildAgentArtifact(input);
         const retry: StationRecord = {
           id: expect.any(String),
           name: 'plan',
@@ -173,7 +173,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           attempt: 2,
         };
 
-        const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+        const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
           ticket.id,
           run.id,
           report,
@@ -184,21 +184,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           body: { ...run, status: reported },
         });
 
-        const expected: Ticket = {
+        await expectTicket({
           ...ticket,
           stations: [{ ...run, status: reported }, retry],
-          artifacts: [saved],
+          artifacts: [buildAgentArtifact(input)],
           modified: expect.any(String),
-        };
-
-        const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-          ticket.id,
-          headers,
-        );
-
-        expect({ status: getStatus, body: getBody }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: expected,
         });
       },
     );
@@ -211,7 +201,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
       await API.attachArtifact(ticket.id, { id: attached.id }, headers);
 
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -222,22 +212,13 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      const expected: Ticket = waitingWith([attached, saved]);
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: expected,
-      });
+      await expectTicket(waitingWith([attached, saved]));
     });
 
     it('should save one artifact and one link for a url that is in the report two times', async function () {
       const report: Record<string, unknown> = buildRunReport('succeeded', [input, input]);
       const saved: Artifact = buildAgentArtifact(input);
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -248,16 +229,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      const expected: Ticket = waitingWith([saved]);
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: expected,
-      });
+      await expectTicket(waitingWith([saved]));
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -267,11 +239,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     it('should save nothing for a second report on a run that ended', async function () {
       const first: Record<string, unknown> = buildRunReport('succeeded');
       const second: Record<string, unknown> = buildRunReport('failed', [input]);
-      const expected: Ticket = waitingWith([]);
 
       await API.reportRun(ticket.id, run.id, first);
 
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
         ticket.id,
         run.id,
         second,
@@ -282,15 +253,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: expected,
-      });
+      await expectTicket(waitingWith([]));
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -305,7 +268,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     ])('should reject a running report with $name with 400', async function ({ count }) {
       const artifacts: CreateArtifactInput[] = [input].slice(0, count);
       const report: Record<string, unknown> = buildRunReport('running', artifacts);
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -316,15 +279,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { description: 'A running report cannot have result.artifacts' },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: ticket,
-      });
+      await expectTicket(ticket);
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -359,7 +314,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       async function ({ change, description }) {
         const item: { url: string } = { ...input, ...change };
         const report: object = { status: 'succeeded', result: { artifacts: [item] } };
-        const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+        const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
           ticket.id,
           run.id,
           report,
@@ -370,15 +325,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           body: { description },
         });
 
-        const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-          ticket.id,
-          headers,
-        );
-
-        expect({ status: getStatus, body: getBody }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: ticket,
-        });
+        await expectTicket(ticket);
 
         const found: Artifact[] = await API.listArtifactsByUrl(item.url, headers);
 
@@ -390,7 +337,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       const other: CreateArtifactInput = buildArtifactInput();
       const invalid: object = { ...other, type: 'archive' };
       const report: object = { status: 'succeeded', result: { artifacts: [input, invalid] } };
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -404,15 +351,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: ticket,
-      });
+      await expectTicket(ticket);
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
       const foundOther: Artifact[] = await API.listArtifactsByUrl(other.url, headers);
@@ -424,7 +363,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     it('should reject an artifact without a url with 400 and keep the run open', async function () {
       const { type, name }: CreateArtifactInput = input;
       const report: object = { status: 'succeeded', result: { artifacts: [{ type, name }] } };
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -435,15 +374,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { description: `["body/result.artifacts[0] should have required property 'url'"]` },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: ticket,
-      });
+      await expectTicket(ticket);
     });
 
     it('should reject more artifacts than the limit of a report with 400 and save none', async function () {
@@ -451,7 +382,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       const artifacts: CreateArtifactInput[] = Array.from({ length: count }, buildArtifactInput);
       const report: Record<string, unknown> = buildRunReport('succeeded', artifacts);
       const [{ url }]: CreateArtifactInput[] = artifacts;
-      const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
         ticket.id,
         run.id,
         report,
@@ -464,164 +395,136 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         },
       });
 
-      const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-        ticket.id,
-        headers,
-      );
-
-      expect({ status: getStatus, body: getBody }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: ticket,
-      });
+      await expectTicket(ticket);
 
       const found: Artifact[] = await API.listArtifactsByUrl(url, headers);
 
       expect(found).toEqual([]);
     });
   });
+
+  describe('for a ticket at its limit of artifacts', function () {
+    const LIMIT: number = Artifacts.MAX_PER_TICKET;
+    let attached: Artifact[];
+
+    beforeEach(async function () {
+      attached = await API.createArtifacts(LIMIT, headers);
+
+      await API.attachArtifacts(ticket.id, attached, headers);
+    });
+
+    it('should reject a new artifact with 409, save nothing and keep the run open', async function () {
+      const report: Record<string, unknown> = buildRunReport('succeeded', [input]);
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
+        ticket.id,
+        run.id,
+        report,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: `Ticket '${ticket.id}' has ${LIMIT} artifacts` },
+      });
+
+      await expectTicket({ ...ticket, artifacts: attached });
+
+      const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
+
+      expect(found).toEqual([]);
+    });
+
+    it('should save neither of two new artifacts when the second passes the limit', async function () {
+      const other: CreateArtifactInput = buildArtifactInput();
+      const report: Record<string, unknown> = buildRunReport('succeeded', [input, other]);
+      const [{ id: removed }, ...remaining]: Artifact[] = attached;
+
+      await API.detachArtifact(ticket.id, removed, headers);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
+        ticket.id,
+        run.id,
+        report,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: `Ticket '${ticket.id}' has ${LIMIT} artifacts` },
+      });
+
+      await expectTicket({ ...ticket, artifacts: remaining });
+
+      const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
+      const foundOther: Artifact[] = await API.listArtifactsByUrl(other.url, headers);
+
+      expect(found).toEqual([]);
+      expect(foundOther).toEqual([]);
+    });
+
+    it('should accept an artifact the ticket has with 200', async function () {
+      const [{ type, name, url }]: Artifact[] = attached;
+      const report: Record<string, unknown> = buildRunReport('succeeded', [{ type, name, url }]);
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
+        ticket.id,
+        run.id,
+        report,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...run, status: 'succeeded' },
+      });
+
+      await expectTicket(waitingWith(attached));
+    });
+
+    it('should accept the rejected report again once an artifact is removed from the ticket', async function () {
+      const report: Record<string, unknown> = buildRunReport('succeeded', [input]);
+      const saved: Artifact = buildAgentArtifact(input);
+      const [{ id: removed }, ...remaining]: Artifact[] = attached;
+
+      await API.reportRun(ticket.id, run.id, report);
+      await API.detachArtifact(ticket.id, removed, headers);
+
+      const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
+        ticket.id,
+        run.id,
+        report,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...run, status: 'succeeded' },
+      });
+
+      await expectTicket(waitingWith([...remaining, saved]));
+    });
+  });
 });
 
-describe('When a run reports artifacts for a ticket at its limit of artifacts', function () {
-  const LIMIT: number = Artifacts.MAX_PER_TICKET;
+describe('When a run reports artifacts as the pipeline moves its ticket', function () {
   let headers: Record<string, string>;
-  let ticketInput: CreateTicketInput;
-  let input: CreateArtifactInput;
-  let attached: Artifact[];
-  let run: StationRecord;
-  let ticket: Ticket;
-
-  beforeEach(async function () {
-    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
-    ticketInput = buildTicketInput();
-    input = buildArtifactInput();
-    ({ data: ticket } = await API.createTicket(ticketInput, headers));
-    [run] = ticket.stations;
-    attached = await API.createArtifacts(LIMIT, headers);
-
-    await API.attachArtifacts(ticket.id, attached, headers);
-  });
-
-  it('should reject a new artifact with 409, save nothing and keep the run open', async function () {
-    const report: Record<string, unknown> = buildRunReport('succeeded', [input]);
-    const expected: Ticket = { ...ticket, artifacts: attached };
-    const { status, data: body }: AxiosResponse<any> = await API.reportRun(
-      ticket.id,
-      run.id,
-      report,
-    );
-
-    expect({ status, body }).toEqual({
-      status: HttpStatusCodes.CONFLICT,
-      body: {
-        description: `Ticket '${ticket.id}' has ${LIMIT} artifacts`,
-      },
-    });
-
-    const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-      ticket.id,
-      headers,
-    );
-
-    expect({ status: getStatus, body: getBody }).toEqual({
-      status: HttpStatusCodes.OK,
-      body: expected,
-    });
-
-    const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
-
-    expect(found).toEqual([]);
-  });
-
-  it('should save neither of two new artifacts when the second passes the limit', async function () {
-    const other: CreateArtifactInput = buildArtifactInput();
-    const report: Record<string, unknown> = buildRunReport('succeeded', [input, other]);
-    const [{ id: removed }, ...remaining]: Artifact[] = attached;
-    const expected: Ticket = { ...ticket, artifacts: remaining };
-
-    await API.detachArtifact(ticket.id, removed, headers);
-
-    const { status, data: body }: AxiosResponse<any> = await API.reportRun(
-      ticket.id,
-      run.id,
-      report,
-    );
-
-    expect({ status, body }).toEqual({
-      status: HttpStatusCodes.CONFLICT,
-      body: {
-        description: `Ticket '${ticket.id}' has ${LIMIT} artifacts`,
-      },
-    });
-
-    const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getTicketById(
-      ticket.id,
-      headers,
-    );
-
-    expect({ status: getStatus, body: getBody }).toEqual({
-      status: HttpStatusCodes.OK,
-      body: expected,
-    });
-
-    const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
-    const foundOther: Artifact[] = await API.listArtifactsByUrl(other.url, headers);
-
-    expect(found).toEqual([]);
-    expect(foundOther).toEqual([]);
-  });
-
-  it('should accept an artifact the ticket has with 200', async function () {
-    const [{ type, name, url }]: Artifact[] = attached;
-    const report: Record<string, unknown> = buildRunReport('succeeded', [{ type, name, url }]);
-    const { status, data: body }: AxiosResponse<any> = await API.reportRun(
-      ticket.id,
-      run.id,
-      report,
-    );
-
-    expect({ status, body }).toEqual({
-      status: HttpStatusCodes.OK,
-      body: { ...run, status: 'succeeded' },
-    });
-
-    const { artifacts }: Ticket = await getTicket(ticket.id);
-
-    expect(artifacts).toEqual(attached);
-  });
-
-  it('should accept the rejected report again once an artifact is removed from the ticket', async function () {
-    const report: Record<string, unknown> = buildRunReport('succeeded', [input]);
-    const saved: Artifact = buildAgentArtifact(input);
-    const [{ id: removed }, ...remaining]: Artifact[] = attached;
-
-    await API.reportRun(ticket.id, run.id, report);
-    await API.detachArtifact(ticket.id, removed, headers);
-
-    const { status, data: body }: AxiosResponse<any> = await API.reportRun(
-      ticket.id,
-      run.id,
-      report,
-    );
-
-    expect({ status, body }).toEqual({
-      status: HttpStatusCodes.OK,
-      body: { ...run, status: 'succeeded' },
-    });
-
-    const { artifacts }: Ticket = await getTicket(ticket.id);
-
-    expect(artifacts).toEqual([...remaining, saved]);
-  });
-});
-
-describe('When a run reports artifacts with what the pipeline reads from its result', function () {
   let input: CreateArtifactInput;
   let pull: PullRequestRef;
   let saved: Artifact;
 
+  // NOTE: a succeeded code run's report that opened the pull request and made the artifact
+  function codeReportOf(opened: PullRequestRef, made: CreateArtifactInput): object {
+    const result: Record<string, unknown> = { ...codeResultOf([opened]), artifacts: [made] };
+    const report: object = { status: 'succeeded', result };
+
+    return report;
+  }
+
+  async function expectTicket(id: string, expected: Ticket): Promise<void> {
+    const { status, data: body }: AxiosResponse<Ticket> = await API.getTicketById(id, headers);
+
+    expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+  }
+
   beforeEach(function () {
     githubFake.reset();
 
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     input = buildArtifactInput();
     saved = buildAgentArtifact(input);
     pull = newPullRequest();
@@ -630,9 +533,15 @@ describe('When a run reports artifacts with what the pipeline reads from its res
   it('should save the artifacts and the pull requests of a code run, and move the ticket on', async function () {
     const created: Ticket = await createTicket('R0');
     const [run]: StationRecord[] = created.stations;
-    const pullRequests: Record<string, unknown> = codeResultOf([pull]);
-    const report: object = { status: 'succeeded', result: { ...pullRequests, artifacts: [input] } };
-    const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+    const report: object = codeReportOf(pull, input);
+    const review: StationRecord = {
+      id: expect.any(String),
+      name: 'review',
+      status: 'requested',
+      attempt: 1,
+    };
+
+    const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
       created.id,
       run.id,
       report,
@@ -643,13 +552,59 @@ describe('When a run reports artifacts with what the pipeline reads from its res
       body: { ...run, status: 'succeeded' },
     });
 
-    const { station, pull_requests, artifacts }: Ticket = await getTicket(created.id);
-
-    expect({ station, pull_requests, artifacts }).toEqual({
+    await expectTicket(created.id, {
+      ...created,
       station: 'review',
+      stations: [{ ...run, status: 'succeeded' }, review],
       pull_requests: [shownPullRequestOf(pull)],
       artifacts: [saved],
+      modified: expect.any(String),
     });
+  });
+
+  it('should keep result.artifacts in the output document the next run reads', async function () {
+    const created: Ticket = await createTicket('R0');
+    const [run]: StationRecord[] = created.stations;
+    const report: object = codeReportOf(pull, input);
+
+    await API.reportRun(created.id, run.id, report);
+
+    const { stations }: Ticket = await getTicket(created.id);
+    const [, review]: StationRecord[] = stations;
+    const { status, data: body }: AxiosResponse<unknown> = await API.getRunInput(
+      created.id,
+      review.id,
+    );
+
+    expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: report });
+  });
+
+  it('should save no artifact and no link for a report on a cancelled ticket', async function () {
+    const waiting: Ticket = await atPlanApproval();
+    const gate: OpenGate = openGateOf(waiting);
+    const [run]: StationRecord[] = waiting.stations;
+    const report: Record<string, unknown> = buildRunReport('failed', [input]);
+
+    await API.decideGate(gate.id, { status: 'rejected' }, headers);
+
+    const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
+      waiting.id,
+      run.id,
+      report,
+    );
+
+    expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: run });
+
+    await expectTicket(waiting.id, {
+      ...waiting,
+      status: 'cancelled',
+      gate: null,
+      modified: expect.any(String),
+    });
+
+    const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
+
+    expect(found).toEqual([]);
   });
 
   it('should save the artifacts of a run that ends after its ticket is done, and keep the ticket done', async function () {
@@ -662,23 +617,23 @@ describe('When a run reports artifacts with what the pipeline reads from its res
     const run: StationRecord = done.stations[done.stations.length - 1];
     const reviews: Record<string, unknown> = reviewResultOf([pull]);
     const report: object = { status: 'succeeded', result: { ...reviews, artifacts: [input] } };
-    const { status, data: body }: AxiosResponse<any> = await API.reportRun(done.id, run.id, report);
+    const { status, data: body }: AxiosResponse<StationRecord> = await API.reportRun(
+      done.id,
+      run.id,
+      report,
+    );
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.OK,
       body: { ...run, status: 'succeeded' },
     });
 
-    const expected: Ticket = {
+    await expectTicket(done.id, {
       ...done,
       status: 'done',
       stations: [...done.stations.slice(0, -1), { ...run, status: 'succeeded' }],
       artifacts: [saved],
-    };
-
-    const after: Ticket = await getTicket(done.id);
-
-    expect(after).toEqual(expected);
+    });
   });
 });
 
@@ -688,7 +643,7 @@ describe('When a run route is called without a request id', function () {
   let run: StationRecord;
   let ticket: Ticket;
 
-  type Call = (sent: Record<string, string>) => Promise<AxiosResponse<any>>;
+  type Call = (sent: Record<string, string>) => Promise<AxiosResponse<unknown>>;
 
   const cases: { endpoint: string; call: Call }[] = [
     {
@@ -713,7 +668,7 @@ describe('When a run route is called without a request id', function () {
     'should reject $endpoint without X-Request-Id with 400',
     async function ({ call }) {
       const sent: Record<string, string> = {};
-      const { status, data: body }: AxiosResponse<any> = await call(sent);
+      const { status, data: body }: AxiosResponse<unknown> = await call(sent);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
@@ -728,7 +683,7 @@ describe('When a run route is called without a request id', function () {
     'should reject $endpoint with an empty X-Request-Id with 400',
     async function ({ call }) {
       const sent: Record<string, string> = { [Headers.X_REQUEST_ID]: Common.EMPTY_STRING };
-      const { status, data: body }: AxiosResponse<any> = await call(sent);
+      const { status, data: body }: AxiosResponse<unknown> = await call(sent);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
@@ -745,8 +700,13 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
-    const input: AxiosResponse<any> = await API.getRunInput(ticket.id, run.id, sent);
-    const reported: AxiosResponse<any> = await API.reportRun(ticket.id, run.id, report, sent);
+    const input: AxiosResponse<unknown> = await API.getRunInput(ticket.id, run.id, sent);
+    const reported: AxiosResponse<StationRecord> = await API.reportRun(
+      ticket.id,
+      run.id,
+      report,
+      sent,
+    );
 
     expect({ status: input.status, body: input.data }).toEqual({
       status: HttpStatusCodes.OK,
