@@ -63,6 +63,14 @@ export const EnvDefaults = {
   GITHUB_API_URL: 'https://api.github.com',
 };
 
+// NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
+export const EnvBounds = {
+  RUN_SWEEP_INTERVAL: 1_000,
+  RUN_REQUESTED_TIMEOUT: 60_000,
+  RUN_RUNNING_TIMEOUT: 3_300_000,
+  RUN_MERGE_TIMEOUT: 60_000,
+};
+
 export const Database = {
   // NOTE: bounds the wait for a pool connection, as DATABASE_STATEMENT_TIMEOUT bounds every statement
   CONNECTION_TIMEOUT_MS: 5_000,

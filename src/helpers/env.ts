@@ -1,5 +1,5 @@
 import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
-import { Common, EnvDefaults, LogLevels } from './constants';
+import { Common, EnvBounds, EnvDefaults, LogLevels } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -13,15 +13,21 @@ function toInt(input: string): number {
 // envalid's num() accepts floats; ports and timeouts must be whole numbers.
 const int = makeValidator<number>(toInt);
 
-// NOTE: a whole number between `min` and `max`, for values that break things when set too low or high
-function intBetween(min: number, max: number, defaultValue: number): RequiredValidatorSpec<number> {
-  return makeValidator<number>((input: string): number => {
-    const coerced: number = toInt(input);
-    if (coerced < min || coerced > max) {
-      throw new Error(`Expected between ${min} and ${max}, got "${input}"`);
-    }
-    return coerced;
-  })({ default: defaultValue });
+// NOTE: a delay in ms, from the setting's bound in EnvBounds up to the longest a Node timer keeps
+function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number> {
+  const min: number = EnvBounds[name];
+  const max: number = Common.MAX_TIMER_DELAY;
+  const validator: RequiredValidatorSpec<number> = makeValidator<number>(
+    (input: string): number => {
+      const coerced: number = toInt(input);
+      if (coerced < min || coerced > max) {
+        throw new Error(`Expected between ${min} and ${max}, got "${input}"`);
+      }
+      return coerced;
+    },
+  )({ default: EnvDefaults[name] });
+
+  return validator;
 }
 
 // NOTE: forge sends the App's tokens here, so only the local fake may be plain http
@@ -53,22 +59,14 @@ const env = cleanEnv(process.env, {
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
   TICKET_KEY_PREFIX: str({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // How often the timeout sweep looks for stuck runs (ms). Node runs a longer timer after 1 ms.
-  RUN_SWEEP_INTERVAL: intBetween(1_000, Common.MAX_TIMER_DELAY, EnvDefaults.RUN_SWEEP_INTERVAL),
+  RUN_SWEEP_INTERVAL: timerDelay('RUN_SWEEP_INTERVAL'),
   // A run still requested this long after it was created is failed (ms).
-  RUN_REQUESTED_TIMEOUT: intBetween(
-    60_000,
-    Common.MAX_TIMER_DELAY,
-    EnvDefaults.RUN_REQUESTED_TIMEOUT,
-  ),
+  RUN_REQUESTED_TIMEOUT: timerDelay('RUN_REQUESTED_TIMEOUT'),
   // A run still running this long after it started is failed (ms). At least the Job's 55-minute
   // deadline, or the sweep would fail runs the pod is still working on.
-  RUN_RUNNING_TIMEOUT: intBetween(
-    3_300_000,
-    Common.MAX_TIMER_DELAY,
-    EnvDefaults.RUN_RUNNING_TIMEOUT,
-  ),
+  RUN_RUNNING_TIMEOUT: timerDelay('RUN_RUNNING_TIMEOUT'),
   // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
-  RUN_MERGE_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY, EnvDefaults.RUN_MERGE_TIMEOUT),
+  RUN_MERGE_TIMEOUT: timerDelay('RUN_MERGE_TIMEOUT'),
   GITHUB_APP_ID: str(),
   GITHUB_ORG: str(),
   GITHUB_APP_PRIVATE_KEY: str(),
