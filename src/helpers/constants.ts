@@ -6,6 +6,9 @@ export const Headers = {
   AUTHORIZATION: 'Authorization',
   ACCEPT: 'Accept',
   GITHUB_API_VERSION: 'X-GitHub-Api-Version',
+  X_GITHUB_DELIVERY: 'x-github-delivery',
+  X_GITHUB_EVENT: 'x-github-event',
+  X_HUB_SIGNATURE_256: 'x-hub-signature-256',
 };
 
 export const Common = {
@@ -77,6 +80,18 @@ export const GitHub = {
   GRAPHQL_PATH: '/graphql',
   MERGE_METHOD: 'squash',
   STATE: { CLOSED: 'closed' },
+  // NOTE: the hook's body limit; pull_request payloads are far smaller, GitHub's own cap is 25 MB
+  HOOK_BODY_LIMIT_BYTES: 5 * 1024 * 1024,
+  // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body
+  SIGNATURE_PREFIX: 'sha256=',
+  SIGNATURE_ALGORITHM: 'sha256',
+  // NOTE: the hook's only event and action that move a ticket: a pull request closed, when merged
+  HOOK_EVENT: 'pull_request',
+  HOOK_ACTION: 'closed',
+  // NOTE: webhook_deliveries.provider of GitHub's deliveries
+  PROVIDER: 'github',
+  // NOTE: gates.decided_by of a code_review closed by a merge on GitHub is this prefix and the login
+  DECIDED_BY_PREFIX: 'github:',
   MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {
     markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId }
   }`,

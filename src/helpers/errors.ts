@@ -26,6 +26,18 @@ export class NotFoundError extends AppError {
   }
 }
 
+export class UnauthorizedError extends AppError {
+  constructor(message: string, detail?: string) {
+    super(HttpStatusCodes.UNAUTHORIZED, message, detail);
+  }
+}
+
+export class PayloadTooLargeError extends AppError {
+  constructor(message: string, detail?: string) {
+    super(HttpStatusCodes.REQUEST_TOO_LONG, message, detail);
+  }
+}
+
 export class BadRequestError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.BAD_REQUEST, message, detail);

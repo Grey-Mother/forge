@@ -359,6 +359,14 @@ export interface Applied {
 // NOTE: what a log line needs of a ticket
 export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
 
+// NOTE: a pull request merged on GitHub, as its hook delivery reports it
+export interface MergedPullRequest {
+  delivery_id: string;
+  repo: string;
+  number: number;
+  merged_by: string;
+}
+
 export interface DecidedGate {
   gate: Gate;
   applied: Applied;

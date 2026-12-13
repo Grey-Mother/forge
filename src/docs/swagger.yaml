@@ -378,6 +378,52 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/hooks/github:
+    post:
+      operationId: receiveGitHubHook
+      summary: Receive a GitHub webhook delivery
+      description: |
+        GitHub App webhook. Only a `pull_request` event for a pull request that was merged
+        (`closed` with `merged` true) changes anything; every other event answers 200 and is
+        ignored. The body must be `application/json`, at most 5 MB; a larger one is 413.
+
+        `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: a missing, wrong or
+        malformed signature is 401, and so is every request while the secret is not set. Then the
+        body is validated. `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id.
+
+        A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
+        request of no run, of an older build run, or of a done or cancelled ticket is ignored. Once
+        every pull request of the ticket's latest build run is merged, the ticket is done at deploy;
+        an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged.
+        A ticket whose state cannot take the merge is logged and answers 200. Any error saves
+        nothing, the delivery included, and answers 5xx: redeliver it from the App's Recent
+        deliveries page, since GitHub does not redeliver on its own.
+      tags:
+        - Hooks
+      parameters:
+        - $ref: '#/components/parameters/GitHubDelivery'
+        - $ref: '#/components/parameters/GitHubEventName'
+        - $ref: '#/components/parameters/HubSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitHubEvent'
+      responses:
+        '200':
+          $ref: '#/components/responses/HookReceived'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/HookTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /v1/artifacts:
     get:
       operationId: listArtifacts
@@ -514,6 +560,32 @@ components:
         minLength: 1
       description: The user who makes the request
 
+    GitHubDelivery:
+      in: header
+      name: X-GitHub-Delivery
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: GitHub's ID of the delivery, used as the request id and to apply it once
+
+    GitHubEventName:
+      in: header
+      name: X-GitHub-Event
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: The event, such as `pull_request`
+
+    HubSignature:
+      in: header
+      name: X-Hub-Signature-256
+      required: true
+      schema:
+        type: string
+      description: '`sha256=` and the hex HMAC-SHA256 of the raw body, keyed with the webhook secret'
+
     TicketId:
       in: path
       name: id
@@ -619,6 +691,23 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    HookTooLarge:
+      description: The body is over 5 MB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: The signature is missing or does not match, or no webhook secret is set
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    HookReceived:
+      description: Received; applied, ignored, or a delivery already applied
 
     InternalServerError:
       description: Internal Server Error
@@ -1251,6 +1340,35 @@ components:
           description: Markdown built from the ticket's title, description and done criteria
           example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
       additionalProperties: false
+
+    GitHubEvent:
+      type: object
+      description: >-
+        A GitHub webhook payload, declared loosely: only the fields forge reads. Every other field
+        is accepted and ignored.
+      properties:
+        action:
+          type: string
+          example: closed
+        pull_request:
+          type: object
+          properties:
+            number:
+              type: integer
+            merged:
+              type: boolean
+            merged_by:
+              type: object
+              nullable: true
+              properties:
+                login:
+                  type: string
+        repository:
+          type: object
+          properties:
+            full_name:
+              type: string
+              example: Grey-Mother/forge
 
     ErrorResponse:
       type: object

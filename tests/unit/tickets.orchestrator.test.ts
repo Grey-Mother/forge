@@ -3,8 +3,10 @@ import { CreateTicketInput, PipelineTicket } from '../../src/servers/tickets/tic
 import { RunReport, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
+import { MergedPullRequest, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { ReportedPullRequest, Risk } from '../../src/servers/tickets/tickets.types';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { Recorded, Run } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
@@ -12,6 +14,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { TicketState } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Headers } from '../../src/helpers/constants';
+import { buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -55,6 +58,10 @@ describe('TicketsOrchestrator', function () {
     decideGate: vi.fn(),
     listMergePending: vi.fn(),
     touch: vi.fn(),
+    saveDelivery: vi.fn(),
+    getPullRequest: vi.fn(),
+    listPullRequests: vi.fn(),
+    setMerged: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
@@ -1055,6 +1062,83 @@ describe('TicketsOrchestrator', function () {
         expect.objectContaining({ ticket_id: ticket.id, err }),
         'Failed to merge the pull requests; the sweep merges them again',
       );
+    });
+  });
+
+  describe('When GitHub reports a merged pull request', function () {
+    const merged: MergedPullRequest = {
+      delivery_id: randomUUID(),
+      repo: 'Grey-Mother/Forge',
+      number: 87,
+      merged_by: 'octocat',
+    };
+
+    // NOTE: a new delivery for the ticket's only pull request, with the ticket in this state
+    function delivers(state: Partial<PipelineTicket>): PipelineTicket {
+      const ticket: PipelineTicket = buildPipelineTicket(state);
+      const pull: PullRequestRow = buildPullRequest({ ticket_id: ticket.id });
+
+      model.saveDelivery.mockResolvedValue(true);
+      model.getPullRequest.mockResolvedValue(pull);
+      model.getByIdForUpdate.mockResolvedValue(ticket);
+      model.listPullRequests.mockResolvedValue([pull]);
+
+      return ticket;
+    }
+
+    // NOTE: unreachable over the API: a ticket with a succeeded build run is always at review
+    it('should log a merge the ticket cannot take, record the pull request merged and not throw', async function () {
+      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'build' });
+
+      await expect(orchestrator.mergedOnGitHub(context, merged)).resolves.toBeUndefined();
+
+      expect(model.setMerged).toHaveBeenCalledOnce();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(model.decideGate).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          status: 'in_progress',
+          station: 'build',
+        },
+        'Refused a pull request merged on GitHub that the ticket cannot take',
+      );
+    });
+
+    it('should finish a ticket waiting at review and close its code_review gate as github:<login>', async function () {
+      const gate: OpenGate = {
+        id: randomUUID(),
+        kind: 'code_review',
+        created: new Date().toISOString(),
+      };
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review', gate });
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.getPullRequest).toHaveBeenCalledExactlyOnceWith('Grey-Mother/Forge', 87);
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+        gate.id,
+        { status: 'approved' },
+        'github:octocat',
+      );
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'done', station: 'deploy' },
+        [],
+      );
+    });
+
+    it('should change nothing for a delivery already applied', async function () {
+      delivers({ status: 'waiting', station: 'review' });
+      model.saveDelivery.mockResolvedValue(false);
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.saveDelivery).toHaveBeenCalledExactlyOnceWith('github', merged.delivery_id);
+      expect(model.getPullRequest).not.toHaveBeenCalled();
+      expect(model.setMerged).not.toHaveBeenCalled();
     });
   });
 
