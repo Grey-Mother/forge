@@ -278,12 +278,17 @@ export interface GateDecidedInput {
 }
 
 export type PipelineInput =
-  { type: 'created' } | RunEndedInput | GateDecidedInput | { type: 'merged' };
+  | { type: 'created' }
+  | RunEndedInput
+  | GateDecidedInput
+  | { type: 'merged' }
+  | { type: 'merge_failed' };
 
 export type PipelineAction =
   | { type: 'request_run'; station: AgentStation }
   | { type: 'open_gate'; kind: GateKind }
-  | { type: 'merge' };
+  | { type: 'merge' }
+  | { type: 'close_pull_requests' };
 
 export interface Transition {
   state: PipelineState;

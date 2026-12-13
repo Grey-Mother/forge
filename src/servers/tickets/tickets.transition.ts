@@ -40,6 +40,8 @@ export function transition(state: PipelineState, input: PipelineInput): Transiti
       return onGateDecided(state, input);
     case 'merged':
       return onMerged(state);
+    case 'merge_failed':
+      return onMergeFailed(state);
     default: {
       const unhandled: never = input;
 
@@ -73,6 +75,35 @@ function end(state: PipelineState, status: TicketStatus): Transition {
 
 function merge(state: PipelineState): Transition {
   return { state: { ...state, status: 'in_progress' }, actions: [{ type: 'merge' }] };
+}
+
+// NOTE: a merged ticket is done at deploy; rollout tracking comes later
+function done(state: PipelineState): Transition {
+  return { state: { ...state, status: 'done', station: 'deploy' }, actions: [] };
+}
+
+function cancelAndClosePullRequests(state: PipelineState): Transition {
+  return { state: { ...state, status: 'cancelled' }, actions: [{ type: 'close_pull_requests' }] };
+}
+
+function isApproved(decision: GateDecision): boolean {
+  return decision === 'approved';
+}
+
+function isRejected(decision: GateDecision): boolean {
+  return decision === 'rejected';
+}
+
+function isInProgress(status: TicketStatus): boolean {
+  return status === 'in_progress';
+}
+
+function isWaiting(status: TicketStatus): boolean {
+  return status === 'waiting';
+}
+
+function isReview(station: Station): boolean {
+  return station === 'review';
 }
 
 function onCreated(state: PipelineState): Transition | undefined {
@@ -161,10 +192,6 @@ function onGateDecided(state: PipelineState, input: GateDecidedInput): Transitio
 
   if (!isWaitingAtGate) return undefined;
 
-  const rejected: boolean = decision === 'rejected';
-
-  if (rejected) return end(state, 'cancelled');
-
   switch (kind) {
     case 'plan_approval':
       return onPlanDecided(state, decision);
@@ -179,25 +206,40 @@ function onGateDecided(state: PipelineState, input: GateDecidedInput): Transitio
 }
 
 function onPlanDecided(state: PipelineState, decision: GateDecision): Transition {
-  const approved: boolean = decision === 'approved';
-  const next: AgentStation = approved ? 'build' : 'plan';
+  if (isRejected(decision)) return end(state, 'cancelled');
+
+  const next: AgentStation = isApproved(decision) ? 'build' : 'plan';
 
   return requestRun(state, next);
 }
 
 // NOTE: changes requested on code review keeps waiting until fix rounds exist
 function onCodeReviewDecided(state: PipelineState, decision: GateDecision): Transition {
-  const approved: boolean = decision === 'approved';
+  if (isRejected(decision)) return cancelAndClosePullRequests(state);
 
-  if (approved) return merge(state);
+  if (isApproved(decision)) return merge(state);
 
   return wait(state);
 }
 
+/**
+ * Done from in progress at review (forge's merge, or a person who merged while a review run was
+ * still open) and from waiting at review (a person who merged on GitHub instead of at the gate).
+ */
 function onMerged(state: PipelineState): Transition | undefined {
-  const isMerging: boolean = state.status === 'in_progress' && state.station === 'review';
+  const isAtReview: boolean =
+    isReview(state.station) && (isInProgress(state.status) || isWaiting(state.status));
+
+  if (!isAtReview) return undefined;
+
+  return done(state);
+}
+
+// NOTE: a code_review gate, on R0 too, lets a person retry the merge, reject it or merge by hand
+function onMergeFailed(state: PipelineState): Transition | undefined {
+  const isMerging: boolean = isReview(state.station) && isInProgress(state.status);
 
   if (!isMerging) return undefined;
 
-  return end(state, 'done');
+  return wait(state, 'code_review');
 }

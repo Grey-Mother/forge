@@ -55,7 +55,7 @@ export class TicketsOrchestrator {
    * Records a run's report from its pod, under the ticket's lock. Only requested -> running -> ended
    * and requested -> ended change anything: a repeat is a quiet no-op, a report on an ended run or a
    * cancelled ticket a logged no-op. Otherwise the run is updated, and a run that ended moves the
-   * ticket on.
+   * ticket on, unless the ticket is done.
    */
   async reportRun(ctx: Context, report: RunReport): Promise<Recorded> {
     const context: RequestContext = ctx.context;
@@ -202,7 +202,8 @@ export class TicketsOrchestrator {
     const recorded: Recorded = { run: this.toRecord(updated), changed: true };
     const { status } = report;
 
-    if (!isEnded(status)) return recorded;
+    // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
+    if (!isEnded(status) || this.isDone(ticket)) return recorded;
 
     const current: PipelineTicket = this.withRun(ticket, updated);
     const input: RunEndedInput = {
@@ -228,6 +229,10 @@ export class TicketsOrchestrator {
       logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
 
     return isTooLate;
+  }
+
+  private isDone(ticket: PipelineTicket): boolean {
+    return ticket.status === 'done';
   }
 
   // NOTE: still requested or running past its timeout, as read under the lock
@@ -331,6 +336,11 @@ export class TicketsOrchestrator {
       case 'merge':
         // TODO: merge the run's pull requests through GitHub, whose merge hook then moves the ticket to done
         logger.warn(log, 'Ticket waits for merge (GM-025)');
+
+        return undefined;
+      case 'close_pull_requests':
+        // TODO: close the run's unmerged pull requests on GitHub after the commit (GM-025)
+        logger.warn(log, 'Pull requests left open (GM-025)');
 
         return undefined;
       default: {
