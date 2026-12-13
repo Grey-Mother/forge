@@ -1,5 +1,5 @@
 import {
-  REVIEW_VERDICTS_WORST_FIRST,
+  REVIEW_VERDICT_RANKS,
   MISSING_REVIEW_VERDICT,
   ReportedPullRequest,
   STATION_AGENT_TYPES,
@@ -127,18 +127,26 @@ function verdictOf(reviews: PullRequestReview[], pull: PullRequestRow, log: obje
     .filter((review) => isOf(review, pull))
     .map(({ verdict }) => verdict);
 
-  const worst: ReviewVerdict | undefined = REVIEW_VERDICTS_WORST_FIRST.find((verdict) =>
-    given.includes(verdict),
+  if (isEmpty(given)) {
+    logger.info(
+      { ...log, repo: pull.repo, number: pull.number },
+      'The review left out a pull request of the run; counted as changes requested',
+    );
+
+    return MISSING_REVIEW_VERDICT;
+  }
+
+  const worst: ReviewVerdict = given.reduce((kept, verdict) =>
+    isWorse(verdict, kept) ? verdict : kept,
   );
 
-  if (worst) return worst;
+  return worst;
+}
 
-  logger.info(
-    { ...log, repo: pull.repo, number: pull.number },
-    'The review left out a pull request of the run; counted as changes requested',
-  );
+function isWorse(verdict: ReviewVerdict, than: ReviewVerdict): boolean {
+  const worse: boolean = REVIEW_VERDICT_RANKS[verdict] > REVIEW_VERDICT_RANKS[than];
 
-  return MISSING_REVIEW_VERDICT;
+  return worse;
 }
 
 function isOf({ repo, number }: PullRequestReview, pull: PullRequestRow): boolean {

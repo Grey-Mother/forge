@@ -283,12 +283,12 @@ export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
 
 // NOTE: the verdict of a pull request of the run the review left out: not approved
 export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
-// NOTE: a pull request reviewed twice takes its worst verdict, the first of these
-export const REVIEW_VERDICTS_WORST_FIRST: ReviewVerdict[] = [
-  'request_changes',
-  'comment',
-  'approve',
-];
+// NOTE: how bad a verdict is; a pull request reviewed twice takes its worst
+export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
+  approve: 0,
+  comment: 1,
+  request_changes: 2,
+};
 
 export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
