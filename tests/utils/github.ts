@@ -79,6 +79,8 @@ export class GitHubFake {
   private tokens: number = 0;
   // NOTE: while set, merge calls are recorded but not answered
   private mergeHold?: Promise<void>;
+  // NOTE: installation tokens up to this number are refused with 401, as GitHub does once revoked
+  private revokedTokens: number = 0;
   // NOTE: false answers 404 for the org, as GitHub does for a personal account
   isOrg: boolean = true;
   tokenTtlMs: number = 3_600_000;
@@ -114,6 +116,12 @@ export class GitHubFake {
     this.isOrg = true;
     this.tokenTtlMs = 3_600_000;
     this.mergeHold = undefined;
+    this.revokedTokens = 0;
+  }
+
+  // NOTE: refuses every installation token minted so far, as after the App was reinstalled
+  revokeTokens(): void {
+    this.revokedTokens = this.tokens;
   }
 
   // NOTE: holds every merge call until the answered function is called, to race forge's own merge
@@ -167,6 +175,13 @@ export class GitHubFake {
     // NOTE: only the merge call is a PUT
     if (method === 'PUT') await this.mergeHold;
 
+    if (this.isRevoked(req.headers.authorization)) {
+      res.statusCode = HttpStatusCodes.UNAUTHORIZED;
+      res.end(JSON.stringify({ message: 'Bad credentials' }));
+
+      return;
+    }
+
     const reply: Reply =
       route && match
         ? route.handle(match, body)
@@ -175,6 +190,13 @@ export class GitHubFake {
     res.statusCode = reply.status;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(reply.body));
+  }
+
+  private isRevoked(authorization?: string): boolean {
+    const minted: number = Number(authorization?.match(/^Bearer token-(\d+)$/)?.[1] ?? 0);
+    const revoked: boolean = minted > 0 && minted <= this.revokedTokens;
+
+    return revoked;
   }
 
   private orgInstallation(): Reply {

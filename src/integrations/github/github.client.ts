@@ -1,7 +1,7 @@
 import { AccessToken, GitHubPullRequest, GraphqlResponse, Installation } from './github.types';
+import { Common, GitHub, Headers } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
 import axios, { AxiosInstance, isAxiosError } from 'axios';
-import { GitHub, Headers } from '../../helpers/constants';
 import { InstallationToken } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
@@ -27,8 +27,15 @@ export class GitHubClient {
         [Headers.GITHUB_API_VERSION]: GitHub.API_VERSION,
       },
     });
-    // NOTE: an env file holds one line per value, so a key written there carries \n for its newlines
-    this.key = createPrivateKey(env.GITHUB_APP_PRIVATE_KEY.replaceAll('\\n', '\n'));
+    // NOTE: a token GitHub refuses (the App was reinstalled, the token revoked) is not used again
+    this.http.interceptors.response.use(undefined, (err: unknown) => this.forgetRefused(err));
+
+    const pem: string = env.GITHUB_APP_PRIVATE_KEY.replaceAll(
+      GitHub.ESCAPED_NEWLINE,
+      GitHub.NEWLINE,
+    );
+
+    this.key = createPrivateKey(pem);
     this.graphqlUrl = toGraphqlUrl(env.GITHUB_API_URL);
   }
 
@@ -52,7 +59,13 @@ export class GitHubClient {
 
     const { data } = await this.http.post<GraphqlResponse>(this.graphqlUrl, body, { headers });
 
-    if (data.errors?.length) throw new Error(data.errors.map(({ message }) => message).join('; '));
+    if (!data.errors?.length) return;
+
+    const messages: string = data.errors
+      .map(({ message }) => message)
+      .join(GitHub.GRAPHQL_ERROR_SEPARATOR);
+
+    throw new Error(messages);
   }
 
   async squashMerge(repo: string, number: number, title: string): Promise<void> {
@@ -78,8 +91,15 @@ export class GitHubClient {
     return headers;
   }
 
+  private forgetRefused(err: unknown): never {
+    if (isUnauthorized(err)) this.token = undefined;
+
+    throw err;
+  }
+
   private async newToken(): Promise<InstallationToken> {
-    const headers: Record<string, string> = bearer(this.signJwt());
+    const jwt: string = this.signJwt();
+    const headers: Record<string, string> = bearer(jwt);
     const installation: number = await this.getInstallationId(headers);
 
     const { data } = await this.http.post<AccessToken>(
@@ -118,17 +138,19 @@ export class GitHubClient {
   }
 
   private signJwt(): string {
-    const now: number = Math.floor(Date.now() / 1000);
+    const now: number = Math.floor(Date.now() / GitHub.MS_PER_S);
     const header: string = toBase64Url(GitHub.JWT_HEADER);
     const payload: string = toBase64Url({
       iat: now - GitHub.JWT_BACKDATE_S,
       exp: now + GitHub.JWT_TTL_S,
       iss: env.GITHUB_APP_ID,
     });
+
     const signed: string = `${header}.${payload}`;
     const signature: string = createSign(GitHub.JWT_SIGN_ALGORITHM)
       .update(signed)
-      .sign(this.key, 'base64url');
+      .sign(this.key, GitHub.JWT_ENCODING);
+
     const jwt: string = `${signed}.${signature}`;
 
     return jwt;
@@ -143,6 +165,7 @@ export function toGitHubError(err: unknown): string {
   const answered: string | undefined = isAxiosError<GitHubError>(err)
     ? err.response?.data?.message
     : undefined;
+
   const thrown: string = err instanceof Error ? err.message : String(err);
   const message: string = answered ?? thrown;
 
@@ -151,7 +174,7 @@ export function toGitHubError(err: unknown): string {
 
 /** GitHub's GraphQL URL for a REST API URL: /graphql beside it, or /api/graphql on Enterprise. */
 export function toGraphqlUrl(apiUrl: string): string {
-  const base: string = apiUrl.replace(/\/+$/, '');
+  const base: string = apiUrl.replace(GitHub.TRAILING_SLASHES, Common.EMPTY_STRING);
   const url: string = isEnterprise(base)
     ? `${base.slice(0, -GitHub.ENTERPRISE_REST_PATH.length)}${GitHub.ENTERPRISE_GRAPHQL_PATH}`
     : `${base}${GitHub.GRAPHQL_PATH}`;
@@ -160,7 +183,9 @@ export function toGraphqlUrl(apiUrl: string): string {
 }
 
 function isEnterprise(apiUrl: string): boolean {
-  return apiUrl.endsWith(GitHub.ENTERPRISE_REST_PATH);
+  const enterprise: boolean = apiUrl.endsWith(GitHub.ENTERPRISE_REST_PATH);
+
+  return enterprise;
 }
 
 function isFresh(token?: InstallationToken): token is InstallationToken {
@@ -175,6 +200,13 @@ function isNotFound(err: unknown): boolean {
   return notFound;
 }
 
+function isUnauthorized(err: unknown): boolean {
+  const unauthorized: boolean =
+    isAxiosError(err) && err.response?.status === HttpStatusCodes.UNAUTHORIZED;
+
+  return unauthorized;
+}
+
 function bearer(token: string): Record<string, string> {
   const headers: Record<string, string> = {
     [Headers.AUTHORIZATION]: `${GitHub.AUTH_SCHEME} ${token}`,
@@ -184,7 +216,8 @@ function bearer(token: string): Record<string, string> {
 }
 
 function toBase64Url(value: Record<string, unknown>): string {
-  const encoded: string = Buffer.from(JSON.stringify(value)).toString('base64url');
+  const json: string = JSON.stringify(value);
+  const encoded: string = Buffer.from(json).toString(GitHub.JWT_ENCODING);
 
   return encoded;
 }

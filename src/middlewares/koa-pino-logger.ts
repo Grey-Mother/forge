@@ -1,5 +1,5 @@
-import { Common, Runs } from '../helpers/constants';
 import { Context, Middleware, Next } from 'koa';
+import { Common } from '../helpers/constants';
 import { logger } from '../helpers/logger';
 
 const excludedPaths: string[] = ['/health', '/metrics', '/favicon.ico'];
@@ -18,8 +18,10 @@ export function koaPinoLogger(): Middleware {
     const urlPrefix: string = _matchedRoute || originalUrl;
     const url: string = `${urlPrefix}?${request.querystring}`.replace(/\?$/, '');
     const elapsed: string = `${Date.now() - start.getTime()}ms`;
-    const isRunRoute: boolean = Runs.ROUTES.some((route: string) => route === _matchedRoute);
-    const logBodies: boolean = !isRunRoute;
+    const isUnlogged: boolean = Common.UNLOGGED_BODY_ROUTES.some(
+      (route) => route === _matchedRoute,
+    );
+    const logBodies: boolean = !isUnlogged;
     const log = {
       context,
       request: {
