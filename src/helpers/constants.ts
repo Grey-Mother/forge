@@ -37,10 +37,14 @@ export const Common = {
   MAX_TIMER_DELAY: 2_147_483_647,
 };
 
+// NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
+export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
+
 // NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
 export const EnvDefaults = {
   CLUSTER: Common.CLUSTER.PRODUCTION,
-  LOG_LEVEL: 'info',
+  // NOTE: as const, so it type-checks against LogLevels
+  LOG_LEVEL: 'info' as const,
   APP_NAME: 'forge',
   PORT: 3_000,
   HTTP_TIMEOUT: 30_000,

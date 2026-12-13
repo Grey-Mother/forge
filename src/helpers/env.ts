@@ -1,5 +1,5 @@
 import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
-import { Common, EnvDefaults } from './constants';
+import { Common, EnvDefaults, LogLevels } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -37,7 +37,7 @@ const githubApiUrl = makeValidator<string>((input: string): string => {
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
 const env = cleanEnv(process.env, {
   CLUSTER: str({ default: EnvDefaults.CLUSTER }),
-  LOG_LEVEL: str({ default: EnvDefaults.LOG_LEVEL }),
+  LOG_LEVEL: str({ choices: LogLevels, default: EnvDefaults.LOG_LEVEL }),
   APP_NAME: str({ default: EnvDefaults.APP_NAME }),
   PORT: int({ default: EnvDefaults.PORT }),
   HTTP_TIMEOUT: num({ default: EnvDefaults.HTTP_TIMEOUT }),

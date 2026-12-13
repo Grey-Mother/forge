@@ -1,12 +1,12 @@
-import { missingReport } from '../utils/envalid';
+import { invalidReport, missingReport } from '../utils/envalid';
 import { vi } from 'vitest';
 
 // NOTE: no .env on disk: every value comes from the stubs below
-vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+vi.mock('dotenv', (): object => ({ default: { config: vi.fn() } }));
 
 describe('When loading the migration environment', function () {
-  const exitError: Error = new Error('process.exit');
-  const databaseUrl: string = 'postgres://postgres:postgres@localhost:5432/forge';
+  let exitError: Error;
+  let databaseUrl: string;
 
   // NOTE: both settings are stubbed, so a value from the shell's environment never leaks in
   async function loadMigrateEnv(
@@ -15,7 +15,9 @@ describe('When loading the migration environment', function () {
     vi.resetModules();
 
     Object.entries({ DATABASE_URL: undefined, LOG_LEVEL: undefined, ...overrides }).forEach(
-      ([key, value]) => vi.stubEnv(key, value),
+      ([key, value]): void => {
+        vi.stubEnv(key, value);
+      },
     );
 
     const { migrateEnv }: { migrateEnv: Record<string, unknown> } = await vi.importActual<{
@@ -28,9 +30,11 @@ describe('When loading the migration environment', function () {
   }
 
   beforeEach(function () {
+    exitError = new Error('process.exit');
+    databaseUrl = 'postgres://postgres:postgres@localhost:5432/forge';
     // NOTE: envalid reports to console.error and then exits the process
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(process, 'exit').mockImplementation(() => {
+    vi.spyOn(console, 'error').mockImplementation((): void => {});
+    vi.spyOn(process, 'exit').mockImplementation((): never => {
       throw exitError;
     });
   });
@@ -59,6 +63,22 @@ describe('When loading the migration environment', function () {
   it('should exit with a report naming DATABASE_URL when it is missing', async function () {
     const report: string = missingReport('DATABASE_URL');
     const loading: Promise<Record<string, unknown>> = loadMigrateEnv({});
+
+    await expect(loading).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(report);
+    expect(process.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('should exit with a report naming LOG_LEVEL when pino has no such level', async function () {
+    const report: string = invalidReport(
+      'LOG_LEVEL',
+      'Value "verbose" not in choices [trace,debug,info,warn,error,fatal,silent]',
+    );
+    const loading: Promise<Record<string, unknown>> = loadMigrateEnv({
+      DATABASE_URL: databaseUrl,
+      LOG_LEVEL: 'verbose',
+    });
 
     await expect(loading).rejects.toBe(exitError);
 

@@ -1,4 +1,4 @@
-import { missingReport } from '../utils/envalid';
+import { invalidReport, missingReport } from '../utils/envalid';
 import { vi } from 'vitest';
 
 // No .env on disk: every value comes from the stubs below.
@@ -131,6 +131,19 @@ describe('When loading the environment', function () {
   ])('should exit with a report naming $name when it is missing', async function ({ name }) {
     const report: string = missingReport(name);
     const loading: Promise<Record<string, unknown>> = loadEnv({ [name]: undefined }, required);
+
+    await expect(loading).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(report);
+    expect(process.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('should exit with a report naming LOG_LEVEL when pino has no such level', async function () {
+    const report: string = invalidReport(
+      'LOG_LEVEL',
+      'Value "verbose" not in choices [trace,debug,info,warn,error,fatal,silent]',
+    );
+    const loading: Promise<Record<string, unknown>> = loadEnv({ LOG_LEVEL: 'verbose' });
 
     await expect(loading).rejects.toBe(exitError);
 
