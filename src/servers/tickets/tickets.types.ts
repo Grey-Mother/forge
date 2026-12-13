@@ -259,6 +259,12 @@ export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
 
 // NOTE: the verdict of a pull request of the run the review left out: not approved
 export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
+// NOTE: a pull request reviewed twice takes its worst verdict, the first of these
+export const REVIEW_VERDICTS_WORST_FIRST: ReviewVerdict[] = [
+  'request_changes',
+  'comment',
+  'approve',
+];
 
 export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
@@ -266,7 +272,11 @@ export const reviewOutputSchema = z
 
 // NOTE: a pull request a code run opened, as its output lists it
 export const reportedPullRequestSchema = z
-  .object({ repo: z.string(), number: z.number().int().positive(), url: z.url() })
+  .object({
+    repo: z.string(),
+    number: z.number().int().positive(),
+    url: z.url({ protocol: /^https$/ }),
+  })
   .loose();
 
 export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;

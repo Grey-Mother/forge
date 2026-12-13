@@ -625,6 +625,40 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
+      { name: 'approves it, then asks for changes', verdicts: ['approve', 'request_changes'] },
+      { name: 'asks for changes, then approves it', verdicts: ['request_changes', 'approve'] },
+      { name: 'approves it, then comments', verdicts: ['approve', 'comment'] },
+    ])(
+      'should not merge an R0 run when its review lists a pull request twice and $name',
+      async function ({ verdicts }) {
+        const run: Run = buildRun({ name: 'review', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          station: 'review',
+          risk: { level: 'R0' },
+          stations: [run],
+        });
+
+        const reviews: Record<string, unknown>[] = verdicts.map((verdict) => ({
+          ...approve,
+          verdict,
+        }));
+
+        const output: Record<string, unknown> = { result: { reviews } };
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'succeeded', output });
+
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'waiting', station: 'review', risk: 'R0' },
+          expect.any(Array),
+        );
+      },
+    );
+
+    it.each([
       { name: 'no result', output: {} },
       { name: 'no reviews', output: { result: {} } },
       { name: 'an empty reviews list', output: { result: { reviews: [] } } },
