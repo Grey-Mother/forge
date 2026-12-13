@@ -17,7 +17,10 @@ export function sign(
   body: string,
   secret: string = process.env.GITHUB_WEBHOOK_SECRET ?? '',
 ): string {
-  const hmac: string = createHmac('sha256', secret).update(body).digest('hex');
+  const hmac: string = createHmac(GitHub.SIGNATURE_ALGORITHM, secret)
+    .update(body)
+    .digest(GitHub.SIGNATURE_ENCODING);
+
   const signature: string = `${GitHub.SIGNATURE_PREFIX}${hmac}`;
 
   return signature;
@@ -41,10 +44,7 @@ export function pullRequestEvent(
   return body;
 }
 
-/**
- * Sends a delivery as GitHub does: signed, with a new X-GitHub-Delivery and no X-Request-Id.
- * `headers` adds to or overrides those; an undefined one is left out.
- */
+// NOTE: a signed delivery, new X-GitHub-Delivery; `headers` override, an undefined one is dropped
 export async function deliver(
   body: string,
   headers: Record<string, string | undefined> = {},
@@ -57,7 +57,7 @@ export async function deliver(
   });
 
   const kept: Record<string, string> = Object.fromEntries(
-    sent.filter((header): header is [string, string] => header[1] !== undefined),
+    sent.filter((header): header is [string, string] => isSent(header)),
   );
 
   const deliveryId: string | undefined = kept[Headers.X_GITHUB_DELIVERY];
@@ -67,6 +67,12 @@ export async function deliver(
   const response: AxiosResponse<unknown> = await API.sendGitHubHook(body, kept);
 
   return response;
+}
+
+function isSent([, value]: [string, string | undefined]): boolean {
+  const isSet: boolean = value !== undefined;
+
+  return isSet;
 }
 
 // NOTE: through the database: no API deletes a delivery

@@ -1,19 +1,22 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
+import { PullRequestRef } from './pipeline';
 import { AddressInfo } from 'net';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-/*
-  NOTE: a fake GitHub for forge's GitHub client, served over HTTP from the test process. Unit tests
-  start their own on any port; integration tests serve() the default one on the port of
-  GITHUB_API_URL, so the running forge calls it. It accepts any token and records every request. A pull request it was not told about
-  is open, not a draft, and merges.
- */
+// NOTE: a fake GitHub over HTTP recording every request; integration tests serve() it
 
 const INSTALLATION_ID: number = 42;
+const TOKEN_TTL_MS: number = 3_600_000;
+const NOT_FOUND: Reply = { status: HttpStatusCodes.NOT_FOUND, body: { message: 'Not Found' } };
+const BAD_CREDENTIALS: Reply = {
+  status: HttpStatusCodes.UNAUTHORIZED,
+  body: { message: 'Bad credentials' },
+};
+const MINTED_TOKEN: RegExp = /^Bearer token-(\d+)$/;
 
 export interface FakePullRequest {
   title: string;
@@ -92,7 +95,7 @@ export class GitHubFake {
   private revokedTokens: number = 0;
   // NOTE: false answers 404 for the org, as GitHub does for a personal account
   isOrg: boolean = true;
-  tokenTtlMs: number = 3_600_000;
+  tokenTtlMs: number = TOKEN_TTL_MS;
 
   // NOTE: answers the base URL it serves
   async start(port: number = 0): Promise<string> {
@@ -131,7 +134,7 @@ export class GitHubFake {
     this.pulls.clear();
     this.tokens = 0;
     this.isOrg = true;
-    this.tokenTtlMs = 3_600_000;
+    this.tokenTtlMs = TOKEN_TTL_MS;
     this.mergeHold = undefined;
     this.revokedTokens = 0;
   }
@@ -143,7 +146,7 @@ export class GitHubFake {
 
   // NOTE: holds every merge call until the answered function is called, to race forge's own merge
   holdMerges(): () => void {
-    const { promise, resolve } = Promise.withResolvers<void>();
+    const { promise, resolve }: PromiseWithResolvers<void> = Promise.withResolvers<void>();
 
     this.mergeHold = promise;
 
@@ -168,6 +171,14 @@ export class GitHubFake {
     return pull;
   }
 
+  // NOTE: the bodies of the merge calls for a pull request, by the lower-cased path forge calls
+  mergesOf({ repo, number }: PullRequestRef): (FakeBody | undefined)[] {
+    const merges: FakeRequest[] = this.requestsTo('PUT', repo.toLowerCase(), number, '/merge');
+    const bodies: (FakeBody | undefined)[] = merges.map(({ body }) => body);
+
+    return bodies;
+  }
+
   // NOTE: the requests to one pull request's path, e.g. 'PUT' and '/merge'
   requestsTo(method: string, repo: string, number: number, suffix: string = ''): FakeRequest[] {
     const path: string = `/repos/${repo}/pulls/${number}${suffix}`;
@@ -180,47 +191,49 @@ export class GitHubFake {
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body: FakeBody | undefined = await readBody(req);
-    const path: string = new URL(req.url ?? '/', 'http://github').pathname;
+    const url: URL = new URL(req.url ?? '/', 'http://github');
     const method: string = req.method ?? 'GET';
+    const authorization: string | undefined = req.headers.authorization;
+
+    this.requests.push({ method, path: url.pathname, authorization, body });
+
+    if (isMerge(method)) await this.mergeHold;
+
+    const reply: Reply = this.isRevoked(authorization)
+      ? BAD_CREDENTIALS
+      : this.findReply(method, url.pathname, body);
+
+    const json: string = JSON.stringify(reply.body);
+
+    res.statusCode = reply.status;
+    res.setHeader(Headers.CONTENT_TYPE, Common.JSON_TYPE);
+    res.end(json);
+  }
+
+  private findReply(method: string, path: string, body?: FakeBody): Reply {
     const route: Route | undefined = this.routes.find(
       (r) => r.method === method && r.pattern.test(path),
     );
 
     const match: RegExpMatchArray | null = route ? path.match(route.pattern) : null;
+    const reply: Reply = route && match ? route.handle(match, body) : NOT_FOUND;
 
-    this.requests.push({ method, path, authorization: req.headers.authorization, body });
-
-    // NOTE: only the merge call is a PUT
-    if (method === 'PUT') await this.mergeHold;
-
-    if (this.isRevoked(req.headers.authorization)) {
-      res.statusCode = HttpStatusCodes.UNAUTHORIZED;
-      res.end(JSON.stringify({ message: 'Bad credentials' }));
-
-      return;
-    }
-
-    const reply: Reply =
-      route && match
-        ? route.handle(match, body)
-        : { status: HttpStatusCodes.NOT_FOUND, body: { message: 'Not Found' } };
-
-    res.statusCode = reply.status;
-    res.setHeader(Headers.CONTENT_TYPE, Common.JSON_TYPE);
-    res.end(JSON.stringify(reply.body));
+    return reply;
   }
 
+  // NOTE: an unknown token is never revoked: NaN compares false
   private isRevoked(authorization?: string): boolean {
-    const minted: number = Number(authorization?.match(/^Bearer token-(\d+)$/)?.[1] ?? 0);
-    const revoked: boolean = minted > 0 && minted <= this.revokedTokens;
+    const digits: string | undefined = authorization?.match(MINTED_TOKEN)?.[1];
+    const minted: number = Number(digits);
+    const revoked: boolean = minted <= this.revokedTokens;
 
     return revoked;
   }
 
   private orgInstallation(): Reply {
-    return this.isOrg
-      ? this.installation()
-      : { status: HttpStatusCodes.NOT_FOUND, body: { message: 'Not Found' } };
+    const reply: Reply = this.isOrg ? this.installation() : NOT_FOUND;
+
+    return reply;
   }
 
   private installation(): Reply {
@@ -230,7 +243,8 @@ export class GitHubFake {
   private accessToken(): Reply {
     this.tokens++;
 
-    const expires_at: string = new Date(Date.now() + this.tokenTtlMs).toISOString();
+    const expiresMs: number = Date.now() + this.tokenTtlMs;
+    const expires_at: string = new Date(expiresMs).toISOString();
 
     return { status: HttpStatusCodes.CREATED, body: { token: `token-${this.tokens}`, expires_at } };
   }
@@ -300,11 +314,22 @@ export class GitHubFake {
 }
 
 function keyOf(repo: string, number: number): string {
-  return `${repo.toLowerCase()}#${number}`;
+  const key: string = `${repo.toLowerCase()}#${number}`;
+
+  return key;
+}
+
+// NOTE: only the merge call is a PUT
+function isMerge(method: string): boolean {
+  const merge: boolean = method === 'PUT';
+
+  return merge;
 }
 
 function isAddressInfo(address: string | AddressInfo | null): address is AddressInfo {
-  return typeof address === 'object' && address !== null;
+  const isInfo: boolean = typeof address === 'object' && address !== null;
+
+  return isInfo;
 }
 
 async function readBody(req: IncomingMessage): Promise<FakeBody | undefined> {

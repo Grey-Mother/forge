@@ -2,11 +2,11 @@ import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requ
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { generateKeyPairSync, randomUUID } from 'crypto';
+import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { GitHubFake } from '../utils/github';
-import { vi } from 'vitest';
+import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
   GITHUB_API_URL: '',
@@ -16,7 +16,7 @@ const env: Record<string, string | number> = vi.hoisted(() => ({
   HTTP_TIMEOUT: 5_000,
 }));
 
-// env.ts hard-exits when a var is missing (no .env in CI).
+// NOTE: env.ts hard-exits when a var is missing (no .env in CI)
 vi.mock('../../src/helpers/env', () => ({ env }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -24,7 +24,11 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('TicketsPullRequests', function () {
   const github: GitHubFake = new GitHubFake();
-  const model = { listPullRequests: vi.fn(), setMerged: vi.fn(), setMergeError: vi.fn() };
+  const model: Record<'listPullRequests' | 'setMerged' | 'setMergeError', Mock> = {
+    listPullRequests: vi.fn(),
+    setMerged: vi.fn(),
+    setMergeError: vi.fn(),
+  };
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
   let pullRequests: TicketsPullRequests;
   let ticketId: string;
@@ -35,7 +39,9 @@ describe('TicketsPullRequests', function () {
   }
 
   beforeAll(async function () {
-    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const { privateKey }: Record<'privateKey', KeyObject> = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+    });
 
     env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     env.GITHUB_API_URL = await github.start();
