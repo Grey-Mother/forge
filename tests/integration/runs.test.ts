@@ -2,6 +2,7 @@ import { STATION_AGENT_TYPES, StationRecord } from '../../src/servers/tickets/ti
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AgentStation, AgentType } from '../../src/servers/tickets/tickets.types';
 import { codeResultOf, newPullRequest, PullRequestRef } from '../utils/pipeline';
+import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
 import { Headers } from '../../src/helpers/constants';
@@ -138,6 +139,7 @@ beforeAll(async function () {
 
 afterAll(async function () {
   await API.deleteCreatedTickets();
+  await deleteDeliveries();
   await listener.stop();
   await DB.close();
 });
@@ -654,6 +656,30 @@ describe('When runs time out', function () {
     await sleep(SWEEPS);
 
     expect(await listener.settled(ticket.id)).toHaveLength(2);
+  });
+
+  it('should time out the open review run of a ticket merged on GitHub, and keep the ticket done', async function () {
+    const r0: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
+    const [buildRun] = r0.stations;
+
+    await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', codeResultOf([pull])));
+    await deliver(pullRequestEvent(pull, `octocat-${uuid()}`));
+
+    const done: Ticket = await getTicket(r0.id);
+    const reviewRun: StationRecord = done.stations[1];
+
+    await DB.backdateRun(reviewRun.id, REQUESTED_OVERDUE);
+    await waitForRun(reviewRun.id, 'failed');
+
+    const after: Ticket = await getTicket(r0.id);
+
+    // NOTE: backdating moved the review run first; no run is requested again
+    expect({ status: after.status, station: after.station, runs: after.stations }).toEqual({
+      status: 'done',
+      station: 'deploy',
+      runs: [{ ...reviewRun, status: 'failed' }, done.stations[0]],
+    });
+    expect(await DB.getRun(reviewRun.id)).toMatchObject({ reason: 'timeout' });
   });
 
   it('should leave a ticket waiting, not failed, when its plan run times out twice', async function () {

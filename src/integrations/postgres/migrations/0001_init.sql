@@ -88,4 +88,6 @@ ALTER TABLE "pull_requests" ADD CONSTRAINT "pull_requests_run_id_stations_id_fk"
 ALTER TABLE "stations" ADD CONSTRAINT "stations_ticket_id_tickets_id_fk" FOREIGN KEY ("ticket_id") REFERENCES "public"."tickets"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "gates_ticket_kind_status_created_idx" ON "gates" USING btree ("ticket_id","kind","status","created");--> statement-breakpoint
 CREATE UNIQUE INDEX "gates_open_idx" ON "gates" USING btree ("ticket_id","kind") WHERE "gates"."status" = 'open';--> statement-breakpoint
+CREATE INDEX "pull_requests_run_id_idx" ON "pull_requests" USING btree ("run_id");--> statement-breakpoint
+CREATE INDEX "pull_requests_ticket_id_idx" ON "pull_requests" USING btree ("ticket_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "stations_open_run_idx" ON "stations" USING btree ("ticket_id") WHERE "stations"."status" in ('requested', 'running');

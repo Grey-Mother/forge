@@ -1,5 +1,5 @@
 {
-  "id": "0b968b40-bdde-435f-ae87-ffba0f9ff488",
+  "id": "de0ef70d-9fe5-4b05-999d-319e456768d8",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -269,7 +269,38 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "pull_requests_run_id_idx": {
+          "name": "pull_requests_run_id_idx",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pull_requests_ticket_id_idx": {
+          "name": "pull_requests_ticket_id_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "pull_requests_ticket_id_tickets_id_fk": {
           "name": "pull_requests_ticket_id_tickets_id_fk",
