@@ -1,5 +1,6 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { levelFields } from '../../helpers/log-level';
 import { exit } from '../../helpers/utils';
 import { migrateEnv } from './migrate.env';
 import pino, { Logger } from 'pino';
@@ -10,6 +11,7 @@ import { Pool } from 'pg';
 const logger: Logger = pino({
   level: migrateEnv.LOG_LEVEL,
   timestamp: pino.stdTimeFunctions.isoTime,
+  formatters: { level: levelFields },
 });
 
 /*
