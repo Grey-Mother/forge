@@ -11,10 +11,10 @@ info:
     not its content. Use this API to manage tickets and artifacts.
 
     Every ticket and artifact request needs an `X-Request-Id` header, which is used to follow the
-    request in the logs. Every artifact request and some ticket requests also need `X-User-Id`, the
-    user who makes the request. The agent pod's run
-    routes (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and
-    forge makes one up when it is not.
+    request in the logs, and an `X-User-Id` header, the user who makes the request. `X-User-Id` is
+    any non-empty string; an agent sends `*`. The agent pod's run routes
+    (`/v1/tickets/{id}/runs/...`) are exempt: they take no `X-User-Id`, they take `X-Request-Id`
+    when it is sent, and forge makes one up when it is not.
 servers:
   - url: http://localhost:3000
 
@@ -42,7 +42,7 @@ paths:
       summary: List tickets
       description: |
         Tickets that match every filter sent, sorted and paged. Each filter takes one value. Tickets
-        come without their `stations`; get a ticket by ID for those.
+        come without their `stations` and `artifacts`; get a ticket by ID for those.
 
         `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
         query parameter for that. `metadata.total` is the number of matching tickets over all pages.
@@ -175,17 +175,13 @@ paths:
     get:
       operationId: getTicketById
       summary: Get a ticket by ID
+      description: The ticket with its station records and its artifacts, the oldest attach first.
       tags:
         - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
-        - in: path
-          name: id
-          required: true
-          schema:
-            type: string
-            format: uuid
-          description: Ticket ID
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
       responses:
         '200':
           description: Retrieved ticket
@@ -203,7 +199,9 @@ paths:
     delete:
       operationId: deleteTicketById
       summary: Delete a ticket by ID
-      description: Hard delete. The ticket's station and gate records are deleted with it.
+      description: >-
+        Hard delete. The ticket's station and gate records are deleted with it, and so are its links
+        to artifacts. The artifacts themselves are kept.
       tags:
         - Tickets
       parameters:
@@ -219,6 +217,70 @@ paths:
       responses:
         '204':
           description: Deleted ticket
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/tickets/{id}/artifacts:
+    post:
+      operationId: attachArtifact
+      summary: Attach an artifact to a ticket
+      description: |
+        Links an existing artifact to the ticket. One artifact can be on many tickets, and a ticket
+        has at most 20 artifacts. `X-User-Id` is saved as the user who attached it.
+
+        Idempotent: when the ticket already has the artifact, it is returned with `200` and nothing
+        changes. A new link on a ticket that has 20 artifacts is a `409` and nothing is saved. The
+        ticket's status is not checked. 503 when the ticket stays locked or the database is too
+        slow; the request can be sent again.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachArtifact'
+      responses:
+        '200':
+          $ref: '#/components/responses/AlreadyAttachedArtifact'
+        '201':
+          $ref: '#/components/responses/AttachedArtifact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ArtifactLimit'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/artifacts/{artifact_id}:
+    delete:
+      operationId: detachArtifact
+      summary: Remove an artifact from a ticket
+      description: >-
+        Deletes the link only. The artifact is kept, and so are its links to other tickets. 404 when
+        the ticket does not exist or does not have the artifact.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/AttachedArtifactId'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -404,7 +466,9 @@ paths:
     delete:
       operationId: deleteArtifactById
       summary: Delete an artifact by ID
-      description: Hard delete of the reference. The resource behind the URL is not touched.
+      description: >-
+        Hard delete of the reference. The resource behind the URL is not touched. 409 while one or
+        more tickets have the artifact, and nothing is deleted; remove it from those tickets first.
       tags:
         - Artifacts
       parameters:
@@ -418,6 +482,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ArtifactAttached'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -467,6 +533,15 @@ components:
         type: string
         format: uuid
       description: Artifact ID
+
+    AttachedArtifactId:
+      in: path
+      name: artifact_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: ID of an artifact the ticket has
 
     Page:
       in: query
@@ -547,6 +622,34 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Artifact'
+
+    AttachedArtifact:
+      description: The artifact, now attached to the ticket
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Artifact'
+
+    AlreadyAttachedArtifact:
+      description: The ticket already has this artifact; it is returned and nothing changes
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Artifact'
+
+    ArtifactLimit:
+      description: The ticket already has 20 artifacts
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    ArtifactAttached:
+      description: One or more tickets have the artifact
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
     ArtifactList:
       description: One page of matching artifacts. `data` is empty when nothing matches or the page is past the end.
@@ -698,22 +801,29 @@ components:
       example: ready
 
     Ticket:
-      description: A ticket with its station records
+      description: A ticket with its station records and its artifacts
       allOf:
         - $ref: '#/components/schemas/TicketSummary'
         - type: object
           required:
             - stations
+            - artifacts
           properties:
             stations:
               type: array
               description: One record per station run
               items:
                 $ref: '#/components/schemas/StationRecord'
+            artifacts:
+              type: array
+              maxItems: 20
+              description: The artifacts attached to the ticket, the oldest attach first
+              items:
+                $ref: '#/components/schemas/Artifact'
 
     TicketSummary:
       type: object
-      description: A ticket without its station records, as the list returns it
+      description: A ticket without its station records and its artifacts, as the list returns it
       required:
         - id
         - key
@@ -792,7 +902,6 @@ components:
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         station:
           $ref: '#/components/schemas/Station'
-        # TODO: add `artifacts` once the Artifact shape is agreed
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person
@@ -853,6 +962,19 @@ components:
             Where the resource is. Starts with `https://`, `http://` or `s3://`.
             Do not use a presigned S3 link. It expires.
           example: https://docs.example.com/plans/checkout-flag
+      additionalProperties: false
+
+    AttachArtifact:
+      type: object
+      description: The artifact to attach to the ticket
+      required:
+        - artifact_id
+      properties:
+        artifact_id:
+          type: string
+          format: uuid
+          description: ID of an existing artifact
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
       additionalProperties: false
 
     Artifact:
