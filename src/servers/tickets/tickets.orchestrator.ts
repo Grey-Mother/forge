@@ -1,25 +1,27 @@
 import { PipelineAction, PipelineInput, PipelineState, PipelineTicket } from './tickets.types';
 import { isEnded, reviewOutputSchema, riskOutputSchema, RISK_LEVELS } from './tickets.types';
+import { isAgentStation, isInProgress, isReview, transition } from './tickets.transition';
 import { codeOutputSchema, CodeOutput, ReviewOutput, RiskOutput } from './tickets.types';
 import { RequestedRun, Recorded, ReviewVerdict, Run, RunReport } from './tickets.types';
 import { DecidedGate, DecideGateInput, Gate, GateDecidedInput } from './tickets.types';
 import { Applied, CheckedReport, CreateTicketInput, Cutoffs } from './tickets.types';
+import { ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { GitHub, Headers, RunReasons, Runs } from '../../helpers/constants';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { isMerged, TicketsPullRequests } from './tickets.pull-requests';
 import { RunEndedInput, StationRecord, Ticket } from './tickets.types';
 import { ReportedPullRequest, Risk, RiskLevel } from './tickets.types';
-import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { EndedRun, HeldPullRequest, LogFields } from './tickets.types';
 import { STATION_AGENT_TYPES, Transition } from './tickets.types';
-import { isAgentStation, transition } from './tickets.transition';
 import { MergedPullRequest, OpenGate } from './tickets.types';
-import { TicketsPullRequests } from './tickets.pull-requests';
+import { riskSentSchema, RiskSent } from './tickets.types';
 import { RequestContext } from '../../middlewares/context';
 import { LoggedTicket, OverdueRun } from './tickets.types';
 import { TicketsService } from './tickets.service';
+import { ZodError, ZodSafeParseResult } from 'zod';
 import { EndedRunStatus } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
-import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -94,17 +96,18 @@ export class TicketsOrchestrator {
    */
   async decideGate(ctx: Context, input: DecideGateInput): Promise<Gate> {
     const context: RequestContext = ctx.context;
-    const gateId: string = ctx.params.id;
+    const open: Gate = ctx.state.gate;
     const userId: string = ctx.get(Headers.X_USER_ID);
 
     const decided: DecidedGate = await this.ticketsModel.transaction(async (model) => {
-      const ticket: PipelineTicket = await this.lockGateTicket(model, gateId);
-      const gate: Gate = await model.decideGate(gateId, input, userId);
+      const ticket: PipelineTicket = await this.lockGateTicket(model, open);
+      const gate: Gate = await model.decideGate(open.id, input, userId);
       const decision: GateDecidedInput = {
         type: 'gate_decided',
         kind: gate.kind,
         decision: input.status,
       };
+
       const applied: Applied = await this.apply(model, context, ticket, decision);
 
       return { gate, applied };
@@ -130,11 +133,7 @@ export class TicketsOrchestrator {
         return undefined;
       }
 
-      const merging: Applied | undefined = await this.applyMergedPullRequest(
-        model,
-        context,
-        merged,
-      );
+      const merging: Applied | undefined = await this.recordPullRequest(model, context, merged);
 
       return merging;
     });
@@ -143,24 +142,24 @@ export class TicketsOrchestrator {
   }
 
   // NOTE: only a pull request of the latest succeeded build run of a ticket still open counts
-  private async applyMergedPullRequest(
+  private async recordPullRequest(
     model: TicketsModel,
     context: RequestContext,
     merged: MergedPullRequest,
   ): Promise<Applied | undefined> {
-    const log = { context, repo: merged.repo, number: merged.number };
-    const ticket: PipelineTicket | undefined = await this.lockPullRequestTicket(model, merged);
+    const log: Record<string, unknown> = { context, repo: merged.repo, number: merged.number };
+    const held: HeldPullRequest | undefined = await this.lockPullRequestTicket(model, merged);
 
-    if (!ticket) {
+    if (!held) {
       logger.info(log, 'Ignored a merged pull request of no open ticket');
 
       return undefined;
     }
 
+    const { ticket, pull } = held;
     const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
-    const pull: PullRequestRow | undefined = pulls.find((p) => this.isPullRequest(p, merged));
 
-    if (!pull) {
+    if (!this.isOfRun(pull, pulls)) {
       logger.info(
         { ...log, ticket_id: ticket.id },
         'Ignored a merged pull request of an older run',
@@ -171,20 +170,52 @@ export class TicketsOrchestrator {
 
     await model.setMerged(pull.id);
 
-    const allMerged: boolean = pulls.every((p) => p.id === pull.id || this.isMerged(p));
-
-    if (!allMerged) return undefined;
-
-    const applied: Applied | undefined = await this.applyMerged(model, context, ticket, merged);
+    const applied: Applied | undefined = await this.finishWhenAllMerged(
+      model,
+      context,
+      held,
+      pulls,
+      merged,
+    );
 
     return applied;
   }
 
-  // NOTE: the pull request's ticket, locked, unless it is done or cancelled
+  private isOfRun(pull: PullRequestRow, pulls: PullRequestRow[]): boolean {
+    const ofRun: boolean = pulls.some(({ id }) => id === pull.id);
+
+    return ofRun;
+  }
+
+  // NOTE: the ticket waits until every pull request of its run is merged
+  private async finishWhenAllMerged(
+    model: TicketsModel,
+    context: RequestContext,
+    { ticket, pull }: HeldPullRequest,
+    pulls: PullRequestRow[],
+    merged: MergedPullRequest,
+  ): Promise<Applied | undefined> {
+    const unmerged: PullRequestRow[] = pulls.filter((p) => p.id !== pull.id && !isMerged(p));
+
+    if (!this.isEmpty(unmerged)) {
+      logger.info(
+        { ...this.logFields(context, ticket), unmerged: unmerged.length, of: pulls.length },
+        'Merged a pull request; the run has more to merge',
+      );
+
+      return undefined;
+    }
+
+    const applied: Applied | undefined = await this.finishMerged(model, context, ticket, merged);
+
+    return applied;
+  }
+
+  // NOTE: the pull request and its ticket, locked, unless the ticket is done or cancelled
   private async lockPullRequestTicket(
     model: TicketsModel,
     { repo, number }: MergedPullRequest,
-  ): Promise<PipelineTicket | undefined> {
+  ): Promise<HeldPullRequest | undefined> {
     const pull: PullRequestRow | undefined = await model.getPullRequest(repo, number);
 
     if (!pull) return undefined;
@@ -193,7 +224,9 @@ export class TicketsOrchestrator {
 
     if (!ticket || this.isDone(ticket) || this.isCancelled(ticket)) return undefined;
 
-    return ticket;
+    const held: HeldPullRequest = { ticket, pull };
+
+    return held;
   }
 
   /**
@@ -201,14 +234,15 @@ export class TicketsOrchestrator {
    * the person who merged. A state that cannot take it is logged, not refused: GitHub would show
    * the delivery as failed.
    */
-  private async applyMerged(
+  private async finishMerged(
     model: TicketsModel,
     context: RequestContext,
     ticket: PipelineTicket,
     { merged_by }: MergedPullRequest,
   ): Promise<Applied | undefined> {
     const input: PipelineInput = { type: 'merged' };
-    const fits: Transition | undefined = transition(this.toState(ticket), input);
+    const state: PipelineState = this.toState(ticket);
+    const fits: Transition | undefined = transition(state, input);
 
     if (!fits) {
       logger.warn(
@@ -219,30 +253,23 @@ export class TicketsOrchestrator {
       return undefined;
     }
 
+    const decidedBy: string = this.toDecidedBy(merged_by);
+
     if (this.isCodeReview(ticket.gate))
-      await model.decideGate(ticket.gate.id, { status: 'approved' }, this.toDecidedBy(merged_by));
+      await model.decideGate(ticket.gate.id, { status: 'approved' }, decidedBy);
 
     const applied: Applied = await this.apply(model, context, ticket, input);
 
     return applied;
   }
 
-  private isPullRequest(pull: PullRequestRow, { repo, number }: MergedPullRequest): boolean {
-    const same: boolean = pull.repo === repo.toLowerCase() && pull.number === number;
-
-    return same;
-  }
-
-  private isMerged(pull: PullRequestRow): boolean {
-    return pull.merged_at !== null;
-  }
-
   private isCodeReview(gate: OpenGate | null): gate is OpenGate {
     return gate?.kind === 'code_review';
   }
 
-  private toDecidedBy(login: string): string {
-    const decidedBy: string = `${GitHub.DECIDED_BY_PREFIX}${login}`;
+  // NOTE: github:<login>, or github alone when GitHub names no one
+  private toDecidedBy(login: string | null): string {
+    const decidedBy: string = login ? `${GitHub.DECIDED_BY_PREFIX}${login}` : GitHub.PROVIDER;
 
     return decidedBy;
   }
@@ -256,8 +283,10 @@ export class TicketsOrchestrator {
   async sweep(): Promise<void> {
     const now: number = Date.now();
 
+    const mergeCutoff: number = now - env.RUN_MERGE_TIMEOUT;
+
     await this.sweepRuns(now);
-    await this.sweepMerges(now - env.RUN_MERGE_TIMEOUT);
+    await this.sweepMerges(mergeCutoff);
   }
 
   private async sweepRuns(now: number): Promise<void> {
@@ -284,7 +313,7 @@ export class TicketsOrchestrator {
 
         if (changed) logger.warn({ context, run_id: run.id }, 'Failed a run that timed out');
       } catch (err) {
-        logger.error({ err, context, run_id: run.id }, 'Failed to time out a run');
+        logger.error({ err: toLoggable(err), context, run_id: run.id }, 'Failed to time out a run');
       }
     }
   }
@@ -302,7 +331,10 @@ export class TicketsOrchestrator {
       try {
         await this.mergeAgain(context, ticketId, cutoff);
       } catch (err) {
-        logger.error({ err, context }, 'Failed to merge again a ticket left waiting for its merge');
+        logger.error(
+          { err: toLoggable(err), context },
+          'Failed to merge again a ticket left waiting for its merge',
+        );
       }
     }
   }
@@ -369,7 +401,7 @@ export class TicketsOrchestrator {
     try {
       await this.sweep();
     } catch (err) {
-      logger.error({ err }, 'Run timeout sweep failed');
+      logger.error({ err: toLoggable(err) }, 'Run timeout sweep failed');
     } finally {
       this.sweeping = undefined;
     }
@@ -427,30 +459,54 @@ export class TicketsOrchestrator {
       reported: reported.status,
     };
 
-    if (this.isIgnored(ticket, run, reported, log))
-      return { run: this.toRecord(run), changed: false };
+    if (this.isIgnored(ticket, run, reported, log)) {
+      const ignored: Recorded = { run: this.toRecord(run), changed: false };
+
+      return ignored;
+    }
 
     const checked: CheckedReport = this.checkReport(run, reported, log);
-    const { report, verdicts }: CheckedReport = checked;
-    const updated: Run = await model.updateRun(run.id, report);
+    const updated: Run = await model.updateRun(run.id, checked.report);
     const recorded: Recorded = { run: this.toRecord(updated), changed: true };
-    const { status } = report;
+    const { status } = checked.report;
 
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
     if (!isEnded(status) || this.isDone(ticket)) return recorded;
 
-    const withRun: PipelineTicket = this.withRun(ticket, updated);
-    const current: PipelineTicket = await this.saveOutput(model, withRun, updated, checked);
+    const ended: EndedRun = { run: updated, checked, status: countsAs ?? status };
+    const applied: Applied = await this.moveOn(model, context, ticket, ended);
+    const moved: Recorded = { ...recorded, applied };
+
+    return moved;
+  }
+
+  // NOTE: a run that ended moves its ticket on, once what its output carries is saved
+  private async moveOn(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: PipelineTicket,
+    { run, checked, status }: EndedRun,
+  ): Promise<Applied> {
+    const log: LogFields = this.logFields(context, ticket);
+    const withRun: PipelineTicket = this.withRun(ticket, run);
+    const current: PipelineTicket = await this.saveOutput(model, log, withRun, run, checked);
     const input: RunEndedInput = {
       type: 'run_ended',
       station: run.name,
-      status: countsAs ?? status,
-      failures: this.countFailures(current.stations, updated),
-      verdicts,
+      status,
+      failures: this.countFailures(current.stations, run),
+      verdicts: checked.verdicts,
     };
-    const applied: Applied = await this.apply(model, context, current, input, report.reason);
 
-    return { ...recorded, applied };
+    const applied: Applied = await this.apply(
+      model,
+      context,
+      current,
+      input,
+      checked.report.reason,
+    );
+
+    return applied;
   }
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one
@@ -475,12 +531,11 @@ export class TicketsOrchestrator {
   }
 
   // NOTE: the gate's ticket, locked, while the gate is still the one it waits at
-  private async lockGateTicket(model: TicketsModel, gateId: string): Promise<PipelineTicket> {
-    const gate: Gate | undefined = await model.getGate(gateId);
-
-    if (!gate) throw new NotFoundError(`Gate '${gateId}' does not exist`);
-
-    const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(gate.ticket_id, false);
+  private async lockGateTicket(
+    model: TicketsModel,
+    { id: gateId, ticket_id }: Gate,
+  ): Promise<PipelineTicket> {
+    const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticket_id, false);
 
     // NOTE: the ticket was deleted since the gate was read, and its gates with it
     if (!ticket) throw new NotFoundError(`Gate '${gateId}' does not exist`);
@@ -662,7 +717,7 @@ export class TicketsOrchestrator {
       if (applied) await this.afterCommit(context, applied);
     } catch (err) {
       logger.error(
-        { ...log, err },
+        { ...log, err: toLoggable(err) },
         'Failed to merge the pull requests; the sweep merges them again',
       );
     }
@@ -694,17 +749,9 @@ export class TicketsOrchestrator {
   // NOTE: in progress at review with no open run: review approved, and the merge not applied yet
   private isMergePending(ticket: PipelineTicket): boolean {
     const pending: boolean =
-      this.isInProgress(ticket) && this.isAtReview(ticket) && !this.hasOpenRun(ticket);
+      isInProgress(ticket.status) && isReview(ticket.station) && !this.hasOpenRun(ticket);
 
     return pending;
-  }
-
-  private isInProgress(ticket: PipelineTicket): boolean {
-    return ticket.status === 'in_progress';
-  }
-
-  private isAtReview(ticket: PipelineTicket): boolean {
-    return ticket.station === 'review';
   }
 
   private hasOpenRun(ticket: PipelineTicket): boolean {
@@ -720,7 +767,7 @@ export class TicketsOrchestrator {
     try {
       await this.pullRequests.close(log, ticket.id);
     } catch (err) {
-      logger.error({ ...log, err }, 'Failed to close the pull requests');
+      logger.error({ ...log, err: toLoggable(err) }, 'Failed to close the pull requests');
     }
   }
 
@@ -744,8 +791,8 @@ export class TicketsOrchestrator {
   }
 
   // NOTE: the fields every log line about a ticket carries
-  private logFields(context: RequestContext, ticket: LoggedTicket) {
-    const fields = { context, ticket_id: ticket.id, ticket_key: ticket.key };
+  private logFields(context: RequestContext, ticket: LoggedTicket): LogFields {
+    const fields: LogFields = { context, ticket_id: ticket.id, ticket_key: ticket.key };
 
     return fields;
   }
@@ -795,15 +842,33 @@ export class TicketsOrchestrator {
    */
   private async saveOutput(
     model: TicketsModel,
+    log: LogFields,
     ticket: PipelineTicket,
     run: Run,
     { pullRequests, risk }: CheckedReport,
   ): Promise<PipelineTicket> {
-    if (pullRequests) await model.upsertPullRequests(ticket.id, run.id, pullRequests);
+    if (pullRequests) await this.savePullRequests(model, log, run, pullRequests);
 
     const current: PipelineTicket = await this.raiseRisk(model, ticket, risk);
 
     return current;
+  }
+
+  // NOTE: one another ticket held moves to this run, and that ticket can no longer merge it
+  private async savePullRequests(
+    model: TicketsModel,
+    log: LogFields,
+    run: Run,
+    reported: ReportedPullRequest[],
+  ): Promise<void> {
+    const taken: PullRequestRow[] = await model.upsertPullRequests(log.ticket_id, run.id, reported);
+
+    for (const { repo, number, ticket_id } of taken) {
+      logger.warn(
+        { ...log, repo, number, from_ticket_id: ticket_id },
+        'Moved a pull request another ticket held to this one',
+      );
+    }
   }
 
   // NOTE: agents only raise risk and a person lowers it; an unset risk already counts as the highest
@@ -830,7 +895,7 @@ export class TicketsOrchestrator {
   // NOTE: what forge reads from the run's output, and the risk it may report
   private checkReport(run: Run, reported: RunReport, log: object): CheckedReport {
     const checked: CheckedReport = this.checkOutput(run, reported, log);
-    const risk: Risk | undefined = this.readRisk(run, checked.report);
+    const risk: Risk | undefined = this.readRisk(run, checked.report, log);
     const withRisk: CheckedReport = { ...checked, ...(risk && { risk }) };
 
     return withRisk;
@@ -871,7 +936,9 @@ export class TicketsOrchestrator {
 
     logger.warn(log, 'A succeeded code run has no pull requests; recording it as failed');
 
-    return { report: this.toFailed(report, RunReasons.INVALID_CODE_OUTPUT) };
+    const failed: CheckedReport = { report: this.toFailed(report, RunReasons.INVALID_CODE_OUTPUT) };
+
+    return failed;
   }
 
   private checkReview(report: RunReport, log: object): CheckedReport {
@@ -884,20 +951,46 @@ export class TicketsOrchestrator {
 
     logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
 
-    return { report: this.toFailed(report, RunReasons.INVALID_REVIEW_OUTPUT) };
+    const failed: CheckedReport = {
+      report: this.toFailed(report, RunReasons.INVALID_REVIEW_OUTPUT),
+    };
+
+    return failed;
   }
 
   // NOTE: optional: a missing or invalid risk is ignored and never fails the run
-  private readRisk(run: Run, report: RunReport): Risk | undefined {
+  private readRisk(run: Run, report: RunReport, log: object): Risk | undefined {
+    if (!this.isSucceeded(report) || !isAgentStation(run.name)) return undefined;
+
     const parsed: ZodSafeParseResult<RiskOutput> = riskOutputSchema.safeParse(report.output);
 
-    if (!this.isSucceeded(report) || !parsed.success || !isAgentStation(run.name)) return undefined;
+    if (!parsed.success) {
+      this.warnInvalidRisk(report, parsed.error, log);
+
+      return undefined;
+    }
 
     const reported: RiskOutput['result']['risk'] = parsed.data.result.risk;
     const reason: string = `raised by the ${STATION_AGENT_TYPES[run.name]} agent: ${reported.reason}`;
     const risk: Risk = { level: reported.level, reason: reason.slice(0, Runs.MAX_REASON_LENGTH) };
 
     return risk;
+  }
+
+  // NOTE: logged only when result.risk was sent, so the agent's output can be fixed
+  private warnInvalidRisk(report: RunReport, error: ZodError, log: object): void {
+    const sent: ZodSafeParseResult<RiskSent> = riskSentSchema.safeParse(report.output);
+
+    if (!sent.success || this.isMissing(sent.data.result.risk)) return;
+
+    logger.warn(
+      { ...log, issues: error.issues },
+      'Ignored a risk the run reported that is not valid',
+    );
+  }
+
+  private isMissing(value: unknown): boolean {
+    return value === undefined;
   }
 
   private toFailed(report: RunReport, reason: string): RunReport {

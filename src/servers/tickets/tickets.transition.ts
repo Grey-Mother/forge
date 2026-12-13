@@ -94,7 +94,7 @@ function isRejected(decision: GateDecision): boolean {
   return decision === 'rejected';
 }
 
-function isInProgress(status: TicketStatus): boolean {
+export function isInProgress(status: TicketStatus): boolean {
   return status === 'in_progress';
 }
 
@@ -102,7 +102,7 @@ function isWaiting(status: TicketStatus): boolean {
   return status === 'waiting';
 }
 
-function isReview(station: Station): boolean {
+export function isReview(station: Station): boolean {
   return station === 'review';
 }
 

@@ -1,5 +1,5 @@
 import { gates, pullRequests, stations } from '../../integrations/postgres/postgres.definitions';
-import { and, arrayContains, asc, desc, eq, inArray, lt, notExists, or, SQL } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
@@ -16,7 +16,7 @@ import { OpenGate, openGateSchema } from './tickets.types';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
-import { sql, SQLWrapper } from 'drizzle-orm';
+import { sql, SQL, SQLWrapper } from 'drizzle-orm';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
@@ -24,8 +24,14 @@ type RunColumns = Pick<StationRow, 'id' | 'name' | 'status' | 'attempt' | 'creat
 
 type TicketWithGate = { ticket: TicketRow; gate: GateRow | null };
 
-// NOTE: the list's join of each ticket to its open gate; the orchestrator keeps at most one open
-const openGateOf: SQL | undefined = and(eq(gates.ticket_id, tickets.id), eq(gates.status, 'open'));
+type LatestRun = Pick<StationRow, 'id' | 'output'>;
+
+// NOTE: a ticket's open gate, by its id or, in the list's join, its column; at most one is open
+function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
+  const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open'));
+
+  return where;
+}
 
 // NOTE: the station columns a run carries; `output` is read only where it is needed
 const runColumns = {
@@ -138,10 +144,7 @@ export class TicketsModel {
   }
 
   private async getOpenGate(ticketId: string): Promise<GateRow | null> {
-    const [row]: GateRow[] = await this.db
-      .select()
-      .from(gates)
-      .where(and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open')));
+    const [row]: GateRow[] = await this.db.select().from(gates).where(openGateOf(ticketId));
 
     return row ?? null;
   }
@@ -174,7 +177,7 @@ export class TicketsModel {
     const rows: (TicketWithGate & { total: number })[] = await this.db
       .select({ ticket: tickets, gate: gates, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(tickets)
-      .leftJoin(gates, openGateOf)
+      .leftJoin(gates, openGateOf(tickets.id))
       .where(where)
       .orderBy(order(column), order(tickets.id))
       .limit(limit)
@@ -283,8 +286,18 @@ export class TicketsModel {
     ticketId: string,
     name: AgentStation,
   ): Promise<Record<string, unknown> | undefined> {
-    const [row]: Pick<StationRow, 'output'>[] = await this.db
-      .select({ output: stations.output })
+    const run: LatestRun | undefined = await this.getLatestSucceeded(ticketId, name);
+    const output: Record<string, unknown> | undefined = run?.output ?? undefined;
+
+    return output;
+  }
+
+  private async getLatestSucceeded(
+    ticketId: string,
+    name: AgentStation,
+  ): Promise<LatestRun | undefined> {
+    const [row]: LatestRun[] = await this.db
+      .select({ id: stations.id, output: stations.output })
       .from(stations)
       .where(
         and(
@@ -296,7 +309,7 @@ export class TicketsModel {
       .orderBy(desc(stations.attempt))
       .limit(1);
 
-    return row?.output ?? undefined;
+    return row;
   }
 
   /** Raises the ticket's risk; only the orchestrator calls it, and only with a higher level. */
@@ -310,12 +323,14 @@ export class TicketsModel {
   /**
    * Saves the pull requests a code run opened, repo lower-cased. One that an earlier run (of any
    * ticket) reported moves to this run, so a report never fails on the unique (repo, number).
+   * Answers those it took from another ticket, as they were.
    */
   async upsertPullRequests(
     ticketId: string,
     runId: string,
     reported: ReportedPullRequest[],
-  ): Promise<void> {
+  ): Promise<PullRequestRow[]> {
+    const taken: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported);
     const now: number = Date.now();
     const rows: NewPullRequestRow[] = reported.map(({ repo, number, url }) => ({
       id: randomUUID(),
@@ -335,27 +350,47 @@ export class TicketsModel {
         target: [pullRequests.repo, pullRequests.number],
         set: { ticket_id: ticketId, run_id: runId, url: sql`excluded.url`, modified: now },
       });
+
+    return taken;
   }
 
-  /** The pull requests of the ticket's latest succeeded build run, the ones its merge waits for. */
-  async listPullRequests(ticketId: string): Promise<PullRequestRow[]> {
-    const latestBuild: SQLWrapper = this.db
-      .select({ id: stations.id })
-      .from(stations)
-      .where(
-        and(
-          eq(stations.ticket_id, ticketId),
-          eq(stations.name, 'build'),
-          eq(stations.status, 'succeeded'),
-        ),
-      )
-      .orderBy(desc(stations.attempt))
-      .limit(1);
+  // NOTE: the reported pull requests another ticket holds
+  private async listHeldElsewhere(
+    ticketId: string,
+    reported: ReportedPullRequest[],
+  ): Promise<PullRequestRow[]> {
+    const repos: string[] = reported.map(({ repo }) => repo.toLowerCase());
+    const numbers: number[] = reported.map(({ number }) => number);
 
     const rows: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(inArray(pullRequests.run_id, latestBuild))
+      .where(
+        and(
+          inArray(pullRequests.repo, repos),
+          inArray(pullRequests.number, numbers),
+          ne(pullRequests.ticket_id, ticketId),
+        ),
+      );
+
+    // NOTE: the query matches every repo with every number; keep the pairs reported
+    const held: PullRequestRow[] = rows.filter((row) =>
+      reported.some(({ repo, number }) => row.repo === repo.toLowerCase() && row.number === number),
+    );
+
+    return held;
+  }
+
+  /** The pull requests of the ticket's latest succeeded build run, the ones its merge waits for. */
+  async listPullRequests(ticketId: string): Promise<PullRequestRow[]> {
+    const build: LatestRun | undefined = await this.getLatestSucceeded(ticketId, 'build');
+
+    if (!build) return [];
+
+    const rows: PullRequestRow[] = await this.db
+      .select()
+      .from(pullRequests)
+      .where(eq(pullRequests.run_id, build.id))
       .orderBy(pullRequests.repo, pullRequests.number);
 
     return rows;
@@ -377,7 +412,7 @@ export class TicketsModel {
 
     await this.db
       .update(pullRequests)
-      .set({ merged_at: now, merge_error: null, modified: now })
+      .set({ merged: now, merge_error: null, modified: now })
       .where(eq(pullRequests.id, pullRequestId));
   }
 
@@ -395,6 +430,7 @@ export class TicketsModel {
       .values({ id: randomUUID(), provider, delivery_id: deliveryId, created: Date.now() })
       .onConflictDoNothing({ target: [webhookDeliveries.provider, webhookDeliveries.delivery_id] })
       .returning({ id: webhookDeliveries.id });
+
     const isNew: boolean = saved.length > 0;
 
     return isNew;

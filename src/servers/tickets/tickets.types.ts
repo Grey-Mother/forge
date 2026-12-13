@@ -1,3 +1,5 @@
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -266,6 +268,11 @@ export const riskOutputSchema = z
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
 
+// NOTE: whether a run sent result.risk at all, valid or not
+export const riskSentSchema = z.object({ result: z.object({ risk: z.unknown() }).loose() }).loose();
+
+export type RiskSent = z.infer<typeof riskSentSchema>;
+
 // NOTE: the input of a plan run: what to do, built from the ticket
 export interface PlanRunInput {
   task: string;
@@ -359,12 +366,25 @@ export interface Applied {
 // NOTE: what a log line needs of a ticket
 export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
 
-// NOTE: a pull request merged on GitHub, as its hook delivery reports it
+// NOTE: a pull request merged on GitHub, as its hook delivery reports it; merged_by is GitHub's login
 export interface MergedPullRequest {
   delivery_id: string;
   repo: string;
   number: number;
-  merged_by: string;
+  merged_by: string | null;
+}
+
+// NOTE: a pull request and its ticket, locked
+export interface HeldPullRequest {
+  ticket: PipelineTicket;
+  pull: PullRequestRow;
+}
+
+// NOTE: the fields every log line about a ticket carries
+export interface LogFields {
+  context: RequestContext;
+  ticket_id: string;
+  ticket_key: string;
 }
 
 export interface DecidedGate {
@@ -385,6 +405,13 @@ export interface CheckedReport {
   verdicts?: ReviewVerdict[];
   pullRequests?: ReportedPullRequest[];
   risk?: Risk;
+}
+
+// NOTE: a run that ended, its checked report, and the ended status the retry rules see
+export interface EndedRun {
+  run: Run;
+  checked: CheckedReport;
+  status: EndedRunStatus;
 }
 
 // NOTE: runs created (requested) or started (running) before these times are overdue

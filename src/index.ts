@@ -19,15 +19,14 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const ticketsService: TicketsService = new TicketsService(ticketsModel, producer);
-  const pullRequests: TicketsPullRequests = new TicketsPullRequests(
-    ticketsModel,
-    new GitHubClient(),
-  );
+  const github: GitHubClient = new GitHubClient();
+  const pullRequests: TicketsPullRequests = new TicketsPullRequests(ticketsModel, github);
   const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(
     ticketsModel,
     ticketsService,
     pullRequests,
   );
+
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
 
   const app = await createApplication(ticketsModel, ticketsService, orchestrator, artifactsModel);
