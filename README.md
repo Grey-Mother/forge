@@ -27,7 +27,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
-- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run and the saved artifacts
+- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
@@ -212,13 +212,10 @@ plan, build and review stations). The pod only reports on that run:
   In the transaction that records the report, each item is saved as an artifact with `user_id`
   `*` (the agent), or the artifact that already has its `url` is used and not changed, and it is
   attached to the ticket unless the ticket has it; the link's `user_id` is `*` too. The `200` is
-  the run plus `artifacts`: one stored artifact per item, in the order of the report, so an
-  artifact that existed keeps its `user_id`. It is `[]` for a report without the field, a `running`
-  report and a report that changes nothing, and it is not the full list of the ticket, which
-  `GET /v1/tickets/:id` shows. The list stays in the run's output document. An item that is not
-  valid is a `400`, and so is a `running` report that has `result.artifacts`, an empty list
-  included. A report that would leave the ticket with more than 20 artifacts is a `409` that gives
-  the count and the limit: nothing is saved, the report is not recorded and the run stays open, so
+  the run; the agent reads the ticket's artifacts from `GET /v1/tickets/:id`. The list
+  stays in the run's output document. An item that is not valid is a `400`, and so is a `running`
+  report that has `result.artifacts`, an empty list included. A report that would leave the ticket
+  with more than 20 artifacts is a `409`: nothing is saved, the report is not recorded and the run stays open, so
   the pod can send it again after a person removes artifacts from the ticket. A run that ends
   after its ticket is done is recorded, so its artifacts are saved too. The rest of `result` never
   answers `400` (forge reads `pull_requests`, `reviews` and `risk` itself, as above), and a

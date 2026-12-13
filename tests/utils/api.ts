@@ -93,11 +93,6 @@ class API {
   ): Promise<AxiosResponse<any>> {
     const url: string = `v1/tickets/${id}/runs/${runId}`;
     const response: AxiosResponse<any> = await this.client.patch(url, body, { headers });
-    const saved: Artifact[] = response.data?.artifacts ?? [];
-    const ids: string[] = saved.map(({ id: artifactId }: Artifact) => artifactId);
-
-    // NOTE: a report can create artifacts, so afterAll deletes them too
-    this.createdArtifacts.push(...ids);
 
     return response;
   }
@@ -136,8 +131,26 @@ class API {
 
   // NOTE: tickets go first: an artifact cannot be deleted while a ticket has it
   async deleteCreated(): Promise<void> {
+    await this.addTicketArtifacts();
     await this.deleteCreatedTickets();
     await this.deleteCreatedArtifacts();
+  }
+
+  // NOTE: a run report can create artifacts, so the artifacts of every created ticket are deleted too
+  private async addTicketArtifacts(): Promise<void> {
+    const headers: Record<string, string> = {
+      'x-request-id': randomUUID(),
+      'x-user-id': randomUUID(),
+    };
+    const responses: AxiosResponse<any>[] = await Promise.all(
+      this.created.map((id: string) => this.getTicketById(id, headers)),
+    );
+    const ids: string[] = responses.flatMap(({ data }: AxiosResponse<any>) =>
+      (data.artifacts ?? []).map(({ id }: Artifact) => id),
+    );
+    const unique: Set<string> = new Set([...this.createdArtifacts, ...ids]);
+
+    this.createdArtifacts.splice(0, this.createdArtifacts.length, ...unique);
   }
 
   // NOTE: one after the other, so their `created` times and ids follow the order of the list
