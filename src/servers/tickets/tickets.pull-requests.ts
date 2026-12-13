@@ -99,7 +99,7 @@ export class TicketsPullRequests {
   // NOTE: another replica or a person may have merged it first, so it counts as merged if it is now
   private async recordFailure(log: object, pull: PullRequestRow, err: unknown): Promise<boolean> {
     const { id, repo, number }: PullRequestRow = pull;
-    const merged: boolean = await this.isMergedOnGitHub(pull);
+    const merged: boolean = await this.isMergedOnGitHub(log, pull);
 
     if (merged) {
       await this.ticketsModel.setMerged(id);
@@ -116,12 +116,16 @@ export class TicketsPullRequests {
   }
 
   // NOTE: a read that fails counts as not merged
-  private async isMergedOnGitHub({ repo, number }: PullRequestRow): Promise<boolean> {
+  private async isMergedOnGitHub(log: object, { repo, number }: PullRequestRow): Promise<boolean> {
     try {
       const { merged }: GitHubPullRequest = await this.github.getPullRequest(repo, number);
 
       return merged;
-    } catch {
+    } catch (err) {
+      const error: string = toGitHubError(err);
+
+      logger.warn({ ...log, repo, number, error }, 'Failed to read whether a pull request merged');
+
       return false;
     }
   }
