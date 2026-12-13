@@ -1,15 +1,25 @@
 import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
+import { codeResultOf, createTicket, getTicket, inReview } from '../utils/pipeline';
+import { newPullRequest, PullRequestRef, reviewResultOf } from '../utils/pipeline';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
+import { deliver, pullRequestEvent } from '../utils/hooks';
 import { buildAgentArtifact } from '../utils/builders';
+import { shownPullRequestOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
+import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
+import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 
+beforeAll(async function () {
+  await githubFake.serve();
+});
+
 afterAll(async function () {
-  await API.deleteCreated();
+  await tearDown();
 });
 
 describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function () {
@@ -25,6 +35,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       ...ticket,
       status: 'waiting',
       stations: [{ ...run, status: 'succeeded' }],
+      gate: { id: expect.any(String), kind: 'plan_approval', created: expect.any(String) },
       artifacts,
       modified: expect.any(String),
     };
@@ -594,6 +605,74 @@ describe('When a run reports artifacts for a ticket at its limit of artifacts', 
       status: HttpStatusCodes.OK,
       body: { ...run, status: 'succeeded', artifacts: [saved] },
     });
+  });
+});
+
+describe('When a run reports artifacts with what the pipeline reads from its result', function () {
+  let input: CreateArtifactInput;
+  let pull: PullRequestRef;
+  let saved: Artifact;
+
+  beforeEach(function () {
+    githubFake.reset();
+
+    input = buildArtifactInput();
+    saved = buildAgentArtifact(input);
+    pull = newPullRequest();
+  });
+
+  it('should save the artifacts and the pull requests of a code run, and move the ticket on', async function () {
+    const created: Ticket = await createTicket('R0');
+    const [run]: StationRecord[] = created.stations;
+    const pullRequests: Record<string, unknown> = codeResultOf([pull]);
+    const report: object = { status: 'succeeded', result: { ...pullRequests, artifacts: [input] } };
+    const { status, data: body }: AxiosResponse<any> = await API.reportRun(
+      created.id,
+      run.id,
+      report,
+    );
+
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: { ...run, status: 'succeeded', artifacts: [saved] },
+    });
+
+    const { station, pull_requests, artifacts }: Ticket = await getTicket(created.id);
+
+    expect({ station, pull_requests, artifacts }).toEqual({
+      station: 'review',
+      pull_requests: [shownPullRequestOf(pull)],
+      artifacts: body.artifacts,
+    });
+  });
+
+  it('should save the artifacts of a run that ends after its ticket is done, and keep the ticket done', async function () {
+    const reviewing: Ticket = await inReview([pull]);
+    const event: string = pullRequestEvent(pull, 'octocat');
+
+    await deliver(event);
+
+    const done: Ticket = await getTicket(reviewing.id);
+    const run: StationRecord = done.stations[done.stations.length - 1];
+    const reviews: Record<string, unknown> = reviewResultOf([pull]);
+    const report: object = { status: 'succeeded', result: { ...reviews, artifacts: [input] } };
+    const { status, data: body }: AxiosResponse<any> = await API.reportRun(done.id, run.id, report);
+
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: { ...run, status: 'succeeded', artifacts: [saved] },
+    });
+
+    const expected: Ticket = {
+      ...done,
+      status: 'done',
+      stations: [...done.stations.slice(0, -1), { ...run, status: 'succeeded' }],
+      artifacts: body.artifacts,
+    };
+
+    const after: Ticket = await getTicket(done.id);
+
+    expect(after).toEqual(expected);
   });
 });
 

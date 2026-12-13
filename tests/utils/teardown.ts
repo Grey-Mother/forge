@@ -5,7 +5,7 @@ import DB from './db';
 
 // NOTE: after a suite that served the GitHub fake: deletes what it created, then closes and stops
 export async function tearDown(): Promise<void> {
-  await API.deleteCreatedTickets();
+  await API.deleteCreated();
   await deleteDeliveries();
   await DB.close();
   await GitHub.stop();
