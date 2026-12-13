@@ -611,6 +611,11 @@ How migrations run:
   chart does this with a Job, see [Deploying with Helm](#deploying-with-helm).
 - Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
 
+**The history restarts at `0001_init`.** GM-025 replaced every earlier migration with one baseline,
+`0001_init`, that holds the whole schema; the next migration is `0002_...`. A database that ran the
+old migrations cannot take it: drop and recreate it (local devstack, any dev environment), then run
+the migrations again. The "never edit a deployed migration" rule applies from this baseline on.
+
 ## OpenAPI validation
 
 Requests to ticket and artifact routes are validated by `openapi-validator-middleware` using `src/docs/swagger.yaml`. The file is hand-written and is the source of truth for the HTTP contract: change it first, then the types and handlers.
