@@ -86,17 +86,21 @@ describe('POST /v1/tickets/:id/artifacts', function () {
       ]);
 
       const attached: object[] = responses.map(({ status, data: body }) => ({ status, body }));
-      const { data: first }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
-      const { data: second }: AxiosResponse<Ticket> = await API.getTicketById(other.id, headers);
+      const reads: AxiosResponse<any>[] = await Promise.all([
+        API.getTicketById(ticket.id, headers),
+        API.getTicketById(other.id, headers),
+      ]);
+
+      const read: object[] = reads.map(({ status, data: body }) => ({ status, body }));
 
       expect(attached).toEqual([
         { status: HttpStatusCodes.CREATED, body: artifact },
         { status: HttpStatusCodes.CREATED, body: artifact },
       ]);
 
-      expect([first, second]).toEqual([
-        { ...ticket, artifacts: [artifact] },
-        { ...other, artifacts: [artifact] },
+      expect(read).toEqual([
+        { status: HttpStatusCodes.OK, body: { ...ticket, artifacts: [artifact] } },
+        { status: HttpStatusCodes.OK, body: { ...other, artifacts: [artifact] } },
       ]);
     });
 
@@ -109,14 +113,17 @@ describe('POST /v1/tickets/:id/artifacts', function () {
       );
 
       const statuses: number[] = responses.map(({ status }) => status).sort();
-      const { data: body }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+      const { status, data: body }: AxiosResponse<any> = await API.getTicketById(
+        ticket.id,
+        headers,
+      );
 
       expect(statuses).toEqual([
         ...Array.from({ length: attaches - 1 }, () => HttpStatusCodes.OK),
         HttpStatusCodes.CREATED,
       ]);
 
-      expect(body).toEqual(expected);
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
     });
   });
 
@@ -145,14 +152,20 @@ describe('POST /v1/tickets/:id/artifacts', function () {
         headers,
       );
 
-      const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+      const { status: readStatus, data: read }: AxiosResponse<any> = await API.getTicketById(
+        ticket.id,
+        headers,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Artifact '${artifactId}' does not exist` },
       });
 
-      expect(read).toEqual(ticket);
+      expect({ status: readStatus, body: read }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: ticket,
+      });
     });
 
     it('should reject a non-uuid ticket id with 400', async function () {
@@ -210,6 +223,10 @@ describe('When a ticket reaches its limit of artifacts', function () {
   let extra: Artifact;
   let ticket: Ticket;
 
+  // NOTE: parallel attaches can share a timestamp, so their order on the ticket is not known
+  const byId = (a: Artifact, b: Artifact): number => a.id.localeCompare(b.id);
+  const isCreated = ({ status }: AxiosResponse<any>): boolean => status === HttpStatusCodes.CREATED;
+
   beforeEach(async function () {
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     ticketInput = buildTicketInput();
@@ -230,7 +247,10 @@ describe('When a ticket reaches its limit of artifacts', function () {
       headers,
     );
 
-    const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+    const { status: readStatus, data: read }: AxiosResponse<any> = await API.getTicketById(
+      ticket.id,
+      headers,
+    );
 
     expect(statuses).toEqual(Array.from({ length: LIMIT }, () => HttpStatusCodes.CREATED));
     expect({ status, body }).toEqual({
@@ -238,7 +258,10 @@ describe('When a ticket reaches its limit of artifacts', function () {
       body: { description: `Ticket '${ticket.id}' already has ${LIMIT} artifacts` },
     });
 
-    expect(read).toEqual(expected);
+    expect({ status: readStatus, body: read }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: expected,
+    });
   });
 
   it('should still return 200 for an artifact the full ticket has', async function () {
@@ -264,14 +287,23 @@ describe('When a ticket reaches its limit of artifacts', function () {
     );
 
     const statuses: number[] = responses.map(({ status }) => status).sort();
-    const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+    const created: AxiosResponse<Artifact>[] = responses.filter(isCreated);
+    const attached: Artifact[] = created.map(({ data: artifact }) => artifact).sort(byId);
+    const expected: Ticket = { ...ticket, artifacts: attached };
+    const { status, data: read }: AxiosResponse<Ticket> = await API.getTicketById(
+      ticket.id,
+      headers,
+    );
+
+    const sorted: Artifact[] = [...read.artifacts].sort(byId);
+    const body: Ticket = { ...read, artifacts: sorted };
 
     expect(statuses).toEqual([
       ...Array.from({ length: LIMIT }, () => HttpStatusCodes.CREATED),
       HttpStatusCodes.CONFLICT,
     ]);
 
-    expect(read.artifacts).toHaveLength(LIMIT);
+    expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
   });
 });
 
@@ -302,13 +334,21 @@ describe('DELETE /v1/tickets/:id/artifacts/:artifact_id', function () {
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });
 
-      const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+      const { status: readStatus, data: read }: AxiosResponse<any> = await API.getTicketById(
+        ticket.id,
+        headers,
+      );
+
       const { status: getStatus, data: getBody }: AxiosResponse<any> = await API.getArtifactById(
         artifact.id,
         headers,
       );
 
-      expect(read).toEqual(ticket);
+      expect({ status: readStatus, body: read }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: ticket,
+      });
+
       expect({ status: getStatus, body: getBody }).toEqual({
         status: HttpStatusCodes.OK,
         body: artifact,
@@ -327,10 +367,16 @@ describe('DELETE /v1/tickets/:id/artifacts/:artifact_id', function () {
         headers,
       );
 
-      const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(other.id, headers);
+      const { status: readStatus, data: read }: AxiosResponse<any> = await API.getTicketById(
+        other.id,
+        headers,
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });
-      expect(read).toEqual(expected);
+      expect({ status: readStatus, body: read }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: expected,
+      });
     });
   });
 
@@ -479,14 +525,20 @@ describe('When deleting an artifact that tickets have, or a ticket that has arti
       headers,
     );
 
-    const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+    const { status: readStatus, data: read }: AxiosResponse<any> = await API.getTicketById(
+      ticket.id,
+      headers,
+    );
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.CONFLICT,
       body: { description: `Artifact '${artifact.id}' is attached to a ticket` },
     });
 
-    expect(read).toEqual(expected);
+    expect({ status: readStatus, body: read }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: expected,
+    });
   });
 
   it('should delete the artifact with 204 after it is removed from the ticket', async function () {

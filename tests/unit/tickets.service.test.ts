@@ -376,10 +376,12 @@ describe('When attaching an artifact to a ticket', function () {
     countArtifacts,
     attachArtifact,
   };
+
   // NOTE: runs the work with the mocks, as the model bound to the transaction
   const transaction: Mock = vi.fn((work: (model: TicketsModel) => unknown) =>
     work(locked as TicketsModel),
   );
+
   const ticketsModel: TicketsModel = { transaction } as unknown as TicketsModel;
   const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
   let ticket: PipelineTicket;
@@ -444,6 +446,7 @@ describe('When attaching an artifact to a ticket', function () {
     const expected: ConflictError = new ConflictError(
       `Ticket '${ticket.id}' already has ${Artifacts.MAX_PER_TICKET} artifacts`,
     );
+
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
 
     const result: Promise<AttachedArtifact> = ticketsService.attachArtifact(ctx, {
@@ -510,6 +513,7 @@ describe('When removing an artifact from a ticket', function () {
     const expected: NotFoundError = new NotFoundError(
       `Artifact '${artifactId}' is not attached to ticket '${ticketId}'`,
     );
+
     detachArtifact.mockResolvedValue(false);
 
     const result: Promise<void> = ticketsService.detachArtifact(ctx);
