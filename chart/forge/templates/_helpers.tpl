@@ -83,9 +83,8 @@ for open requests, plus 10 seconds to close its Postgres and Kafka clients.
 {{- end }}
 
 {{/*
-The environment of the API container and of the migration Job. Forge requires every variable
-below and does not start when one is missing. The migration script reads the same settings, so
-it needs all of them too, not only the database's.
+The environment of the API container: every setting of src/helpers/env.ts, so the chart's values,
+not the code's defaults, are what runs.
 */}}
 {{- define "forge.env" -}}
 {{- if not (has (int .Values.kafka.acks) (list -1 1)) }}
@@ -100,11 +99,7 @@ it needs all of them too, not only the database's.
 - { name: SERVER_SHUTDOWN_DELAY, value: {{ int64 .Values.shutdown.delayMs | quote }} }
 - { name: SERVER_SHUTDOWN_TIMEOUT, value: {{ int64 .Values.shutdown.timeoutMs | quote }} }
 - { name: EXIT_ON_PROCESS_ERROR, value: {{ .Values.exitOnProcessError | quote }} }
-- name: DATABASE_URL
-  valueFrom:
-    secretKeyRef:
-      name: {{ required "postgres.urlSecret.name is required: the Secret with the Postgres connection string" .Values.postgres.urlSecret.name }}
-      key: {{ required "postgres.urlSecret.key is required" .Values.postgres.urlSecret.key }}
+{{ include "forge.databaseUrlEnv" . }}
 - { name: DATABASE_STATEMENT_TIMEOUT, value: {{ int64 .Values.postgres.statementTimeoutMs | quote }} }
 - { name: KAFKA_HOST, value: {{ include "forge.kafkaBrokers" . | quote }} }
 - { name: KAFKA_ACKS, value: {{ int64 .Values.kafka.acks | quote }} }
@@ -129,4 +124,24 @@ it needs all of them too, not only the database's.
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
 {{- end }}
+{{- end }}
+
+{{/*
+The environment of the migration Job: only what src/integrations/postgres/migrate.env.ts reads, so
+the Job mounts neither the GitHub App's key nor anything else of the API's.
+*/}}
+{{- define "forge.migrateEnv" -}}
+{{ include "forge.databaseUrlEnv" . }}
+- { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+{{- with .Values.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{- define "forge.databaseUrlEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "postgres.urlSecret.name is required: the Secret with the Postgres connection string" .Values.postgres.urlSecret.name }}
+      key: {{ required "postgres.urlSecret.key is required" .Values.postgres.urlSecret.key }}
 {{- end }}

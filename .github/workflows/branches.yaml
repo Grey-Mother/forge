@@ -96,15 +96,15 @@ jobs:
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 > /dev/null
           helm template grey-mother chart/forge --set 'global.kafka.brokers={a:9092,b:9092}' > /dev/null
-      # Every variable in env.ts but GITHUB_WEBHOOK_SECRET is required, so one the chart does not set
-      # stops the pod at startup. The chart sets that one too, from an optional Secret key.
-      - name: Sets every variable Forge requires
+      # The chart sets every variable of env.ts, the optional ones too, so its values are what runs:
+      # a missing required one stops the pod at startup, a missing optional one runs the code's default.
+      - name: Sets every variable of env.ts
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
           missing=0
           for name in $(grep -oE '^  [A-Z][A-Z0-9_]*:' src/helpers/env.ts | tr -d ' :'); do
             if ! grep -Eq "name: $name(,|$)" rendered.yaml; then
-              echo "::error::$name is required by src/helpers/env.ts, but chart/forge does not set it."
+              echo "::error::$name is in src/helpers/env.ts, but chart/forge does not set it."
               missing=1
             fi
           done
@@ -121,6 +121,15 @@ jobs:
           paths=$(grep -E '^ +(- )?path(Type)?:' ingress.yaml | tr '\n' ' ' | tr -s ' ')
           if [ "$paths" != " - path: /v1/hooks/github pathType: Exact " ]; then
             echo "::error::The Ingress must route only the exact path /v1/hooks/github, got: $paths"
+            exit 1
+          fi
+      - name: The migration Job gets only DATABASE_URL and LOG_LEVEL
+        run: |
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 \
+            --show-only templates/migrate-job.yaml > migrate-job.yaml
+          names=$(grep -oE '^ +- (\{ )?name: [A-Z][A-Z0-9_]*' migrate-job.yaml | grep -oE '[A-Z][A-Z0-9_]*$' | tr '\n' ' ')
+          if [ "$names" != "DATABASE_URL LOG_LEVEL " ]; then
+            echo "::error::The migration Job must set only DATABASE_URL and LOG_LEVEL, got: $names"
             exit 1
           fi
       - name: Refuses to render without Kafka brokers

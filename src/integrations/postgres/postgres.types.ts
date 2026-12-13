@@ -12,3 +12,4 @@ export type ArtifactRow = typeof artifacts.$inferSelect;
 export type TicketArtifactRow = typeof ticketArtifacts.$inferSelect;
 export type PullRequestRow = typeof pullRequests.$inferSelect;
 export type NewPullRequestRow = typeof pullRequests.$inferInsert;
+export type MigrateEnv = Readonly<{ DATABASE_URL: string; LOG_LEVEL: string }>;
