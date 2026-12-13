@@ -1,4 +1,5 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
+import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { AddressInfo } from 'net';
 import dotenv from 'dotenv';
@@ -26,11 +27,18 @@ export interface FakePullRequest {
   failClose?: boolean;
 }
 
+// NOTE: a JSON body forge sends; only the fields the fake reads are named
+export interface FakeBody {
+  state?: FakePullRequest['state'];
+  variables?: { id?: string };
+  [field: string]: unknown;
+}
+
 export interface FakeRequest {
   method: string;
   path: string;
   authorization?: string;
-  body?: Record<string, any>;
+  body?: FakeBody;
 }
 
 type Reply = { status: number; body: unknown };
@@ -38,7 +46,7 @@ type Reply = { status: number; body: unknown };
 interface Route {
   method: string;
   pattern: RegExp;
-  handle: (match: RegExpMatchArray, body?: Record<string, any>) => Reply;
+  handle: (match: RegExpMatchArray, body?: FakeBody) => Reply;
 }
 
 export class GitHubFake {
@@ -75,6 +83,7 @@ export class GitHubFake {
     },
     { method: 'POST', pattern: /\/graphql$/, handle: (_m, body) => this.graphql(body) },
   ];
+
   private server?: Server;
   private tokens: number = 0;
   // NOTE: while set, merge calls are recorded but not answered
@@ -93,14 +102,22 @@ export class GitHubFake {
 
     await new Promise<void>((resolve) => server.listen(port, resolve));
 
-    const { port: listening } = server.address() as AddressInfo;
+    const address: string | AddressInfo | null = server.address();
 
-    return `http://127.0.0.1:${listening}`;
+    if (!isAddressInfo(address)) throw new Error('The GitHub fake is not listening on a port');
+
+    const url: string = `http://127.0.0.1:${address.port}`;
+
+    return url;
   }
 
   // NOTE: for integration tests: on GITHUB_API_URL's port, where the running forge calls GitHub
   async serve(): Promise<void> {
-    const port: number = Number(new URL(process.env.GITHUB_API_URL as string).port);
+    const apiUrl: string | undefined = process.env.GITHUB_API_URL;
+
+    if (!apiUrl) throw new Error('GITHUB_API_URL is not set');
+
+    const port: number = Number(new URL(apiUrl).port);
 
     await this.start(port);
   }
@@ -162,12 +179,13 @@ export class GitHubFake {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body: Record<string, any> | undefined = await readBody(req);
+    const body: FakeBody | undefined = await readBody(req);
     const path: string = new URL(req.url ?? '/', 'http://github').pathname;
     const method: string = req.method ?? 'GET';
     const route: Route | undefined = this.routes.find(
       (r) => r.method === method && r.pattern.test(path),
     );
+
     const match: RegExpMatchArray | null = route ? path.match(route.pattern) : null;
 
     this.requests.push({ method, path, authorization: req.headers.authorization, body });
@@ -188,7 +206,7 @@ export class GitHubFake {
         : { status: HttpStatusCodes.NOT_FOUND, body: { message: 'Not Found' } };
 
     res.statusCode = reply.status;
-    res.setHeader('Content-Type', 'application/json');
+    res.setHeader(Headers.CONTENT_TYPE, Common.JSON_TYPE);
     res.end(JSON.stringify(reply.body));
   }
 
@@ -236,7 +254,7 @@ export class GitHubFake {
     };
   }
 
-  private updatePull([, repo, number]: RegExpMatchArray, body?: Record<string, any>): Reply {
+  private updatePull([, repo, number]: RegExpMatchArray, body?: FakeBody): Reply {
     const pull: FakePullRequest = this.getPullState(repo, Number(number));
 
     if (pull.failClose)
@@ -263,8 +281,8 @@ export class GitHubFake {
     };
   }
 
-  private graphql(body?: Record<string, any>): Reply {
-    const node: [string, number] | undefined = this.nodes.get(body?.variables?.id);
+  private graphql(body?: FakeBody): Reply {
+    const node: [string, number] | undefined = this.nodes.get(body?.variables?.id ?? '');
 
     if (!node)
       return {
@@ -285,14 +303,19 @@ function keyOf(repo: string, number: number): string {
   return `${repo.toLowerCase()}#${number}`;
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, any> | undefined> {
+function isAddressInfo(address: string | AddressInfo | null): address is AddressInfo {
+  return typeof address === 'object' && address !== null;
+}
+
+async function readBody(req: IncomingMessage): Promise<FakeBody | undefined> {
   const chunks: Buffer[] = [];
 
   for await (const chunk of req) chunks.push(chunk);
 
   const text: string = Buffer.concat(chunks).toString();
+  const body: FakeBody | undefined = text ? JSON.parse(text) : undefined;
 
-  return text ? JSON.parse(text) : undefined;
+  return body;
 }
 
 export default new GitHubFake();

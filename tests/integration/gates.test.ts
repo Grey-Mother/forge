@@ -166,6 +166,7 @@ describe('PATCH /v1/gates/:id', function () {
         { status: decision, comment },
         headers,
       );
+
       const decided: Gate = {
         id: gate.id,
         ticket_id: waiting.id,
@@ -179,7 +180,13 @@ describe('PATCH /v1/gates/:id', function () {
       };
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: decided });
-      expect((await API.getGateById(gate.id, headers)).data).toEqual(decided);
+
+      const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
+
+      expect({ status: read.status, body: read.data }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: decided,
+      });
 
       const after: Ticket = await getTicket(waiting.id);
 
@@ -187,6 +194,7 @@ describe('PATCH /v1/gates/:id', function () {
         ...moved,
         gate: null,
       });
+
       expect(
         after.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
       ).toEqual(runs);
@@ -215,9 +223,17 @@ describe('PATCH /v1/gates/:id', function () {
 
       const { status, data: body } = await API.decideGate(gate.id, { status: 'approved' }, headers);
 
-      expect({ status, body: { status: body.status, comment: body.comment } }).toEqual({
+      expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { status: 'approved', comment: null },
+        body: {
+          ...gate,
+          ticket_id: waiting.id,
+          status: 'approved',
+          decided_by: userId,
+          decided: expect.any(String),
+          comment: null,
+          modified: expect.any(String),
+        },
       });
     });
 
@@ -235,6 +251,7 @@ describe('PATCH /v1/gates/:id', function () {
         kind: 'plan_approval',
         created: expect.any(String),
       });
+
       expect(await listed()).toEqual(gate);
 
       await API.decideGate(gate.id, { status: 'approved' }, headers);
@@ -252,9 +269,16 @@ describe('PATCH /v1/gates/:id', function () {
         API.decideGate(gate.id, { status: 'approved' }, headers),
       ]);
 
-      expect(responses.map(({ status }) => status).toSorted()).toEqual([
-        HttpStatusCodes.OK,
-        HttpStatusCodes.CONFLICT,
+      const answers: { status: number; body: unknown }[] = responses
+        .map(({ status, data: body }) => ({ status, body }))
+        .toSorted((a, b) => a.status - b.status);
+
+      expect(answers).toEqual([
+        { status: HttpStatusCodes.OK, body: expect.objectContaining({ status: 'approved' }) },
+        {
+          status: HttpStatusCodes.CONFLICT,
+          body: { description: `Gate '${gate.id}' was already decided` },
+        },
       ]);
 
       const after: Ticket = await getTicket(waiting.id);
@@ -281,7 +305,13 @@ describe('PATCH /v1/gates/:id', function () {
         body: { description: `Gate '${gate.id}' was already decided` },
       });
       expect(await getTicket(waiting.id)).toEqual(before);
-      expect((await API.getGateById(gate.id, headers)).data.status).toBe('approved');
+
+      const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
+
+      expect({ status: read.status, body: read.data }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: expect.objectContaining({ id: gate.id, status: 'approved', decided_by: userId }),
+      });
     });
 
     it('should return 404 for a gate that does not exist', async function () {
@@ -349,6 +379,7 @@ describe('PATCH /v1/gates/:id', function () {
           status: HttpStatusCodes.BAD_REQUEST,
           body: { description },
         });
+
         expect((await getTicket(waiting.id)).gate).toEqual(gate);
       },
     );

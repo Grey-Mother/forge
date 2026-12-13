@@ -1,35 +1,41 @@
+import { GitHub, Headers } from '../../src/helpers/constants';
 import { createHmac, randomUUID } from 'crypto';
 import { PullRequestRef } from './pipeline';
 import { AxiosResponse } from 'axios';
 import dotenv from 'dotenv';
 import API from './api';
+import DB from './db';
 
 dotenv.config({ path: `.env`, quiet: true });
 
 // NOTE: delivers GitHub webhook events to the running forge, signed with its webhook secret
+
+// NOTE: every X-GitHub-Delivery sent, so afterAll deletes the rows forge saved for them
+const deliveryIds: Set<string> = new Set();
 
 export function sign(
   body: string,
   secret: string = process.env.GITHUB_WEBHOOK_SECRET ?? '',
 ): string {
   const hmac: string = createHmac('sha256', secret).update(body).digest('hex');
-  const signature: string = `sha256=${hmac}`;
+  const signature: string = `${GitHub.SIGNATURE_PREFIX}${hmac}`;
 
   return signature;
 }
 
-// NOTE: a pull_request event's body, by default for a pull request that was merged
+// NOTE: a pull_request event's body, by default for a pull request `login` merged
 export function pullRequestEvent(
   { repo, number }: PullRequestRef,
-  login: string,
+  login: string | null,
   { action = 'closed', merged = true }: { action?: string; merged?: boolean } = {},
 ): string {
+  const mergedBy: { login: string } | null = merged && login ? { login } : null;
   const body: string = JSON.stringify({
     action,
     number,
-    pull_request: { number, merged, merged_by: merged ? { login } : null },
+    pull_request: { number, merged, merged_by: mergedBy },
     repository: { full_name: repo },
-    sender: { login },
+    sender: { login: login ?? 'web-flow' },
   });
 
   return body;
@@ -42,17 +48,30 @@ export function pullRequestEvent(
 export async function deliver(
   body: string,
   headers: Record<string, string | undefined> = {},
-): Promise<AxiosResponse<any>> {
+): Promise<AxiosResponse<unknown>> {
   const sent: [string, string | undefined][] = Object.entries({
-    'X-GitHub-Delivery': randomUUID(),
-    'X-GitHub-Event': 'pull_request',
-    'X-Hub-Signature-256': sign(body),
+    [Headers.X_GITHUB_DELIVERY]: randomUUID(),
+    [Headers.X_GITHUB_EVENT]: GitHub.HOOK_EVENT,
+    [Headers.X_HUB_SIGNATURE_256]: sign(body),
     ...headers,
   });
-  const kept: Record<string, string | undefined> = Object.fromEntries(
-    sent.filter(([, value]) => value !== undefined),
+
+  const kept: Record<string, string> = Object.fromEntries(
+    sent.filter((header): header is [string, string] => header[1] !== undefined),
   );
-  const response: AxiosResponse<any> = await API.sendGitHubHook(body, kept);
+
+  const deliveryId: string | undefined = kept[Headers.X_GITHUB_DELIVERY];
+
+  if (deliveryId) deliveryIds.add(deliveryId);
+
+  const response: AxiosResponse<unknown> = await API.sendGitHubHook(body, kept);
 
   return response;
+}
+
+// NOTE: through the database: no API deletes a delivery
+export async function deleteDeliveries(): Promise<void> {
+  await DB.deleteDeliveries([...deliveryIds]);
+
+  deliveryIds.clear();
 }

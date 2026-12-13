@@ -1,15 +1,10 @@
-import {
-  atCodeReview,
-  codeResultOf,
-  createTicket,
-  getTicket,
-  newPullRequest,
-} from '../utils/pipeline';
 import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { atCodeReview, codeResultOf, createTicket, getTicket } from '../utils/pipeline';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { openGateOf, PullRequestRef, stateOf, succeed } from '../utils/pipeline';
-import { deliver, pullRequestEvent } from '../utils/hooks';
+import { newPullRequest, openGateOf, PullRequestRef } from '../utils/pipeline';
+import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { Headers } from '../../src/helpers/constants';
+import { stateOf, succeed } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -17,12 +12,16 @@ import GitHub from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
 
+// NOTE: the running forge's RUN_MERGE_TIMEOUT, read from the same .env
+const mergeTimeout: number = Number(process.env.RUN_MERGE_TIMEOUT);
+
 beforeAll(async function () {
   await GitHub.serve();
 });
 
 afterAll(async function () {
   await API.deleteCreatedTickets();
+  await deleteDeliveries();
   await DB.close();
   await GitHub.stop();
 });
@@ -32,6 +31,7 @@ describe('Merging a ticket', function () {
   let userId: string;
   let pull: PullRequestRef;
   let other: PullRequestRef;
+  let login: string;
 
   // NOTE: GitHub's merge calls for a pull request, by the path forge calls with the repo lower-cased
   function mergesOf({ repo, number }: PullRequestRef): unknown[] {
@@ -56,6 +56,7 @@ describe('Merging a ticket', function () {
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: userId };
     pull = newPullRequest();
     other = newPullRequest('Grey-Mother/agent');
+    login = `octocat-${uuid()}`;
   });
 
   it('should squash-merge an R0 ticket once its review approves, and finish it at deploy', async function () {
@@ -77,14 +78,18 @@ describe('Merging a ticket', function () {
 
     expect(mergesOf(pull)).toEqual([]);
 
-    const { status } = await API.decideGate(gate.id, { status: 'approved' }, headers);
+    const { status, data: body } = await API.decideGate(gate.id, { status: 'approved' }, headers);
 
-    expect(status).toBe(HttpStatusCodes.OK);
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: expect.objectContaining({ id: gate.id, status: 'approved', decided_by: userId }),
+    });
     expect(stateOf(await getTicket(waiting.id))).toEqual({
       status: 'done',
       station: 'deploy',
       gate: null,
     });
+
     expect(mergesOf(pull)).toHaveLength(1);
   });
 
@@ -116,6 +121,7 @@ describe('Merging a ticket', function () {
       station: 'deploy',
       gate: null,
     });
+
     expect(mergesOf(pull)).toHaveLength(1);
     expect(mergesOf(other)).toHaveLength(2);
     expect(await rowOf(other)).toMatchObject({ merged: expect.any(Number), merge_error: null });
@@ -125,23 +131,28 @@ describe('Merging a ticket', function () {
     const waiting: Ticket = await atCodeReview([pull, other]);
 
     // NOTE: merged by hand already, so it is not closed
-    await deliver(pullRequestEvent(pull, `octocat-${uuid()}`));
+    await deliver(pullRequestEvent(pull, login));
 
-    const { status } = await API.decideGate(
+    const { status, data: body } = await API.decideGate(
       openGateOf(waiting).id,
       { status: 'rejected' },
       headers,
     );
+
     const closes: unknown[] = [pull, other].map(({ repo, number }) =>
-      GitHub.requestsTo('PATCH', repo.toLowerCase(), number).map(({ body }) => body),
+      GitHub.requestsTo('PATCH', repo.toLowerCase(), number).map(({ body: sent }) => sent),
     );
 
-    expect(status).toBe(HttpStatusCodes.OK);
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: expect.objectContaining({ status: 'rejected', decided_by: userId }),
+    });
     expect(stateOf(await getTicket(waiting.id))).toEqual({
       status: 'cancelled',
       station: 'review',
       gate: null,
     });
+
     expect(closes).toEqual([[], [{ state: 'closed' }]]);
     expect(GitHub.getPullState(other.repo, other.number).state).toBe('closed');
   });
@@ -159,24 +170,66 @@ describe('Merging a ticket', function () {
 
     await vi.waitFor(() => expect(mergesOf(pull)).toHaveLength(1));
 
-    const hooked: AxiosResponse = await deliver(pullRequestEvent(pull, `octocat-${uuid()}`));
+    const hooked: AxiosResponse = await deliver(pullRequestEvent(pull, login));
     const finished: Ticket = await getTicket(waiting.id);
 
     release();
 
     const decided: AxiosResponse = await deciding;
 
-    expect([hooked.status, decided.status]).toEqual([HttpStatusCodes.OK, HttpStatusCodes.OK]);
+    expect([
+      { status: hooked.status, body: hooked.data },
+      { status: decided.status, body: decided.data },
+    ]).toEqual([
+      { status: HttpStatusCodes.OK, body: 'OK' },
+      {
+        status: HttpStatusCodes.OK,
+        body: expect.objectContaining({ status: 'approved', decided_by: userId }),
+      },
+    ]);
     expect(stateOf(finished)).toEqual({ status: 'done', station: 'deploy', gate: null });
     expect(await getTicket(waiting.id)).toEqual(finished);
-    expect((await API.getGateById(gate.id, headers)).data).toMatchObject({
-      status: 'approved',
-      decided_by: userId,
+  });
+
+  it('should merge again, once, a ticket left waiting for its merge past RUN_MERGE_TIMEOUT', async function () {
+    const created: Ticket = await createTicket('R0');
+    const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
+    const reviewRun: StationRecord = built.stations[built.stations.length - 1];
+
+    // NOTE: through the database: the review run succeeds and the ticket is left merge-pending, as
+    // when forge stops between committing a review and merging; no API can leave it there
+    await DB.succeedRun(reviewRun.id);
+    await DB.backdateTicket(created.id, mergeTimeout + 1_000);
+
+    await vi.waitFor(
+      async () => expect(stateOf(await getTicket(created.id))).toMatchObject({ status: 'done' }),
+      { timeout: 10_000, interval: 250 },
+    );
+
+    expect(stateOf(await getTicket(created.id))).toEqual({
+      status: 'done',
+      station: 'deploy',
+      gate: null,
     });
+    expect([mergesOf(pull), mergesOf(other)]).toEqual([
+      [{ merge_method: 'squash', commit_title: GitHub.getPullState(pull.repo, pull.number).title }],
+      [
+        {
+          merge_method: 'squash',
+          commit_title: GitHub.getPullState(other.repo, other.number).title,
+        },
+      ],
+    ]);
   });
 });
 
 describe('Raising risk from a run', function () {
+  let pull: PullRequestRef;
+
+  beforeEach(function () {
+    pull = newPullRequest();
+  });
+
   it('should open plan_approval when an R1 plan reports R2', async function () {
     const created: Ticket = await createTicket('R1');
     const result: Record<string, unknown> = {
@@ -197,7 +250,6 @@ describe('Raising risk from a run', function () {
   });
 
   it('should open code_review instead of merging when an R0 review reports R1', async function () {
-    const pull: PullRequestRef = newPullRequest();
     const created: Ticket = await createTicket('R0');
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
     const result: Record<string, unknown> = {
@@ -217,6 +269,7 @@ describe('Raising risk from a run', function () {
       risk: { level: 'R1', reason: 'raised by the review agent: changes a public API' },
       runs: ['build:succeeded', 'review:succeeded'],
     });
+
     expect(GitHub.requestsTo('PUT', pull.repo.toLowerCase(), pull.number, '/merge')).toEqual([]);
   });
 });

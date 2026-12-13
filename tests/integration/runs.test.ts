@@ -3,6 +3,7 @@ import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.type
 import { AgentStation, AgentType } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
+import { newPullRequest, PullRequestRef } from '../utils/pipeline';
 import { Headers } from '../../src/helpers/constants';
 import { setTimeout as sleep } from 'timers/promises';
 import HttpStatusCodes from 'http-status-codes';
@@ -233,6 +234,13 @@ describe('When a ticket goes through its pipeline', function () {
 
 describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
   describe('2xx', function () {
+    let pull: PullRequestRef;
+
+    beforeEach(function () {
+      // NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
+      pull = newPullRequest('Grey-Mother/Forge');
+    });
+
     it('should change state once for a duplicate report', async function () {
       const ticket: Ticket = await createTicket();
       const [planRun] = ticket.stations;
@@ -384,13 +392,13 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     );
 
     it('should save the pull requests of a code run, and move one a newer run reports again to that run', async function () {
-      const number: number = Math.floor(Math.random() * 1_000_000_000);
-      const pullRequest: Record<string, unknown> = {
-        repo: 'Grey-Mother/Forge',
-        number,
-        url: `https://github.com/Grey-Mother/Forge/pull/${number}`,
+      const { repo, number } = pull;
+      const url: string = `https://github.com/${repo}/pull/${number}`;
+      const result: Record<string, unknown> = {
+        ...codeResult,
+        pull_requests: [{ repo, number, url }],
       };
-      const result: Record<string, unknown> = { ...codeResult, pull_requests: [pullRequest] };
+
       const first: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
       const second: Ticket = await createTicket({ ...ticketInput, risk: { level: 'R0' } });
       const [firstRun] = first.stations;
@@ -398,10 +406,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       await API.reportRun(first.id, firstRun.id, outputOf(first, firstRun, 'code', result));
 
+      // NOTE: read from the database: no API returns pull requests
       expect(await DB.getPullRequest('grey-mother/forge', number)).toMatchObject({
         ticket_id: first.id,
         run_id: firstRun.id,
-        url: pullRequest.url,
+        url,
         merged: null,
         merge_error: null,
       });
