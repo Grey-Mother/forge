@@ -1463,8 +1463,10 @@ components:
         twice, none held by another ticket still in the pipeline; one of an ended ticket moves to this
         run), and otherwise the run is recorded as failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
         ticket's raises it, with reason "raised by the <agent_type> agent: <reason>", and a lower,
-        equal or invalid one is ignored. Only status is checked here. The whole document is stored as
-        it is, so the agent can add fields. Up to 10 MB.
+        equal or invalid one is ignored. Only status is checked here: forge checks result.pull_requests,
+        result.reviews and result.risk itself, and records a run with a bad one as failed (and retries
+        it) instead of answering 400. The whole document is stored as it is, so the agent can add
+        fields. Up to 10 MB.
       required:
         - status
       properties:

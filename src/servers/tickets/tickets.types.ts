@@ -126,7 +126,6 @@ export const decideGateSchema = z.object({
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
 
-// Do not use ZodObject as a type here, so ticketSchema keeps its full inferred type
 // NOTE: a pull request of the ticket's latest succeeded build run, as the ticket shows it
 export const ticketPullRequestSchema = z
   .object({
@@ -140,6 +139,7 @@ export const ticketPullRequestSchema = z
 
 export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
 
+// Do not use ZodObject as a type here, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
     id: z.uuid(),
@@ -269,7 +269,8 @@ export interface RunReport {
   reason?: string;
 }
 
-// NOTE: the part of a review run's output forge reads: one verdict per pull request
+// NOTE: agent results are free-form: a bad one fails the run, to be retried, rather than a 400
+
 // NOTE: a review run's verdict on one pull request of the run
 export const pullRequestReviewSchema = z
   .object({
@@ -290,6 +291,7 @@ export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
   request_changes: 2,
 };
 
+// NOTE: the part of a review run's output forge reads: one verdict per pull request
 export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
   .loose();
