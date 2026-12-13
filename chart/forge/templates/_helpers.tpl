@@ -133,7 +133,7 @@ the Job mounts neither the GitHub App's key nor anything else of the API's.
 {{- define "forge.migrateEnv" -}}
 {{ include "forge.databaseUrlEnv" . }}
 - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
-{{- with .Values.extraEnv }}
+{{- with .Values.migrations.extraEnv }}
 {{ toYaml . }}
 {{- end }}
 {{- end }}

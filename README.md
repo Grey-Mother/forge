@@ -378,7 +378,8 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `logLevel`                                          | `info`                           | `LOG_LEVEL`.                                                                |
 | `replicaCount`                                      | `1`                              | Number of API pods.                                                         |
 | `shutdown.delayMs`, `shutdown.timeoutMs`            | `5000`, `30000`                  | `SERVER_SHUTDOWN_DELAY` and `SERVER_SHUTDOWN_TIMEOUT`.                      |
-| `extraEnv`                                          | `[]`                             | More environment variables, as Kubernetes `env` entries.                    |
+| `extraEnv`                                          | `[]`                             | More environment variables for the API only, as Kubernetes `env` entries.   |
+| `migrations.extraEnv`                               | `[]`                             | More environment variables for the migration Job only, e.g. `PGSSLMODE`.    |
 | `resources`                                         | 100m CPU, 128Mi to 384Mi         | The container's requests and limits.                                        |
 
 How the chart runs Forge:
@@ -388,7 +389,7 @@ How the chart runs Forge:
   meanwhile. A migration must therefore work with the previous version's code. When the Job fails,
   the install or upgrade stops and the Job stays: `kubectl logs job/<release>-migrate` says why.
   `helm rollback` does not undo a migration. The Job gets only `DATABASE_URL` and `LOG_LEVEL`
-  (and `extraEnv`): not the Kafka settings, not the GitHub App's key.
+  (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
 - **Probes.** Readiness asks `/health`, so a pod that cannot reach Postgres gets no requests.
   Liveness only checks that the port answers, so a Postgres outage does not restart the pods.
 - **Security.** The pod runs as a non-root user with a read-only file system and no Kubernetes API
