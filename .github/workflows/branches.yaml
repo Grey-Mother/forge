@@ -177,6 +177,11 @@ jobs:
             echo "::error::Enabled, the NetworkPolicy must let only the agent pods into port 3000, ingress only."
             exit 1
           fi
+          # A selector with empty matchLabels would match every pod: the peer must be skipped.
+          if ! np --set-json 'networkPolicy.ui.podSelector={"matchLabels":{}}' | diff expected.yaml -; then
+            echo "::error::A peer whose selector has empty matchLabels must be skipped, not let every pod in."
+            exit 1
+          fi
           if ! np --set ingress.enabled=true --set ingress.host=forge.example.com | grep -q 'name: ingress-nginx'; then
             echo "::error::With ingress.enabled, the NetworkPolicy must let the ingress controller in."
             exit 1

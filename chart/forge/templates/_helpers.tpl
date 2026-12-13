@@ -24,6 +24,15 @@ chart name, so a release called "forge" is not named "forge-forge".
 3000
 {{- end }}
 
+{{/*
+"true" when a label selector selects something: matchLabels or matchExpressions not empty. An
+empty one, {} or { matchLabels: {} }, would match every pod (or every namespace).
+*/}}
+{{- define "forge.selectorSet" -}}
+{{- $selector := . | default dict }}
+{{- if or (get $selector "matchLabels") (get $selector "matchExpressions") }}true{{- end }}
+{{- end }}
+
 {{- define "forge.image" -}}
 {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
 {{- end }}

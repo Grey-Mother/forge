@@ -2,7 +2,7 @@
 {{- $peers := list .Values.networkPolicy.agents .Values.networkPolicy.ui }}
 {{- if .Values.ingress.enabled }}
 {{- $controller := .Values.networkPolicy.ingressController }}
-{{- if not (or $controller.namespaceSelector $controller.podSelector) }}
+{{- if not (or (include "forge.selectorSet" $controller.namespaceSelector) (include "forge.selectorSet" $controller.podSelector)) }}
 {{- fail "ingress.enabled is true but networkPolicy.ingressController has no selector: the NetworkPolicy would drop GitHub's webhook deliveries. Set its namespaceSelector or podSelector to your ingress controller's pods" }}
 {{- end }}
 {{- $peers = append $peers $controller }}
@@ -11,11 +11,11 @@
 {{- /* A peer with both selectors empty is skipped: an empty selector would match every pod. */}}
 {{- range $peers }}
 {{- $peer := dict }}
-{{- with .namespaceSelector }}
-{{- $_ := set $peer "namespaceSelector" . }}
+{{- if include "forge.selectorSet" .namespaceSelector }}
+{{- $_ := set $peer "namespaceSelector" .namespaceSelector }}
 {{- end }}
-{{- with .podSelector }}
-{{- $_ := set $peer "podSelector" . }}
+{{- if include "forge.selectorSet" .podSelector }}
+{{- $_ := set $peer "podSelector" .podSelector }}
 {{- end }}
 {{- if $peer }}
 {{- $from = append $from $peer }}
