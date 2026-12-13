@@ -1,12 +1,12 @@
 import { gates, pullRequests, stations } from '../../integrations/postgres/postgres.definitions';
+import { and, arrayContains, asc, desc, eq, inArray, lt, or, SQL } from 'drizzle-orm';
+import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { and, arrayContains, asc, desc, eq, inArray, lt, or, SQL, sql } from 'drizzle-orm';
 import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './tickets.types';
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
 import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
-import { NewPullRequestRow } from '../../integrations/postgres/postgres.types';
 import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
 import { tickets } from '../../integrations/postgres/postgres.definitions';
 import { DecideGateInput, Gate, gateSchema } from './tickets.types';
@@ -15,6 +15,7 @@ import { OpenGate, openGateSchema } from './tickets.types';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
+import { sql, SQLWrapper } from 'drizzle-orm';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
@@ -333,6 +334,57 @@ export class TicketsModel {
         target: [pullRequests.repo, pullRequests.number],
         set: { ticket_id: ticketId, run_id: runId, url: sql`excluded.url`, modified: now },
       });
+  }
+
+  /** The pull requests of the ticket's latest succeeded build run, the ones its merge waits for. */
+  async listPullRequests(ticketId: string): Promise<PullRequestRow[]> {
+    const latestBuild: SQLWrapper = this.db
+      .select({ id: stations.id })
+      .from(stations)
+      .where(
+        and(
+          eq(stations.ticket_id, ticketId),
+          eq(stations.name, 'build'),
+          eq(stations.status, 'succeeded'),
+        ),
+      )
+      .orderBy(desc(stations.attempt))
+      .limit(1);
+
+    const rows: PullRequestRow[] = await this.db
+      .select()
+      .from(pullRequests)
+      .where(inArray(pullRequests.run_id, latestBuild))
+      .orderBy(pullRequests.repo, pullRequests.number);
+
+    return rows;
+  }
+
+  // NOTE: repo is matched lower-cased, as it is stored
+  async getPullRequest(repo: string, number: number): Promise<PullRequestRow | undefined> {
+    const [row]: PullRequestRow[] = await this.db
+      .select()
+      .from(pullRequests)
+      .where(and(eq(pullRequests.repo, repo.toLowerCase()), eq(pullRequests.number, number)));
+
+    return row;
+  }
+
+  // NOTE: also clears the merge_error a failed merge left, once a retry merged it
+  async setMerged(pullRequestId: string): Promise<void> {
+    const now: number = Date.now();
+
+    await this.db
+      .update(pullRequests)
+      .set({ merged_at: now, merge_error: null, modified: now })
+      .where(eq(pullRequests.id, pullRequestId));
+  }
+
+  async setMergeError(pullRequestId: string, mergeError: string): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({ merge_error: mergeError, modified: Date.now() })
+      .where(eq(pullRequests.id, pullRequestId));
   }
 
   async createGate(ticketId: string, kind: GateKind): Promise<Gate> {

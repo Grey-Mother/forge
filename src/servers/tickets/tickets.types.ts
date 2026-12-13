@@ -349,10 +349,15 @@ export interface RequestedRun extends Run {
   name: AgentStation;
 }
 
+// NOTE: `actions` are the move's actions: those that call out run after the commit
 export interface Applied {
   ticket: Ticket;
   requested: RequestedRun[];
+  actions: PipelineAction[];
 }
+
+// NOTE: what a log line needs of a ticket
+export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
 
 export interface DecidedGate {
   gate: Gate;

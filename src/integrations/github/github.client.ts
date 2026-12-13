@@ -4,6 +4,7 @@ import axios, { AxiosInstance, isAxiosError } from 'axios';
 import { GitHub, Headers } from '../../helpers/constants';
 import { InstallationToken } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
+import { GitHubError } from './github.types';
 import { env } from '../../helpers/env';
 
 /**
@@ -132,6 +133,20 @@ export class GitHubClient {
 
     return jwt;
   }
+}
+
+/**
+ * GitHub's own message for a failed call, e.g. "Pull Request is not mergeable", else the error's.
+ * Log this, never the error itself: its request carries the installation token.
+ */
+export function toGitHubError(err: unknown): string {
+  const answered: string | undefined = isAxiosError<GitHubError>(err)
+    ? err.response?.data?.message
+    : undefined;
+  const thrown: string = err instanceof Error ? err.message : String(err);
+  const message: string = answered ?? thrown;
+
+  return message;
 }
 
 /** GitHub's GraphQL URL for a REST API URL: /graphql beside it, or /api/graphql on Enterprise. */

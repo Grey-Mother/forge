@@ -1,4 +1,5 @@
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { randomUUID } from 'crypto';
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
@@ -72,4 +73,24 @@ export function buildArtifactUrl(): string {
   const url: string = `https://docs.example.com/plans/${randomUUID()}`;
 
   return url;
+}
+
+// NOTE: a pull request row of a code run, open and not merged yet
+export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullRequestRow {
+  const now: number = Date.now();
+  const number: number = overrides.number ?? 87;
+
+  return {
+    id: randomUUID(),
+    ticket_id: randomUUID(),
+    run_id: randomUUID(),
+    repo: 'grey-mother/forge',
+    number,
+    url: `https://github.com/grey-mother/forge/pull/${number}`,
+    merged_at: null,
+    merge_error: null,
+    created: now,
+    modified: now,
+    ...overrides,
+  };
 }
