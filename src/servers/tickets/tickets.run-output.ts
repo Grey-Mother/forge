@@ -42,11 +42,7 @@ export async function checkReport(
   return withRisk;
 }
 
-/**
- * A succeeded code run must list pull requests it may take and a succeeded review run carry
- * verdicts. One that does not is recorded as failed with its output kept, so the normal retry
- * rules apply and the cause stays on the run.
- */
+// NOTE: a bad output fails the run, its output kept, so the retry rules apply and show why
 async function checkOutput(
   model: TicketsModel,
   ticket: PipelineTicket,

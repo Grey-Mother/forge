@@ -64,11 +64,7 @@ export class TicketsMerges {
     }
   }
 
-  /**
-   * Merges the ticket's pull requests on GitHub, then feeds merged or merge_failed through the
-   * pipeline under the ticket's lock. A merge that throws leaves the ticket merge-pending, for the
-   * sweep to merge again.
-   */
+  // NOTE: a merge that throws leaves the ticket merge-pending, so the sweep merges it again
   private async merge(context: RequestContext, ticket: LoggedTicket): Promise<void> {
     const log: LogFields = logFields(context, ticket);
 
@@ -88,10 +84,7 @@ export class TicketsMerges {
     }
   }
 
-  /**
-   * Only while the ticket still waits for this merge: the hook may have finished it first. Merged
-   * is read from the pull request rows under the lock, not from what the merge call answered.
-   */
+  // NOTE: merged is read from the rows under the lock: the hook may have finished it first
   private async applyMerge(
     model: TicketsModel,
     context: RequestContext,
@@ -168,11 +161,7 @@ export class TicketsMerges {
     }
   }
 
-  /**
-   * Merges a ticket still merge-pending past the cutoff when read again under its lock. A ticket
-   * another transaction holds is skipped (SKIP LOCKED); one it claims has its modified bumped, so
-   * other replicas skip it too. Safe to repeat: merged pull requests are skipped.
-   */
+  // NOTE: SKIP LOCKED, then bump modified, so one replica merges it; merged ones are skipped
   private async mergeAgain(
     context: RequestContext,
     ticketId: string,

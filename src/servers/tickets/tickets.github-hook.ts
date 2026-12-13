@@ -17,11 +17,7 @@ export class TicketsGitHubHook {
     private readonly merges: TicketsMerges,
   ) {}
 
-  /**
-   * Applies a pull request merged on GitHub in one transaction with its delivery, so a redelivery
-   * changes nothing and a failure saves neither. The ticket is locked before its pull requests are
-   * counted, so two deliveries at once for a two-repo run cannot each miss the other's merge.
-   */
+  // NOTE: with its delivery in one transaction, the ticket locked first: a redelivery is a no-op
   async mergedOnGitHub(context: RequestContext, merged: MergedPullRequest): Promise<void> {
     const applied: Applied | undefined = await this.ticketsModel.transaction(async (model) => {
       const isNew: boolean = await model.saveDelivery(GitHub.PROVIDER, merged.delivery_id);
@@ -124,6 +120,7 @@ export class TicketsGitHubHook {
     // NOTE: read again under the lock: a run of another ticket may have taken it meanwhile
     const moved: boolean = await this.hasMoved(model, pull);
 
+    // NOTE: recurses once: a pull request moves only off an ended ticket, to a live one it stays on
     if (moved) {
       const relocked: HeldPullRequest | undefined = await this.lockPullRequestTicket(model, merged);
 
@@ -144,11 +141,7 @@ export class TicketsGitHubHook {
     return moved;
   }
 
-  /**
-   * Feeds merged once every pull request is merged, closing an open code_review gate as approved by
-   * the person who merged. A state that cannot take it is logged, not refused: GitHub would show
-   * the delivery as failed.
-   */
+  // NOTE: a state that cannot take it is logged, not refused, or GitHub shows the delivery failed
   private async finishMerged(
     model: TicketsModel,
     context: RequestContext,

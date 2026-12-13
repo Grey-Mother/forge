@@ -14,11 +14,7 @@ export class TicketsGates {
     private readonly merges: TicketsMerges,
   ) {}
 
-  /**
-   * Decides an open gate and moves its ticket on, in one transaction under the ticket's lock, so the
-   * gate closes with the move or not at all. Only the ticket's open gate can be decided: a gate
-   * decided since, also by a request at the same time, is 409.
-   */
+  // NOTE: one transaction under the ticket's lock: the gate closes with the move, or a 409
   async decideGate(ctx: Context, input: DecideGateInput): Promise<Gate> {
     const context: RequestContext = ctx.context;
     const open: Gate = ctx.state.gate;
