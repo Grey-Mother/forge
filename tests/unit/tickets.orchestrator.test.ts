@@ -276,6 +276,32 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it.each([
+      { name: 'succeeded', status: 'succeeded' },
+      { name: 'failed', status: 'failed' },
+    ] as const)(
+      'should record a $name report on a run of a done ticket without moving the ticket',
+      async function ({ status }) {
+        const run: Run = buildRun({ name: 'review', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          status: 'done',
+          station: 'deploy',
+          stations: [run],
+        });
+        const output: Record<string, unknown> = { result: { reviews: [{ verdict: 'approve' }] } };
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, run, { status, output });
+
+        expect(reported).toEqual({ run: { ...toRecord(run), status }, changed: true });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, { status, output });
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      },
+    );
+
     it('should answer not found for a ticket that does not exist', async function () {
       const ticketId: string = randomUUID();
 
