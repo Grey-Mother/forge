@@ -1204,6 +1204,29 @@ describe('TicketsOrchestrator', function () {
       return ticket;
     }
 
+    it('should lock the ticket a pull request moved to while the first lock was taken', async function () {
+      const ended: PipelineTicket = buildPipelineTicket({ status: 'cancelled', station: 'review' });
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review' });
+      const moved: PullRequestRow = buildPullRequest({ ticket_id: ticket.id });
+
+      model.getPullRequest
+        .mockResolvedValueOnce({ ...moved, ticket_id: ended.id })
+        .mockResolvedValueOnce(moved);
+      model.getByIdForUpdate.mockResolvedValueOnce(ended);
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.getByIdForUpdate.mock.calls).toEqual([
+        [ended.id, false],
+        [ticket.id, false],
+      ]);
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        expect.objectContaining({ status: 'done', station: 'deploy' }),
+        expect.any(Array),
+      );
+    });
+
     // NOTE: unreachable over the API: a ticket with a succeeded build run is always at review
     it('should log a merge the ticket cannot take, record the pull request merged and not throw', async function () {
       const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'build' });
@@ -1235,7 +1258,11 @@ describe('TicketsOrchestrator', function () {
 
       await orchestrator.mergedOnGitHub(context, merged);
 
-      expect(model.getPullRequest).toHaveBeenCalledExactlyOnceWith('Grey-Mother/Forge', 87);
+      // NOTE: read again under the ticket's lock, by the stored lower-cased repo
+      expect(model.getPullRequest.mock.calls).toEqual([
+        ['Grey-Mother/Forge', 87],
+        ['grey-mother/forge', 87],
+      ]);
       expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
         gate.id,
         { status: 'approved' },

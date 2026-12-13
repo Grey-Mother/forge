@@ -17,6 +17,7 @@ import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { LIVE_TICKET_STATUSES } from './tickets.types';
 import { Postgres } from '../../integrations/postgres';
+import { ConflictError } from '../../helpers/errors';
 import { sql, SQL, SQLWrapper } from 'drizzle-orm';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
@@ -27,7 +28,8 @@ type TicketWithGate = { ticket: TicketRow; gate: GateRow | null };
 
 type LatestRun = Pick<StationRow, 'id' | 'output'>;
 
-// NOTE: a ticket's open gate, by its id or, in the list's join, its column; at most one is open
+// NOTE: a ticket's open gate, by its id or, in the list's join, its column. gates_open_idx allows one
+// per kind; one per ticket holds because a gate opens only on waiting, and waiting ends at its decision
 function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
   const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open'));
 
@@ -567,6 +569,9 @@ export class TicketsModel {
       .where(and(eq(gates.id, gateId), eq(gates.status, 'open')))
       .returning();
 
+    // NOTE: callers lock and check the gate first; without the lock a decided gate is a conflict
+    if (!row) throw new ConflictError(`Gate '${gateId}' was already decided`);
+
     const gate: Gate = this.toGate(row);
 
     return gate;
@@ -600,8 +605,11 @@ export class TicketsModel {
       .innerJoin(tickets, eq(tickets.id, stations.ticket_id))
       .where(
         and(
-          eq(tickets.status, 'in_progress'),
-          eq(tickets.station, stations.name),
+          // NOTE: a done ticket's run, still open when it was merged, times out too; the ticket stays done
+          or(
+            and(eq(tickets.status, 'in_progress'), eq(tickets.station, stations.name)),
+            eq(tickets.status, 'done'),
+          ),
           or(
             and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)),
             and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
@@ -636,6 +644,7 @@ export class TicketsModel {
           notExists(openRun),
         ),
       )
+      .orderBy(asc(tickets.modified))
       .limit(Runs.SWEEP_LIMIT);
 
     const ids: string[] = rows.map(({ id }) => id);

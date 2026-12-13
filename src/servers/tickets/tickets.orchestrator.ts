@@ -216,19 +216,35 @@ export class TicketsOrchestrator {
   // NOTE: the pull request and its ticket, locked, unless the ticket is done or cancelled
   private async lockPullRequestTicket(
     model: TicketsModel,
-    { repo, number }: MergedPullRequest,
+    merged: MergedPullRequest,
   ): Promise<HeldPullRequest | undefined> {
-    const pull: PullRequestRow | undefined = await model.getPullRequest(repo, number);
+    const pull: PullRequestRow | undefined = await model.getPullRequest(merged.repo, merged.number);
 
     if (!pull) return undefined;
 
     const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(pull.ticket_id, false);
+
+    // NOTE: read again under the lock: a run of another ticket may have taken it meanwhile
+    const moved: boolean = await this.hasMoved(model, pull);
+
+    if (moved) {
+      const relocked: HeldPullRequest | undefined = await this.lockPullRequestTicket(model, merged);
+
+      return relocked;
+    }
 
     if (!ticket || this.isDone(ticket) || this.isCancelled(ticket)) return undefined;
 
     const held: HeldPullRequest = { ticket, pull };
 
     return held;
+  }
+
+  private async hasMoved(model: TicketsModel, pull: PullRequestRow): Promise<boolean> {
+    const current: PullRequestRow | undefined = await model.getPullRequest(pull.repo, pull.number);
+    const moved: boolean = current?.ticket_id !== pull.ticket_id;
+
+    return moved;
   }
 
   /**

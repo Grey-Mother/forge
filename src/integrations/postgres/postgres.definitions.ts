@@ -126,7 +126,12 @@ export const pullRequests = pgTable(
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  (table) => [unique().on(table.repo, table.number)],
+  // NOTE: run_id for listPullRequests (every merge, hook and close), ticket_id for cascade deletes
+  (table) => [
+    unique().on(table.repo, table.number),
+    index('pull_requests_run_id_idx').on(table.run_id),
+    index('pull_requests_ticket_id_idx').on(table.ticket_id),
+  ],
 );
 
 // NOTE: one row per webhook delivery forge applied, so a redelivery changes nothing
