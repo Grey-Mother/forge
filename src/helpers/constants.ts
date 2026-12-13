@@ -73,6 +73,13 @@ export const CodeOutputProblems = {
   HELD_BY_LIVE_TICKET: 'a pull request another live ticket holds',
 } as const;
 
+// NOTE: the merge_error of a pull request forge refuses to merge
+export const MergeRefusals = {
+  CLOSED: 'closed without being merged',
+  FORK: 'from a fork',
+  NOT_THE_APP: 'not opened by the forge App',
+} as const;
+
 export const Runs = {
   // NOTE: the agent's error is stored up to MAX_REASON_LENGTH, and logged up to LOGGED_REASON_LENGTH
   MAX_REASON_LENGTH: 2_000,
@@ -108,7 +115,10 @@ export const GitHub = {
   ENTERPRISE_GRAPHQL_PATH: '/api/graphql',
   GRAPHQL_PATH: '/graphql',
   MERGE_METHOD: 'squash',
-  STATE: { CLOSED: 'closed' },
+  STATE: { OPEN: 'open', CLOSED: 'closed' },
+  APP_PATH: '/app',
+  // NOTE: the App's bot user is its slug and this suffix, e.g. forge[bot]
+  BOT_SUFFIX: '[bot]',
   // NOTE: the hook's body limit; pull_request payloads are far smaller, GitHub's own cap is 25 MB
   HOOK_BODY_LIMIT_BYTES: 5 * 1024 * 1024,
   // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body

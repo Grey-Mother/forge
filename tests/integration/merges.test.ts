@@ -138,6 +138,23 @@ describe('Merging a ticket', function () {
     });
   });
 
+  it('should not merge an R0 pull request a person opened, and open code_review with why', async function () {
+    const created: Ticket = await createTicket('R0');
+    const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
+
+    githubFake.setPull(pull.repo, pull.number, { author: 'octocat' });
+
+    const refused: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
+    const gate: OpenGate = openGateOf(refused);
+
+    expect(stateOf(refused)).toEqual({ status: 'waiting', station: 'review', gate });
+    expect(gate.kind).toBe('code_review');
+    expect(githubFake.mergesOf(pull)).toEqual([]);
+    expect(refused.pull_requests).toEqual([
+      shownPullRequestOf(pull, { merged: null, merge_error: 'not opened by the forge App' }),
+    ]);
+  });
+
   it('should cancel a ticket whose code_review is rejected and close its unmerged pull requests', async function () {
     const waiting: Ticket = await atCodeReview([pull, other]);
     const gate: OpenGate = openGateOf(waiting);

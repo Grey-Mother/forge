@@ -1,6 +1,7 @@
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
+import { GitHub, MergeRefusals } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { isEmpty } from '../../helpers/utils';
@@ -80,9 +81,19 @@ export class TicketsPullRequests {
 
     if (remote.merged) return;
 
+    await this.checkMergeable(remote);
+
     if (remote.draft) await this.github.markReadyForReview(remote.node_id);
 
     await this.github.squashMerge(repo, number, remote.title);
+  }
+
+  // NOTE: an agent may report any number in the ticket's repositories; forge merges only its own
+  private async checkMergeable(remote: GitHubPullRequest): Promise<void> {
+    const botLogin: string = await this.github.getBotLogin();
+    const refusal: string | undefined = findRefusal(remote, botLogin);
+
+    if (refusal) throw new Error(refusal);
   }
 
   // NOTE: another replica or a person may have merged it first, so it counts as merged if it is now
@@ -124,6 +135,39 @@ export class TicketsPullRequests {
       logger.warn({ ...log, repo, number, error }, 'Failed to close a pull request');
     }
   }
+}
+
+// NOTE: why forge will not merge it, or undefined: it must be open, from its own repo, by the App
+function findRefusal(remote: GitHubPullRequest, botLogin: string): string | undefined {
+  if (!isOpen(remote)) return MergeRefusals.CLOSED;
+
+  if (!isFromBaseRepo(remote)) return MergeRefusals.FORK;
+
+  if (!isOpenedBy(remote, botLogin)) return MergeRefusals.NOT_THE_APP;
+
+  return undefined;
+}
+
+function isOpen({ state }: GitHubPullRequest): boolean {
+  const open: boolean = state === GitHub.STATE.OPEN;
+
+  return open;
+}
+
+// NOTE: a head repo that was deleted is null, so it counts as a fork
+function isFromBaseRepo({ head, base }: GitHubPullRequest): boolean {
+  const headRepo: string | undefined = head.repo?.full_name.toLowerCase();
+  const baseRepo: string = base.repo.full_name.toLowerCase();
+  const same: boolean = headRepo === baseRepo;
+
+  return same;
+}
+
+function isOpenedBy({ user }: GitHubPullRequest, botLogin: string): boolean {
+  const author: string | undefined = user?.login.toLowerCase();
+  const opened: boolean = author === botLogin.toLowerCase();
+
+  return opened;
 }
 
 export function isMerged(pull: PullRequestRow): boolean {

@@ -5,7 +5,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
-import { GitHubFake } from '../utils/github';
+import { BOT_LOGIN, GitHubFake } from '../utils/github';
 import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -176,6 +176,49 @@ describe('TicketsPullRequests', function () {
         },
         'Failed to merge a pull request',
       );
+    });
+
+    it.each([
+      {
+        name: 'opened by a person',
+        remote: { author: 'octocat' },
+        error: 'not opened by the forge App',
+      },
+      { name: 'from a fork', remote: { headRepo: 'octocat/forge' }, error: 'from a fork' },
+      { name: 'whose head repo was deleted', remote: { headRepo: null }, error: 'from a fork' },
+      {
+        name: 'closed',
+        remote: { state: 'closed' as const },
+        error: 'closed without being merged',
+      },
+    ])(
+      'should refuse to merge a pull request $name and keep why',
+      async function ({ remote, error }) {
+        const pull: PullRequestRow = buildPullRequest({ repo: 'grey-mother/forge', number: 7 });
+
+        lists(pull);
+        github.setPull(pull.repo, pull.number, remote);
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.requestsTo('PUT', pull.repo, pull.number, '/merge')).toEqual([]);
+        expect(model.setMerged).not.toHaveBeenCalled();
+        expect(model.setMergeError).toHaveBeenCalledExactlyOnceWith(pull.id, error);
+      },
+    );
+
+    it("should merge a pull request of the App's bot and of the base repo, in any letters", async function () {
+      const pull: PullRequestRow = buildPullRequest({ repo: 'grey-mother/forge', number: 7 });
+
+      lists(pull);
+      github.setPull(pull.repo, pull.number, {
+        author: BOT_LOGIN.toUpperCase(),
+        headRepo: 'Grey-Mother/Forge',
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+      expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(pull.id);
     });
 
     it('should retry only the pull requests a failed merge left unmerged, and clear their error', async function () {

@@ -19,12 +19,18 @@ const BAD_CREDENTIALS: Reply = {
 };
 
 const MINTED_TOKEN: RegExp = /^Bearer token-(\d+)$/;
+const APP_SLUG: string = 'forge-test';
+// NOTE: the login of the App's bot, which opens every pull request the fake was not told about
+export const BOT_LOGIN: string = `${APP_SLUG}[bot]`;
 
 export interface FakePullRequest {
   title: string;
   draft: boolean;
   merged: boolean;
   state: 'open' | 'closed';
+  author: string;
+  // NOTE: the repo the head branch is in, the base repo unless told; null once it was deleted
+  headRepo: string | null;
   // NOTE: the status and message the merge call answers instead of merging
   failMerge?: { status: number; message: string };
   // NOTE: the merge call fails, yet the pull request is merged (another replica or a person)
@@ -66,6 +72,7 @@ export class GitHubFake {
       handle: () => this.orgInstallation(),
     },
     { method: 'GET', pattern: /\/users\/[^/]+\/installation$/, handle: () => this.installation() },
+    { method: 'GET', pattern: /\/app$/, handle: () => this.app() },
     {
       method: 'POST',
       pattern: /\/app\/installations\/\d+\/access_tokens$/,
@@ -168,6 +175,8 @@ export class GitHubFake {
       draft: false,
       merged: false,
       state: 'open',
+      author: BOT_LOGIN,
+      headRepo: repo,
     };
 
     return pull;
@@ -266,8 +275,17 @@ export class GitHubFake {
         draft: pull.draft,
         merged: pull.merged,
         state: pull.state,
+        user: { login: pull.author },
+        head: { repo: pull.headRepo && { full_name: pull.headRepo } },
+        base: { repo: { full_name: repo } },
       },
     };
+  }
+
+  private app(): Reply {
+    const reply: Reply = { status: HttpStatusCodes.OK, body: { slug: APP_SLUG } };
+
+    return reply;
   }
 
   private updatePull([, repo, number]: RegExpMatchArray, body?: FakeBody): Reply {

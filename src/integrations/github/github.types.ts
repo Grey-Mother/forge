@@ -5,6 +5,16 @@ export interface GitHubPullRequest {
   title: string;
   draft: boolean;
   merged: boolean;
+  state: 'open' | 'closed';
+  user: { login: string } | null;
+  // NOTE: head.repo is null once the repo the pull request came from is deleted
+  head: { repo: { full_name: string } | null };
+  base: { repo: { full_name: string } };
+}
+
+// NOTE: the fields forge reads from GET /app
+export interface GitHubApp {
+  slug: string;
 }
 
 // NOTE: an installation token and when forge stops using it (ms), a little before GitHub expires it

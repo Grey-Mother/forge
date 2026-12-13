@@ -1,7 +1,7 @@
 import { GitHubClient, toGraphqlUrl, toPem } from '../../src/integrations/github/github.client';
 import { GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
-import { GitHubFake, FakeRequest } from '../utils/github';
+import { BOT_LOGIN, GitHubFake, FakeRequest } from '../utils/github';
 import HttpStatusCodes from 'http-status-codes';
 import { vi } from 'vitest';
 
@@ -159,6 +159,16 @@ describe('GitHubClient', function () {
     { name: 'a base64 PEM', key: (pem: string) => Buffer.from(pem).toString('base64') },
   ])('should read the private key as $name', function ({ key }) {
     expect(toPem(key(pem))).toBe(pem);
+  });
+
+  it("should read the App's bot login once, with the App JWT, and keep it", async function () {
+    const client: GitHubClient = new GitHubClient();
+
+    const logins: string[] = [await client.getBotLogin(), await client.getBotLogin()];
+
+    expect(logins).toEqual([BOT_LOGIN, BOT_LOGIN]);
+    expect(github.requests.map(({ method, path }) => `${method} ${path}`)).toEqual(['GET /app']);
+    expect(claimsOf(github.requests[0])).toMatchObject({ iss: '1234' });
   });
 
   it('should encode the owner and name of a repo in the API path', async function () {

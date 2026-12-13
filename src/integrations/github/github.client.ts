@@ -2,7 +2,7 @@ import { AccessToken, GitHubPullRequest, GraphqlResponse, Installation } from '.
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Common, GitHub, Headers } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
-import { InstallationToken } from './github.types';
+import { GitHubApp, InstallationToken } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
 import { env } from '../../helpers/env';
@@ -13,6 +13,7 @@ export class GitHubClient {
   private readonly key: KeyObject;
   private readonly graphqlUrl: string;
   private token?: InstallationToken;
+  private botLogin?: string;
 
   constructor() {
     this.http = axios.create({
@@ -81,6 +82,22 @@ export class GitHubClient {
     const body: Record<string, string> = { state: GitHub.STATE.CLOSED };
 
     await this.http.patch(`${toRepoPath(repo)}/pulls/${number}`, body, { headers });
+  }
+
+  // NOTE: the App's bot login, from GET /app with the App JWT; read once, as a slug never changes
+  async getBotLogin(): Promise<string> {
+    if (this.botLogin) return this.botLogin;
+
+    const headers: Record<string, string> = bearer(this.signJwt());
+    const { data }: AxiosResponse<GitHubApp> = await this.http.get<GitHubApp>(GitHub.APP_PATH, {
+      headers,
+    });
+
+    const login: string = `${data.slug}${GitHub.BOT_SUFFIX}`;
+
+    this.botLogin = login;
+
+    return login;
   }
 
   // NOTE: as the installation, with its cached token or a new one once that is due for refresh
