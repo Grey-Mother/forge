@@ -22,6 +22,12 @@ const valid: Record<string, string> = {
   RUN_SWEEP_INTERVAL: '60000',
   RUN_REQUESTED_TIMEOUT: '900000',
   RUN_RUNNING_TIMEOUT: '3600000',
+  RUN_MERGE_TIMEOUT: '300000',
+  GITHUB_APP_ID: '1',
+  GITHUB_ORG: 'forge-local',
+  GITHUB_APP_PRIVATE_KEY: 'local-placeholder-not-a-key',
+  GITHUB_API_URL: 'http://localhost:4501',
+  GITHUB_WEBHOOK_SECRET: 'local-webhook-secret',
 };
 
 async function loadEnv(overrides: Record<string, string | undefined>): Promise<unknown> {
@@ -75,6 +81,34 @@ describe('When loading the environment', function () {
       RUN_SWEEP_INTERVAL: 1_000,
       RUN_REQUESTED_TIMEOUT: 60_000,
       RUN_RUNNING_TIMEOUT: 3_300_000,
+    });
+  });
+
+  it.each([
+    { name: 'unset', secret: undefined },
+    { name: 'empty', secret: '' },
+  ])('should load with the GitHub webhook secret $name, as unset', async function ({ secret }) {
+    await expect(loadEnv({ GITHUB_WEBHOOK_SECRET: secret })).resolves.toMatchObject({
+      GITHUB_WEBHOOK_SECRET: undefined,
+    });
+  });
+
+  it.each([
+    {
+      name: 'an http GITHUB_API_URL locally',
+      overrides: { GITHUB_API_URL: 'http://localhost:4501' },
+    },
+    {
+      name: 'an https GITHUB_API_URL outside local',
+      overrides: { CLUSTER: 'production', GITHUB_API_URL: 'https://api.github.com' },
+    },
+  ])('should accept $name', async function ({ overrides }) {
+    await expect(loadEnv(overrides)).resolves.toMatchObject(overrides);
+  });
+
+  it('should accept RUN_MERGE_TIMEOUT at its lower bound', async function () {
+    await expect(loadEnv({ RUN_MERGE_TIMEOUT: '60000' })).resolves.toMatchObject({
+      RUN_MERGE_TIMEOUT: 60_000,
     });
   });
 
@@ -132,6 +166,21 @@ describe('When loading the environment', function () {
     {
       name: 'a RUN_RUNNING_TIMEOUT over the timer limit',
       overrides: { RUN_RUNNING_TIMEOUT: '2147483648' },
+    },
+    { name: 'a missing RUN_MERGE_TIMEOUT', overrides: { RUN_MERGE_TIMEOUT: undefined } },
+    { name: 'a RUN_MERGE_TIMEOUT under a minute', overrides: { RUN_MERGE_TIMEOUT: '59999' } },
+    {
+      name: 'a RUN_MERGE_TIMEOUT over the timer limit',
+      overrides: { RUN_MERGE_TIMEOUT: '2147483648' },
+    },
+    { name: 'a missing GITHUB_APP_ID', overrides: { GITHUB_APP_ID: undefined } },
+    { name: 'a missing GITHUB_ORG', overrides: { GITHUB_ORG: undefined } },
+    { name: 'a missing GITHUB_APP_PRIVATE_KEY', overrides: { GITHUB_APP_PRIVATE_KEY: undefined } },
+    { name: 'a missing GITHUB_API_URL', overrides: { GITHUB_API_URL: undefined } },
+    { name: 'a GITHUB_API_URL that is not a URL', overrides: { GITHUB_API_URL: 'api.github' } },
+    {
+      name: 'an http GITHUB_API_URL outside local',
+      overrides: { CLUSTER: 'staging', GITHUB_API_URL: 'http://api.github.com' },
     },
     { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
     { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },

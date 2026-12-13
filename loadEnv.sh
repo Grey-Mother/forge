@@ -205,6 +205,11 @@ case "$ENV" in
     setv SERVER_SHUTDOWN_DELAY=1
     setv LOG_LEVEL=debug
     setv RUN_SWEEP_INTERVAL=1000 # How often the timeout sweep looks for stuck runs (ms); short, so the integration tests see it
+    setv GITHUB_APP_ID=1 # Fake: staging/production get the GitHub App from the github-app Secret
+    setv GITHUB_ORG=forge-local
+    setv GITHUB_APP_PRIVATE_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | base64 | tr -d '\n')" # A throwaway key, base64 so .env holds it unquoted for both `source` and docker --env-file; only the fake GitHub sees what it signs
+    setv GITHUB_API_URL="http://$HOST_IP:4510" # Fake GitHub, never the real one; the integration tests serve it (tests/utils/github.ts)
+    setv GITHUB_WEBHOOK_SECRET=local-webhook-secret
     ;;
 
   staging)
@@ -245,6 +250,7 @@ setv KAFKA_STATION_REQUESTED_TOPIC="forge.station.requested" # # Cluster prefix 
 setv TICKET_KEY_PREFIX=GM # Ticket keys are <prefix>-<number>, e.g. GM-123
 setv RUN_REQUESTED_TIMEOUT=900000 # A run still requested 15 minutes after it was created is failed (ms)
 setv RUN_RUNNING_TIMEOUT=3600000 # A run still running after 60 minutes is failed (ms): the agent Job's 55-minute deadline plus 5 minutes' grace
+setv RUN_MERGE_TIMEOUT=300000 # A ticket still waiting for its merge 5 minutes after it last moved is merged again by the sweep (ms)
 
 echo
 echo "🎉  .env file created successfully for $ENV environment!"

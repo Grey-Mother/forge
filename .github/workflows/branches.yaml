@@ -32,6 +32,15 @@ jobs:
       - run: pnpm lint
       - run: pnpm prettier:check
       - run: pnpm type-check
+      - name: Migrations match the table definitions
+        run: |
+          pnpm db:generate
+          git diff --exit-code src/integrations/postgres/migrations
+          untracked=$(git ls-files --others --exclude-standard src/integrations/postgres/migrations)
+          if [ -n "$untracked" ]; then
+            echo "::error::Migrations not committed: $untracked"
+            exit 1
+          fi
 
   # Advisory: nothing depends on it. Fails only on updates inside the package.json semver ranges.
   outdated:
@@ -87,7 +96,8 @@ jobs:
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 > /dev/null
           helm template grey-mother chart/forge --set 'global.kafka.brokers={a:9092,b:9092}' > /dev/null
-      # Every variable in env.ts is required, so one the chart does not set stops the pod at startup.
+      # Every variable in env.ts but GITHUB_WEBHOOK_SECRET is required, so one the chart does not set
+      # stops the pod at startup. The chart sets that one too, from an optional Secret key.
       - name: Sets every variable Forge requires
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
@@ -99,6 +109,20 @@ jobs:
             fi
           done
           exit $missing
+      - name: Exposes only the GitHub hook, and only when enabled
+        run: |
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
+          if grep -q '^kind: Ingress' rendered.yaml; then
+            echo "::error::The Ingress must be off by default."
+            exit 1
+          fi
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 --set ingress.enabled=true \
+            --set ingress.host=forge.example.com --show-only templates/ingress.yaml > ingress.yaml
+          paths=$(grep -E '^ +(- )?path(Type)?:' ingress.yaml | tr '\n' ' ' | tr -s ' ')
+          if [ "$paths" != " - path: /v1/hooks/github pathType: Exact " ]; then
+            echo "::error::The Ingress must route only the exact path /v1/hooks/github, got: $paths"
+            exit 1
+          fi
       - name: Refuses to render without Kafka brokers
         run: |
           if helm template forge chart/forge > /dev/null 2>&1; then

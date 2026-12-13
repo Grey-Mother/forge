@@ -114,6 +114,18 @@ it needs all of them too, not only the database's.
 - { name: RUN_SWEEP_INTERVAL, value: {{ int64 .Values.runs.sweepIntervalMs | quote }} }
 - { name: RUN_REQUESTED_TIMEOUT, value: {{ int64 .Values.runs.requestedTimeoutMs | quote }} }
 - { name: RUN_RUNNING_TIMEOUT, value: {{ int64 .Values.runs.runningTimeoutMs | quote }} }
+- { name: RUN_MERGE_TIMEOUT, value: {{ int64 .Values.runs.mergeTimeoutMs | quote }} }
+- { name: GITHUB_API_URL, value: {{ required "github.apiUrl is required" .Values.github.apiUrl | quote }} }
+{{- $appSecret := required "github.appSecret is required: the Secret of the GitHub App" .Values.github.appSecret }}
+- name: GITHUB_APP_ID
+  valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: app-id } }
+- name: GITHUB_ORG
+  valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: org } }
+- name: GITHUB_APP_PRIVATE_KEY
+  valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: private-key.pem } }
+{{- /* Optional, so an upgrade without the key still starts; the hook then answers 401. */}}
+- name: GITHUB_WEBHOOK_SECRET
+  valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: webhook-secret, optional: true } }
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
 {{- end }}

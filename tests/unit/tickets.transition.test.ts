@@ -48,6 +48,10 @@ function ended(state: PipelineState, status: PipelineState['status']): Transitio
   return { state: { ...state, status }, actions: [] };
 }
 
+function done(state: PipelineState): Transition {
+  return { state: { ...state, status: 'done', station: 'deploy' }, actions: [] };
+}
+
 interface Row {
   name: string;
   state: PipelineState;
@@ -263,10 +267,13 @@ describe('When moving a ticket through the pipeline', function () {
         expected: waiting(reviewGate),
       },
       {
-        name: 'a rejected code review cancels the ticket',
+        name: 'a rejected code review cancels the ticket and closes its pull requests',
         state: reviewGate,
         input: { type: 'gate_decided', kind: 'code_review', decision: 'rejected' },
-        expected: ended(reviewGate, 'cancelled'),
+        expected: {
+          state: { ...reviewGate, status: 'cancelled' },
+          actions: [{ type: 'close_pull_requests' }],
+        },
       },
       {
         name: 'a plan approval on a ticket at review is refused',
@@ -288,15 +295,58 @@ describe('When moving a ticket through the pipeline', function () {
   describe('When the pull requests are merged', function () {
     it.each<Row>([
       {
-        name: 'a ticket in progress at review is done',
+        name: 'a ticket in progress at review (merge pending, or a review run still open) is done at deploy',
         state: at('review', 'R0'),
         input: { type: 'merged' },
-        expected: ended(at('review', 'R0'), 'done'),
+        expected: done(at('review', 'R0')),
       },
       {
-        name: 'a ticket that is waiting is refused',
+        name: 'a ticket waiting at review is done at deploy',
         state: at('review', 'R1', 'waiting'),
         input: { type: 'merged' },
+        expected: done(at('review', 'R1', 'waiting')),
+      },
+      {
+        name: 'a ticket in progress at build is refused',
+        state: at('build', 'R1'),
+        input: { type: 'merged' },
+        expected: undefined,
+      },
+      {
+        name: 'a ticket waiting at plan is refused',
+        state: at('plan', 'R2', 'waiting'),
+        input: { type: 'merged' },
+        expected: undefined,
+      },
+      {
+        name: 'a ticket that is done is refused',
+        state: at('deploy', 'R0', 'done'),
+        input: { type: 'merged' },
+        expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
+  describe('When the merge fails', function () {
+    it.each<Row>([
+      ...RISKS.map((risk) => ({
+        name: `a ticket in progress at review on ${risk ?? 'no risk'} opens code_review and waits`,
+        state: at('review', risk),
+        input: { type: 'merge_failed' } as const,
+        expected: waiting(at('review', risk), 'code_review'),
+      })),
+      {
+        name: 'a ticket waiting at review is refused',
+        state: at('review', 'R1', 'waiting'),
+        input: { type: 'merge_failed' },
+        expected: undefined,
+      },
+      {
+        name: 'a ticket that is done is refused',
+        state: at('deploy', 'R0', 'done'),
+        input: { type: 'merge_failed' },
         expected: undefined,
       },
     ])('$name', function ({ state, input, expected }) {

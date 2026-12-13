@@ -6,6 +6,7 @@
 #   - A Kafka cluster Forge can reach. Set kafka.brokers; the chart refuses to install without it.
 #   - The Kafka topic named in kafka.stationRequestedTopic. Forge does not create it and does not
 #     start without it.
+#   - The GitHub App's Secret in the release's namespace (see github.appSecret).
 
 # Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
@@ -73,6 +74,33 @@ runs:
   # A run is failed when it is still running this long after it started. At least 3300000: the
   # agent Job stops itself after 55 minutes, and a shorter limit would fail runs still at work.
   runningTimeoutMs: 3600000
+  # A ticket whose merge was cut short (a pod stopped mid-merge) is merged again after this long.
+  # At least 60000.
+  mergeTimeoutMs: 300000
+
+# The GitHub App Forge merges and closes pull requests with: the one the agents already use.
+github:
+  # Secret, in the release's namespace, of the App: the agent chart's github-app, with keys
+  # app-id, org and private-key.pem, and webhook-secret, the App's webhook secret. webhook-secret
+  # is optional; without it Forge answers every webhook delivery 401.
+  appSecret: github-app
+  # https://api.github.com, or https://<host>/api/v3 for GitHub Enterprise.
+  apiUrl: https://api.github.com
+
+# Exposes only the GitHub webhook, POST /v1/hooks/github, so GitHub can tell Forge a pull request
+# was merged. Every other route stays inside the cluster: the API trusts X-User-Id and the run
+# routes have no auth. Without it, Forge still merges R0 tickets and approved code reviews itself;
+# only pull requests merged by hand on GitHub go unseen.
+ingress:
+  enabled: false
+  # Required when enabled: the host GitHub sends deliveries to.
+  host: ''
+  className: ''
+  # ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: 10m
+  annotations: {}
+  # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-tls }].
+  tls: []
 
 # What happens when the pod is asked to stop.
 shutdown:

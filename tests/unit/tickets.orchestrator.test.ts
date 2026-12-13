@@ -1,14 +1,33 @@
-import { CreateTicketInput, PipelineTicket } from '../../src/servers/tickets/tickets.types';
-import { RunReport, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import {
+  ReportedPullRequest,
+  CreateTicketInput,
+  MergedPullRequest,
+  DecideGateInput,
+  PipelineTicket,
+  GATE_STATIONS,
+  StationRecord,
+  TicketState,
+  RunReport,
+  OpenGate,
+  Recorded,
+  Ticket,
+  Gate,
+  Risk,
+  Run,
+} from '../../src/servers/tickets/tickets.types';
+import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
-import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { TicketsGitHubHook } from '../../src/servers/tickets/tickets.github-hook';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { Recorded, Run } from '../../src/servers/tickets/tickets.types';
+import { TicketsMerges } from '../../src/servers/tickets/tickets.merges';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { TicketsGates } from '../../src/servers/tickets/tickets.gates';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { TicketState } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Headers } from '../../src/helpers/constants';
+import { buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -17,6 +36,7 @@ import { vi } from 'vitest';
 const SWEEP_INTERVAL: number = 60_000;
 const REQUESTED_TIMEOUT: number = 900_000;
 const RUNNING_TIMEOUT: number = 3_600_000;
+const MERGE_TIMEOUT: number = 300_000;
 
 // env.ts hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/env', () => ({
@@ -24,6 +44,7 @@ vi.mock('../../src/helpers/env', () => ({
     RUN_SWEEP_INTERVAL: 60_000,
     RUN_REQUESTED_TIMEOUT: 900_000,
     RUN_RUNNING_TIMEOUT: 3_600_000,
+    RUN_MERGE_TIMEOUT: 300_000,
   },
 }));
 vi.mock('../../src/helpers/logger', () => ({
@@ -44,13 +65,42 @@ describe('TicketsOrchestrator', function () {
     updateRun: vi.fn(),
     createGate: vi.fn(),
     listOverdueRuns: vi.fn(),
+    upsertPullRequests: vi.fn(),
+    updateRisk: vi.fn(),
+    decideGate: vi.fn(),
+    listMergePending: vi.fn(),
+    touch: vi.fn(),
+    saveDelivery: vi.fn(),
+    getPullRequest: vi.fn(),
+    listPullRequests: vi.fn(),
+    setMerged: vi.fn(),
+    listHeldByLiveTickets: vi.fn(),
   };
   const publishStationRequested = vi.fn();
+  // NOTE: the pull request a code run reports by default, and a review's approval of it
+  const reportedPull: ReportedPullRequest = {
+    repo: 'Grey-Mother/forge',
+    number: 87,
+    url: 'https://github.com/Grey-Mother/forge/pull/87',
+  };
+  const approve: Record<string, unknown> = {
+    repo: 'Grey-Mother/forge',
+    number: 87,
+    verdict: 'approve',
+  };
+  const pullRequests = { merge: vi.fn(), close: vi.fn() };
   let orchestrator: TicketsOrchestrator;
 
   // NOTE: the request of a run's pod, or of the person who creates a ticket
   function requestFor(ticketId: string = randomUUID(), runId: string = randomUUID()): Context {
     const ctx = { context, params: { id: ticketId, run_id: runId }, get: () => userId };
+
+    return ctx as unknown as Context;
+  }
+
+  // NOTE: the request of a person who decides a gate
+  function decisionFor(gate: Gate): Context {
+    const ctx = { context, params: { id: gate.id }, state: { gate }, get: () => userId };
 
     return ctx as unknown as Context;
   }
@@ -68,6 +118,19 @@ describe('TicketsOrchestrator', function () {
     }));
   }
 
+  // NOTE: an orchestrator wired as index.ts wires it, on the mocked model, service and pull requests
+  function wire(): TicketsOrchestrator {
+    const ticketsModel: TicketsModel = model as unknown as TicketsModel;
+    const service: TicketsService = { publishStationRequested } as unknown as TicketsService;
+    const pulls: TicketsPullRequests = pullRequests as unknown as TicketsPullRequests;
+    const merges: TicketsMerges = new TicketsMerges(ticketsModel, service, pulls);
+    const gates: TicketsGates = new TicketsGates(ticketsModel, merges);
+    const hook: TicketsGitHubHook = new TicketsGitHubHook(ticketsModel, merges);
+    const wired: TicketsOrchestrator = new TicketsOrchestrator(ticketsModel, merges, gates, hook);
+
+    return wired;
+  }
+
   function toRecord({ id, name, status, attempt }: Run): StationRecord {
     return { id, name, status, attempt };
   }
@@ -75,12 +138,15 @@ describe('TicketsOrchestrator', function () {
   beforeEach(function () {
     vi.resetAllMocks();
 
-    orchestrator = new TicketsOrchestrator(
-      model as unknown as TicketsModel,
-      { publishStationRequested } as unknown as TicketsService,
-    );
+    orchestrator = wire();
 
     model.transaction.mockImplementation((work) => work(model));
+    model.listMergePending.mockResolvedValue([]);
+    model.upsertPullRequests.mockResolvedValue([]);
+    model.listHeldByLiveTickets.mockResolvedValue([]);
+    // NOTE: the run's pull request, merged by the time a merge reads it
+    model.listPullRequests.mockResolvedValue([buildPullRequest({ merged: Date.now() })]);
+    pullRequests.merge.mockResolvedValue(true);
     model.createRun.mockImplementation(async (_ticketId, name, attempt) =>
       buildRun({ name, attempt }),
     );
@@ -276,6 +342,32 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it.each([
+      { name: 'succeeded', status: 'succeeded' },
+      { name: 'failed', status: 'failed' },
+    ] as const)(
+      'should record a $name report on a run of a done ticket without moving the ticket',
+      async function ({ status }) {
+        const run: Run = buildRun({ name: 'review', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          status: 'done',
+          station: 'deploy',
+          stations: [run],
+        });
+        const output: Record<string, unknown> = { result: { reviews: [approve] } };
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, run, { status, output });
+
+        expect(reported).toEqual({ run: { ...toRecord(run), status }, changed: true });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, { status, output });
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      },
+    );
+
     it('should answer not found for a ticket that does not exist', async function () {
       const ticketId: string = randomUUID();
 
@@ -297,6 +389,33 @@ describe('TicketsOrchestrator', function () {
       ).rejects.toEqual(new NotFoundError(`Run '${runId}' does not exist`));
     });
 
+    it('should log a pull request the code run took from an ended ticket', async function () {
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const taken: PullRequestRow = buildPullRequest();
+      const output: Record<string, unknown> = {
+        status: 'succeeded',
+        result: { pull_requests: [{ repo: taken.repo, number: taken.number, url: taken.url }] },
+      };
+
+      reads(ticket);
+      model.upsertPullRequests.mockResolvedValue([taken]);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          repo: taken.repo,
+          number: taken.number,
+          from_ticket_id: taken.ticket_id,
+        },
+        'Moved a pull request an ended ticket held to this one',
+      );
+    });
+
     it('should store the output, request the next station and log the move', async function () {
       const run: Run = buildRun({ name: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
@@ -304,9 +423,14 @@ describe('TicketsOrchestrator', function () {
         risk: { level: 'R1' },
         stations: [run],
       });
+      const pullRequest: ReportedPullRequest = {
+        repo: 'Grey-Mother/forge',
+        number: 87,
+        url: 'https://github.com/Grey-Mother/forge/pull/87',
+      };
       const output: Record<string, unknown> = {
         status: 'succeeded',
-        result: { pull_requests: [] },
+        result: { pull_requests: [pullRequest] },
       };
 
       reads(ticket);
@@ -314,6 +438,9 @@ describe('TicketsOrchestrator', function () {
       await report(ticket, run, { status: 'succeeded', output });
 
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
+      expect(model.upsertPullRequests).toHaveBeenCalledExactlyOnceWith(ticket.id, run.id, [
+        pullRequest,
+      ]);
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'review', 1);
       expect(model.updateState).toHaveBeenCalledWith(
         ticket.id,
@@ -441,10 +568,14 @@ describe('TicketsOrchestrator', function () {
         stations: [run],
       });
       const output: Record<string, unknown> = {
-        result: { reviews: [{ verdict: 'approve' }, { verdict: 'approve' }] },
+        result: { reviews: [approve, { ...approve, number: 88 }] },
       };
 
       reads(ticket);
+      model.listPullRequests.mockResolvedValue([
+        buildPullRequest(),
+        buildPullRequest({ number: 88 }),
+      ]);
 
       await report(ticket, run, { status: 'succeeded', output });
 
@@ -456,14 +587,14 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
-    it('should open no gate, stay in progress and publish nothing when R0 is approved', async function () {
+    it('should open no gate, stay in progress, publish nothing and merge after the commit when R0 is approved', async function () {
       const run: Run = buildRun({ name: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
         stations: [run],
       });
-      const output: Record<string, unknown> = { result: { reviews: [{ verdict: 'approve' }] } };
+      const output: Record<string, unknown> = { result: { reviews: [approve] } };
 
       reads(ticket);
 
@@ -477,11 +608,77 @@ describe('TicketsOrchestrator', function () {
         expect.any(Array),
       );
       expect(publishStationRequested).not.toHaveBeenCalled();
-      expect(logger.warn).toHaveBeenCalledWith(
+      expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ ticket_id: ticket.id, ticket_key: ticket.key }),
-        'Ticket waits for merge (GM-025)',
+        ticket.id,
+      );
+      expect(model.updateState.mock.invocationCallOrder[0]).toBeLessThan(
+        pullRequests.merge.mock.invocationCallOrder[0],
       );
     });
+
+    it('should not merge an R0 run of two pull requests when the review approves only one', async function () {
+      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = { result: { reviews: [approve] } };
+
+      reads(ticket);
+      model.listPullRequests.mockResolvedValue([
+        buildPullRequest(),
+        buildPullRequest({ number: 88 }),
+      ]);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(pullRequests.merge).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'waiting', station: 'review', risk: 'R0' },
+        expect.any(Array),
+      );
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ repo: 'grey-mother/forge', number: 88 }),
+        'The review left out a pull request of the run; counted as changes requested',
+      );
+    });
+
+    it.each([
+      { name: 'approves it, then asks for changes', verdicts: ['approve', 'request_changes'] },
+      { name: 'asks for changes, then approves it', verdicts: ['request_changes', 'approve'] },
+      { name: 'approves it, then comments', verdicts: ['approve', 'comment'] },
+    ])(
+      'should not merge an R0 run when its review lists a pull request twice and $name',
+      async function ({ verdicts }) {
+        const run: Run = buildRun({ name: 'review', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          station: 'review',
+          risk: { level: 'R0' },
+          stations: [run],
+        });
+
+        const reviews: Record<string, unknown>[] = verdicts.map((verdict) => ({
+          ...approve,
+          verdict,
+        }));
+
+        const output: Record<string, unknown> = { result: { reviews } };
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'succeeded', output });
+
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'waiting', station: 'review', risk: 'R0' },
+          expect.any(Array),
+        );
+      },
+    );
 
     it.each([
       { name: 'no result', output: {} },
@@ -489,7 +686,7 @@ describe('TicketsOrchestrator', function () {
       { name: 'an empty reviews list', output: { result: { reviews: [] } } },
       {
         name: 'an unknown verdict',
-        output: { result: { reviews: [{ verdict: 'approve' }, { verdict: 'lgtm' }] } },
+        output: { result: { reviews: [approve, { verdict: 'lgtm' }] } },
       },
     ])(
       'should record a succeeded review with $name as failed and retry it',
@@ -515,6 +712,81 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it.each([
+      { name: 'no result', pulls: undefined, problem: 'no valid pull requests' },
+      { name: 'an empty pull_requests list', pulls: [], problem: 'no valid pull requests' },
+      {
+        name: 'a pull request without a number',
+        pulls: [{ repo: 'Grey-Mother/forge', url: 'https://x.test/1' }],
+        problem: 'no valid pull requests',
+      },
+      {
+        name: 'a pull request number that is not positive',
+        pulls: [{ ...reportedPull, number: 0 }],
+        problem: 'no valid pull requests',
+      },
+      {
+        name: 'a pull request url that is not a URL',
+        pulls: [{ ...reportedPull, url: 'pull 87' }],
+        problem: 'no valid pull requests',
+      },
+      {
+        name: "a pull request outside the ticket's repositories",
+        pulls: [{ ...reportedPull, repo: 'Grey-Mother/billing' }],
+        problem: "a pull request outside the ticket's repositories",
+      },
+      {
+        name: 'a pull request listed twice, in other letters',
+        pulls: [reportedPull, { ...reportedPull, repo: 'grey-mother/FORGE' }],
+        problem: 'a pull request listed twice',
+      },
+    ])(
+      'should record a succeeded code run with $name as failed and retry it',
+      async function ({ pulls, problem }) {
+        const run: Run = buildRun({ name: 'build', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+        const output: Record<string, unknown> = { result: { pull_requests: pulls } };
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, run, { status: 'succeeded', output });
+
+        expect(reported.changed).toBe(true);
+        expect(model.updateRun).toHaveBeenCalledWith(run.id, {
+          status: 'failed',
+          output,
+          reason: 'invalid code output',
+        });
+        expect(model.upsertPullRequests).not.toHaveBeenCalled();
+        expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ ticket_id: ticket.id, run_id: run.id, problem }),
+          'A succeeded code run reported pull requests it cannot take',
+        );
+      },
+    );
+
+    it('should record a code run as failed when another live ticket holds its pull request', async function () {
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const output: Record<string, unknown> = { result: { pull_requests: [reportedPull] } };
+
+      reads(ticket);
+      model.listHeldByLiveTickets.mockResolvedValue([buildPullRequest()]);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.listHeldByLiveTickets).toHaveBeenCalledExactlyOnceWith(ticket.id, [
+        reportedPull,
+      ]);
+      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
+        status: 'failed',
+        output,
+        reason: 'invalid code output',
+      });
+      expect(model.upsertPullRequests).not.toHaveBeenCalled();
+    });
+
     it('should refuse and log a report the ticket state cannot take', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
@@ -534,6 +806,711 @@ describe('TicketsOrchestrator', function () {
         'Refused an input that does not fit',
       );
       expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('When a run reports a risk', function () {
+    const pullRequests: ReportedPullRequest[] = [
+      {
+        repo: 'Grey-Mother/forge',
+        number: 87,
+        url: 'https://github.com/Grey-Mother/forge/pull/87',
+      },
+    ];
+
+    // NOTE: a succeeded run's output, with the risk the agent reports in its result
+    function outputWith(result: Record<string, unknown>, risk?: unknown): Record<string, unknown> {
+      const reported: Record<string, unknown> = isMissing(risk) ? result : { ...result, risk };
+      const output: Record<string, unknown> = { status: 'succeeded', result: reported };
+
+      return output;
+    }
+
+    function isMissing(value: unknown): boolean {
+      const missing: boolean = value === undefined;
+
+      return missing;
+    }
+
+    it('should raise an R1 ticket whose plan reports R2, and open plan_approval', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R1', reason: 'Copy change only' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = outputWith(
+        {},
+        { level: 'R2', reason: 'It touches auth' },
+      );
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R2',
+        reason: 'raised by the plan agent: It touches auth',
+      });
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'plan', risk: 'R2' },
+        expect.any(Array),
+      );
+    });
+
+    it('should open code_review instead of merging when an R0 review reports R1', async function () {
+      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = outputWith(
+        { reviews: [approve] },
+        { level: 'R1', reason: 'The migration locks a table' },
+      );
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R1',
+        reason: 'raised by the review agent: The migration locks a table',
+      });
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'review', risk: 'R1' },
+        expect.any(Array),
+      );
+    });
+
+    it('should request review as usual when an R0 build reports R2, then open code_review', async function () {
+      const codeRun: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        risk: { level: 'R0' },
+        stations: [codeRun],
+      });
+      const output: Record<string, unknown> = outputWith(
+        { pull_requests: pullRequests },
+        { level: 'R2', reason: 'It changes billing' },
+      );
+      const raised: Risk = { level: 'R2', reason: 'raised by the code agent: It changes billing' };
+
+      reads(ticket);
+
+      await report(ticket, codeRun, { status: 'succeeded', output });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, raised);
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, 'review', 1);
+
+      const reviewRun: Run = buildRun({ name: 'review', status: 'running' });
+      const atReview: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: raised,
+        stations: [{ ...codeRun, status: 'succeeded' }, reviewRun],
+      });
+
+      reads(atReview);
+
+      await report(atReview, reviewRun, {
+        status: 'succeeded',
+        output: outputWith({ reviews: [approve] }),
+      });
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(atReview.id, 'code_review');
+    });
+
+    it.each([
+      { name: 'a lower level', risk: { level: 'R1', reason: 'Small' }, invalid: false },
+      { name: 'the same level', risk: { level: 'R2', reason: 'Same' }, invalid: false },
+      { name: 'no risk', risk: undefined, invalid: false },
+      { name: 'an unknown level', risk: { level: 'R9', reason: 'Huge' }, invalid: true },
+      { name: 'a risk without a reason', risk: { level: 'R3' }, invalid: true },
+      { name: 'a risk that is not an object', risk: 'R3', invalid: true },
+    ])(
+      'should change nothing for $name, and the run still succeeds',
+      async function ({ risk, invalid }) {
+        const run: Run = buildRun({ name: 'plan', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          station: 'plan',
+          risk: { level: 'R2' },
+          stations: [run],
+        });
+        const output: Record<string, unknown> = outputWith({}, risk);
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'succeeded', output });
+
+        expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
+        expect(model.updateRisk).not.toHaveBeenCalled();
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+        // NOTE: only a risk that was sent and does not parse is logged
+        expect(
+          vi
+            .mocked(logger.warn)
+            .mock.calls.map(([, message]) => message)
+            .includes('Ignored a risk the run reported that is not valid'),
+        ).toBe(invalid);
+      },
+    );
+
+    it('should leave an unset risk unset', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const output: Record<string, unknown> = outputWith({}, { level: 'R3', reason: 'Big' });
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRisk).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'plan' },
+        expect.any(Array),
+      );
+    });
+
+    it.each([
+      { name: 'failed', status: 'failed', output: outputWith({}, { level: 'R3', reason: 'Big' }) },
+      {
+        name: 'incomplete',
+        status: 'incomplete',
+        output: outputWith({}, { level: 'R3', reason: 'Big' }),
+      },
+      {
+        name: 'succeeded code run without pull requests, recorded as failed,',
+        status: 'succeeded',
+        output: outputWith({}, { level: 'R3', reason: 'Big' }),
+      },
+    ] as const)("should ignore a $name run's risk", async function ({ status, output }) {
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        risk: { level: 'R1' },
+        stations: [run],
+      });
+
+      reads(ticket);
+
+      await report(ticket, run, { status, output });
+
+      expect(model.updateRisk).not.toHaveBeenCalled();
+      expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
+    });
+  });
+
+  describe('When a person decides a gate', function () {
+    // NOTE: a ticket waiting at its open gate, as the model reads it under the lock
+    function waitingAt(kind: Gate['kind']): { gate: Gate; ticket: PipelineTicket } {
+      const station: Run['name'] = GATE_STATIONS[kind];
+      const ticket: PipelineTicket = buildPipelineTicket({
+        status: 'waiting',
+        station,
+        risk: { level: 'R2' },
+        stations: [buildRun({ name: station, status: 'succeeded' })],
+      });
+      const gate: Gate = buildGate({ ticket_id: ticket.id, kind });
+      const locked: PipelineTicket = {
+        ...ticket,
+        gate: { id: gate.id, kind, created: gate.created },
+      };
+
+      model.getByIdForUpdate.mockResolvedValue(locked);
+      model.decideGate.mockImplementation(async (_id: string, { status, comment }) => ({
+        ...gate,
+        status,
+        comment: comment ?? null,
+        decided_by: userId,
+      }));
+
+      return { gate, ticket: locked };
+    }
+
+    it('should close an approved plan_approval, request build and publish it after the commit', async function () {
+      const { gate, ticket } = waitingAt('plan_approval');
+      const input: DecideGateInput = { status: 'approved', comment: 'Looks right' };
+      const decided: Gate = await orchestrator.decideGate(decisionFor(gate), input);
+
+      expect(decided).toEqual({
+        ...gate,
+        status: 'approved',
+        comment: 'Looks right',
+        decided_by: userId,
+      });
+      expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, false);
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(gate.id, input, userId);
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, 'build', 1);
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'in_progress', station: 'build', risk: 'R2' },
+        expect.any(Array),
+      );
+      expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
+        context,
+        expect.objectContaining({ ticket_id: ticket.id, station: 'build' }),
+      );
+    });
+
+    it('should cancel the ticket on a rejected code_review, then close its pull requests', async function () {
+      const { gate, ticket } = waitingAt('code_review');
+
+      await orchestrator.decideGate(decisionFor(gate), { status: 'rejected' });
+
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'cancelled', station: 'review', risk: 'R2' },
+        expect.any(Array),
+      );
+      expect(pullRequests.close).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        ticket.id,
+      );
+      expect(model.updateState.mock.invocationCallOrder[0]).toBeLessThan(
+        pullRequests.close.mock.invocationCallOrder[0],
+      );
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it('should keep the ticket cancelled and log it when closing its pull requests fails', async function () {
+      const { gate, ticket } = waitingAt('code_review');
+      const err: Error = new Error('connection lost');
+
+      pullRequests.close.mockRejectedValue(err);
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gate), { status: 'rejected' }),
+      ).resolves.toMatchObject({ status: 'rejected' });
+
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'cancelled', station: 'review', risk: 'R2' },
+        expect.any(Array),
+      );
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id, err }),
+        'Failed to close the pull requests',
+      );
+    });
+
+    it('should merge after an approved code_review and finish the ticket at deploy', async function () {
+      const { gate, ticket } = waitingAt('code_review');
+      const reviewed: Run[] = ticket.stations;
+
+      model.getByIdForUpdate.mockResolvedValueOnce(ticket).mockResolvedValueOnce({
+        ...ticket,
+        status: 'in_progress',
+        gate: null,
+        stations: reviewed,
+      });
+
+      await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
+
+      expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        ticket.id,
+      );
+      expect(model.updateState.mock.calls.map(([, state]) => state)).toEqual([
+        { status: 'in_progress', station: 'review', risk: 'R2' },
+        { status: 'done', station: 'deploy', risk: 'R2' },
+      ]);
+    });
+
+    it('should answer not found when the ticket was deleted since the gate was read', async function () {
+      const { gate } = waitingAt('plan_approval');
+
+      model.getByIdForUpdate.mockResolvedValue(undefined);
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gate), { status: 'approved' }),
+      ).rejects.toEqual(new NotFoundError(`Gate '${gate.id}' does not exist`));
+      expect(model.decideGate).not.toHaveBeenCalled();
+    });
+
+    it('should answer conflict for a gate that is no longer the open one, and change nothing', async function () {
+      const { gate, ticket } = waitingAt('plan_approval');
+
+      model.getByIdForUpdate.mockResolvedValue({ ...ticket, gate: null });
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gate), { status: 'approved' }),
+      ).rejects.toEqual(new ConflictError(`Gate '${gate.id}' was already decided`));
+      expect(model.decideGate).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('When forge merges a ticket', function () {
+    // NOTE: an R0 ticket whose review run reports approve, and the ticket as the merge reads it after
+    function approving(locked: Partial<PipelineTicket> = {}): {
+      ticket: PipelineTicket;
+      run: Run;
+      output: Record<string, unknown>;
+    } {
+      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = { result: { reviews: [approve] } };
+      const reviewed: PipelineTicket = {
+        ...ticket,
+        stations: [{ ...run, status: 'succeeded' }],
+        ...locked,
+      };
+
+      reads(ticket);
+      model.getByIdForUpdate.mockResolvedValueOnce(ticket).mockResolvedValueOnce(reviewed);
+
+      return { ticket, run, output };
+    }
+
+    it('should finish the ticket at deploy once every pull request merged', async function () {
+      const { ticket, run, output } = approving();
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.transaction).toHaveBeenCalledTimes(2);
+      expect(model.getByIdForUpdate).toHaveBeenLastCalledWith(ticket.id, false);
+      expect(model.updateState).toHaveBeenLastCalledWith(
+        ticket.id,
+        { status: 'done', station: 'deploy', risk: 'R0' },
+        expect.any(Array),
+      );
+      expect(model.createGate).not.toHaveBeenCalled();
+    });
+
+    it('should wait at a new code_review gate when a pull request failed to merge, on R0 too', async function () {
+      const { ticket, run, output } = approving();
+
+      pullRequests.merge.mockResolvedValue(false);
+      model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateState).toHaveBeenLastCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'review', risk: 'R0' },
+        expect.any(Array),
+      );
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+    });
+
+    it.each([
+      { name: 'the hook finished it first', locked: { status: 'done', station: 'deploy' } },
+      { name: 'it was cancelled', locked: { status: 'cancelled' } },
+    ] as const)(
+      'should log and drop its result when $name, and answer no error',
+      async function ({ locked }) {
+        const { ticket, run, output } = approving(locked);
+
+        pullRequests.merge.mockResolvedValue(false);
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+        await expect(report(ticket, run, { status: 'succeeded', output })).resolves.toMatchObject({
+          changed: true,
+        });
+
+        expect(model.updateState).toHaveBeenCalledTimes(1);
+        expect(model.createGate).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith(
+          { context, ticket_id: ticket.id },
+          'Dropped the merge of a ticket that moved on',
+        );
+      },
+    );
+
+    it('should leave the ticket merge-pending and log it when the merge throws', async function () {
+      const { ticket, run, output } = approving();
+      const err: Error = new Error('connection lost');
+
+      pullRequests.merge.mockRejectedValue(err);
+
+      await expect(report(ticket, run, { status: 'succeeded', output })).resolves.toMatchObject({
+        changed: true,
+      });
+
+      expect(model.transaction).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id, err }),
+        'Failed to merge the pull requests; the sweep merges them again',
+      );
+    });
+  });
+
+  describe('When GitHub reports a merged pull request', function () {
+    const merged: MergedPullRequest = {
+      delivery_id: randomUUID(),
+      repo: 'Grey-Mother/Forge',
+      number: 87,
+      merged_by: 'octocat',
+    };
+
+    // NOTE: a new delivery for the ticket's only pull request, with the ticket in this state
+    function delivers(state: Partial<PipelineTicket>): PipelineTicket {
+      const ticket: PipelineTicket = buildPipelineTicket(state);
+      const pull: PullRequestRow = buildPullRequest({ ticket_id: ticket.id });
+
+      model.saveDelivery.mockResolvedValue(true);
+      model.getPullRequest.mockResolvedValue(pull);
+      model.getByIdForUpdate.mockResolvedValue(ticket);
+      model.listPullRequests.mockResolvedValue([pull]);
+      model.decideGate.mockResolvedValue(buildGate({ ticket_id: ticket.id, status: 'approved' }));
+
+      return ticket;
+    }
+
+    it('should lock the ticket a pull request moved to while the first lock was taken', async function () {
+      const ended: PipelineTicket = buildPipelineTicket({ status: 'cancelled', station: 'review' });
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review' });
+      const moved: PullRequestRow = buildPullRequest({ ticket_id: ticket.id });
+
+      model.getPullRequest
+        .mockResolvedValueOnce({ ...moved, ticket_id: ended.id })
+        .mockResolvedValueOnce(moved);
+      model.getByIdForUpdate.mockResolvedValueOnce(ended);
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.getByIdForUpdate.mock.calls).toEqual([
+        [ended.id, false],
+        [ticket.id, false],
+      ]);
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        expect.objectContaining({ status: 'done', station: 'deploy' }),
+        expect.any(Array),
+      );
+    });
+
+    // NOTE: unreachable over the API: a ticket with a succeeded build run is always at review
+    it('should log a merge the ticket cannot take, record the pull request merged and not throw', async function () {
+      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'build' });
+
+      await expect(orchestrator.mergedOnGitHub(context, merged)).resolves.toBeUndefined();
+
+      expect(model.setMerged).toHaveBeenCalledOnce();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(model.decideGate).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          status: 'in_progress',
+          station: 'build',
+        },
+        'Refused a pull request merged on GitHub that the ticket cannot take',
+      );
+    });
+
+    it('should finish a ticket waiting at review and close its code_review gate as github:<login>', async function () {
+      const gate: OpenGate = {
+        id: randomUUID(),
+        kind: 'code_review',
+        created: new Date().toISOString(),
+      };
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review', gate });
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      // NOTE: read again under the ticket's lock, by the stored lower-cased repo
+      expect(model.getPullRequest.mock.calls).toEqual([
+        ['Grey-Mother/Forge', 87],
+        ['grey-mother/forge', 87],
+      ]);
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+        gate.id,
+        { status: 'approved' },
+        'github:octocat',
+      );
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'done', station: 'deploy' },
+        [],
+      );
+    });
+
+    // NOTE: unreachable over the API: a ticket has one succeeded build run until fix rounds exist
+    it('should ignore a pull request of an older build run', async function () {
+      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review' });
+
+      model.listPullRequests.mockResolvedValue([buildPullRequest({ number: 88 })]);
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(
+        { context, repo: 'Grey-Mother/Forge', number: 87, ticket_id: ticket.id },
+        'Ignored a merged pull request of an older run',
+      );
+    });
+
+    it('should close the code_review gate as github when GitHub names no one', async function () {
+      const gate: OpenGate = {
+        id: randomUUID(),
+        kind: 'code_review',
+        created: new Date().toISOString(),
+      };
+
+      delivers({ status: 'waiting', station: 'review', gate });
+
+      await orchestrator.mergedOnGitHub(context, { ...merged, merged_by: null });
+
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+        gate.id,
+        { status: 'approved' },
+        'github',
+      );
+    });
+
+    it('should change nothing for a delivery already applied', async function () {
+      delivers({ status: 'waiting', station: 'review' });
+      model.saveDelivery.mockResolvedValue(false);
+
+      await orchestrator.mergedOnGitHub(context, merged);
+
+      expect(model.saveDelivery).toHaveBeenCalledExactlyOnceWith('github', merged.delivery_id);
+      expect(model.getPullRequest).not.toHaveBeenCalled();
+      expect(model.setMerged).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('When sweeping tickets left waiting for their merge', function () {
+    const NOW: number = 10_000_000;
+    const CUTOFF: number = NOW - MERGE_TIMEOUT;
+
+    // NOTE: an R0 ticket whose review succeeded, merge-pending since `modified`, as the sweep lists it
+    function pending(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [buildRun({ name: 'review', status: 'succeeded' })],
+        modified: new Date(CUTOFF - 1_000).toISOString(),
+        ...overrides,
+      });
+
+      model.listMergePending.mockResolvedValue([ticket.id]);
+      model.getByIdForUpdate.mockResolvedValue(ticket);
+
+      return ticket;
+    }
+
+    beforeEach(function () {
+      vi.useFakeTimers({ now: NOW });
+      model.listOverdueRuns.mockResolvedValue([]);
+    });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it('should claim the ticket under SKIP LOCKED, bump its modified, then merge it after the commit', async function () {
+      const ticket: PipelineTicket = pending();
+
+      await orchestrator.sweep();
+
+      expect(model.listMergePending).toHaveBeenCalledWith(CUTOFF);
+      expect(model.getByIdForUpdate).toHaveBeenNthCalledWith(1, ticket.id, true);
+      expect(model.touch).toHaveBeenCalledExactlyOnceWith(ticket.id);
+      expect(model.touch.mock.invocationCallOrder[0]).toBeLessThan(
+        pullRequests.merge.mock.invocationCallOrder[0],
+      );
+      expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        ticket.id,
+      );
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'done', station: 'deploy', risk: 'R0' },
+        expect.any(Array),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        'Merging again a ticket left waiting for its merge',
+      );
+    });
+
+    it.each([
+      { name: 'another transaction holds', locked: undefined },
+      {
+        name: 'moved since it was listed',
+        locked: { status: 'waiting' },
+      },
+      {
+        name: 'that has an open run again',
+        locked: { stations: [buildRun({ name: 'review', status: 'requested' })] },
+      },
+      {
+        name: 'another replica claimed since it was listed',
+        locked: { modified: new Date(NOW - 1_000).toISOString() },
+      },
+    ] as const)('should skip a ticket $name', async function ({ locked }) {
+      const ticket: PipelineTicket = pending();
+
+      model.getByIdForUpdate.mockResolvedValue(locked && { ...ticket, ...locked });
+
+      await orchestrator.sweep();
+
+      expect(model.touch).not.toHaveBeenCalled();
+      expect(pullRequests.merge).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it('should not list merge-pending tickets once the orchestrator is closing', async function () {
+      pending();
+
+      await orchestrator.close();
+      await orchestrator.sweep();
+
+      expect(model.listMergePending).not.toHaveBeenCalled();
+    });
+
+    it('should merge a ticket once when two replicas sweep it', async function () {
+      const ticket: PipelineTicket = pending();
+      const replica: TicketsOrchestrator = wire();
+      let claimed: PipelineTicket = ticket;
+
+      model.getByIdForUpdate.mockImplementation(async () => claimed);
+      model.touch.mockImplementation(async () => {
+        claimed = { ...ticket, modified: new Date(Date.now()).toISOString() };
+      });
+      // NOTE: the merge is cut short, so the ticket is still merge-pending when the replica sweeps
+      pullRequests.merge.mockRejectedValue(new Error('connection lost'));
+
+      await orchestrator.sweep();
+      await replica.sweep();
+
+      expect(model.touch).toHaveBeenCalledTimes(1);
+      expect(pullRequests.merge).toHaveBeenCalledTimes(1);
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it('should go on to the next ticket when one fails, and log it', async function () {
+      const first: string = randomUUID();
+      const ticket: PipelineTicket = pending();
+      const err: Error = new Error('lock timeout');
+
+      model.listMergePending.mockResolvedValue([first, ticket.id]);
+      model.getByIdForUpdate.mockRejectedValueOnce(err).mockResolvedValue(ticket);
+
+      await orchestrator.sweep();
+
+      expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(expect.any(Object), ticket.id);
+      expect(logger.error).toHaveBeenCalledWith(
+        { err, context: expect.objectContaining({ ticket_id: first }) },
+        'Failed to merge again a ticket left waiting for its merge',
+      );
     });
   });
 

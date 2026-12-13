@@ -24,6 +24,16 @@ function intBetween(min: number, max: number): RequiredValidatorSpec<number> {
   })();
 }
 
+// NOTE: forge sends the App's tokens here, so only the local fake may be plain http
+const githubApiUrl = makeValidator<string>((input: string): string => {
+  const { protocol }: URL = new URL(input);
+  const isLocal: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
+
+  if (protocol !== 'https:' && !isLocal) throw new Error(`Expected an https URL, got "${input}"`);
+
+  return input;
+});
+
 // Single source of truth: the typed `env` object is inferred from these validators — no separate
 // type to keep in sync. Every var is required (no defaults): a missing/invalid value fails fast at
 // import (envalid prints a report + exits), preserving the original fail-fast contract. All values
@@ -52,6 +62,14 @@ const env = cleanEnv(process.env, {
   // A run still running this long after it started is failed (ms). At least the Job's 55-minute
   // deadline, or the sweep would fail runs the pod is still working on.
   RUN_RUNNING_TIMEOUT: intBetween(3_300_000, Common.MAX_TIMER_DELAY),
+  // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
+  RUN_MERGE_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY),
+  GITHUB_APP_ID: str(),
+  GITHUB_ORG: str(),
+  GITHUB_APP_PRIVATE_KEY: str(),
+  GITHUB_API_URL: githubApiUrl(),
+  // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
+  GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
 });
 
 export { env };

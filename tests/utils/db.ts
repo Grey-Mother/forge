@@ -1,14 +1,19 @@
+import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
-import { gates, stations } from '../../src/integrations/postgres/postgres.definitions';
+import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { stations } from '../../src/integrations/postgres/postgres.definitions';
+import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { PullRequestRef } from './pipeline';
+import { Pool, PoolClient } from 'pg';
+import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
-import { Pool } from 'pg';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-// NOTE: direct access to forge's Postgres, only for what the API cannot do: backdate a run, and read
-// a run's reason and output or a ticket's gates
+// NOTE: direct access to forge's Postgres, only for what no API can do; each method says what
 class DB {
   private readonly pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
   private readonly db: Postgres = drizzle(this.pool);
@@ -24,6 +29,25 @@ class DB {
     );
 
     await this.db.update(stations).set(changes).where(eq(stations.id, runId));
+  }
+
+  // NOTE: moves a ticket's `modified`, when it last moved, `ms` back, as if it had waited that long
+  async backdateTicket(ticketId: string, ms: number): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ modified: sql`${tickets.modified} - ${ms}` })
+      .where(eq(tickets.id, ticketId));
+  }
+
+  // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it
+  async succeedRun(runId: string): Promise<void> {
+    await this.db.update(stations).set({ status: 'succeeded' }).where(eq(stations.id, runId));
+  }
+
+  async deleteDeliveries(deliveryIds: string[]): Promise<void> {
+    await this.db
+      .delete(webhookDeliveries)
+      .where(inArray(webhookDeliveries.delivery_id, deliveryIds));
   }
 
   async getRun(runId: string): Promise<StationRow> {
@@ -45,6 +69,46 @@ class DB {
     const rows: GateRow[] = await this.db.select().from(gates).where(eq(gates.ticket_id, ticketId));
 
     return rows;
+  }
+
+  // NOTE: a gate the orchestrator would never open, to check what the database itself refuses
+  async insertOpenGate(ticketId: string, kind: GateKind): Promise<void> {
+    const now: number = Date.now();
+
+    await this.db.insert(gates).values({
+      id: randomUUID(),
+      ticket_id: ticketId,
+      kind,
+      status: 'open',
+      created: now,
+      modified: now,
+    });
+  }
+
+  // NOTE: by the repo as reported, in any letters; forge stores it lower-cased
+  async getPullRequest({ repo, number }: PullRequestRef): Promise<PullRequestRow | undefined> {
+    const stored: string = repo.toLowerCase();
+    const [row]: PullRequestRow[] = await this.db
+      .select()
+      .from(pullRequests)
+      .where(and(eq(pullRequests.repo, stored), eq(pullRequests.number, number)));
+
+    return row;
+  }
+
+  // NOTE: holds the ticket's row lock, as a slow transaction would, until unlock is called
+  async lockTicket(ticketId: string): Promise<() => Promise<void>> {
+    const client: PoolClient = await this.pool.connect();
+
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM tickets WHERE id = $1 FOR UPDATE', [ticketId]);
+
+    const unlock: () => Promise<void> = async (): Promise<void> => {
+      await client.query('COMMIT');
+      client.release();
+    };
+
+    return unlock;
   }
 
   async close(): Promise<void> {

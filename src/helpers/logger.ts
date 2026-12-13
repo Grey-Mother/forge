@@ -12,7 +12,11 @@ const logger: Logger = pino({
   },
   redact: {
     // Paths correspond to where koa-pino-logger middleware outputs these fields [src/middlewares/koa-pino-logger.ts]
-    paths: ['request.headers.authorization', 'request.headers.cookie'],
+    paths: [
+      'request.headers.authorization',
+      'request.headers.cookie',
+      'request.headers["x-hub-signature-256"]',
+    ],
     censor: '******',
   },
 });
