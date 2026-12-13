@@ -1,0 +1,246 @@
+import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
+import HttpStatusCodes from 'http-status-codes';
+import { AddressInfo } from 'net';
+
+/*
+  NOTE: a fake GitHub for forge's GitHub client, served over HTTP from the test process. Unit tests
+  listen on any port; integration tests listen on the port of GITHUB_API_URL, so the running forge
+  calls it. It accepts any token and records every request. A pull request it was not told about
+  is open, not a draft, and merges.
+ */
+
+export const INSTALLATION_ID: number = 42;
+
+export interface FakePullRequest {
+  title: string;
+  draft: boolean;
+  merged: boolean;
+  state: 'open' | 'closed';
+  // NOTE: the status and message the merge call answers instead of merging
+  failMerge?: { status: number; message: string };
+  // NOTE: the merge call fails, yet the pull request is merged (another replica or a person)
+  mergedAnyway?: boolean;
+  failClose?: boolean;
+}
+
+export interface FakeRequest {
+  method: string;
+  path: string;
+  authorization?: string;
+  body?: Record<string, any>;
+}
+
+type Reply = { status: number; body: unknown };
+
+interface Route {
+  method: string;
+  pattern: RegExp;
+  handle: (match: RegExpMatchArray, body?: Record<string, any>) => Reply;
+}
+
+export class GitHubFake {
+  readonly requests: FakeRequest[] = [];
+  private readonly pulls: Map<string, FakePullRequest> = new Map();
+  private readonly nodes: Map<string, [string, number]> = new Map();
+  // NOTE: GitHub Enterprise paths carry a prefix (/api/v3, /api/graphql), so routes match the end
+  private readonly routes: Route[] = [
+    {
+      method: 'GET',
+      pattern: /\/orgs\/[^/]+\/installation$/,
+      handle: () => this.orgInstallation(),
+    },
+    { method: 'GET', pattern: /\/users\/[^/]+\/installation$/, handle: () => this.installation() },
+    {
+      method: 'POST',
+      pattern: /\/app\/installations\/\d+\/access_tokens$/,
+      handle: () => this.accessToken(),
+    },
+    {
+      method: 'GET',
+      pattern: /\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/,
+      handle: (m) => this.getPull(m),
+    },
+    {
+      method: 'PATCH',
+      pattern: /\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/,
+      handle: (m, body) => this.updatePull(m, body),
+    },
+    {
+      method: 'PUT',
+      pattern: /\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/merge$/,
+      handle: (m) => this.mergePull(m),
+    },
+    { method: 'POST', pattern: /\/graphql$/, handle: (_m, body) => this.graphql(body) },
+  ];
+  private server?: Server;
+  private tokens: number = 0;
+  // NOTE: false answers 404 for the org, as GitHub does for a personal account
+  isOrg: boolean = true;
+  tokenTtlMs: number = 3_600_000;
+
+  // NOTE: answers the base URL it serves
+  async start(port: number = 0): Promise<string> {
+    const server: Server = createServer((req, res) => void this.handle(req, res));
+
+    this.server = server;
+
+    await new Promise<void>((resolve) => server.listen(port, resolve));
+
+    const { port: listening } = server.address() as AddressInfo;
+
+    return `http://127.0.0.1:${listening}`;
+  }
+
+  async stop(): Promise<void> {
+    await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
+  }
+
+  reset(): void {
+    this.requests.length = 0;
+    this.pulls.clear();
+    this.tokens = 0;
+    this.isOrg = true;
+    this.tokenTtlMs = 3_600_000;
+  }
+
+  setPull(repo: string, number: number, pull: Partial<FakePullRequest>): void {
+    this.pulls.set(keyOf(repo, number), { ...this.getPullState(repo, number), ...pull });
+  }
+
+  getPullState(repo: string, number: number): FakePullRequest {
+    const pull: FakePullRequest = this.pulls.get(keyOf(repo, number)) ?? {
+      title: `feat: pull request ${number}`,
+      draft: false,
+      merged: false,
+      state: 'open',
+    };
+
+    return pull;
+  }
+
+  // NOTE: the requests to one pull request's path, e.g. 'PUT' and '/merge'
+  requestsTo(method: string, repo: string, number: number, suffix: string = ''): FakeRequest[] {
+    const path: string = `/repos/${repo}/pulls/${number}${suffix}`;
+    const matching: FakeRequest[] = this.requests.filter(
+      (request) => request.method === method && request.path.toLowerCase().endsWith(path),
+    );
+
+    return matching;
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body: Record<string, any> | undefined = await readBody(req);
+    const path: string = new URL(req.url ?? '/', 'http://github').pathname;
+    const method: string = req.method ?? 'GET';
+    const route: Route | undefined = this.routes.find(
+      (r) => r.method === method && r.pattern.test(path),
+    );
+    const match: RegExpMatchArray | null = route ? path.match(route.pattern) : null;
+
+    this.requests.push({ method, path, authorization: req.headers.authorization, body });
+
+    const reply: Reply =
+      route && match
+        ? route.handle(match, body)
+        : { status: HttpStatusCodes.NOT_FOUND, body: { message: 'Not Found' } };
+
+    res.statusCode = reply.status;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(reply.body));
+  }
+
+  private orgInstallation(): Reply {
+    return this.isOrg
+      ? this.installation()
+      : { status: HttpStatusCodes.NOT_FOUND, body: { message: 'Not Found' } };
+  }
+
+  private installation(): Reply {
+    return { status: HttpStatusCodes.OK, body: { id: INSTALLATION_ID } };
+  }
+
+  private accessToken(): Reply {
+    this.tokens++;
+
+    const expires_at: string = new Date(Date.now() + this.tokenTtlMs).toISOString();
+
+    return { status: HttpStatusCodes.CREATED, body: { token: `token-${this.tokens}`, expires_at } };
+  }
+
+  private getPull([, repo, number]: RegExpMatchArray): Reply {
+    const pull: FakePullRequest = this.getPullState(repo, Number(number));
+    const node_id: string = `PR_${repo}#${number}`;
+
+    this.nodes.set(node_id, [repo, Number(number)]);
+
+    return {
+      status: HttpStatusCodes.OK,
+      body: {
+        number: Number(number),
+        node_id,
+        title: pull.title,
+        draft: pull.draft,
+        merged: pull.merged,
+        state: pull.state,
+      },
+    };
+  }
+
+  private updatePull([, repo, number]: RegExpMatchArray, body?: Record<string, any>): Reply {
+    const pull: FakePullRequest = this.getPullState(repo, Number(number));
+
+    if (pull.failClose)
+      return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
+
+    this.setPull(repo, Number(number), { state: body?.state });
+
+    return { status: HttpStatusCodes.OK, body: { number: Number(number), state: body?.state } };
+  }
+
+  private mergePull([, repo, number]: RegExpMatchArray): Reply {
+    const pull: FakePullRequest = this.getPullState(repo, Number(number));
+
+    if (pull.mergedAnyway) this.setPull(repo, Number(number), { merged: true, state: 'closed' });
+
+    if (pull.failMerge)
+      return { status: pull.failMerge.status, body: { message: pull.failMerge.message } };
+
+    this.setPull(repo, Number(number), { merged: true, state: 'closed' });
+
+    return {
+      status: HttpStatusCodes.OK,
+      body: { merged: true, message: 'Pull Request successfully merged' },
+    };
+  }
+
+  private graphql(body?: Record<string, any>): Reply {
+    const node: [string, number] | undefined = this.nodes.get(body?.variables?.id);
+
+    if (!node)
+      return {
+        status: HttpStatusCodes.OK,
+        body: { errors: [{ message: 'Could not resolve to a node' }] },
+      };
+
+    this.setPull(node[0], node[1], { draft: false });
+
+    return {
+      status: HttpStatusCodes.OK,
+      body: { data: { markPullRequestReadyForReview: { clientMutationId: null } } },
+    };
+  }
+}
+
+function keyOf(repo: string, number: number): string {
+  return `${repo.toLowerCase()}#${number}`;
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, any> | undefined> {
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of req) chunks.push(chunk);
+
+  const text: string = Buffer.concat(chunks).toString();
+
+  return text ? JSON.parse(text) : undefined;
+}
