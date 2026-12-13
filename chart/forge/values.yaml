@@ -54,6 +54,7 @@ migrations:
   # More environment variables for the Job only, as Kubernetes env entries. It gets DATABASE_URL
   # and LOG_LEVEL, and not extraEnv. For example, for a database that requires TLS:
   #   - { name: PGSSLMODE, value: require }
+  # Upgrading from a chart whose Job took extraEnv: copy the database variables there to here first.
   extraEnv: []
 
 kafka:

@@ -390,6 +390,8 @@ How the chart runs Forge:
   the install or upgrade stops and the Job stays: `kubectl logs job/<release>-migrate` says why.
   `helm rollback` does not undo a migration. The Job gets only `DATABASE_URL` and `LOG_LEVEL`
   (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
+  Upgrading from a chart whose Job took `extraEnv`: copy the database variables there (such as
+  `PGSSLMODE`) to `migrations.extraEnv` first, or the Job fails.
 - **Probes.** Readiness asks `/health`, so a pod that cannot reach Postgres gets no requests.
   Liveness only checks that the port answers, so a Postgres outage does not restart the pods.
 - **Security.** The pod runs as a non-root user with a read-only file system and no Kubernetes API
