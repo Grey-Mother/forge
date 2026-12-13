@@ -18,9 +18,9 @@ describe('When loading the migration environment', function () {
       ([key, value]) => vi.stubEnv(key, value),
     );
 
-    const { migrateEnv } = await vi.importActual<{ migrateEnv: Record<string, unknown> }>(
-      '../../src/integrations/postgres/migrate.env',
-    );
+    const { migrateEnv }: { migrateEnv: Record<string, unknown> } = await vi.importActual<{
+      migrateEnv: Record<string, unknown>;
+    }>('../../src/integrations/postgres/migrate.env');
 
     const loaded: Record<string, unknown> = { ...migrateEnv };
 

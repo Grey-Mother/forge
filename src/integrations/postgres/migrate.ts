@@ -1,6 +1,6 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { levelFields } from '../../helpers/log-level';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { exit } from '../../helpers/utils';
 import { migrateEnv } from './migrate.env';
 import pino, { Logger } from 'pino';

@@ -1,5 +1,5 @@
-import pino, { Logger } from 'pino';
 import { levelFields } from './log-level';
+import pino, { Logger } from 'pino';
 import { env } from './env';
 
 const logger: Logger = pino({

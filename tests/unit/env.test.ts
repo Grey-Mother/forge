@@ -94,9 +94,9 @@ describe('When loading the environment', function () {
     );
 
     // importActual: a dynamic import() of a relative path needs a file extension under nodenext.
-    const { env } = await vi.importActual<{ env: Record<string, unknown> }>(
-      '../../src/helpers/env',
-    );
+    const { env }: { env: Record<string, unknown> } = await vi.importActual<{
+      env: Record<string, unknown>;
+    }>('../../src/helpers/env');
 
     const loaded: Record<string, unknown> = { ...env };
 
