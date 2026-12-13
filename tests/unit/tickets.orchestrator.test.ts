@@ -1242,6 +1242,7 @@ describe('TicketsOrchestrator', function () {
       model.getPullRequest.mockResolvedValue(pull);
       model.getByIdForUpdate.mockResolvedValue(ticket);
       model.listPullRequests.mockResolvedValue([pull]);
+      model.decideGate.mockResolvedValue(buildGate({ ticket_id: ticket.id, status: 'approved' }));
 
       return ticket;
     }

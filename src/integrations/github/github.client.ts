@@ -1,7 +1,7 @@
 import { AccessToken, GitHubPullRequest, GraphqlResponse, Installation } from './github.types';
+import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Common, GitHub, Headers } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
-import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { InstallationToken } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
