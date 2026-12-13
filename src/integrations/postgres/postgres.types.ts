@@ -10,3 +10,4 @@ export type StationRow = typeof stations.$inferSelect;
 export type GateRow = typeof gates.$inferSelect;
 export type ArtifactRow = typeof artifacts.$inferSelect;
 export type PullRequestRow = typeof pullRequests.$inferSelect;
+export type NewPullRequestRow = typeof pullRequests.$inferInsert;

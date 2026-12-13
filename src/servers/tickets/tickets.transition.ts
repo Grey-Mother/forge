@@ -50,7 +50,7 @@ export function transition(state: PipelineState, input: PipelineInput): Transiti
   }
 }
 
-function isAgentStation(station: Station): station is AgentStation {
+export function isAgentStation(station: Station): station is AgentStation {
   const runsAgent: boolean = station in STATION_AGENT_TYPES;
 
   return runsAgent;

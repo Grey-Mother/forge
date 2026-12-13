@@ -49,6 +49,7 @@ export const Artifacts = {
 export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
+  INVALID_CODE_OUTPUT: 'invalid code output',
 } as const;
 
 export const Runs = {

@@ -331,9 +331,12 @@ paths:
         incomplete | failed, change anything: a run may end without running first. The run_id is the
         idempotency key: the same status again, a report on a run that already ended and a report for a
         cancelled ticket answer 200 and change nothing. A run that ends moves the ticket on; 409 when
-        the ticket's state cannot take it. A succeeded review run without a known verdict on every pull
-        request is recorded as failed with reason `invalid review output`, its output kept, and is
-        retried like any failed run. The `error` of a run that did not succeed is stored as its reason,
+        the ticket's state cannot take it. A run of a done ticket (someone merged while it was still
+        going) is recorded and answers 200, and the ticket stays done. A succeeded review run without a
+        known verdict on every pull request is recorded as failed with reason `invalid review output`,
+        and a succeeded code run without its pull requests with reason `invalid code output`; either
+        keeps its output and is retried like any failed run. A succeeded plan, code or review run may
+        raise the ticket's risk (`result.risk`), never lower it. The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
@@ -872,7 +875,11 @@ components:
         origin:
           $ref: '#/components/schemas/TicketOrigin'
         risk:
-          $ref: '#/components/schemas/Risk'
+          allOf:
+            - $ref: '#/components/schemas/Risk'
+          description: >-
+            Absent until assessed, which counts as R3. An agent run may raise it, never lower it; a
+            person lowers it with a reason.
         repositories:
           type: array
           items:
@@ -1101,9 +1108,13 @@ components:
       type: object
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
-        which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
-        result.reviews[].verdict (at least one, each approve, request_changes or comment; otherwise
-        the run is recorded as failed). Only status is checked here. The whole document is stored as
+        which forge reads status, error (why the run did not succeed) and, for a succeeded run:
+        result.reviews[].verdict of a review run (at least one, each approve, request_changes or
+        comment), result.pull_requests[] of a code run (at least one, each with repo, number and url;
+        a pull request reported again moves to the newer run), and otherwise the run is recorded as
+        failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
+        ticket's raises it, with reason "raised by the <agent_type> agent: <reason>", and a lower,
+        equal or invalid one is ignored. Only status is checked here. The whole document is stored as
         it is, so the agent can add fields. Up to 10 MB.
       required:
         - status

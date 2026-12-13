@@ -30,6 +30,7 @@ export const riskSchema = z
   })
   .strict();
 
+export type Risk = z.infer<typeof riskSchema>;
 export type Station = (typeof STATIONS)[number];
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export type EndedRunStatus = (typeof ENDED_RUN_STATUSES)[number];
@@ -217,6 +218,33 @@ export const reviewOutputSchema = z
   })
   .loose();
 
+// NOTE: a pull request a code run opened, as its output lists it
+export const reportedPullRequestSchema = z
+  .object({ repo: z.string(), number: z.number().int(), url: z.string() })
+  .loose();
+
+export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;
+
+// NOTE: the part of a code run's output forge reads: the pull requests it opened, one per repository
+export const codeOutputSchema = z
+  .object({ result: z.object({ pull_requests: z.array(reportedPullRequestSchema) }).loose() })
+  .loose();
+
+export type CodeOutput = z.infer<typeof codeOutputSchema>;
+
+export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
+
+// NOTE: the risk any succeeded agent run may report; optional, and forge only ever raises with it
+export const riskOutputSchema = z
+  .object({
+    result: z
+      .object({ risk: z.object({ level: z.enum(RISK_LEVELS), reason: z.string() }).loose() })
+      .loose(),
+  })
+  .loose();
+
+export type RiskOutput = z.infer<typeof riskOutputSchema>;
+
 // NOTE: the input of a plan run: what to do, built from the ticket
 export interface PlanRunInput {
   task: string;
@@ -312,10 +340,12 @@ export interface Recorded {
   applied?: Applied;
 }
 
-// NOTE: a report checked against the run's agent type, with the verdicts of a succeeded review
+// NOTE: a report checked against the run's agent type, with what forge reads from a succeeded run
 export interface CheckedReport {
   report: RunReport;
   verdicts?: ReviewVerdict[];
+  pullRequests?: ReportedPullRequest[];
+  risk?: Risk;
 }
 
 // NOTE: runs created (requested) or started (running) before these times are overdue

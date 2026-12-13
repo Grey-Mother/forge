@@ -1,6 +1,7 @@
 import { CreateTicketInput, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { RunReport, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
+import { ReportedPullRequest, Risk } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { Recorded, Run } from '../../src/servers/tickets/tickets.types';
@@ -44,6 +45,8 @@ describe('TicketsOrchestrator', function () {
     updateRun: vi.fn(),
     createGate: vi.fn(),
     listOverdueRuns: vi.fn(),
+    upsertPullRequests: vi.fn(),
+    updateRisk: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   let orchestrator: TicketsOrchestrator;
@@ -330,9 +333,14 @@ describe('TicketsOrchestrator', function () {
         risk: { level: 'R1' },
         stations: [run],
       });
+      const pullRequest: ReportedPullRequest = {
+        repo: 'Grey-Mother/forge',
+        number: 87,
+        url: 'https://github.com/Grey-Mother/forge/pull/87',
+      };
       const output: Record<string, unknown> = {
         status: 'succeeded',
-        result: { pull_requests: [] },
+        result: { pull_requests: [pullRequest] },
       };
 
       reads(ticket);
@@ -340,6 +348,9 @@ describe('TicketsOrchestrator', function () {
       await report(ticket, run, { status: 'succeeded', output });
 
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
+      expect(model.upsertPullRequests).toHaveBeenCalledExactlyOnceWith(ticket.id, run.id, [
+        pullRequest,
+      ]);
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'review', 1);
       expect(model.updateState).toHaveBeenCalledWith(
         ticket.id,
@@ -541,6 +552,39 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it.each([
+      { name: 'no result', output: {} },
+      { name: 'no pull_requests', output: { result: {} } },
+      { name: 'an empty pull_requests list', output: { result: { pull_requests: [] } } },
+      {
+        name: 'a pull request without a number',
+        output: { result: { pull_requests: [{ repo: 'Grey-Mother/forge', url: 'https://x' }] } },
+      },
+    ])(
+      'should record a succeeded code run with $name as failed and retry it',
+      async function ({ output }) {
+        const run: Run = buildRun({ name: 'build', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, run, { status: 'succeeded', output });
+
+        expect(reported.changed).toBe(true);
+        expect(model.updateRun).toHaveBeenCalledWith(run.id, {
+          status: 'failed',
+          output,
+          reason: 'invalid code output',
+        });
+        expect(model.upsertPullRequests).not.toHaveBeenCalled();
+        expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
+          'A succeeded code run has no pull requests; recording it as failed',
+        );
+      },
+    );
+
     it('should refuse and log a report the ticket state cannot take', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
@@ -560,6 +604,184 @@ describe('TicketsOrchestrator', function () {
         'Refused an input that does not fit',
       );
       expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('When a run reports a risk', function () {
+    const pullRequests: ReportedPullRequest[] = [
+      {
+        repo: 'Grey-Mother/forge',
+        number: 87,
+        url: 'https://github.com/Grey-Mother/forge/pull/87',
+      },
+    ];
+
+    // NOTE: a succeeded run's output, with the risk the agent reports in its result
+    function outputWith(result: Record<string, unknown>, risk?: unknown): Record<string, unknown> {
+      return { status: 'succeeded', result: { ...result, ...(risk !== undefined && { risk }) } };
+    }
+
+    it('should raise an R1 ticket whose plan reports R2, and open plan_approval', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R1', reason: 'Copy change only' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = outputWith(
+        {},
+        { level: 'R2', reason: 'It touches auth' },
+      );
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R2',
+        reason: 'raised by the plan agent: It touches auth',
+      });
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'plan', risk: 'R2' },
+        expect.any(Array),
+      );
+    });
+
+    it('should open code_review instead of merging when an R0 review reports R1', async function () {
+      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = outputWith(
+        { reviews: [{ verdict: 'approve' }] },
+        { level: 'R1', reason: 'The migration locks a table' },
+      );
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R1',
+        reason: 'raised by the review agent: The migration locks a table',
+      });
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'review', risk: 'R1' },
+        expect.any(Array),
+      );
+    });
+
+    it('should request review as usual when an R0 build reports R2, then open code_review', async function () {
+      const codeRun: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        risk: { level: 'R0' },
+        stations: [codeRun],
+      });
+      const output: Record<string, unknown> = outputWith(
+        { pull_requests: pullRequests },
+        { level: 'R2', reason: 'It changes billing' },
+      );
+      const raised: Risk = { level: 'R2', reason: 'raised by the code agent: It changes billing' };
+
+      reads(ticket);
+
+      await report(ticket, codeRun, { status: 'succeeded', output });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, raised);
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, 'review', 1);
+
+      const reviewRun: Run = buildRun({ name: 'review', status: 'running' });
+      const atReview: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: raised,
+        stations: [{ ...codeRun, status: 'succeeded' }, reviewRun],
+      });
+
+      reads(atReview);
+
+      await report(atReview, reviewRun, {
+        status: 'succeeded',
+        output: outputWith({ reviews: [{ verdict: 'approve' }] }),
+      });
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(atReview.id, 'code_review');
+    });
+
+    it.each([
+      { name: 'a lower level', risk: { level: 'R1', reason: 'Small' } },
+      { name: 'the same level', risk: { level: 'R2', reason: 'Same' } },
+      { name: 'no risk', risk: undefined },
+      { name: 'an unknown level', risk: { level: 'R9', reason: 'Huge' } },
+      { name: 'a risk without a reason', risk: { level: 'R3' } },
+      { name: 'a risk that is not an object', risk: 'R3' },
+    ])('should change nothing for $name, and the run still succeeds', async function ({ risk }) {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R2' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = outputWith({}, risk);
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
+      expect(model.updateRisk).not.toHaveBeenCalled();
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+    });
+
+    it('should leave an unset risk unset', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const output: Record<string, unknown> = outputWith({}, { level: 'R3', reason: 'Big' });
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', output });
+
+      expect(model.updateRisk).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'plan' },
+        expect.any(Array),
+      );
+    });
+
+    it.each([
+      { name: 'failed', status: 'failed', output: outputWith({}, { level: 'R3', reason: 'Big' }) },
+      {
+        name: 'incomplete',
+        status: 'incomplete',
+        output: outputWith({}, { level: 'R3', reason: 'Big' }),
+      },
+      {
+        name: 'succeeded code run without pull requests, recorded as failed,',
+        status: 'succeeded',
+        output: outputWith({}, { level: 'R3', reason: 'Big' }),
+      },
+    ] as const)("should ignore a $name run's risk", async function ({ status, output }) {
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        risk: { level: 'R1' },
+        stations: [run],
+      });
+
+      reads(ticket);
+
+      await report(ticket, run, { status, output });
+
+      expect(model.updateRisk).not.toHaveBeenCalled();
+      expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
     });
   });
 
