@@ -5,6 +5,7 @@ import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
@@ -19,14 +20,17 @@ import { Context } from 'koa';
 export class TicketsService {
   constructor(
     private readonly ticketsModel: TicketsModel,
+    private readonly artifactsModel: ArtifactsModel,
     private readonly producer: KafkaProducer,
   ) {}
 
   /**
-   * What a run starts from. A plan run gets a task built from the ticket; a code run the latest
-   * succeeded plan run's output document, or the task when the ticket skipped plan (R0); a review
-   * run the latest succeeded code run's output document. A run that has ended, or a run of a
-   * cancelled ticket, has no input.
+   * Returns the input a run starts from:
+   * - plan run: a task built from the ticket.
+   * - code run: the output of the latest succeeded plan run, or the task if the ticket has no plan
+   *   station (R0).
+   * - review run: the output of the latest succeeded code run.
+   * A run that has ended, or a run of a cancelled ticket, has no input.
    */
   async getRunInput(ctx: Context): Promise<RunInput> {
     const ticket: Ticket = ctx.state.ticket;
@@ -77,7 +81,7 @@ export class TicketsService {
 
         if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
 
-        const artifact: Artifact | undefined = await model.getArtifact(artifactId);
+        const artifact: Artifact | undefined = await this.artifactsModel.getById(artifactId);
 
         if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
 
@@ -150,11 +154,10 @@ export class TicketsService {
     if (exists) return false;
 
     const count: number = await model.countArtifacts(ticketId);
+    const isFull: boolean = this.isFull(count);
 
-    if (this.isFull(count)) {
-      throw new ConflictError(
-        `Ticket '${ticketId}' already has ${Artifacts.MAX_PER_TICKET} artifacts`,
-      );
+    if (isFull) {
+      throw new ConflictError(`Ticket '${ticketId}' has ${Artifacts.MAX_PER_TICKET} artifacts`);
     }
 
     await model.attachArtifact(ticketId, artifactId, userId);

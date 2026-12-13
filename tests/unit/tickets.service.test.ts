@@ -3,6 +3,7 @@ import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
@@ -38,7 +39,11 @@ describe('When publishing station.requested', function () {
   };
   const send = vi.fn();
   const producer = { send } as unknown as KafkaProducer;
-  const ticketsService: TicketsService = new TicketsService({} as TicketsModel, producer);
+  const ticketsService: TicketsService = new TicketsService(
+    {} as TicketsModel,
+    {} as ArtifactsModel,
+    producer,
+  );
   let requestId: string;
   let context: RequestContext;
 
@@ -130,6 +135,7 @@ describe('When getting the input of a run', function () {
   const model = { getLatestGate: vi.fn(), getLatestSucceededOutput: vi.fn() };
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
+    {} as ArtifactsModel,
     {} as KafkaProducer,
   );
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
@@ -288,7 +294,11 @@ describe('When getting the input of a run', function () {
 describe('When listing tickets', function () {
   const list = vi.fn();
   const ticketsModel = { list } as unknown as TicketsModel;
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  const ticketsService: TicketsService = new TicketsService(
+    ticketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+  );
   let pagination: Pagination;
   let filters: TicketFilters;
   let ctx: Context;
@@ -336,7 +346,11 @@ describe('When listing tickets', function () {
 describe('When deleting a ticket', function () {
   const deleteById = vi.fn();
   const ticketsModel = { deleteById } as unknown as TicketsModel;
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  const ticketsService: TicketsService = new TicketsService(
+    ticketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+  );
   let ticketId: string;
 
   beforeEach(function () {
@@ -365,13 +379,12 @@ describe('When deleting a ticket', function () {
 
 describe('When attaching an artifact to a ticket', function () {
   const getByIdForUpdate: Mock = vi.fn();
-  const getArtifact: Mock = vi.fn();
+  const getById: Mock = vi.fn();
   const hasArtifact: Mock = vi.fn();
   const countArtifacts: Mock = vi.fn();
   const attachArtifact: Mock = vi.fn();
   const locked: object = {
     getByIdForUpdate,
-    getArtifact,
     hasArtifact,
     countArtifacts,
     attachArtifact,
@@ -383,7 +396,12 @@ describe('When attaching an artifact to a ticket', function () {
   );
 
   const ticketsModel: TicketsModel = { transaction } as unknown as TicketsModel;
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  const artifactsModel: ArtifactsModel = { getById } as unknown as ArtifactsModel;
+  const ticketsService: TicketsService = new TicketsService(
+    ticketsModel,
+    artifactsModel,
+    {} as KafkaProducer,
+  );
   let ticket: PipelineTicket;
   let artifact: Artifact;
   let userId: string;
@@ -398,7 +416,7 @@ describe('When attaching an artifact to a ticket', function () {
     ctx = { params: { id: ticket.id }, get: () => userId } as unknown as Context;
 
     getByIdForUpdate.mockResolvedValue(ticket);
-    getArtifact.mockResolvedValue(artifact);
+    getById.mockResolvedValue(artifact);
     hasArtifact.mockResolvedValue(false);
     countArtifacts.mockResolvedValue(0);
   });
@@ -444,7 +462,7 @@ describe('When attaching an artifact to a ticket', function () {
 
   it('should reject with ConflictError and save nothing when the ticket is full', async function () {
     const expected: ConflictError = new ConflictError(
-      `Ticket '${ticket.id}' already has ${Artifacts.MAX_PER_TICKET} artifacts`,
+      `Ticket '${ticket.id}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
     );
 
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
@@ -466,20 +484,20 @@ describe('When attaching an artifact to a ticket', function () {
     });
 
     await expect(result).rejects.toEqual(expected);
-    expect(getArtifact).not.toHaveBeenCalled();
+    expect(getById).not.toHaveBeenCalled();
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
   it('should reject with NotFoundError when the artifact does not exist', async function () {
     const expected: NotFoundError = new NotFoundError(`Artifact '${artifact.id}' does not exist`);
-    getArtifact.mockResolvedValue(undefined);
+    getById.mockResolvedValue(undefined);
 
     const result: Promise<AttachedArtifact> = ticketsService.attachArtifact(ctx, {
       id: artifact.id,
     });
 
     await expect(result).rejects.toEqual(expected);
-    expect(getArtifact).toHaveBeenCalledWith(artifact.id);
+    expect(getById).toHaveBeenCalledWith(artifact.id);
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 });
@@ -487,7 +505,11 @@ describe('When attaching an artifact to a ticket', function () {
 describe('When removing an artifact from a ticket', function () {
   const detachArtifact: Mock = vi.fn();
   const ticketsModel: TicketsModel = { detachArtifact } as unknown as TicketsModel;
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, {} as KafkaProducer);
+  const ticketsService: TicketsService = new TicketsService(
+    ticketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+  );
   let artifactId: string;
   let ticketId: string;
   let ctx: Context;

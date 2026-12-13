@@ -255,7 +255,7 @@ describe('When a ticket reaches its limit of artifacts', function () {
     expect(statuses).toEqual(Array.from({ length: LIMIT }, () => HttpStatusCodes.CREATED));
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.CONFLICT,
-      body: { description: `Ticket '${ticket.id}' already has ${LIMIT} artifacts` },
+      body: { description: `Ticket '${ticket.id}' has ${LIMIT} artifacts` },
     });
 
     expect({ status: readStatus, body: read }).toEqual({

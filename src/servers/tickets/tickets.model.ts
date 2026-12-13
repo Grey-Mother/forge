@@ -238,18 +238,6 @@ export class TicketsModel {
     return ticket;
   }
 
-  // NOTE: read here, not in the artifacts model, so an attach reads it inside its transaction
-  async getArtifact(artifactId: string): Promise<Artifact | undefined> {
-    const where: SQL = eq(artifacts.id, artifactId);
-    const [row]: ArtifactRow[] = await this.db.select().from(artifacts).where(where);
-
-    if (!row) return undefined;
-
-    const artifact: Artifact = toArtifact(row);
-
-    return artifact;
-  }
-
   async hasArtifact(ticketId: string, artifactId: string): Promise<boolean> {
     const where: SQL = this.whereLink(ticketId, artifactId);
 
