@@ -799,9 +799,8 @@ describe('TicketsOrchestrator', function () {
         expect(
           vi
             .mocked(logger.warn)
-            .mock.calls.some(
-              ([, message]) => message === 'Ignored a risk the run reported that is not valid',
-            ),
+            .mock.calls.map(([, message]) => message)
+            .includes('Ignored a risk the run reported that is not valid'),
         ).toBe(invalid);
       },
     );

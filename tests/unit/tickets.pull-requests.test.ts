@@ -69,6 +69,7 @@ describe('TicketsPullRequests', function () {
           body: { merge_method: 'squash', commit_title: 'feat: remove the flag' },
         }),
       ]);
+
       expect(github.requestsTo('PUT', 'grey-mother/agent', 3, '/merge')).toHaveLength(1);
       expect(model.setMerged.mock.calls).toEqual([[forge.id], [agent.id]]);
       expect(model.setMergeError).not.toHaveBeenCalled();
@@ -83,6 +84,7 @@ describe('TicketsPullRequests', function () {
         log,
         'The ticket has no pull requests left to merge',
       );
+
       expect(github.requests).toEqual([]);
     });
 
@@ -98,6 +100,7 @@ describe('TicketsPullRequests', function () {
         'POST /graphql',
         `PUT /repos/${pull.repo}/pulls/${pull.number}/merge`,
       ]);
+
       expect(github.getPullState(pull.repo, pull.number)).toMatchObject({
         draft: false,
         merged: true,
@@ -155,6 +158,7 @@ describe('TicketsPullRequests', function () {
         failing.id,
         'Required status check "ci" is expected.',
       );
+
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(merging.id);
       expect(logger.warn).toHaveBeenCalledWith(
         {
@@ -194,6 +198,7 @@ describe('TicketsPullRequests', function () {
       expect(github.requestsTo('PATCH', open.repo, 7)).toEqual([
         expect.objectContaining({ body: { state: 'closed' } }),
       ]);
+
       expect(github.requestsTo('PATCH', merged.repo, 8)).toEqual([]);
     });
 

@@ -12,9 +12,6 @@ import GitHub from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
 
-// NOTE: the running forge's RUN_MERGE_TIMEOUT, read from the same .env
-const mergeTimeout: number = Number(process.env.RUN_MERGE_TIMEOUT);
-
 beforeAll(async function () {
   await GitHub.serve();
 });
@@ -27,6 +24,9 @@ afterAll(async function () {
 });
 
 describe('Merging a ticket', function () {
+  // NOTE: the running forge's RUN_MERGE_TIMEOUT, read from the same .env
+  const mergeTimeout: number = Number(process.env.RUN_MERGE_TIMEOUT);
+
   let headers: Record<string, string>;
   let userId: string;
   let pull: PullRequestRef;
@@ -84,6 +84,7 @@ describe('Merging a ticket', function () {
       status: HttpStatusCodes.OK,
       body: expect.objectContaining({ id: gate.id, status: 'approved', decided_by: userId }),
     });
+
     expect(stateOf(await getTicket(waiting.id))).toEqual({
       status: 'done',
       station: 'deploy',
@@ -147,6 +148,7 @@ describe('Merging a ticket', function () {
       status: HttpStatusCodes.OK,
       body: expect.objectContaining({ status: 'rejected', decided_by: userId }),
     });
+
     expect(stateOf(await getTicket(waiting.id))).toEqual({
       status: 'cancelled',
       station: 'review',
@@ -187,6 +189,7 @@ describe('Merging a ticket', function () {
         body: expect.objectContaining({ status: 'approved', decided_by: userId }),
       },
     ]);
+
     expect(stateOf(finished)).toEqual({ status: 'done', station: 'deploy', gate: null });
     expect(await getTicket(waiting.id)).toEqual(finished);
   });
@@ -196,8 +199,7 @@ describe('Merging a ticket', function () {
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
     const reviewRun: StationRecord = built.stations[built.stations.length - 1];
 
-    // NOTE: through the database: the review run succeeds and the ticket is left merge-pending, as
-    // when forge stops between committing a review and merging; no API can leave it there
+    // NOTE: through the database: no API leaves a ticket merge-pending, as a crash before merging
     await DB.succeedRun(reviewRun.id);
     await DB.backdateTicket(created.id, mergeTimeout + 1_000);
 
@@ -211,6 +213,7 @@ describe('Merging a ticket', function () {
       station: 'deploy',
       gate: null,
     });
+
     expect([mergesOf(pull), mergesOf(other)]).toEqual([
       [{ merge_method: 'squash', commit_title: GitHub.getPullState(pull.repo, pull.number).title }],
       [

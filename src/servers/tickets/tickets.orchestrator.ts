@@ -22,6 +22,7 @@ import { ZodError, ZodSafeParseResult } from 'zod';
 import { EndedRunStatus } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
+import { isEmpty } from '../../helpers/utils';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -168,8 +169,6 @@ export class TicketsOrchestrator {
       return undefined;
     }
 
-    await model.setMerged(pull.id);
-
     const applied: Applied | undefined = await this.finishWhenAllMerged(
       model,
       context,
@@ -187,7 +186,7 @@ export class TicketsOrchestrator {
     return ofRun;
   }
 
-  // NOTE: the ticket waits until every pull request of its run is merged
+  // NOTE: records the merge; the ticket waits until every pull request of its run is merged
   private async finishWhenAllMerged(
     model: TicketsModel,
     context: RequestContext,
@@ -195,9 +194,11 @@ export class TicketsOrchestrator {
     pulls: PullRequestRow[],
     merged: MergedPullRequest,
   ): Promise<Applied | undefined> {
+    await model.setMerged(pull.id);
+
     const unmerged: PullRequestRow[] = pulls.filter((p) => p.id !== pull.id && !isMerged(p));
 
-    if (!this.isEmpty(unmerged)) {
+    if (!isEmpty(unmerged)) {
       logger.info(
         { ...this.logFields(context, ticket), unmerged: unmerged.length, of: pulls.length },
         'Merged a pull request; the run has more to merge',
@@ -282,7 +283,6 @@ export class TicketsOrchestrator {
    */
   async sweep(): Promise<void> {
     const now: number = Date.now();
-
     const mergeCutoff: number = now - env.RUN_MERGE_TIMEOUT;
 
     await this.sweepRuns(now);
@@ -932,7 +932,7 @@ export class TicketsOrchestrator {
       ? parsed.data.result.pull_requests
       : [];
 
-    if (!this.isEmpty(pullRequests)) return { report, pullRequests };
+    if (!isEmpty(pullRequests)) return { report, pullRequests };
 
     logger.warn(log, 'A succeeded code run has no pull requests; recording it as failed');
 
@@ -947,7 +947,7 @@ export class TicketsOrchestrator {
       ? parsed.data.result.reviews.map(({ verdict }) => verdict)
       : [];
 
-    if (!this.isEmpty(verdicts)) return { report, verdicts };
+    if (!isEmpty(verdicts)) return { report, verdicts };
 
     logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
 
@@ -1001,9 +1001,5 @@ export class TicketsOrchestrator {
 
   private isSucceeded(report: RunReport): boolean {
     return report.status === 'succeeded';
-  }
-
-  private isEmpty(items: readonly unknown[]): boolean {
-    return items.length === 0;
   }
 }

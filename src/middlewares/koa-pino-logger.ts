@@ -21,6 +21,7 @@ export function koaPinoLogger(): Middleware {
     const isUnlogged: boolean = Common.UNLOGGED_BODY_ROUTES.some(
       (route) => route === _matchedRoute,
     );
+
     const logBodies: boolean = !isUnlogged;
     const log = {
       context,
