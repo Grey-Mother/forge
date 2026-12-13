@@ -334,6 +334,7 @@ describe('TicketsOrchestrator', function () {
           status: ticketStatus,
           stations: [ignored],
         });
+
         const ended: RunReport = { status: 'succeeded', artifacts: [item] };
 
         reads(ticket);

@@ -23,6 +23,7 @@ describe('When saving the artifacts of a run report', function () {
     attachArtifact,
     countArtifacts,
   } as unknown as TicketsModel;
+
   let item: CreateArtifactInput;
   let artifact: Artifact;
   let ticketId: string;
@@ -102,6 +103,7 @@ describe('When saving the artifacts of a run report', function () {
     const expected: ConflictError = new ConflictError(
       `Ticket '${ticketId}' would have ${count} artifacts; the limit is ${LIMIT}`,
     );
+
     create.mockResolvedValue(artifact);
     countArtifacts.mockResolvedValue(count);
 
@@ -114,6 +116,7 @@ describe('When saving the artifacts of a run report', function () {
     const expected: Error = new Error(
       `Artifact with url '${item.url}' was deleted during the report`,
     );
+
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(undefined);
 
