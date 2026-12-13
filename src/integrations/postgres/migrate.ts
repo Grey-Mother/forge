@@ -1,17 +1,25 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { levelFields } from '../../helpers/log-level';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { logger } from '../../helpers/logger';
 import { exit } from '../../helpers/utils';
-import { env } from '../../helpers/env';
+import { migrateEnv } from './migrate.env';
+import pino, { Logger } from 'pino';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 
+// NOTE: its own logger, as helpers/logger would load every setting of the API through helpers/env
+const logger: Logger = pino({
+  level: migrateEnv.LOG_LEVEL,
+  timestamp: pino.stdTimeFunctions.isoTime,
+  formatters: { level: levelFields },
+});
+
 /*
-  Runs as the ArgoCD PreSync hook (DB_MIGRATE_CMD) before each rollout, and locally via
+  Runs as the Helm chart's pre-install/pre-upgrade Job before each rollout, and locally via
   `pnpm migrate`. Migrations are generated with `pnpm db:generate` and committed; the
   Dockerfile copies the folder next to this file in dist/.
  */
-async function run(pool = new Pool({ connectionString: env.DATABASE_URL })): Promise<void> {
+async function run(pool = new Pool({ connectionString: migrateEnv.DATABASE_URL })): Promise<void> {
   try {
     const migrationsFolder: string = join(__dirname, 'migrations');
 

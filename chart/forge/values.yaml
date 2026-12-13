@@ -28,7 +28,7 @@ fullnameOverride: ''
 
 replicaCount: 1
 
-# trace, debug, info, warn, error or fatal.
+# trace, debug, info, warn, error, fatal or silent.
 logLevel: info
 
 postgres:
@@ -51,6 +51,11 @@ migrations:
   enabled: true
   # How many more times a failed run is tried before the install or upgrade fails.
   backoffLimit: 2
+  # More environment variables for the Job only, as Kubernetes env entries. It gets DATABASE_URL
+  # and LOG_LEVEL, and not extraEnv. For example, for a database that requires TLS:
+  #   - { name: PGSSLMODE, value: require }
+  # Upgrading from a chart whose Job took extraEnv: copy the database variables there to here first.
+  extraEnv: []
 
 kafka:
   # Required, here or in global.kafka.brokers. Broker addresses as host:port.
@@ -102,6 +107,39 @@ ingress:
   # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-tls }].
   tls: []
 
+# A NetworkPolicy that lets into Forge's port only the peers below. Forge's API trusts X-User-Id
+# and its run routes have no auth, so anything that reaches the port can act as anyone. Works only
+# with a network plugin (CNI) that enforces NetworkPolicy; the others ignore it. Most still let the
+# kubelet's probes through, but not all: check yours.
+# Each peer is a namespaceSelector and a podSelector. An empty namespaceSelector means the
+# release's namespace. A peer with both empty is skipped, since it would match every pod; enabling
+# the policy with no peer at all fails the install.
+networkPolicy:
+  enabled: false
+  # The agent pods, which read a run's input and report it back. The default matches the agent
+  # chart's pods in the release's namespace. To drop this peer, set its podSelector to null.
+  agents:
+    namespaceSelector: {}
+    podSelector:
+      matchLabels: { app.kubernetes.io/name: agent }
+  # forge-ui's nginx, which sends the UI's API calls to Forge. Empty by default: enabling the
+  # policy cuts the UI off until this is set. For example:
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
+  ui:
+    namespaceSelector: {}
+    podSelector: {}
+  # The ingress controller's pods. Used only when ingress.enabled, and then required, so GitHub's
+  # webhook deliveries get through. For example, for ingress-nginx:
+  #   namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: ingress-nginx } }
+  ingressController:
+    namespaceSelector: {}
+    podSelector: {}
+  # More ingress rules, as NetworkPolicy ingress entries. For example, Prometheus scraping /metrics:
+  #   - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
+  #     ports: [{ port: 3000, protocol: TCP }]
+  extraIngress: []
+
 # What happens when the pod is asked to stop.
 shutdown:
   # Keep serving this long first, so the cluster can stop sending requests to the pod.
@@ -113,8 +151,9 @@ shutdown:
 # pod with clean state. false: log it at level fatal and keep running.
 exitOnProcessError: false
 
-# More environment variables for the API and the migrations: a list of Kubernetes env entries.
-# Do not repeat a name the chart already sets (see "forge.env" in templates/_helpers.tpl).
+# More environment variables for the API only: a list of Kubernetes env entries. The migration
+# Job takes migrations.extraEnv instead. Do not repeat a name the chart already sets (see
+# "forge.env" in templates/_helpers.tpl).
 extraEnv: []
 
 service:

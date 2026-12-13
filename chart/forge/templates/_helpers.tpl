@@ -19,6 +19,20 @@ chart name, so a release called "forge" is not named "forge-forge".
 {{- end }}
 {{- end }}
 
+{{/* The port Forge listens on: its PORT, the container's port and the NetworkPolicy's. */}}
+{{- define "forge.containerPort" -}}
+3000
+{{- end }}
+
+{{/*
+"true" when a label selector selects something: matchLabels or matchExpressions not empty. An
+empty one, {} or { matchLabels: {} }, would match every pod (or every namespace).
+*/}}
+{{- define "forge.selectorSet" -}}
+{{- $selector := . | default dict }}
+{{- if or (get $selector "matchLabels") (get $selector "matchExpressions") }}true{{- end }}
+{{- end }}
+
 {{- define "forge.image" -}}
 {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
 {{- end }}
@@ -83,28 +97,26 @@ for open requests, plus 10 seconds to close its Postgres and Kafka clients.
 {{- end }}
 
 {{/*
-The environment of the API container and of the migration Job. Forge requires every variable
-below and does not start when one is missing. The migration script reads the same settings, so
-it needs all of them too, not only the database's.
+The environment of the API container: every setting of src/helpers/env.ts, so the chart's values,
+not the code's defaults, are what runs.
 */}}
 {{- define "forge.env" -}}
 {{- if not (has (int .Values.kafka.acks) (list -1 1)) }}
 {{- fail "kafka.acks must be 1 (the leader confirms) or -1 (all in-sync replicas confirm)" }}
+{{- end }}
+{{- if not (has .Values.logLevel (list "trace" "debug" "info" "warn" "error" "fatal" "silent")) }}
+{{- fail "logLevel must be one of pino's levels: trace, debug, info, warn, error, fatal or silent" }}
 {{- end -}}
 - { name: APP_NAME, value: {{ include "forge.name" . | quote }} }
 - { name: CLUSTER, value: "production" }
 - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
-- { name: PORT, value: "3000" }
+- { name: PORT, value: {{ include "forge.containerPort" . | quote }} }
 - { name: HTTP_TIMEOUT, value: "30000" }
 - { name: SERVER_KEEP_ALIVE_TIMEOUT, value: "60000" }
 - { name: SERVER_SHUTDOWN_DELAY, value: {{ int64 .Values.shutdown.delayMs | quote }} }
 - { name: SERVER_SHUTDOWN_TIMEOUT, value: {{ int64 .Values.shutdown.timeoutMs | quote }} }
 - { name: EXIT_ON_PROCESS_ERROR, value: {{ .Values.exitOnProcessError | quote }} }
-- name: DATABASE_URL
-  valueFrom:
-    secretKeyRef:
-      name: {{ required "postgres.urlSecret.name is required: the Secret with the Postgres connection string" .Values.postgres.urlSecret.name }}
-      key: {{ required "postgres.urlSecret.key is required" .Values.postgres.urlSecret.key }}
+{{ include "forge.databaseUrlEnv" . }}
 - { name: DATABASE_STATEMENT_TIMEOUT, value: {{ int64 .Values.postgres.statementTimeoutMs | quote }} }
 - { name: KAFKA_HOST, value: {{ include "forge.kafkaBrokers" . | quote }} }
 - { name: KAFKA_ACKS, value: {{ int64 .Values.kafka.acks | quote }} }
@@ -129,4 +141,24 @@ it needs all of them too, not only the database's.
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
 {{- end }}
+{{- end }}
+
+{{/*
+The environment of the migration Job: only what src/integrations/postgres/migrate.env.ts reads, so
+the Job mounts neither the GitHub App's key nor anything else of the API's.
+*/}}
+{{- define "forge.migrateEnv" -}}
+{{ include "forge.databaseUrlEnv" . }}
+- { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+{{- with .Values.migrations.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{- define "forge.databaseUrlEnv" -}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "postgres.urlSecret.name is required: the Secret with the Postgres connection string" .Values.postgres.urlSecret.name }}
+      key: {{ required "postgres.urlSecret.key is required" .Values.postgres.urlSecret.key }}
 {{- end }}

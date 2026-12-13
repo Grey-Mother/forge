@@ -44,7 +44,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           ports:
-            - { name: http, containerPort: 3000 }
+            - { name: http, containerPort: {{ include "forge.containerPort" . }} }
           env:
             {{- include "forge.env" . | nindent 12 }}
           # /health asks Postgres, so a pod that cannot reach the database gets no requests.

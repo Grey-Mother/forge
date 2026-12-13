@@ -14,6 +14,7 @@ export const Headers = {
 export const Common = {
   CLUSTER: {
     LOCAL: 'local',
+    PRODUCTION: 'production',
   },
   INBOUND_REQUEST: 'Inbound Request',
   OUTBOUND_REQUEST: 'Outbound Request',
@@ -34,6 +35,42 @@ export const Common = {
   JSON_TYPE: 'application/json',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
+};
+
+// NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
+export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
+
+// NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
+const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
+
+// NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
+export const EnvDefaults = {
+  CLUSTER: Common.CLUSTER.PRODUCTION,
+  LOG_LEVEL,
+  APP_NAME: 'forge',
+  PORT: 3_000,
+  HTTP_TIMEOUT: 30_000,
+  SERVER_KEEP_ALIVE_TIMEOUT: 60_000,
+  SERVER_SHUTDOWN_TIMEOUT: 30_000,
+  SERVER_SHUTDOWN_DELAY: 5_000,
+  EXIT_ON_PROCESS_ERROR: false,
+  DATABASE_STATEMENT_TIMEOUT: 10_000,
+  KAFKA_ACKS: 1,
+  KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+  TICKET_KEY_PREFIX: 'GM',
+  RUN_SWEEP_INTERVAL: 60_000,
+  RUN_REQUESTED_TIMEOUT: 900_000,
+  RUN_RUNNING_TIMEOUT: 3_600_000,
+  RUN_MERGE_TIMEOUT: 300_000,
+  GITHUB_API_URL: 'https://api.github.com',
+};
+
+// NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
+export const EnvBounds = {
+  RUN_SWEEP_INTERVAL: 1_000,
+  RUN_REQUESTED_TIMEOUT: 60_000,
+  RUN_RUNNING_TIMEOUT: 3_300_000,
+  RUN_MERGE_TIMEOUT: 60_000,
 };
 
 export const Database = {

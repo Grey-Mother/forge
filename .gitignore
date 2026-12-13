@@ -24,6 +24,7 @@ npm-cache
 # Environment variables
 .env
 .env.*
+!.env.example
 env.yaml
 
 # Editors/OS

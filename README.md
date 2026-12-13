@@ -370,10 +370,16 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `ingress.host`, `ingress.className`                 | none                             | The hook's host (required when enabled) and the Ingress class.              |
 | `ingress.annotations`, `ingress.tls`                | none                             | The Ingress's annotations and TLS entries.                                  |
 | `migrations.enabled`                                | `true`                           | `false`: no migration Job; run the migrations yourself before each rollout. |
+| `networkPolicy.enabled`                             | `false`                          | `true`: a NetworkPolicy lets only the peers below into port 3000.           |
+| `networkPolicy.agents`                              | the agent chart's pods           | The agent pods' `namespaceSelector` and `podSelector`.                      |
+| `networkPolicy.ui`                                  | none                             | forge-ui's nginx pods' `namespaceSelector` and `podSelector`.               |
+| `networkPolicy.ingressController`                   | none                             | The ingress controller's pods; used only with `ingress.enabled`.            |
+| `networkPolicy.extraIngress`                        | `[]`                             | More NetworkPolicy ingress rules, e.g. for Prometheus.                      |
 | `logLevel`                                          | `info`                           | `LOG_LEVEL`.                                                                |
 | `replicaCount`                                      | `1`                              | Number of API pods.                                                         |
 | `shutdown.delayMs`, `shutdown.timeoutMs`            | `5000`, `30000`                  | `SERVER_SHUTDOWN_DELAY` and `SERVER_SHUTDOWN_TIMEOUT`.                      |
-| `extraEnv`                                          | `[]`                             | More environment variables, as Kubernetes `env` entries.                    |
+| `extraEnv`                                          | `[]`                             | More environment variables for the API only, as Kubernetes `env` entries.   |
+| `migrations.extraEnv`                               | `[]`                             | More environment variables for the migration Job only, e.g. `PGSSLMODE`.    |
 | `resources`                                         | 100m CPU, 128Mi to 384Mi         | The container's requests and limits.                                        |
 
 How the chart runs Forge:
@@ -382,19 +388,63 @@ How the chart runs Forge:
   Helm installs or upgrades anything else, so the pods of the previous version still serve
   meanwhile. A migration must therefore work with the previous version's code. When the Job fails,
   the install or upgrade stops and the Job stays: `kubectl logs job/<release>-migrate` says why.
-  `helm rollback` does not undo a migration.
+  `helm rollback` does not undo a migration. The Job gets only `DATABASE_URL` and `LOG_LEVEL`
+  (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
+  Upgrading from a chart whose Job took `extraEnv`: copy the database variables there (such as
+  `PGSSLMODE`) to `migrations.extraEnv` first, or the Job fails.
 - **Probes.** Readiness asks `/health`, so a pod that cannot reach Postgres gets no requests.
   Liveness only checks that the port answers, so a Postgres outage does not restart the pods.
 - **Security.** The pod runs as a non-root user with a read-only file system and no Kubernetes API
   token.
 - **Only the hook is exposed.** The API trusts the `X-User-Id` header and the run routes have no
   auth, so the chart serves them inside the cluster only. The optional Ingress (off by default)
-  routes the one exact path `/v1/hooks/github`, which checks its own signature.
+  routes the one exact path `/v1/hooks/github`, which checks its own signature. Keep forge's port
+  off every other Ingress, LoadBalancer or NodePort: anyone who reaches it can act as anyone.
 
 **When you add a variable to `src/helpers/env.ts`, add it to `forge.env` in
-`chart/forge/templates/_helpers.tpl` in the same pull request.** Every variable but
-`GITHUB_WEBHOOK_SECRET` is required, so a pod started without one exits at once. CI checks this
-(`chart:lint`), and that the Ingress is off by default and routes only the hook.
+`chart/forge/templates/_helpers.tpl` in the same pull request,** and to the
+[Environment variables](#environment-variables) table and `.env.example`. The chart sets every
+variable, the optional ones too, so its values are what runs. Add it to `forge.migrateEnv` only when
+the migration script reads it. CI checks this (`chart:lint`), and that the Ingress and the
+NetworkPolicy are off by default, the Ingress routes only the hook, and the migrate Job gets only
+`DATABASE_URL` and `LOG_LEVEL`.
+
+### NetworkPolicy
+
+Inside the cluster, any pod can reach forge's port by default. `networkPolicy.enabled=true` adds a
+NetworkPolicy that lets in only:
+
+- the agent pods (`networkPolicy.agents`; by default, pods labelled `app.kubernetes.io/name: agent`
+  in the release's namespace),
+- forge-ui's nginx (`networkPolicy.ui`),
+- the ingress controller (`networkPolicy.ingressController`), only when `ingress.enabled`, so
+  GitHub's deliveries reach the hook. It is then required: the install fails without it,
+- whatever `networkPolicy.extraIngress` adds, such as Prometheus scraping `/metrics`.
+
+Each peer is a `namespaceSelector` and a `podSelector`. An empty `namespaceSelector` means the
+release's namespace. A peer with both selectors empty is skipped, because an empty selector would
+match every pod; enabling the policy with no peer at all fails the install. Outbound traffic is not
+limited.
+
+With the hook's Ingress on ingress-nginx, for example:
+
+```bash
+helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reset-then-reuse-values \
+  --set networkPolicy.enabled=true \
+  --set 'networkPolicy.ui.podSelector.matchLabels.app\.kubernetes\.io/name=forge-ui' \
+  --set 'networkPolicy.ingressController.namespaceSelector.matchLabels.kubernetes\.io/metadata\.name=ingress-nginx' \
+  --set 'networkPolicy.ingressController.podSelector.matchLabels.app\.kubernetes\.io/name=ingress-nginx'
+```
+
+Without the hook's Ingress, leave out the two `ingressController` lines.
+
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps your values and takes the new chart's
+defaults: `--reuse-values` fails on a release installed from an older chart that lacks a value.
+
+**It works only with a network plugin (CNI) that enforces NetworkPolicy,** such as Calico or
+Cilium; with any other, the policy is accepted and does nothing. Most enforcing CNIs still let the
+kubelet's readiness and liveness probes through, but not all: check yours, or a pod never becomes
+ready.
 
 ### The GitHub App and its webhook
 
@@ -411,7 +461,7 @@ merged by hand:
    Without that key Forge still starts, and answers every delivery `401`.
 3. Enable the Ingress. ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
    ```bash
-   helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reuse-values \
+   helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reset-then-reuse-values \
      --set ingress.enabled=true --set ingress.host=forge.example.com --set ingress.className=nginx \
      --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=10m'
    ```
@@ -429,79 +479,66 @@ as its tag: chart `1.2.3` runs image `tags:1.2.3` unless you set `image.tag`
 
 ## Environment variables
 
-Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid). The typed `env`
-object is inferred directly from the validators, so there is no separate interface to keep in sync.
+Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid), which sets every
+setting's type and bounds. The defaults live in `EnvDefaults` in `src/helpers/constants.ts`. The typed `env` object is inferred directly from
+the validators, so there is no separate interface to keep in sync.
 
-**All variables are required.** There are no schema defaults — a missing or invalid value makes the
-process print a report and exit at import time. Values are supplied by `.env`, which `loadEnv.sh`
-generates per environment (see below); the "Local" column shows what `./loadEnv.sh local` writes.
+Five settings are required. Every other one is optional, and its default is the Helm chart's value.
+A missing required setting or an invalid value makes the process print a report naming it and exit
+at import time. Values come from the environment or from a `.env` file: `./loadEnv.sh local` writes
+the local one (see below); every other install starts from [.env.example](.env.example).
 
-| Variable                        | Type   | Local                                               | Description                                                                                                                                                                                          |
-| ------------------------------- | ------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLUSTER`                       | string | `local`                                             | Deployment environment. One of: `local`, `staging`, `production`.                                                                                                                                    |
-| `APP_NAME`                      | string | `forge`                                             | Logical service name, used in logs/metrics.                                                                                                                                                          |
-| `LOG_LEVEL`                     | string | `debug`                                             | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`.                                                                                                                              |
-| `PORT`                          | int    | `4500`                                              | HTTP server port (`3000` in staging/production).                                                                                                                                                     |
-| `HTTP_TIMEOUT`                  | number | `30000`                                             | Default HTTP timeout for outbound requests (ms).                                                                                                                                                     |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | int    | `60000`                                             | Node server keep-alive timeout (ms).                                                                                                                                                                 |
-| `SERVER_SHUTDOWN_TIMEOUT`       | int    | `1`                                                 | Max time to wait for graceful shutdown (ms).                                                                                                                                                         |
-| `SERVER_SHUTDOWN_DELAY`         | int    | `1`                                                 | Delay before starting graceful shutdown (ms).                                                                                                                                                        |
-| `EXIT_ON_PROCESS_ERROR`         | bool   | `false`                                             | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                                                                               |
-| `DATABASE_URL`                  | string | `postgres://postgres:postgres@localhost:5432/forge` | Postgres connection string. Provided by your deployment outside local.                                                                                                                               |
-| `DATABASE_STATEMENT_TIMEOUT`    | int    | `10000`                                             | Postgres cancels a statement that runs longer (ms). App pool only.                                                                                                                                   |
-| `KAFKA_HOST`                    | string | `<host-ip>:9092`                                    | Kafka broker. Provided by your deployment outside local.                                                                                                                                             |
-| `KAFKA_ACKS`                    | number | `1`                                                 | Required acks: `-1` all in-sync replicas or `1` leader only, never `0`.                                                                                                                              |
-| `KAFKA_STATION_REQUESTED_TOPIC` | string | `forge.station.requested`                           | Topic of the `station.requested` event. The app fails to start without it.                                                                                                                           |
-| `TICKET_KEY_PREFIX`             | string | `GM`                                                | Prefix of ticket keys, as in `GM-123`. The app fails to start without it.                                                                                                                            |
-| `RUN_SWEEP_INTERVAL`            | int    | `1000`                                              | How often the run timeout sweep runs (ms): `60000` in staging/production. `1000` to `2147483647`.                                                                                                    |
-| `RUN_REQUESTED_TIMEOUT`         | int    | `900000`                                            | A run still `requested` this long is failed (ms). `60000` to `2147483647`.                                                                                                                           |
-| `RUN_RUNNING_TIMEOUT`           | int    | `3600000`                                           | A run still `running` this long is failed (ms). `3300000` to `2147483647`.                                                                                                                           |
-| `RUN_MERGE_TIMEOUT`             | int    | `300000`                                            | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms). `60000` to `2147483647`.                                                                       |
-| `GITHUB_APP_ID`                 | string | `1` (fake)                                          | The GitHub App forge merges and closes pull requests with: the one the agents use.                                                                                                                   |
-| `GITHUB_ORG`                    | string | `forge-local` (fake)                                | The organization (or user) the App is installed on.                                                                                                                                                  |
-| `GITHUB_APP_PRIVATE_KEY`        | string | a placeholder                                       | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. Never a real key locally: GitHub is mocked in tests. |
-| `GITHUB_API_URL`                | url    | `http://<host-ip>:4510` (fake GitHub)               | `https://api.github.com`, or `https://<host>/api/v3` on GitHub Enterprise.                                                                                                                           |
-| `GITHUB_WEBHOOK_SECRET`         | string | `local-webhook-secret`                              | Optional: the App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                                                                 |
+| Setting                         | Required | Default                   | Bounds                                       | Purpose                                                                                                                                         |
+| ------------------------------- | -------- | ------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | required | none                      | any string                                   | Postgres connection string.                                                                                                                     |
+| `KAFKA_HOST`                    | required | none                      | any string                                   | Kafka broker addresses, comma-separated `host:port`.                                                                                            |
+| `GITHUB_APP_ID`                 | required | none                      | any string                                   | The GitHub App forge merges and closes pull requests with: the one the agents use.                                                              |
+| `GITHUB_ORG`                    | required | none                      | any string                                   | The organization (or user) the App is installed on.                                                                                             |
+| `GITHUB_APP_PRIVATE_KEY`        | required | none                      | any string                                   | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. |
+| `CLUSTER`                       | optional | `production`              | any string                                   | `local` allows a plain-http `GITHUB_API_URL`, for the fake GitHub; anything else requires https.                                                |
+| `LOG_LEVEL`                     | optional | `info`                    | a pino level: `trace` to `fatal`, `silent`   | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                   |
+| `APP_NAME`                      | optional | `forge`                   | any string                                   | Service name in logs.                                                                                                                           |
+| `PORT`                          | optional | `3000`                    | whole number                                 | HTTP server port.                                                                                                                               |
+| `HTTP_TIMEOUT`                  | optional | `30000`                   | number                                       | Timeout of outbound HTTP requests (ms).                                                                                                         |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | optional | `60000`                   | whole number                                 | Node server keep-alive timeout (ms).                                                                                                            |
+| `SERVER_SHUTDOWN_DELAY`         | optional | `5000`                    | whole number                                 | How long the server keeps serving after SIGTERM, before it shuts down (ms).                                                                     |
+| `SERVER_SHUTDOWN_TIMEOUT`       | optional | `30000`                   | whole number                                 | How long the shutdown waits for open requests (ms).                                                                                             |
+| `EXIT_ON_PROCESS_ERROR`         | optional | `false`                   | `true` or `false`                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                          |
+| `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                   | whole number                                 | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                   |
+| `KAFKA_ACKS`                    | optional | `1`                       | `1` or `-1`                                  | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                    |
+| `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested` | any string                                   | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                         |
+| `TICKET_KEY_PREFIX`             | optional | `GM`                      | any string                                   | Prefix of ticket keys, as in `GM-123`.                                                                                                          |
+| `RUN_SWEEP_INTERVAL`            | optional | `60000`                   | whole number, `1000` to `2147483647`         | How often the run timeout sweep runs (ms).                                                                                                      |
+| `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                  | whole number, `60000` to `2147483647`        | A run still `requested` this long is failed (ms).                                                                                               |
+| `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                 | whole number, `3300000` to `2147483647`      | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                    |
+| `RUN_MERGE_TIMEOUT`             | optional | `300000`                  | whole number, `60000` to `2147483647`        | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
+| `GITHUB_API_URL`                | optional | `https://api.github.com`  | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
+| `GITHUB_WEBHOOK_SECRET`         | optional | unset                     | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
 
 Notes:
 
-- `int` fields reject non-integers (e.g. `PORT=4500.5` fails); `number` fields accept any numeric value.
+- `2147483647` is the longest delay a Node timer keeps; a longer one would run after 1 ms.
 - Unknown environment variables are ignored rather than rejected, so `loadEnv.sh` can write extras
   such as `HOST_IP`, `APP_URL`, and `KAFKAJS_NO_PARTITIONER_WARNING` without touching the schema.
+- The migration script reads only `DATABASE_URL` and `LOG_LEVEL` (see
+  [Database and migrations](#database-and-migrations)).
 
 ## Working with loadEnv.sh
 
-The repository includes `loadEnv.sh` to make environment setup explicit and reproducible.
+`./loadEnv.sh local` writes the `.env` of a local run against `pnpm devstack`. It is local only:
+any other argument fails. Every other install starts from [.env.example](.env.example).
 
 What it does:
 
-- Defaults to `local` when no argument is provided
-- Deletes the old `.env` and writes a fresh file with a generated header
-- Sets common variables and environment-specific overrides
-- Provides `setv KEY=VALUE` to export, echo, and upsert a variable into `.env`
+- Deletes the old `.env` and writes a fresh one.
+- Writes the local values that differ from the defaults: `CLUSTER=local`, port `4500`, the
+  devstack's Postgres and Kafka, log level `debug`, 1 ms shutdown timings and a 1 s sweep.
+- Writes fake GitHub App settings with a throwaway key, and points `GITHUB_API_URL` at the fake
+  GitHub the integration tests serve. Never put a real key here.
+- Writes a few settings at their defaults, because `pnpm devstack` or the integration tests read
+  them from `.env`, plus `HOST_IP` and `APP_URL` for the tests.
 
-Supported environments: `local`, `staging`, `production`.
-
-Examples:
-
-```bash
-# Generate .env for local (default)
-./loadEnv.sh
-
-# or explicitly
-./loadEnv.sh local
-
-# Staging
-./loadEnv.sh staging
-
-# Production
-./loadEnv.sh production
-```
-
-Important:
-
-- `setv` accepts only `KEY=VALUE` form.
-- Running `./loadEnv.sh ...` in a subshell will create `.env` but not export variables to your current interactive shell. Use `source ./loadEnv.sh <env>` when you also want exports in the current shell.
+`setv KEY=VALUE` exports, echoes and writes one variable to `.env`.
 
 ## Getting started
 
@@ -509,21 +546,16 @@ Prerequisites:
 
 - Node.js 26+
 - pnpm (this repo uses pnpm as its package manager). Node 26 no longer ships Corepack, so install it first: `npm install -g corepack && corepack enable` — it picks up the pinned version from `package.json` (`packageManager`). Alternatively install pnpm globally: `npm install -g pnpm`.
+- Docker, for the devstack.
 
-Install:
+From a fresh clone:
 
 ```bash
 pnpm install --frozen-lockfile
-```
-
-Generate environment and run (debug/dev):
-
-```bash
-# Create .env for local and export vars into this shell
-source ./loadEnv.sh local
-
-# Start in dev (tsx watch)
-pnpm start:debug
+./loadEnv.sh local # writes .env
+pnpm devstack      # Postgres and Kafka, the topic, and the migrations; reads .env
+pnpm start         # or pnpm start:debug, which restarts on changes
+curl http://localhost:4500/health
 ```
 
 ## Developer experience
@@ -728,8 +760,9 @@ How migrations run:
 
 - **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready.
 - **Deployments:** run `node dist/integrations/postgres/migrate.js` from the app image before each
-  rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails. The Helm
-  chart does this with a Job, see [Deploying with Helm](#deploying-with-helm).
+  rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails. It needs
+  only `DATABASE_URL`; `LOG_LEVEL` is optional (default `info`). The Helm chart does this with a
+  Job, see [Deploying with Helm](#deploying-with-helm).
 - Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
 
 **The history restarts at `0000_init`.** GM-025 replaced the earlier `0000_init` with a new baseline
@@ -793,5 +826,6 @@ src/
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 chart/forge/             # Helm chart
 .releaserc.yaml          # semantic-release config, used by the release:tag workflow
-loadEnv.sh               # .env generator (with setv)
+loadEnv.sh               # Local .env generator (with setv)
+.env.example             # Every setting, for any other install
 ```

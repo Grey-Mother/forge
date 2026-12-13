@@ -45,7 +45,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           env:
-            {{- include "forge.env" . | nindent 12 }}
+            {{- include "forge.migrateEnv" . | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       {{- with .Values.nodeSelector }}
