@@ -1,3 +1,4 @@
+import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { z } from 'zod';
 
 export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
@@ -16,6 +17,19 @@ export const artifactSchema = z
   .strict();
 
 export type Artifact = z.infer<typeof artifactSchema>;
+
+// NOTE: a saved row as the API returns it: its times as ISO date-times
+export function toArtifact(row: ArtifactRow): Artifact {
+  const { created, modified, ...rest }: ArtifactRow = row;
+
+  const artifact: Artifact = artifactSchema.parse({
+    ...rest,
+    created: new Date(created).toISOString(),
+    modified: new Date(modified).toISOString(),
+  });
+
+  return artifact;
+}
 
 // NOTE: mirrors CreateArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
 export const createArtifactSchema = artifactSchema.pick({ type: true, name: true, url: true });

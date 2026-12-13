@@ -3,8 +3,8 @@ import { Artifact, CreatedArtifact } from '../../src/servers/artifacts/artifacts
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { Pagination } from '../../src/middlewares/paginate';
-import { NotFoundError } from '../../src/helpers/errors';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
@@ -149,7 +149,9 @@ describe('When listing artifacts', function () {
 
 describe('When deleting an artifact', function () {
   const deleteById: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { deleteById } as unknown as ArtifactsModel;
+  const isAttached: Mock = vi.fn();
+  const model: object = { deleteById, isAttached };
+  const artifactsModel: ArtifactsModel = model as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let artifactId: string;
   let ctx: Context;
@@ -159,6 +161,21 @@ describe('When deleting an artifact', function () {
 
     artifactId = randomUUID();
     ctx = { params: { id: artifactId } } as unknown as Context;
+
+    isAttached.mockResolvedValue(false);
+  });
+
+  it('should reject with ConflictError and delete nothing while a ticket has the artifact', async function () {
+    const expected: ConflictError = new ConflictError(
+      `Artifact '${artifactId}' is attached to a ticket`,
+    );
+    isAttached.mockResolvedValue(true);
+
+    const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
+
+    await expect(result).rejects.toEqual(expected);
+    expect(isAttached).toHaveBeenCalledWith(artifactId);
+    expect(deleteById).not.toHaveBeenCalled();
   });
 
   it('should delete the artifact with the id in the path', async function () {

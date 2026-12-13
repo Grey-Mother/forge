@@ -1,7 +1,7 @@
 import { ArtifactFilters, ArtifactList, CreatedArtifact } from './artifacts.types';
 import { Artifact, ArtifactPage, CreateArtifactInput } from './artifacts.types';
+import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { Pagination } from '../../middlewares/paginate';
-import { NotFoundError } from '../../helpers/errors';
 import { DeletedArtifact } from './artifacts.types';
 import { ArtifactsModel } from './artifacts.model';
 import { Headers } from '../../helpers/constants';
@@ -45,6 +45,10 @@ export class ArtifactsService {
 
   async deleteArtifactById(ctx: Context): Promise<void> {
     const artifactId: string = ctx.params.id;
+    const attached: boolean = await this.artifactsModel.isAttached(artifactId);
+
+    if (attached) throw new ConflictError(`Artifact '${artifactId}' is attached to a ticket`);
+
     const deleted: DeletedArtifact | undefined = await this.artifactsModel.deleteById(artifactId);
 
     if (!deleted) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);

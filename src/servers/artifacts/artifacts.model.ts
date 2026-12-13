@@ -1,7 +1,7 @@
+import { artifacts, ticketArtifacts } from '../../integrations/postgres/postgres.definitions';
+import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { ArtifactFilters, ArtifactPage, CreateArtifactInput } from './artifacts.types';
-import { Artifact, artifactSchema, DeletedArtifact } from './artifacts.types';
-import { artifacts } from '../../integrations/postgres/postgres.definitions';
-import { ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { Artifact, DeletedArtifact, toArtifact } from './artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { and, asc, desc, eq, SQL, sql } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
@@ -24,7 +24,7 @@ export class ArtifactsModel {
 
     if (!row) return undefined;
 
-    const artifact: Artifact = this.toArtifact(row);
+    const artifact: Artifact = toArtifact(row);
 
     return artifact;
   }
@@ -62,7 +62,7 @@ export class ArtifactsModel {
       .limit(limit)
       .offset(offset);
 
-    const data: Artifact[] = rows.map(({ artifact }) => this.toArtifact(artifact));
+    const data: Artifact[] = rows.map(({ artifact }) => toArtifact(artifact));
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(artifacts, where);
 
@@ -80,12 +80,27 @@ export class ArtifactsModel {
     return deleted;
   }
 
+  // NOTE: true while one or more tickets have the artifact
+  async isAttached(artifactId: string): Promise<boolean> {
+    const where: SQL = eq(ticketArtifacts.artifact_id, artifactId);
+
+    const [link]: Pick<TicketArtifactRow, 'ticket_id'>[] = await this.db
+      .select({ ticket_id: ticketArtifacts.ticket_id })
+      .from(ticketArtifacts)
+      .where(where)
+      .limit(1);
+
+    const attached: boolean = Boolean(link);
+
+    return attached;
+  }
+
   private async findOne(where: SQL): Promise<Artifact | undefined> {
     const [row]: ArtifactRow[] = await this.db.select().from(artifacts).where(where);
 
     if (!row) return undefined;
 
-    const artifact: Artifact = this.toArtifact(row);
+    const artifact: Artifact = toArtifact(row);
 
     return artifact;
   }
@@ -108,17 +123,5 @@ export class ArtifactsModel {
     const where: SQL | undefined = and(...conditions);
 
     return where;
-  }
-
-  private toArtifact(row: ArtifactRow): Artifact {
-    const { created, modified, ...rest }: ArtifactRow = row;
-
-    const artifact: Artifact = artifactSchema.parse({
-      ...rest,
-      created: new Date(created).toISOString(),
-      modified: new Date(modified).toISOString(),
-    });
-
-    return artifact;
   }
 }
