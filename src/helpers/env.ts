@@ -34,8 +34,6 @@ const githubApiUrl = makeValidator<string>((input: string): string => {
   return input;
 });
 
-// Single source of truth: the typed `env` object is inferred from these validators — no separate
-// type to keep in sync. A missing/invalid value fails fast at import (envalid prints a report + exits).
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
 const env = cleanEnv(process.env, {
   CLUSTER: str({ default: 'production' }),
