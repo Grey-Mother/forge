@@ -2,6 +2,7 @@ import { artifacts, gates, pullRequests, stations, tickets } from './postgres.de
 import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import { ticketArtifacts } from './postgres.definitions';
 import { PgDatabase } from 'drizzle-orm/pg-core';
+import type { migrateEnv } from './migrate.env';
 
 // NOTE: the client or a transaction, so a model can run inside one.
 export type Postgres = PgDatabase<NodePgQueryResultHKT>;
@@ -12,4 +13,5 @@ export type ArtifactRow = typeof artifacts.$inferSelect;
 export type TicketArtifactRow = typeof ticketArtifacts.$inferSelect;
 export type PullRequestRow = typeof pullRequests.$inferSelect;
 export type NewPullRequestRow = typeof pullRequests.$inferInsert;
-export type MigrateEnv = Readonly<{ DATABASE_URL: string; LOG_LEVEL: string }>;
+// NOTE: inferred, so it keeps LOG_LEVEL's union of pino's levels
+export type MigrateEnv = typeof migrateEnv;

@@ -1,3 +1,4 @@
+import { MigrateEnv } from '../../src/integrations/postgres/postgres.types';
 import { invalidReport, missingReport } from '../utils/envalid';
 import { vi } from 'vitest';
 
@@ -20,8 +21,8 @@ describe('When loading the migration environment', function () {
       },
     );
 
-    const { migrateEnv }: { migrateEnv: Record<string, unknown> } = await vi.importActual<{
-      migrateEnv: Record<string, unknown>;
+    const { migrateEnv }: { migrateEnv: MigrateEnv } = await vi.importActual<{
+      migrateEnv: MigrateEnv;
     }>('../../src/integrations/postgres/migrate.env');
 
     const loaded: Record<string, unknown> = { ...migrateEnv };

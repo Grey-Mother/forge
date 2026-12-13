@@ -40,11 +40,13 @@ export const Common = {
 // NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
 export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
 
+// NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
+const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
+
 // NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
 export const EnvDefaults = {
   CLUSTER: Common.CLUSTER.PRODUCTION,
-  // NOTE: satisfies, so a default that is not one of LogLevels fails type-check
-  LOG_LEVEL: 'info' satisfies (typeof LogLevels)[number],
+  LOG_LEVEL,
   APP_NAME: 'forge',
   PORT: 3_000,
   HTTP_TIMEOUT: 30_000,
