@@ -12,9 +12,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 `loadEnv.sh`.
 
 > **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
-> which report back through the run endpoints. A ticket can be listed, read back by ID and deleted.
-> Human gate decisions and merging come next.
-> Artifacts can be created, listed, read back by ID and deleted, and attached to tickets.
+> which report back through the run endpoints. People decide its gates; forge merges its pull
+> requests, and the GitHub hook sees the ones merged by hand. A ticket can be listed, read back by ID
+> and deleted.
+> Artifacts can be created, listed, read back by ID and deleted; nothing links them to tickets yet.
 
 ## Endpoints
 
@@ -29,6 +30,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
+- `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
@@ -114,11 +116,12 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Merge failed                             | Open a `code_review` gate and wait, `R0` too                             |
 | `code_review` rejected                   | Cancel, and close the run's unmerged pull requests                       |
 
-Gate decisions come from `PATCH /v1/gates/:id`; the merge and the GitHub hook are wired next.
+Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
+(see [Merging](#merging-and-the-github-hook)).
 
 The same pipeline as a flow. Each box is the ticket's station and status. A miss is a run that ended
-`incomplete` or `failed`, or timed out. Edges marked GM-025 come from gate decisions and the GitHub
-merge hook, which that ticket wires to endpoints.
+`incomplete` or `failed`, or timed out. Edges marked GM-025 come from gate decisions, forge's merge
+and the GitHub hook.
 
 ```mermaid
 stateDiagram-v2
@@ -214,8 +217,45 @@ cannot hold a request or the sweep for minutes. The bounds below are checked at 
 
 Every orchestrator transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
-`info`, or at `warn` when the ticket fails or waits for a person without a gate, and when a ticket
-reaches the merge, which is not built yet.
+`info`, or at `warn` when the ticket fails or waits for a person without a gate.
+
+## Merging and the GitHub hook
+
+**Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
+forge squash-merges each pull request of the latest succeeded build run that is not merged yet, after
+the commit: a draft is marked ready first, and the PR title is the commit title. One already merged
+is only recorded. When every one is merged, the ticket is done at `deploy`. When one fails (branch
+protection, a required check still pending, a conflict), its `merge_error` is saved and the ticket
+waits at a new `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to
+cancel the ticket, or merge by hand on GitHub. A merge cut short (a pod stopped mid-merge) is merged
+again by the sweep after `RUN_MERGE_TIMEOUT`.
+
+**Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment, and the
+ticket waits with no gate. No agent reads the comment yet: a person fixes the pull requests by hand
+and merges them on GitHub, and the hook finishes the ticket. A rejected `code_review` cancels the
+ticket and closes its unmerged pull requests (best effort: a failure is logged).
+
+**The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
+
+- `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: missing, wrong or
+  malformed is `401`, and so is every request while the secret is unset or empty. Then the body is
+  validated. The body may be up to 5 MB; a larger one is `413`.
+- `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id. Each delivery is applied once,
+  in the same transaction as the move: a redelivery answers `200` and changes nothing.
+- Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
+  ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` gate
+  closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
+  no run opened or of an older run, and one of a done or cancelled ticket answer `200` and change
+  nothing.
+- Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
+  own: redeliver from the App's **Advanced > Recent deliveries** page.
+
+Without a public hook forge still finishes `R0` tickets and approved code reviews itself; only pull
+requests merged by hand on GitHub go unseen. To set it up, see
+[The GitHub App and its webhook](#the-github-app-and-its-webhook).
+
+**Known gap.** Forge merges each pull request's head as it is at merge time, so a commit pushed after
+the review is merged unreviewed.
 
 ## Artifacts
 
@@ -270,6 +310,9 @@ The chart installs none of its three prerequisites:
   connects to Kafka without TLS and without authentication.
 - **The Kafka topic** `forge.station.requested`. Forge does not create it and does not start
   without it.
+- **The GitHub App's Secret** `github-app` (keys `app-id`, `org`, `private-key.pem`, and optionally
+  `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write. It
+  must be in Forge's namespace; copy it when the agents run in another one.
 
 ```bash
 kubectl create namespace grey-mother
@@ -304,6 +347,12 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `ticketKeyPrefix`                                   | `GM`                             | `TICKET_KEY_PREFIX`.                                                        |
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
+| `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
+| `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
+| `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
+| `ingress.enabled`                                   | `false`                          | `true`: expose only `POST /v1/hooks/github` (pathType `Exact`).             |
+| `ingress.host`, `ingress.className`                 | none                             | The hook's host (required when enabled) and the Ingress class.              |
+| `ingress.annotations`, `ingress.tls`                | none                             | The Ingress's annotations and TLS entries.                                  |
 | `migrations.enabled`                                | `true`                           | `false`: no migration Job; run the migrations yourself before each rollout. |
 | `logLevel`                                          | `info`                           | `LOG_LEVEL`.                                                                |
 | `replicaCount`                                      | `1`                              | Number of API pods.                                                         |
@@ -322,12 +371,41 @@ How the chart runs Forge:
   Liveness only checks that the port answers, so a Postgres outage does not restart the pods.
 - **Security.** The pod runs as a non-root user with a read-only file system and no Kubernetes API
   token.
-- **No Ingress.** The API trusts the `X-User-Id` header, so the chart exposes it inside the cluster
-  only.
+- **Only the hook is exposed.** The API trusts the `X-User-Id` header and the run routes have no
+  auth, so the chart serves them inside the cluster only. The optional Ingress (off by default)
+  routes the one exact path `/v1/hooks/github`, which checks its own signature.
 
 **When you add a variable to `src/helpers/env.ts`, add it to `forge.env` in
-`chart/forge/templates/_helpers.tpl` in the same pull request.** Every variable is required, so a
-pod started without one exits at once. CI checks this (`chart:lint`).
+`chart/forge/templates/_helpers.tpl` in the same pull request.** Every variable but
+`GITHUB_WEBHOOK_SECRET` is required, so a pod started without one exits at once. CI checks this
+(`chart:lint`), and that the Ingress is off by default and routes only the hook.
+
+### The GitHub App and its webhook
+
+Forge uses the GitHub App the agents already use. To let GitHub tell Forge about pull requests
+merged by hand:
+
+1. In the App's settings, turn **Webhook** on. Set the URL to `https://<host>/v1/hooks/github`, the
+   content type to `application/json`, and a secret. Subscribe to **Pull request** events.
+2. Add the secret to the `github-app` Secret as `webhook-secret`, then restart Forge (or upgrade):
+   ```bash
+   kubectl -n grey-mother patch secret github-app \
+     -p '{"stringData":{"webhook-secret":"<the secret>"}}'
+   ```
+   Without that key Forge still starts, and answers every delivery `401`.
+3. Enable the Ingress. ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 5 MB:
+   ```bash
+   helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reuse-values \
+     --set ingress.enabled=true --set ingress.host=forge.example.com --set ingress.className=nginx \
+     --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=5m'
+   ```
+
+Branch protection blocks Forge's merge like anyone's: a rule that requires a review, or required
+status checks still pending when review ends. The merge then fails, and a `code_review` gate opens
+for a person. To let `R0` tickets merge on their own, add the App to the rule's bypass list.
+
+GitHub does not redeliver a failed delivery on its own. Redeliver it from the App's **Advanced >
+Recent deliveries** page; Forge applies each delivery once.
 
 A release publishes the chart with the release's version, next to the image with the same version
 as its tag: chart `1.2.3` runs image `tags:1.2.3` unless you set `image.tag`
@@ -366,7 +444,7 @@ generates per environment (see below); the "Local" column shows what `./loadEnv.
 | `GITHUB_APP_ID`                 | string | `1` (fake)                                          | The GitHub App forge merges and closes pull requests with: the one the agents use.                                             |
 | `GITHUB_ORG`                    | string | `forge-local` (fake)                                | The organization (or user) the App is installed on.                                                                            |
 | `GITHUB_APP_PRIVATE_KEY`        | string | a placeholder                                       | The App's private key (PEM). Never a real key locally: GitHub is mocked in tests.                                              |
-| `GITHUB_API_URL`                | url    | `http://<host-ip>:4501` (fake GitHub)               | `https://api.github.com`, or `https://<host>/api/v3` on GitHub Enterprise.                                                     |
+| `GITHUB_API_URL`                | url    | `http://<host-ip>:4510` (fake GitHub)               | `https://api.github.com`, or `https://<host>/api/v3` on GitHub Enterprise.                                                     |
 | `GITHUB_WEBHOOK_SECRET`         | string | `local-webhook-secret`                              | Optional: the App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                           |
 
 Notes:
