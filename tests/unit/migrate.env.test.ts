@@ -1,6 +1,7 @@
+import { missingReport } from '../utils/envalid';
 import { vi } from 'vitest';
 
-// No .env on disk: every value comes from the stubs below.
+// NOTE: no .env on disk: every value comes from the stubs below
 vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
 
 describe('When loading the migration environment', function () {
@@ -20,13 +21,14 @@ describe('When loading the migration environment', function () {
     const { migrateEnv } = await vi.importActual<{ migrateEnv: Record<string, unknown> }>(
       '../../src/integrations/postgres/migrate.env',
     );
+
     const loaded: Record<string, unknown> = { ...migrateEnv };
 
     return loaded;
   }
 
   beforeEach(function () {
-    // envalid reports to console.error and then exits the process.
+    // NOTE: envalid reports to console.error and then exits the process
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(process, 'exit').mockImplementation(() => {
       throw exitError;
@@ -55,14 +57,10 @@ describe('When loading the migration environment', function () {
   });
 
   it('should exit with a report naming DATABASE_URL when it is missing', async function () {
-    const report: string = [
-      '\x1b[37m================================\x1b[0m',
-      ' \x1b[33mMissing\x1b[0m environment variables:',
-      '    \x1b[34mDATABASE_URL\x1b[0m: undefined',
-      '\x1b[37m================================\x1b[0m',
-    ].join('\n');
+    const report: string = missingReport('DATABASE_URL');
+    const loading: Promise<Record<string, unknown>> = loadMigrateEnv({});
 
-    await expect(loadMigrateEnv({})).rejects.toBe(exitError);
+    await expect(loading).rejects.toBe(exitError);
 
     expect(console.error).toHaveBeenCalledWith(report);
     expect(process.exit).toHaveBeenCalledWith(1);

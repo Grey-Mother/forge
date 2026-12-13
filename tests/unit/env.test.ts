@@ -1,3 +1,4 @@
+import { missingReport } from '../utils/envalid';
 import { vi } from 'vitest';
 
 // No .env on disk: every value comes from the stubs below.
@@ -12,6 +13,7 @@ describe('When loading the environment', function () {
     GITHUB_ORG: 'forge-local',
     GITHUB_APP_PRIVATE_KEY: 'local-placeholder-not-a-key',
   };
+
   const optional: Record<string, undefined> = {
     CLUSTER: undefined,
     LOG_LEVEL: undefined,
@@ -33,6 +35,7 @@ describe('When loading the environment', function () {
     GITHUB_API_URL: undefined,
     GITHUB_WEBHOOK_SECRET: undefined,
   };
+
   const valid: Record<string, string> = {
     ...required,
     CLUSTER: 'local',
@@ -94,22 +97,10 @@ describe('When loading the environment', function () {
     const { env } = await vi.importActual<{ env: Record<string, unknown> }>(
       '../../src/helpers/env',
     );
+
     const loaded: Record<string, unknown> = { ...env };
 
     return loaded;
-  }
-
-  // NOTE: envalid's report, with its ANSI colors, when exactly one setting is missing
-  function missingReport(name: string): string {
-    const rule: string = '\x1b[37m================================\x1b[0m';
-    const report: string = [
-      rule,
-      ' \x1b[33mMissing\x1b[0m environment variables:',
-      `    \x1b[34m${name}\x1b[0m: undefined`,
-      rule,
-    ].join('\n');
-
-    return report;
   }
 
   beforeEach(function () {
@@ -126,7 +117,9 @@ describe('When loading the environment', function () {
   });
 
   it('should load with only the required settings and apply the defaults', async function () {
-    await expect(loadEnv({}, required)).resolves.toStrictEqual(defaults);
+    const loading: Promise<Record<string, unknown>> = loadEnv({}, required);
+
+    await expect(loading).resolves.toStrictEqual(defaults);
   });
 
   it.each([
@@ -136,9 +129,12 @@ describe('When loading the environment', function () {
     { name: 'GITHUB_ORG' },
     { name: 'GITHUB_APP_PRIVATE_KEY' },
   ])('should exit with a report naming $name when it is missing', async function ({ name }) {
-    await expect(loadEnv({ [name]: undefined }, required)).rejects.toBe(exitError);
+    const report: string = missingReport(name);
+    const loading: Promise<Record<string, unknown>> = loadEnv({ [name]: undefined }, required);
 
-    expect(console.error).toHaveBeenCalledWith(missingReport(name));
+    await expect(loading).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(report);
     expect(process.exit).toHaveBeenCalledWith(1);
   });
 
@@ -248,6 +244,7 @@ describe('When loading the environment', function () {
       name: 'a RUN_MERGE_TIMEOUT over the timer limit',
       overrides: { RUN_MERGE_TIMEOUT: '2147483648' },
     },
+    { name: 'an empty DATABASE_URL', overrides: { DATABASE_URL: '' } },
     { name: 'a GITHUB_API_URL that is not a URL', overrides: { GITHUB_API_URL: 'api.github' } },
     {
       name: 'an http GITHUB_API_URL outside local',
