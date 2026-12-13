@@ -1,12 +1,14 @@
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
+import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
 import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
+import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
-import { NotFoundError } from '../../helpers/errors';
-import { Headers } from '../../helpers/constants';
+import { Artifact } from '../artifacts/artifacts.types';
 import { pipelineOf } from './tickets.transition';
 import { RiskPipeline } from './tickets.types';
 import { TicketsModel } from './tickets.model';
@@ -60,6 +62,46 @@ export class TicketsService {
   }
 
   /**
+   * Attaches an artifact to the ticket under the ticket's lock, so parallel attaches to one ticket
+   * cannot pass Artifacts.MAX_PER_TICKET together. Attaching an artifact the ticket already has
+   * changes nothing.
+   */
+  async attachArtifact(ctx: Context, input: AttachArtifactInput): Promise<AttachedArtifact> {
+    const ticketId: string = ctx.params.id;
+    const userId: string = ctx.get(Headers.X_USER_ID);
+    const { artifact_id: artifactId }: AttachArtifactInput = input;
+
+    const attached: AttachedArtifact = await this.ticketsModel.transaction(
+      async (model: TicketsModel): Promise<AttachedArtifact> => {
+        const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
+
+        if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
+
+        const artifact: Artifact | undefined = await model.getArtifact(artifactId);
+
+        if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
+
+        const created: boolean = await this.attachOnce(model, ticketId, artifactId, userId);
+        const result: AttachedArtifact = { artifact, created };
+
+        return result;
+      },
+    );
+
+    return attached;
+  }
+
+  async detachArtifact(ctx: Context): Promise<void> {
+    const ticketId: string = ctx.params.id;
+    const artifactId: string = ctx.params.artifact_id;
+    const detached: boolean = await this.ticketsModel.detachArtifact(ticketId, artifactId);
+
+    if (!detached) {
+      throw new NotFoundError(`Artifact '${artifactId}' is not attached to ticket '${ticketId}'`);
+    }
+  }
+
+  /**
    * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
    * ticket_key, so the events of one ticket go to the same partition.
    */
@@ -94,6 +136,34 @@ export class TicketsService {
 
       throw err;
     }
+  }
+
+  // NOTE: false when the ticket already has the artifact; only a new link counts against the limit
+  private async attachOnce(
+    model: TicketsModel,
+    ticketId: string,
+    artifactId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const exists: boolean = await model.hasArtifact(ticketId, artifactId);
+
+    if (exists) return false;
+
+    const count: number = await model.countArtifacts(ticketId);
+
+    if (this.isFull(count)) {
+      throw new ConflictError(
+        `Ticket '${ticketId}' already has ${Artifacts.MAX_PER_TICKET} artifacts`,
+      );
+    }
+
+    await model.attachArtifact(ticketId, artifactId, userId);
+
+    return true;
+  }
+
+  private isFull(count: number): boolean {
+    return count >= Artifacts.MAX_PER_TICKET;
   }
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan

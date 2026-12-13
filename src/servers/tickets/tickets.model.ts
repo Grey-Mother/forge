@@ -1,4 +1,6 @@
+import { artifacts, ticketArtifacts } from '../../integrations/postgres/postgres.definitions';
 import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
+import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { gates, stations, tickets } from '../../integrations/postgres/postgres.definitions';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { and, arrayContains, asc, desc, eq, inArray, lt, or, SQL, sql } from 'drizzle-orm';
@@ -6,6 +8,7 @@ import { ticketSchema, ticketSummarySchema, stationRecordSchema } from './ticket
 import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
 import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
 import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
+import { Artifact, toArtifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
@@ -93,7 +96,8 @@ export class TicketsModel {
     if (!row) return undefined;
 
     const runs: Run[] = await this.listRuns(ticketId);
-    const ticket: Ticket = this.toTicket(row, runs);
+    const attached: Artifact[] = await this.listArtifacts(ticketId);
+    const ticket: Ticket = this.toTicket(row, runs, attached);
 
     return ticket;
   }
@@ -133,6 +137,23 @@ export class TicketsModel {
     const runs: Run[] = rows.map((row) => this.toRun(row));
 
     return runs;
+  }
+
+  // NOTE: the ticket's artifacts in the order they were attached; ties are ordered by artifact id
+  private async listArtifacts(ticketId: string): Promise<Artifact[]> {
+    const on: SQL = eq(artifacts.id, ticketArtifacts.artifact_id);
+    const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
+
+    const rows: { artifact: ArtifactRow }[] = await this.db
+      .select({ artifact: artifacts })
+      .from(ticketArtifacts)
+      .innerJoin(artifacts, on)
+      .where(where)
+      .orderBy(ticketArtifacts.created, ticketArtifacts.artifact_id);
+
+    const attached: Artifact[] = rows.map(({ artifact }) => toArtifact(artifact));
+
+    return attached;
   }
 
   /**
@@ -211,9 +232,74 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId))
       .returning();
 
-    const ticket: Ticket = this.toTicket(row, runs);
+    const attached: Artifact[] = await this.listArtifacts(ticketId);
+    const ticket: Ticket = this.toTicket(row, runs, attached);
 
     return ticket;
+  }
+
+  // NOTE: read here, not in the artifacts model, so an attach reads it inside its transaction
+  async getArtifact(artifactId: string): Promise<Artifact | undefined> {
+    const where: SQL = eq(artifacts.id, artifactId);
+    const [row]: ArtifactRow[] = await this.db.select().from(artifacts).where(where);
+
+    if (!row) return undefined;
+
+    const artifact: Artifact = toArtifact(row);
+
+    return artifact;
+  }
+
+  async hasArtifact(ticketId: string, artifactId: string): Promise<boolean> {
+    const where: SQL | undefined = this.toLink(ticketId, artifactId);
+
+    const [link]: Pick<TicketArtifactRow, 'artifact_id'>[] = await this.db
+      .select({ artifact_id: ticketArtifacts.artifact_id })
+      .from(ticketArtifacts)
+      .where(where);
+
+    const attached: boolean = Boolean(link);
+
+    return attached;
+  }
+
+  async countArtifacts(ticketId: string): Promise<number> {
+    const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
+    const count: number = await this.db.$count(ticketArtifacts, where);
+
+    return count;
+  }
+
+  async attachArtifact(ticketId: string, artifactId: string, user_id: string): Promise<void> {
+    const created: number = Date.now();
+
+    await this.db
+      .insert(ticketArtifacts)
+      .values({ ticket_id: ticketId, artifact_id: artifactId, user_id, created });
+  }
+
+  /** Deletes only the link, never the artifact. Answers false when the ticket has no such link. */
+  async detachArtifact(ticketId: string, artifactId: string): Promise<boolean> {
+    const where: SQL | undefined = this.toLink(ticketId, artifactId);
+
+    const [link]: Pick<TicketArtifactRow, 'artifact_id'>[] = await this.db
+      .delete(ticketArtifacts)
+      .where(where)
+      .returning({ artifact_id: ticketArtifacts.artifact_id });
+
+    const detached: boolean = Boolean(link);
+
+    return detached;
+  }
+
+  private toLink(ticketId: string, artifactId: string): SQL | undefined {
+    const conditions: SQL[] = [
+      eq(ticketArtifacts.ticket_id, ticketId),
+      eq(ticketArtifacts.artifact_id, artifactId),
+    ];
+    const where: SQL | undefined = and(...conditions);
+
+    return where;
   }
 
   async createRun(ticketId: string, name: AgentStation, attempt: number): Promise<Run> {
@@ -341,9 +427,15 @@ export class TicketsModel {
     return record;
   }
 
-  private toTicket(row: TicketRow, runs: Run[]): Ticket {
+  private toTicket(row: TicketRow, runs: Run[], attached: Artifact[]): Ticket {
     const stationRecords: StationRecord[] = runs.map((run) => this.toStationRecord(run));
-    const ticket: Ticket = ticketSchema.parse({ ...this.toSummary(row), stations: stationRecords });
+    const summary: TicketSummary = this.toSummary(row);
+
+    const ticket: Ticket = ticketSchema.parse({
+      ...summary,
+      stations: stationRecords,
+      artifacts: attached,
+    });
 
     return ticket;
   }

@@ -1,4 +1,6 @@
 import { PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { randomUUID } from 'crypto';
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
@@ -19,6 +21,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
+    artifacts: [],
     auto_approve: false,
     config_version: 1,
     created: now,
@@ -29,7 +32,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
 
 // NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
 export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
-  const { stations: _stations, ...ticket } = buildTicket();
+  const { stations: _stations, artifacts: _artifacts, ...ticket } = buildTicket();
 
   return { ...ticket, stations: [], ...overrides };
 }
@@ -53,4 +56,23 @@ export function buildArtifactUrl(): string {
   const url: string = `https://docs.example.com/plans/${randomUUID()}`;
 
   return url;
+}
+
+export function buildArtifactInput(): CreateArtifactInput {
+  const url: string = buildArtifactUrl();
+  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', url };
+
+  return input;
+}
+
+export function buildTicketInput(): CreateTicketInput {
+  const input: CreateTicketInput = {
+    title: 'Remove the legacy checkout flag',
+    description: 'The flag has been fully rolled out since March.',
+    origin: 'api',
+    repositories: ['Grey-Mother/forge'],
+    dod: ['The flag is removed from the code and the config'],
+  };
+
+  return input;
 }

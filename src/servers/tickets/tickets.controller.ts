@@ -1,9 +1,11 @@
 import { CreateTicketInput, Recorded, RunReport, RunReportBody } from './tickets.types';
 import { createTicketSchema, isEnded, runReportSchema } from './tickets.types';
+import { AttachArtifactInput, attachArtifactSchema } from './tickets.types';
 import { stripNul, stripNulFromDocument } from '../../helpers/utils';
 import { TicketFilters, ticketFiltersSchema } from './tickets.types';
 import { TicketsOrchestrator } from './tickets.orchestrator';
 import { TicketsService } from './tickets.service';
+import { AttachedArtifact } from './tickets.types';
 import HttpStatusCodes from 'http-status-codes';
 import { Runs } from '../../helpers/constants';
 import { Context } from 'koa';
@@ -37,6 +39,29 @@ export class TicketsController {
     ctx.context.ticket_id = ctx.params.id;
 
     await this.ticketsService.deleteTicketById(ctx.params.id);
+
+    ctx.status = HttpStatusCodes.NO_CONTENT;
+  }
+
+  async attachArtifact(ctx: Context): Promise<void> {
+    const input: AttachArtifactInput = attachArtifactSchema.parse(ctx.request.body);
+
+    ctx.context.ticket_id = ctx.params.id;
+    ctx.context.artifact_id = input.artifact_id;
+
+    const { artifact, created }: AttachedArtifact = await this.ticketsService.attachArtifact(
+      ctx,
+      input,
+    );
+
+    ctx.body = artifact;
+    ctx.status = created ? HttpStatusCodes.CREATED : HttpStatusCodes.OK;
+  }
+
+  async detachArtifact(ctx: Context): Promise<void> {
+    ctx.context.artifact_id = ctx.params.artifact_id;
+
+    await this.ticketsService.detachArtifact(ctx);
 
     ctx.status = HttpStatusCodes.NO_CONTENT;
   }

@@ -18,6 +18,7 @@ const valid: Ticket = {
   user_id: 'user-123',
   station: 'plan',
   stations: [],
+  artifacts: [],
   auto_approve: false,
   config_version: null,
   created: now,
@@ -43,6 +44,17 @@ describe('ticketSchema', function () {
           attempt: 1,
         },
       ],
+      artifacts: [
+        {
+          id: randomUUID(),
+          type: 'plan',
+          name: 'Plan',
+          url: 'https://docs.example.com/plans/checkout-flag',
+          user_id: 'user-123',
+          created: now,
+          modified: now,
+        },
+      ],
       config_version: 3,
     };
 
@@ -61,6 +73,7 @@ describe('ticketSchema', function () {
     ['an unknown field', { ...valid, revision: 1 }],
     ['an unknown station', { ...valid, station: 'verify' }],
     ['a station record without a status', { ...valid, stations: [{ name: 'build' }] }],
+    ['an artifact without a url', { ...valid, artifacts: [{ id: randomUUID(), type: 'plan' }] }],
     [
       'a station record with an unknown status',
       { ...valid, stations: [{ id: randomUUID(), name: 'build', status: 'done', attempt: 1 }] },
