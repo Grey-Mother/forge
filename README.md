@@ -479,8 +479,8 @@ as its tag: chart `1.2.3` runs image `tags:1.2.3` unless you set `image.tag`
 
 ## Environment variables
 
-Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid), the one source of
-truth for every setting's type, default and bounds. The typed `env` object is inferred directly from
+Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid), which sets every
+setting's type and bounds. The defaults live in `EnvDefaults` in `src/helpers/constants.ts`. The typed `env` object is inferred directly from
 the validators, so there is no separate interface to keep in sync.
 
 Five settings are required. Every other one is optional, and its default is the Helm chart's value.
