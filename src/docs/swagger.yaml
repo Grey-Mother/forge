@@ -1286,10 +1286,12 @@ components:
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
         which forge reads status, error (why the run did not succeed) and, for a succeeded run:
-        result.reviews[].verdict of a review run (at least one, each approve, request_changes or
-        comment), result.pull_requests[] of a code run (at least one, each with repo, number and url;
-        a pull request reported again moves to the newer run), and otherwise the run is recorded as
-        failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
+        result.reviews[] of a review run (at least one, each with repo, number and a verdict of
+        approve, request_changes or comment; a pull request of the run without one counts as
+        request_changes), result.pull_requests[] of a code run (at least one, each with repo, number
+        (a positive integer) and url (a URL); each repo one of the ticket's repositories, none listed
+        twice, none held by another ticket still in the pipeline; one of an ended ticket moves to this
+        run), and otherwise the run is recorded as failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
         ticket's raises it, with reason "raised by the <agent_type> agent: <reason>", and a lower,
         equal or invalid one is ignored. Only status is checked here. The whole document is stored as
         it is, so the agent can add fields. Up to 10 MB.

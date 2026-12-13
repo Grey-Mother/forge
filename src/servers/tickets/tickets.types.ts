@@ -14,6 +14,8 @@ export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
 export const GATE_KINDS = ['plan_approval', 'code_review'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
 export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
+// NOTE: a ticket still moving through the pipeline; its pull requests are not another run's to take
+export const LIVE_TICKET_STATUSES = ['ready', 'in_progress', 'waiting'] as const;
 export const TICKET_STATUSES = [
   'ready',
   'in_progress',
@@ -233,17 +235,27 @@ export interface RunReport {
 }
 
 // NOTE: the part of a review run's output forge reads: one verdict per pull request
-export const reviewOutputSchema = z
+// NOTE: a review run's verdict on one pull request of the run
+export const pullRequestReviewSchema = z
   .object({
-    result: z
-      .object({ reviews: z.array(z.object({ verdict: z.enum(REVIEW_VERDICTS) }).loose()) })
-      .loose(),
+    repo: z.string(),
+    number: z.number().int().positive(),
+    verdict: z.enum(REVIEW_VERDICTS),
   })
+  .loose();
+
+export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
+
+// NOTE: the verdict of a pull request of the run the review left out: not approved
+export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
+
+export const reviewOutputSchema = z
+  .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
   .loose();
 
 // NOTE: a pull request a code run opened, as its output lists it
 export const reportedPullRequestSchema = z
-  .object({ repo: z.string(), number: z.number().int(), url: z.string() })
+  .object({ repo: z.string(), number: z.number().int().positive(), url: z.url() })
   .loose();
 
 export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;

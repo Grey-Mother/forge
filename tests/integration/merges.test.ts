@@ -3,8 +3,8 @@ import { atCodeReview, codeResultOf, createTicket, getTicket } from '../utils/pi
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { newPullRequest, openGateOf, PullRequestRef } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
+import { reviewResultOf, stateOf, succeed } from '../utils/pipeline';
 import { Headers } from '../../src/helpers/constants';
-import { stateOf, succeed } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -64,11 +64,21 @@ describe('Merging a ticket', function () {
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
     const { title } = GitHub.getPullState(pull.repo, pull.number);
 
-    const reviewed: Ticket = await succeed(built, 'review');
+    const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
     expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy', gate: null });
     expect(mergesOf(pull)).toEqual([{ merge_method: 'squash', commit_title: title }]);
     expect(await rowOf(pull)).toMatchObject({ merged: expect.any(Number), merge_error: null });
+  });
+
+  it('should not merge an R0 run of two pull requests when its review approves only one', async function () {
+    const created: Ticket = await createTicket('R0');
+    const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
+
+    const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
+
+    expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate: null });
+    expect([mergesOf(pull), mergesOf(other)]).toEqual([[], []]);
   });
 
   it('should merge an R1 ticket once a person approves its code_review, read from GET ticket', async function () {
@@ -102,7 +112,7 @@ describe('Merging a ticket', function () {
       failMerge: { status: HttpStatusCodes.METHOD_NOT_ALLOWED, message: 'Required status check' },
     });
 
-    const failed: Ticket = await succeed(built, 'review');
+    const failed: Ticket = await succeed(built, 'review', reviewResultOf([pull, other]));
     const gate: OpenGate = openGateOf(failed);
 
     expect(stateOf(failed)).toEqual({ status: 'waiting', station: 'review', gate });
@@ -256,7 +266,7 @@ describe('Raising risk from a run', function () {
     const created: Ticket = await createTicket('R0');
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
     const result: Record<string, unknown> = {
-      reviews: [{ verdict: 'approve' }],
+      ...reviewResultOf([pull]),
       risk: { level: 'R1', reason: 'changes a public API' },
     };
 

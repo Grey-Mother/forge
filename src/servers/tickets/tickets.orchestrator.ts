@@ -1,3 +1,4 @@
+import { CodeOutputProblems, GitHub, Headers, RunReasons, Runs } from '../../helpers/constants';
 import { PipelineAction, PipelineInput, PipelineState, PipelineTicket } from './tickets.types';
 import { isEnded, reviewOutputSchema, riskOutputSchema, RISK_LEVELS } from './tickets.types';
 import { isAgentStation, isInProgress, isReview, transition } from './tickets.transition';
@@ -6,8 +7,8 @@ import { RequestedRun, Recorded, ReviewVerdict, Run, RunReport } from './tickets
 import { DecidedGate, DecideGateInput, Gate, GateDecidedInput } from './tickets.types';
 import { Applied, CheckedReport, CreateTicketInput, Cutoffs } from './tickets.types';
 import { ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
-import { GitHub, Headers, RunReasons, Runs } from '../../helpers/constants';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { MISSING_REVIEW_VERDICT, PullRequestReview } from './tickets.types';
 import { isMerged, TicketsPullRequests } from './tickets.pull-requests';
 import { RunEndedInput, StationRecord, Ticket } from './tickets.types';
 import { ReportedPullRequest, Risk, RiskLevel } from './tickets.types';
@@ -465,7 +466,7 @@ export class TicketsOrchestrator {
       return ignored;
     }
 
-    const checked: CheckedReport = this.checkReport(run, reported, log);
+    const checked: CheckedReport = await this.checkReport(model, ticket, run, reported, log);
     const updated: Run = await model.updateRun(run.id, checked.report);
     const recorded: Recorded = { run: this.toRecord(updated), changed: true };
     const { status } = checked.report;
@@ -707,11 +708,10 @@ export class TicketsOrchestrator {
     const log = this.logFields(context, ticket);
 
     try {
-      const merged: boolean = await this.pullRequests.merge(log, ticket.id);
-      const input: PipelineInput = merged ? { type: 'merged' } : { type: 'merge_failed' };
+      await this.pullRequests.merge(log, ticket.id);
 
       const applied: Applied | undefined = await this.ticketsModel.transaction((model) =>
-        this.applyMerge(model, context, ticket.id, input),
+        this.applyMerge(model, context, ticket.id),
       );
 
       if (applied) await this.afterCommit(context, applied);
@@ -723,27 +723,36 @@ export class TicketsOrchestrator {
     }
   }
 
-  // NOTE: only while the ticket still waits for this merge: the hook may have finished it first
+  /**
+   * Only while the ticket still waits for this merge: the hook may have finished it first. Merged
+   * is read from the pull request rows under the lock, not from what the merge call answered.
+   */
   private async applyMerge(
     model: TicketsModel,
     context: RequestContext,
     ticketId: string,
-    input: PipelineInput,
   ): Promise<Applied | undefined> {
     const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
 
     if (!ticket || !this.isMergePending(ticket)) {
-      logger.info(
-        { context, ticket_id: ticketId, input },
-        'Dropped the merge of a ticket that moved on',
-      );
+      logger.info({ context, ticket_id: ticketId }, 'Dropped the merge of a ticket that moved on');
 
       return undefined;
     }
 
+    const input: PipelineInput = await this.mergeResultOf(model, ticketId);
     const applied: Applied = await this.apply(model, context, ticket, input);
 
     return applied;
+  }
+
+  // NOTE: no pull requests is merge_failed: a person decides, nothing was merged
+  private async mergeResultOf(model: TicketsModel, ticketId: string): Promise<PipelineInput> {
+    const pulls: PullRequestRow[] = await model.listPullRequests(ticketId);
+    const merged: boolean = !isEmpty(pulls) && pulls.every((pull) => isMerged(pull));
+    const input: PipelineInput = merged ? { type: 'merged' } : { type: 'merge_failed' };
+
+    return input;
   }
 
   // NOTE: in progress at review with no open run: review approved, and the merge not applied yet
@@ -854,7 +863,7 @@ export class TicketsOrchestrator {
     return current;
   }
 
-  // NOTE: one another ticket held moves to this run, and that ticket can no longer merge it
+  // NOTE: one an ended ticket held moves to this run; a live ticket's was refused in checkCode
   private async savePullRequests(
     model: TicketsModel,
     log: LogFields,
@@ -866,7 +875,7 @@ export class TicketsOrchestrator {
     for (const { repo, number, ticket_id } of taken) {
       logger.warn(
         { ...log, repo, number, from_ticket_id: ticket_id },
-        'Moved a pull request another ticket held to this one',
+        'Moved a pull request an ended ticket held to this one',
       );
     }
   }
@@ -893,8 +902,14 @@ export class TicketsOrchestrator {
   }
 
   // NOTE: what forge reads from the run's output, and the risk it may report
-  private checkReport(run: Run, reported: RunReport, log: object): CheckedReport {
-    const checked: CheckedReport = this.checkOutput(run, reported, log);
+  private async checkReport(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    run: Run,
+    reported: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
+    const checked: CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
     const risk: Risk | undefined = this.readRisk(run, checked.report, log);
     const withRisk: CheckedReport = { ...checked, ...(risk && { risk }) };
 
@@ -902,18 +917,24 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * A succeeded code run must list its pull requests and a succeeded review run carry a verdict.
-   * One that does not is recorded as failed with its output kept, so the normal retry rules apply
-   * and the cause stays on the run.
+   * A succeeded code run must list pull requests it may take and a succeeded review run carry
+   * verdicts. One that does not is recorded as failed with its output kept, so the normal retry
+   * rules apply and the cause stays on the run.
    */
-  private checkOutput(run: Run, report: RunReport, log: object): CheckedReport {
+  private async checkOutput(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    run: Run,
+    report: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
     if (!this.isSucceeded(report)) return { report };
 
     switch (run.name) {
       case 'build':
-        return this.checkCode(report, log);
+        return this.checkCode(model, ticket, report, log);
       case 'review':
-        return this.checkReview(report, log);
+        return this.checkReview(model, ticket, report, log);
       case 'intake':
       case 'plan':
       case 'deploy':
@@ -926,36 +947,113 @@ export class TicketsOrchestrator {
     }
   }
 
-  private checkCode(report: RunReport, log: object): CheckedReport {
+  private async checkCode(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    report: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
     const parsed: ZodSafeParseResult<CodeOutput> = codeOutputSchema.safeParse(report.output);
     const pullRequests: ReportedPullRequest[] = parsed.success
       ? parsed.data.result.pull_requests
       : [];
 
-    if (!isEmpty(pullRequests)) return { report, pullRequests };
+    const problem: string | undefined = await this.findCodeProblem(model, ticket, pullRequests);
 
-    logger.warn(log, 'A succeeded code run has no pull requests; recording it as failed');
+    if (!problem) return { report, pullRequests };
+
+    logger.warn({ ...log, problem }, 'A succeeded code run reported pull requests it cannot take');
 
     const failed: CheckedReport = { report: this.toFailed(report, RunReasons.INVALID_CODE_OUTPUT) };
 
     return failed;
   }
 
-  private checkReview(report: RunReport, log: object): CheckedReport {
+  // NOTE: one verdict per pull request of the run: one the review left out counts as changes requested
+  private async checkReview(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    report: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
     const parsed: ZodSafeParseResult<ReviewOutput> = reviewOutputSchema.safeParse(report.output);
-    const verdicts: ReviewVerdict[] = parsed.success
-      ? parsed.data.result.reviews.map(({ verdict }) => verdict)
-      : [];
+    const reviews: PullRequestReview[] = parsed.success ? parsed.data.result.reviews : [];
 
-    if (!isEmpty(verdicts)) return { report, verdicts };
+    if (isEmpty(reviews)) {
+      logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
 
-    logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
+      const failed: CheckedReport = {
+        report: this.toFailed(report, RunReasons.INVALID_REVIEW_OUTPUT),
+      };
 
-    const failed: CheckedReport = {
-      report: this.toFailed(report, RunReasons.INVALID_REVIEW_OUTPUT),
-    };
+      return failed;
+    }
 
-    return failed;
+    const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
+    const verdicts: ReviewVerdict[] = pulls.map((pull) => this.verdictOf(reviews, pull, log));
+    const checked: CheckedReport = { report, verdicts };
+
+    return checked;
+  }
+
+  private verdictOf(
+    reviews: PullRequestReview[],
+    pull: PullRequestRow,
+    log: object,
+  ): ReviewVerdict {
+    const review: PullRequestReview | undefined = reviews.find((r) => this.isOf(r, pull));
+
+    if (review) return review.verdict;
+
+    logger.info(
+      { ...log, repo: pull.repo, number: pull.number },
+      'The review left out a pull request of the run; counted as changes requested',
+    );
+
+    return MISSING_REVIEW_VERDICT;
+  }
+
+  private isOf({ repo, number }: PullRequestReview, pull: PullRequestRow): boolean {
+    const same: boolean = repo.toLowerCase() === pull.repo && number === pull.number;
+
+    return same;
+  }
+
+  // NOTE: why a code run's pull requests cannot be taken, or undefined when they can
+  private async findCodeProblem(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    pulls: ReportedPullRequest[],
+  ): Promise<string | undefined> {
+    const listed: string | undefined = this.findListProblem(ticket, pulls);
+
+    if (listed) return listed;
+
+    const held: PullRequestRow[] = await model.listHeldByLiveTickets(ticket.id, pulls);
+
+    if (!isEmpty(held)) return CodeOutputProblems.HELD_BY_LIVE_TICKET;
+
+    return undefined;
+  }
+
+  // NOTE: at least one, each in one of the ticket's repositories, none twice; repos case-insensitive
+  private findListProblem(
+    ticket: PipelineTicket,
+    pulls: ReportedPullRequest[],
+  ): string | undefined {
+    const repositories: Set<string> = new Set(ticket.repositories.map((r) => r.toLowerCase()));
+    const keys: Set<string> = new Set(
+      pulls.map(({ repo, number }) => `${repo.toLowerCase()}#${number}`),
+    );
+
+    if (isEmpty(pulls)) return CodeOutputProblems.NO_PULL_REQUESTS;
+
+    if (!pulls.every(({ repo }) => repositories.has(repo.toLowerCase())))
+      return CodeOutputProblems.OUTSIDE_REPOSITORIES;
+
+    if (keys.size < pulls.length) return CodeOutputProblems.DUPLICATE;
+
+    return undefined;
   }
 
   // NOTE: optional: a missing or invalid risk is ignored and never fails the run

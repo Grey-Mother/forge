@@ -183,11 +183,15 @@ plan, build and review stations). The pod only reports on that run:
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
   nothing; the last two are logged at `warn`. A run of a done ticket (merged while it was still
   going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`. A
-  succeeded review without a known verdict on every PR is recorded as `failed` with reason
-  `invalid review output`, and a succeeded code run without its pull requests (`result.pull_requests`,
-  each with `repo`, `number` and `url`) with reason `invalid code output`; either keeps its output
-  and is retried like any failed run. A code run's pull requests are saved, repo lower-cased; one a
-  newer run reports again moves to that run. A higher `result.risk` raises the ticket's risk before
+  succeeded review without a known verdict (`result.reviews`, each with `repo`, `number` and
+  `verdict`) is recorded as `failed` with reason `invalid review output`; a pull request of the run
+  the review leaves out counts as `request_changes`, so the ticket is not merged. A succeeded code
+  run is recorded as `failed` with reason `invalid code output` when its pull requests
+  (`result.pull_requests`, each with `repo`, a positive `number` and a `url`) are missing, name a
+  repo outside the ticket's `repositories` (case-insensitive), list one twice, or include one
+  another ticket still in the pipeline holds. Either keeps its output and is retried like any
+  failed run. A code run's pull requests are saved, repo lower-cased; one an ended ticket held, or
+  an older run of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk before
   it moves, so the gates follow the new level; a lower, equal, missing or invalid one is ignored,
   and an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
