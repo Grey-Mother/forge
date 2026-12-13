@@ -28,7 +28,7 @@ fullnameOverride: ''
 
 replicaCount: 1
 
-# trace, debug, info, warn, error or fatal.
+# trace, debug, info, warn, error, fatal or silent.
 logLevel: info
 
 postgres:

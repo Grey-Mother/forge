@@ -103,6 +103,9 @@ not the code's defaults, are what runs.
 {{- define "forge.env" -}}
 {{- if not (has (int .Values.kafka.acks) (list -1 1)) }}
 {{- fail "kafka.acks must be 1 (the leader confirms) or -1 (all in-sync replicas confirm)" }}
+{{- end }}
+{{- if not (has .Values.logLevel (list "trace" "debug" "info" "warn" "error" "fatal" "silent")) }}
+{{- fail "logLevel must be one of pino's levels: trace, debug, info, warn, error, fatal or silent" }}
 {{- end -}}
 - { name: APP_NAME, value: {{ include "forge.name" . | quote }} }
 - { name: CLUSTER, value: "production" }

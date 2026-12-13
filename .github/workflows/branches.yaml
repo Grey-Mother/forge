@@ -218,6 +218,13 @@ jobs:
             echo "::error::The migration Job must set only DATABASE_URL and LOG_LEVEL, got: $names"
             exit 1
           fi
+      - name: Refuses a logLevel pino does not have
+        run: |
+          if ! helm template forge chart/forge --set kafka.brokers=kafka:9092 --set logLevel=verbose 2>&1 > /dev/null \
+            | grep -q "logLevel must be one of pino's levels"; then
+            echo "::error::The chart rendered with logLevel=verbose; it must fail, naming why."
+            exit 1
+          fi
       - name: Refuses to render without Kafka brokers
         run: |
           if helm template forge chart/forge > /dev/null 2>&1; then
