@@ -3,11 +3,18 @@ export const Headers = {
   IDEMPOTENCY_KEY: 'idempotency-key',
   X_USER_ID: 'x-user-id',
   CONTENT_TYPE: 'Content-Type',
+  AUTHORIZATION: 'Authorization',
+  ACCEPT: 'Accept',
+  GITHUB_API_VERSION: 'X-GitHub-Api-Version',
+  X_GITHUB_DELIVERY: 'x-github-delivery',
+  X_GITHUB_EVENT: 'x-github-event',
+  X_HUB_SIGNATURE_256: 'x-hub-signature-256',
 };
 
 export const Common = {
   CLUSTER: {
     LOCAL: 'local',
+    PRODUCTION: 'production',
   },
   INBOUND_REQUEST: 'Inbound Request',
   OUTBOUND_REQUEST: 'Outbound Request',
@@ -19,8 +26,51 @@ export const Common = {
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
+  // NOTE: bodies not logged: run reports, run inputs and GitHub hook payloads run to megabytes
+  UNLOGGED_BODY_ROUTES: [
+    '/v1/tickets/:id/runs/:run_id',
+    '/v1/tickets/:id/runs/:run_id/input',
+    '/v1/hooks/github',
+  ],
+  JSON_TYPE: 'application/json',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
+};
+
+// NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
+export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
+
+// NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
+const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
+
+// NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
+export const EnvDefaults = {
+  CLUSTER: Common.CLUSTER.PRODUCTION,
+  LOG_LEVEL,
+  APP_NAME: 'forge',
+  PORT: 3_000,
+  HTTP_TIMEOUT: 30_000,
+  SERVER_KEEP_ALIVE_TIMEOUT: 60_000,
+  SERVER_SHUTDOWN_TIMEOUT: 30_000,
+  SERVER_SHUTDOWN_DELAY: 5_000,
+  EXIT_ON_PROCESS_ERROR: false,
+  DATABASE_STATEMENT_TIMEOUT: 10_000,
+  KAFKA_ACKS: 1,
+  KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+  TICKET_KEY_PREFIX: 'GM',
+  RUN_SWEEP_INTERVAL: 60_000,
+  RUN_REQUESTED_TIMEOUT: 900_000,
+  RUN_RUNNING_TIMEOUT: 3_600_000,
+  RUN_MERGE_TIMEOUT: 300_000,
+  GITHUB_API_URL: 'https://api.github.com',
+};
+
+// NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
+export const EnvBounds = {
+  RUN_SWEEP_INTERVAL: 1_000,
+  RUN_REQUESTED_TIMEOUT: 60_000,
+  RUN_RUNNING_TIMEOUT: 3_300_000,
+  RUN_MERGE_TIMEOUT: 60_000,
 };
 
 export const Database = {
@@ -51,6 +101,22 @@ export const Artifacts = {
 export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
+  INVALID_CODE_OUTPUT: 'invalid code output',
+} as const;
+
+// NOTE: why a code run's pull requests are refused; logged, and the run fails as invalid code output
+export const CodeOutputProblems = {
+  NO_PULL_REQUESTS: 'no valid pull requests',
+  OUTSIDE_REPOSITORIES: "a pull request outside the ticket's repositories",
+  DUPLICATE: 'a pull request listed twice',
+  HELD_BY_LIVE_TICKET: 'a pull request another live ticket holds',
+} as const;
+
+// NOTE: the merge_error of a pull request forge refuses to merge
+export const MergeRefusals = {
+  CLOSED: 'closed without being merged',
+  FORK: 'from a fork',
+  NOT_THE_APP: 'not opened by the forge App',
 } as const;
 
 export const Runs = {
@@ -59,7 +125,51 @@ export const Runs = {
   LOGGED_REASON_LENGTH: 200,
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
-  // NOTE: run reports and inputs carry whole agent output documents, so their bodies are not logged
-  ROUTES: ['/v1/tickets/:id/runs/:run_id', '/v1/tickets/:id/runs/:run_id/input'],
   REPORT_BODY_LIMIT: '10mb',
 };
+
+export const GitHub = {
+  API_VERSION: '2022-11-28',
+  ACCEPT: 'application/vnd.github+json',
+  // NOTE: iat is backdated for clock drift; exp - iat stays within GitHub's 10-minute limit
+  JWT_BACKDATE_S: 60,
+  JWT_TTL_S: 540,
+  JWT_HEADER: { alg: 'RS256', typ: 'JWT' },
+  JWT_SIGN_ALGORITHM: 'RSA-SHA256',
+  JWT_ENCODING: 'base64url',
+  MS_PER_S: 1_000,
+  // NOTE: an env file holds one line per value, so a key written there carries \n for its newlines
+  ESCAPED_NEWLINE: '\\n',
+  NEWLINE: '\n',
+  PEM_PREFIX: '-----BEGIN',
+  KEY_ENCODING: 'base64',
+  REPO_SEPARATOR: '/',
+  TRAILING_SLASHES: /\/+$/,
+  GRAPHQL_ERROR_SEPARATOR: '; ',
+  AUTH_SCHEME: 'Bearer',
+  // NOTE: a cached installation token is replaced this long before it expires
+  TOKEN_REFRESH_MARGIN_MS: 300_000,
+  // NOTE: GitHub Enterprise serves REST under /api/v3 and GraphQL at /api/graphql
+  ENTERPRISE_REST_PATH: '/api/v3',
+  ENTERPRISE_GRAPHQL_PATH: '/api/graphql',
+  GRAPHQL_PATH: '/graphql',
+  MERGE_METHOD: 'squash',
+  STATE: { OPEN: 'open', CLOSED: 'closed' },
+  APP_PATH: '/app',
+  // NOTE: the App's bot user is its slug and this suffix, e.g. forge[bot]
+  BOT_SUFFIX: '[bot]',
+  // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body
+  SIGNATURE_PREFIX: 'sha256=',
+  SIGNATURE_ALGORITHM: 'sha256',
+  SIGNATURE_ENCODING: 'hex',
+  // NOTE: the hook's only event and action that move a ticket: a pull request closed, when merged
+  HOOK_EVENT: 'pull_request',
+  HOOK_ACTION: 'closed',
+  // NOTE: webhook_deliveries.provider of GitHub's deliveries
+  PROVIDER: 'github',
+  // NOTE: decided_by of a code_review a GitHub merge closed: this prefix and login, or PROVIDER
+  DECIDED_BY_PREFIX: 'github:',
+  MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {
+    markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId }
+  }`,
+} as const;

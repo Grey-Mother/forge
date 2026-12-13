@@ -1,5 +1,7 @@
 import { CreateArtifactInput, createArtifactSchema } from '../artifacts/artifacts.types';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { Artifact, artifactSchema } from '../artifacts/artifacts.types';
+import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -14,6 +16,8 @@ export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
 export const GATE_KINDS = ['plan_approval', 'code_review'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
 export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
+// NOTE: a ticket still moving through the pipeline; its pull requests are not another run's to take
+export const LIVE_TICKET_STATUSES = ['ready', 'in_progress', 'waiting'] as const;
 export const TICKET_STATUSES = [
   'ready',
   'in_progress',
@@ -31,6 +35,7 @@ export const riskSchema = z
   })
   .strict();
 
+export type Risk = z.infer<typeof riskSchema>;
 export type Station = (typeof STATIONS)[number];
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export type EndedRunStatus = (typeof ENDED_RUN_STATUSES)[number];
@@ -90,6 +95,51 @@ export const stationRecordSchema = z
 
 export type StationRecord = z.infer<typeof stationRecordSchema>;
 
+// NOTE: the gate a ticket waits at, so a person can find its id to decide it
+export const openGateSchema = z
+  .object({ id: z.uuid(), kind: z.enum(GATE_KINDS), created: z.iso.datetime() })
+  .strict();
+
+export type OpenGate = z.infer<typeof openGateSchema>;
+
+// NOTE: decided_by, decided and comment are null until the gate is decided
+export const gateSchema = z
+  .object({
+    id: z.uuid(),
+    ticket_id: z.uuid(),
+    kind: z.enum(GATE_KINDS),
+    status: z.enum(GATE_STATUSES),
+    decided_by: z.string().nullable(),
+    decided: z.iso.datetime().nullable(),
+    comment: z.string().nullable(),
+    created: z.iso.datetime(),
+    modified: z.iso.datetime(),
+  })
+  .strict();
+
+export type Gate = z.infer<typeof gateSchema>;
+
+// NOTE: mirrors DecideGate in swagger.yaml, which already validated the body; parsing only narrows the type
+export const decideGateSchema = z.object({
+  status: z.enum(GATE_STATUSES).exclude(['open']),
+  comment: z.string().optional(),
+});
+
+export type DecideGateInput = z.infer<typeof decideGateSchema>;
+
+// NOTE: a pull request of the ticket's latest succeeded build run, as the ticket shows it
+export const ticketPullRequestSchema = z
+  .object({
+    repo: z.string(),
+    number: z.number().int().positive(),
+    url: z.string(),
+    merged: z.iso.datetime().nullable(),
+    merge_error: z.string().nullable(),
+  })
+  .strict();
+
+export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
+
 // Do not use ZodObject as a type here, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
@@ -110,7 +160,9 @@ export const ticketSchema = z
     user_id: z.string(),
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
+    pull_requests: z.array(ticketPullRequestSchema),
     artifacts: z.array(artifactSchema),
+    gate: openGateSchema.nullable(),
     auto_approve: z.boolean(),
     config_version: z.number().int().nullable(),
     created: z.iso.datetime(),
@@ -124,6 +176,15 @@ export type Ticket = z.infer<typeof ticketSchema>;
 export const ticketSummarySchema = ticketSchema.omit({ stations: true, artifacts: true });
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
+
+// NOTE: a ticket's own fields, without what other tables hold for it
+export const ticketFieldsSchema = ticketSchema.omit({
+  stations: true,
+  pull_requests: true,
+  artifacts: true,
+});
+
+export type TicketFields = z.infer<typeof ticketFieldsSchema>;
 
 // NOTE: only narrows the type; swagger validated the filters, paginate reads page, limit and sort
 export const ticketFiltersSchema = z.object({
@@ -218,14 +279,68 @@ export interface RunReport {
   artifacts?: CreateArtifactInput[];
 }
 
+// NOTE: agent results are free-form: a bad one fails the run, to be retried, rather than a 400
+
+// NOTE: a review run's verdict on one pull request of the run
+export const pullRequestReviewSchema = z
+  .object({
+    repo: z.string(),
+    number: z.number().int().positive(),
+    verdict: z.enum(REVIEW_VERDICTS),
+  })
+  .loose();
+
+export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
+
+// NOTE: the verdict of a pull request of the run the review left out: not approved
+export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
+// NOTE: how bad a verdict is; a pull request reviewed twice takes its worst
+export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
+  approve: 0,
+  comment: 1,
+  request_changes: 2,
+};
+
 // NOTE: the part of a review run's output forge reads: one verdict per pull request
 export const reviewOutputSchema = z
+  .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
+  .loose();
+
+// NOTE: a pull request a code run opened, as its output lists it
+export const reportedPullRequestSchema = z
+  .object({
+    repo: z.string(),
+    number: z.number().int().positive(),
+    url: z.url({ protocol: /^https$/ }),
+  })
+  .loose();
+
+export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;
+
+// NOTE: the part of a code run's output forge reads: the pull requests it opened, one per repository
+export const codeOutputSchema = z
+  .object({ result: z.object({ pull_requests: z.array(reportedPullRequestSchema) }).loose() })
+  .loose();
+
+export type CodeOutput = z.infer<typeof codeOutputSchema>;
+
+export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
+
+// NOTE: the risk any succeeded agent run may report; optional, and forge only ever raises with it
+export const riskOutputSchema = z
   .object({
     result: z
-      .object({ reviews: z.array(z.object({ verdict: z.enum(REVIEW_VERDICTS) }).loose()) })
+      .object({ risk: z.object({ level: z.enum(RISK_LEVELS), reason: z.string() }).loose() })
       .loose(),
   })
   .loose();
+
+export type RiskOutput = z.infer<typeof riskOutputSchema>;
+
+// NOTE: whether a run sent result.risk at all, valid or not
+export const riskSentSchema = z.object({ result: z.object({ risk: z.unknown() }).loose() }).loose();
+
+export type RiskSent = z.infer<typeof riskSentSchema>;
 
 // NOTE: the input of a plan run: what to do, built from the ticket
 export interface PlanRunInput {
@@ -245,7 +360,7 @@ export interface Run extends StationRecord {
 }
 
 // NOTE: a ticket inside an orchestrator transaction, locked or just created, with its runs' times
-export interface PipelineTicket extends Omit<Ticket, 'stations' | 'artifacts'> {
+export interface PipelineTicket extends TicketFields {
   stations: Run[];
 }
 
@@ -288,12 +403,17 @@ export interface GateDecidedInput {
 }
 
 export type PipelineInput =
-  { type: 'created' } | RunEndedInput | GateDecidedInput | { type: 'merged' };
+  | { type: 'created' }
+  | RunEndedInput
+  | GateDecidedInput
+  | { type: 'merged' }
+  | { type: 'merge_failed' };
 
 export type PipelineAction =
   | { type: 'request_run'; station: AgentStation }
   | { type: 'open_gate'; kind: GateKind }
-  | { type: 'merge' };
+  | { type: 'merge' }
+  | { type: 'close_pull_requests' };
 
 export interface Transition {
   state: PipelineState;
@@ -305,9 +425,40 @@ export interface RequestedRun extends Run {
   name: AgentStation;
 }
 
+// NOTE: `actions` are the move's actions: those that call out run after the commit
 export interface Applied {
   ticket: Ticket;
   requested: RequestedRun[];
+  actions: PipelineAction[];
+}
+
+// NOTE: what a log line needs of a ticket
+export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
+
+// NOTE: a pull request merged on GitHub, as its hook delivery reports it; merged_by is GitHub's login
+export interface MergedPullRequest {
+  delivery_id: string;
+  repo: string;
+  number: number;
+  merged_by: string | null;
+}
+
+// NOTE: a pull request and its ticket, locked
+export interface HeldPullRequest {
+  ticket: PipelineTicket;
+  pull: PullRequestRow;
+}
+
+// NOTE: the fields every log line about a ticket carries
+export interface LogFields {
+  context: RequestContext;
+  ticket_id: string;
+  ticket_key: string;
+}
+
+export interface DecidedGate {
+  gate: Gate;
+  applied: Applied;
 }
 
 export interface Recorded {
@@ -324,10 +475,19 @@ export interface RunReported extends StationRecord {
   artifacts: Artifact[];
 }
 
-// NOTE: a report checked against the run's agent type, with the verdicts of a succeeded review
+// NOTE: a report checked against the run's agent type, with what forge reads from a succeeded run
 export interface CheckedReport {
   report: RunReport;
   verdicts?: ReviewVerdict[];
+  pullRequests?: ReportedPullRequest[];
+  risk?: Risk;
+}
+
+// NOTE: a run that ended, its checked report, and the ended status the retry rules see
+export interface EndedRun {
+  run: Run;
+  checked: CheckedReport;
+  status: EndedRunStatus;
 }
 
 // NOTE: runs created (requested) or started (running) before these times are overdue

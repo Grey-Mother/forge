@@ -1,26 +1,12 @@
+import { AppError, databaseErrorCode, toLoggable } from '../helpers/errors';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import { InputValidationError } from 'openapi-validator-middleware';
 import { Context, Middleware, Next } from 'koa';
 import { Database } from '../helpers/constants';
-import { DrizzleQueryError } from 'drizzle-orm';
-import { AppError } from '../helpers/errors';
 import { logger } from '../helpers/logger';
 
 const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNAL_SERVER_ERROR);
 const RETRYABLE_DATABASE_ERRORS: string[] = Object.values(Database.ERROR_CODES);
-
-// NOTE: the Postgres error code of a failed query, read through Drizzle's wrapper
-function databaseErrorCode(err: unknown): string | undefined {
-  const cause: unknown = err instanceof DrizzleQueryError ? err.cause : err;
-
-  if (typeof cause !== 'object' || cause === null || !('code' in cause)) return undefined;
-
-  const { code } = cause;
-
-  if (typeof code !== 'string') return undefined;
-
-  return code;
-}
 
 // Read an HTTP status off an unknown throw without an unsafe cast.
 function statusOf(err: unknown): number {
@@ -36,30 +22,6 @@ function statusOf(err: unknown): number {
     if (typeof status === 'number') return status;
   }
   return HttpStatusCodes.INTERNAL_SERVER_ERROR;
-}
-
-/**
- * A failed query's message and params carry the values it wrote, such as a run's whole output
- * document. Log its query text and the database's own error instead, without the params.
- */
-function toLoggable(err: unknown): unknown {
-  if (!(err instanceof DrizzleQueryError)) return err;
-
-  const { query, cause } = err;
-  const loggable: object = {
-    type: DrizzleQueryError.name,
-    query,
-    ...(cause && {
-      cause: {
-        type: cause.name,
-        message: cause.message,
-        code: databaseErrorCode(cause),
-        stack: cause.stack,
-      },
-    }),
-  };
-
-  return loggable;
 }
 
 // Serialize a caught error onto the response. Client-safe body only — never the stack/detail.

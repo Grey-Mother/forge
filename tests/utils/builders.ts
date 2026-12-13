@@ -1,6 +1,7 @@
+import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
-import { PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
 
@@ -22,7 +23,9 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
+    pull_requests: [],
     artifacts: [],
+    gate: null,
     auto_approve: false,
     config_version: 1,
     created: now,
@@ -33,7 +36,12 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
 
 // NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
 export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
-  const { stations: _stations, artifacts: _artifacts, ...ticket } = buildTicket();
+  const {
+    stations: _stations,
+    pull_requests: _pulls,
+    artifacts: _artifacts,
+    ...ticket
+  } = buildTicket();
 
   return { ...ticket, stations: [], ...overrides };
 }
@@ -52,11 +60,49 @@ export function buildRun(overrides: Partial<Run> = {}): Run {
   };
 }
 
+// NOTE: an open gate, as the model answers it
+export function buildGate(overrides: Partial<Gate> = {}): Gate {
+  const now: string = new Date().toISOString();
+
+  return {
+    id: randomUUID(),
+    ticket_id: randomUUID(),
+    kind: 'plan_approval',
+    status: 'open',
+    decided_by: null,
+    decided: null,
+    comment: null,
+    created: now,
+    modified: now,
+    ...overrides,
+  };
+}
+
 // NOTE: a url no other artifact has, since artifact urls are unique
 export function buildArtifactUrl(): string {
   const url: string = `https://docs.example.com/plans/${randomUUID()}`;
 
   return url;
+}
+
+// NOTE: a pull request row of a code run, open and not merged yet
+export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullRequestRow {
+  const now: number = Date.now();
+  const number: number = overrides.number ?? 87;
+
+  return {
+    id: randomUUID(),
+    ticket_id: randomUUID(),
+    run_id: randomUUID(),
+    repo: 'grey-mother/forge',
+    number,
+    url: `https://github.com/grey-mother/forge/pull/${number}`,
+    merged: null,
+    merge_error: null,
+    created: now,
+    modified: now,
+    ...overrides,
+  };
 }
 
 export function buildArtifactInput(): CreateArtifactInput {

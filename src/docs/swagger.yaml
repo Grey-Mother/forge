@@ -10,10 +10,12 @@ info:
     done. An artifact is a reference to a resource, such as a plan or a design: Forge stores its URL,
     not its content. Use this API to manage tickets and artifacts.
 
-    Every ticket and artifact request needs an `X-Request-Id` header, which is used to follow the
-    request in the logs, and an `X-User-Id` header, the user who makes the request. `X-User-Id` is
-    any non-empty string; an agent sends `*`. The agent pod's run routes
-    (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too, and take no `X-User-Id`.
+    Every ticket, gate and artifact request needs an `X-Request-Id` header, which is used to follow
+    the request in the logs. Ticket and artifact requests and a gate decision also need `X-User-Id`,
+    the user who makes the request: any non-empty string; an agent sends `*`. Reading a gate needs no
+    `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too,
+    and take no `X-User-Id`. The GitHub hook uses `X-GitHub-Delivery` as its request id and is
+    checked by its signature.
 servers:
   - url: http://localhost:3000
 
@@ -130,6 +132,8 @@ paths:
                     pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
+                    pull_requests: []
+                    gate: null
                     auto_approve: false
                     config_version: 1
                     created: '2026-12-08T10:15:00.000Z'
@@ -330,12 +334,18 @@ paths:
         incomplete | failed, change anything: a run may end without running first. The run_id is the
         idempotency key: the same status again, a report on a run that already ended and a report for a
         cancelled ticket answer 200 and change nothing. A run that ends moves the ticket on; 409 when
-        the ticket's state cannot take it. A succeeded review run without a known verdict on every pull
-        request is recorded as failed with reason `invalid review output`, its output kept, and is
-        retried like any failed run. The `error` of a run that did not succeed is stored as its reason,
+        the ticket's state cannot take it. A run of a done ticket (someone merged while it was still
+        going) is recorded and answers 200, and the ticket stays done. A succeeded review run without a
+        known verdict is recorded as failed with reason `invalid review output`,
+        and a succeeded code run without pull requests it may take (see RunReport) with reason
+        `invalid code output`; either
+        keeps its output and is retried like any failed run. A succeeded plan, code or review run may
+        raise the ticket's risk (`result.risk`), never lower it. The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
+        A review that approves an R0 ticket makes forge merge before it answers, so the response
+        waits for GitHub; a report sent again after a timeout changes nothing.
 
         A report that ends the run can carry `result.artifacts`, up to 20 resources the run made.
         Each one is saved as an artifact with `user_id` `*`, or the artifact that already has its
@@ -346,6 +356,7 @@ paths:
         valid, and for a running report that has `result.artifacts`, an empty list included. 409
         when the report would leave the ticket with more than 20 artifacts: nothing is saved, the
         run stays open, and the report can be sent again once artifacts are removed from the ticket.
+        A run of a done ticket is recorded, so its artifacts are saved too.
       tags:
         - Tickets
       parameters:
@@ -369,6 +380,124 @@ paths:
           $ref: '#/components/responses/RunConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/gates/{id}:
+    get:
+      operationId: getGateById
+      summary: Get a gate by ID
+      description: >-
+        A decision point a ticket waits at. A ticket's `gate` gives the ID of the gate it waits at
+        now.
+      tags:
+        - Gates
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/GateId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Gate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      operationId: decideGate
+      summary: Decide a gate
+      description: |
+        Closes an open gate with a decision and moves its ticket on, in one transaction: the gate
+        closes with the move or not at all. `X-User-Id` is saved as `decided_by`, with `decided`.
+        Anyone who sends `X-User-Id` can decide a gate; there are no roles yet.
+
+        - `plan_approval` approved: build is requested. changes_requested: plan is requested again,
+          and its task carries the comment; it does not count as a failure. rejected: the ticket is
+          cancelled.
+        - `code_review` approved: forge merges the run's pull requests, and the response waits for
+          GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
+          cancelled and forge closes the run's unmerged pull requests. changes_requested: the
+          comment is kept on the gate and the ticket stays waiting with no gate; no agent reads the
+          comment yet, so a person fixes the pull requests by hand and merges them on GitHub, and
+          the GitHub hook finishes the ticket.
+
+        Only an open gate can be decided: one already decided, also by a request sent at the same
+        time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
+        be sent again.
+      tags:
+        - Gates
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/GateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideGate'
+      responses:
+        '200':
+          $ref: '#/components/responses/DecidedGate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/GateDecided'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/hooks/github:
+    post:
+      operationId: receiveGitHubHook
+      summary: Receive a GitHub webhook delivery
+      description: |
+        GitHub App webhook. Only a `pull_request` event for a pull request that was merged
+        (`closed` with `merged` true) changes anything; every other event answers 200 and is
+        ignored. The body must be `application/json` (else 415), at most 10 MB; a larger one is 413.
+
+        `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: a missing, wrong or
+        malformed signature is 401, and so is every request while the secret is not set. Then the
+        body is validated. `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id.
+
+        A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
+        request of no run, of an older build run, or of a done or cancelled ticket is ignored. Once
+        every pull request of the ticket's latest build run is merged, the ticket is done at deploy;
+        an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged
+        (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
+        A ticket whose state cannot take the merge is logged and answers 200. Any error saves
+        nothing, the delivery included, and answers 5xx: redeliver it from the App's Recent
+        deliveries page, since GitHub does not redeliver on its own.
+      tags:
+        - Hooks
+      parameters:
+        - $ref: '#/components/parameters/GitHubDelivery'
+        - $ref: '#/components/parameters/GitHubEventName'
+        - $ref: '#/components/parameters/HubSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitHubEvent'
+      responses:
+        '200':
+          $ref: '#/components/responses/HookReceived'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/HookNotJson'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -516,6 +645,32 @@ components:
         minLength: 1
       description: The user who makes the request
 
+    GitHubDelivery:
+      in: header
+      name: X-GitHub-Delivery
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: GitHub's ID of the delivery, used as the request id and to apply it once
+
+    GitHubEventName:
+      in: header
+      name: X-GitHub-Event
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: The event, such as `pull_request`
+
+    HubSignature:
+      in: header
+      name: X-Hub-Signature-256
+      required: true
+      schema:
+        type: string
+      description: '`sha256=` and the hex HMAC-SHA256 of the raw body, keyed with the webhook secret'
+
     TicketId:
       in: path
       name: id
@@ -533,6 +688,15 @@ components:
         type: string
         format: uuid
       description: Run ID, the ID of the run's station record
+
+    GateId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Gate ID
 
     ArtifactId:
       in: path
@@ -610,12 +774,50 @@ components:
           schema:
             $ref: '#/components/schemas/RunReported'
 
+    GateDecided:
+      description: The gate was already decided
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Gate:
+      description: Retrieved gate
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Gate'
+
+    DecidedGate:
+      description: The gate with its decision; its ticket has moved on
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Gate'
+
     PayloadTooLarge:
       description: The body is over 10 MB
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    HookNotJson:
+      description: The body is not `application/json`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: The signature is missing or does not match, or no webhook secret is set
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    HookReceived:
+      description: Received; applied, ignored, or a delivery already applied
 
     InternalServerError:
       description: Internal Server Error
@@ -782,6 +984,8 @@ components:
           minItems: 1
           items:
             type: string
+            description: owner/name on GitHub; a name of . or .. is refused
+            pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
           example: [Grey-Mother/forge]
         tags:
           type: array
@@ -863,6 +1067,8 @@ components:
         - pipeline_id
         - user_id
         - station
+        - gate
+        - pull_requests
         - auto_approve
         - config_version
         - created
@@ -893,7 +1099,11 @@ components:
         origin:
           $ref: '#/components/schemas/TicketOrigin'
         risk:
-          $ref: '#/components/schemas/Risk'
+          allOf:
+            - $ref: '#/components/schemas/Risk'
+          description: >-
+            Absent until assessed, which counts as R3. An agent run may raise it, never lower it; a
+            person lowers it with a reason.
         repositories:
           type: array
           items:
@@ -927,6 +1137,18 @@ components:
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         station:
           $ref: '#/components/schemas/Station'
+        gate:
+          allOf:
+            - $ref: '#/components/schemas/OpenGate'
+          nullable: true
+          description: The gate the ticket waits at, or null when it waits at none
+        pull_requests:
+          type: array
+          description: >-
+            The PRs of the latest succeeded build run; merged and merge_error follow Forge's merge
+            and the GitHub hook. Empty before any, ordered by repo, then number.
+          items:
+            $ref: '#/components/schemas/PullRequest'
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person
@@ -944,6 +1166,140 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+
+    PullRequest:
+      type: object
+      description: A pull request of the ticket's latest succeeded build run
+      required:
+        - repo
+        - number
+        - url
+        - merged
+        - merge_error
+      properties:
+        repo:
+          type: string
+          description: owner/name, lower-cased
+          example: grey-mother/forge
+        number:
+          type: integer
+          minimum: 1
+          example: 87
+        url:
+          type: string
+          format: uri
+          example: https://github.com/Grey-Mother/forge/pull/87
+        merged:
+          type: string
+          format: date-time
+          nullable: true
+          description: When Forge or the GitHub hook saw it merged, or null
+          example: '2026-12-08T10:15:00.000Z'
+        merge_error:
+          type: string
+          nullable: true
+          description: GitHub's answer to the last failed merge, or null
+          example: null
+
+    GateKind:
+      type: string
+      enum: [plan_approval, code_review]
+      example: code_review
+
+    GateStatus:
+      type: string
+      enum: [open, approved, rejected, changes_requested]
+      example: open
+
+    OpenGate:
+      type: object
+      description: The gate a ticket waits at; decide it with `PATCH /v1/gates/{id}`
+      required:
+        - id
+        - kind
+        - created
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 8e2a1c4f-3b7d-4f6a-9c15-7d0e2b6a4f31
+        kind:
+          $ref: '#/components/schemas/GateKind'
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+      additionalProperties: false
+
+    Gate:
+      type: object
+      description: >-
+        A decision point on a ticket: plan_approval after plan, code_review after review. Forge
+        opens it from the ticket's risk; a person decides it.
+      required:
+        - id
+        - ticket_id
+        - kind
+        - status
+        - decided_by
+        - decided
+        - comment
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 8e2a1c4f-3b7d-4f6a-9c15-7d0e2b6a4f31
+        ticket_id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        kind:
+          $ref: '#/components/schemas/GateKind'
+        status:
+          $ref: '#/components/schemas/GateStatus'
+        decided_by:
+          type: string
+          nullable: true
+          description: The user who decided it, or null while it is open
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        decided:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it was decided, or null while it is open
+          example: '2026-12-08T11:00:00.000Z'
+        comment:
+          type: string
+          nullable: true
+          example: Split the migration into two steps
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T11:00:00.000Z'
+      additionalProperties: false
+
+    DecideGate:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [approved, rejected, changes_requested]
+          example: approved
+        comment:
+          type: string
+          maxLength: 10000
+          description: >-
+            Why. On a plan_approval with changes_requested, the next plan run's task carries it.
+          example: Split the migration into two steps
+      additionalProperties: false
 
     TicketList:
       type: object
@@ -1122,10 +1478,19 @@ components:
       type: object
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
-        which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
-        result.reviews[].verdict (at least one, each approve, request_changes or comment; otherwise
-        the run is recorded as failed) and result.artifacts. Only status and result.artifacts are
-        checked here. The whole document is stored as it is, so the agent can add fields. Up to 10 MB.
+        which forge reads status, error (why the run did not succeed) and, for a succeeded run:
+        result.reviews[] of a review run (at least one, each with repo, number and a verdict of
+        approve, request_changes or comment; a pull request of the run without one counts as
+        request_changes), result.pull_requests[] of a code run (at least one, each with repo, number
+        (a positive integer) and url (a URL); each repo one of the ticket's repositories, none listed
+        twice, none held by another ticket still in the pipeline; one of an ended ticket moves to this
+        run), and otherwise the run is recorded as failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
+        ticket's raises it, with reason "raised by the <agent_type> agent: <reason>", and a lower,
+        equal or invalid one is ignored. Only status is checked here: forge checks result.pull_requests,
+        result.reviews and result.risk itself, and records a run with a bad one as failed (and retries
+        it) instead of answering 400. The exception is result.artifacts of a report that ends the
+        run, which is checked here (400) and saved as artifacts of the ticket. The whole document is
+        stored as it is, so the agent can add fields. Up to 10 MB.
       required:
         - status
       properties:
@@ -1231,6 +1596,35 @@ components:
           description: Markdown built from the ticket's title, description and done criteria
           example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
       additionalProperties: false
+
+    GitHubEvent:
+      type: object
+      description: >-
+        A GitHub webhook payload, declared loosely: only the fields forge reads. Every other field
+        is accepted and ignored.
+      properties:
+        action:
+          type: string
+          example: closed
+        pull_request:
+          type: object
+          properties:
+            number:
+              type: integer
+            merged:
+              type: boolean
+            merged_by:
+              type: object
+              nullable: true
+              properties:
+                login:
+                  type: string
+        repository:
+          type: object
+          properties:
+            full_name:
+              type: string
+              example: Grey-Mother/forge
 
     ErrorResponse:
       type: object

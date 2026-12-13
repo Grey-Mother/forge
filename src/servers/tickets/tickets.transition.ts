@@ -40,6 +40,8 @@ export function transition(state: PipelineState, input: PipelineInput): Transiti
       return onGateDecided(state, input);
     case 'merged':
       return onMerged(state);
+    case 'merge_failed':
+      return onMergeFailed(state);
     default: {
       const unhandled: never = input;
 
@@ -48,7 +50,7 @@ export function transition(state: PipelineState, input: PipelineInput): Transiti
   }
 }
 
-function isAgentStation(station: Station): station is AgentStation {
+export function isAgentStation(station: Station): station is AgentStation {
   const runsAgent: boolean = station in STATION_AGENT_TYPES;
 
   return runsAgent;
@@ -73,6 +75,33 @@ function end(state: PipelineState, status: TicketStatus): Transition {
 
 function merge(state: PipelineState): Transition {
   return { state: { ...state, status: 'in_progress' }, actions: [{ type: 'merge' }] };
+}
+
+// NOTE: a merged ticket is done at deploy; rollout tracking comes later
+function done(state: PipelineState): Transition {
+  return { state: { ...state, status: 'done', station: 'deploy' }, actions: [] };
+}
+
+function cancelAndClosePullRequests(state: PipelineState): Transition {
+  return { state: { ...state, status: 'cancelled' }, actions: [{ type: 'close_pull_requests' }] };
+}
+
+export function isInProgress(status: TicketStatus): boolean {
+  const inProgress: boolean = status === 'in_progress';
+
+  return inProgress;
+}
+
+function isWaiting(status: TicketStatus): boolean {
+  const waiting: boolean = status === 'waiting';
+
+  return waiting;
+}
+
+export function isReview(station: Station): boolean {
+  const review: boolean = station === 'review';
+
+  return review;
 }
 
 function onCreated(state: PipelineState): Transition | undefined {
@@ -161,10 +190,6 @@ function onGateDecided(state: PipelineState, input: GateDecidedInput): Transitio
 
   if (!isWaitingAtGate) return undefined;
 
-  const rejected: boolean = decision === 'rejected';
-
-  if (rejected) return end(state, 'cancelled');
-
   switch (kind) {
     case 'plan_approval':
       return onPlanDecided(state, decision);
@@ -179,25 +204,56 @@ function onGateDecided(state: PipelineState, input: GateDecidedInput): Transitio
 }
 
 function onPlanDecided(state: PipelineState, decision: GateDecision): Transition {
-  const approved: boolean = decision === 'approved';
-  const next: AgentStation = approved ? 'build' : 'plan';
+  switch (decision) {
+    case 'approved':
+      return requestRun(state, 'build');
+    case 'changes_requested':
+      return requestRun(state, 'plan');
+    case 'rejected':
+      return end(state, 'cancelled');
+    default: {
+      const unhandled: never = decision;
 
-  return requestRun(state, next);
+      return unhandled;
+    }
+  }
 }
 
 // NOTE: changes requested on code review keeps waiting until fix rounds exist
 function onCodeReviewDecided(state: PipelineState, decision: GateDecision): Transition {
-  const approved: boolean = decision === 'approved';
+  switch (decision) {
+    case 'approved':
+      return merge(state);
+    case 'changes_requested':
+      return wait(state);
+    case 'rejected':
+      return cancelAndClosePullRequests(state);
+    default: {
+      const unhandled: never = decision;
 
-  if (approved) return merge(state);
-
-  return wait(state);
+      return unhandled;
+    }
+  }
 }
 
+/**
+ * Done from in progress at review (forge's merge, or a person who merged while a review run was
+ * still open) and from waiting at review (a person who merged on GitHub instead of at the gate).
+ */
 function onMerged(state: PipelineState): Transition | undefined {
-  const isMerging: boolean = state.status === 'in_progress' && state.station === 'review';
+  const isAtReview: boolean =
+    isReview(state.station) && (isInProgress(state.status) || isWaiting(state.status));
+
+  if (!isAtReview) return undefined;
+
+  return done(state);
+}
+
+// NOTE: a code_review gate, on R0 too, lets a person retry the merge, reject it or merge by hand
+function onMergeFailed(state: PipelineState): Transition | undefined {
+  const isMerging: boolean = isReview(state.station) && isInProgress(state.status);
 
   if (!isMerging) return undefined;
 
-  return end(state, 'done');
+  return wait(state, 'code_review');
 }

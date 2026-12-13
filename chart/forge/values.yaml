@@ -6,6 +6,7 @@
 #   - A Kafka cluster Forge can reach. Set kafka.brokers; the chart refuses to install without it.
 #   - The Kafka topic named in kafka.stationRequestedTopic. Forge does not create it and does not
 #     start without it.
+#   - The GitHub App's Secret in the release's namespace (see github.appSecret).
 
 # Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
@@ -27,7 +28,7 @@ fullnameOverride: ''
 
 replicaCount: 1
 
-# trace, debug, info, warn, error or fatal.
+# trace, debug, info, warn, error, fatal or silent.
 logLevel: info
 
 postgres:
@@ -50,6 +51,11 @@ migrations:
   enabled: true
   # How many more times a failed run is tried before the install or upgrade fails.
   backoffLimit: 2
+  # More environment variables for the Job only, as Kubernetes env entries. It gets DATABASE_URL
+  # and LOG_LEVEL, and not extraEnv. For example, for a database that requires TLS:
+  #   - { name: PGSSLMODE, value: require }
+  # Upgrading from a chart whose Job took extraEnv: copy the database variables there to here first.
+  extraEnv: []
 
 kafka:
   # Required, here or in global.kafka.brokers. Broker addresses as host:port.
@@ -73,6 +79,66 @@ runs:
   # A run is failed when it is still running this long after it started. At least 3300000: the
   # agent Job stops itself after 55 minutes, and a shorter limit would fail runs still at work.
   runningTimeoutMs: 3600000
+  # A ticket whose merge was cut short (a pod stopped mid-merge) is merged again after this long.
+  # At least 60000.
+  mergeTimeoutMs: 300000
+
+# The GitHub App Forge merges and closes pull requests with: the one the agents already use.
+github:
+  # Secret, in the release's namespace, of the App: the agent chart's github-app, with keys
+  # app-id, org and private-key.pem, and webhook-secret, the App's webhook secret. webhook-secret
+  # is optional; without it Forge answers every webhook delivery 401.
+  appSecret: github-app
+  # https://api.github.com, or https://<host>/api/v3 for GitHub Enterprise.
+  apiUrl: https://api.github.com
+
+# Exposes only the GitHub webhook, POST /v1/hooks/github, so GitHub can tell Forge a pull request
+# was merged. Every other route stays inside the cluster: the API trusts X-User-Id and the run
+# routes have no auth. Without it, Forge still merges R0 tickets and approved code reviews itself;
+# only pull requests merged by hand on GitHub go unseen.
+ingress:
+  enabled: false
+  # Required when enabled: the host GitHub sends deliveries to.
+  host: ''
+  className: ''
+  # ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: 10m
+  annotations: {}
+  # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-tls }].
+  tls: []
+
+# A NetworkPolicy that lets into Forge's port only the peers below. Forge's API trusts X-User-Id
+# and its run routes have no auth, so anything that reaches the port can act as anyone. Works only
+# with a network plugin (CNI) that enforces NetworkPolicy; the others ignore it. Most still let the
+# kubelet's probes through, but not all: check yours.
+# Each peer is a namespaceSelector and a podSelector. An empty namespaceSelector means the
+# release's namespace. A peer with both empty is skipped, since it would match every pod; enabling
+# the policy with no peer at all fails the install.
+networkPolicy:
+  enabled: false
+  # The agent pods, which read a run's input and report it back. The default matches the agent
+  # chart's pods in the release's namespace. To drop this peer, set its podSelector to null.
+  agents:
+    namespaceSelector: {}
+    podSelector:
+      matchLabels: { app.kubernetes.io/name: agent }
+  # forge-ui's nginx, which sends the UI's API calls to Forge. Empty by default: enabling the
+  # policy cuts the UI off until this is set. For example:
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
+  ui:
+    namespaceSelector: {}
+    podSelector: {}
+  # The ingress controller's pods. Used only when ingress.enabled, and then required, so GitHub's
+  # webhook deliveries get through. For example, for ingress-nginx:
+  #   namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+  #   podSelector: { matchLabels: { app.kubernetes.io/name: ingress-nginx } }
+  ingressController:
+    namespaceSelector: {}
+    podSelector: {}
+  # More ingress rules, as NetworkPolicy ingress entries. For example, Prometheus scraping /metrics:
+  #   - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
+  #     ports: [{ port: 3000, protocol: TCP }]
+  extraIngress: []
 
 # What happens when the pod is asked to stop.
 shutdown:
@@ -85,8 +151,9 @@ shutdown:
 # pod with clean state. false: log it at level fatal and keep running.
 exitOnProcessError: false
 
-# More environment variables for the API and the migrations: a list of Kubernetes env entries.
-# Do not repeat a name the chart already sets (see "forge.env" in templates/_helpers.tpl).
+# More environment variables for the API only: a list of Kubernetes env entries. The migration
+# Job takes migrations.extraEnv instead. Do not repeat a name the chart already sets (see
+# "forge.env" in templates/_helpers.tpl).
 extraEnv: []
 
 service:
