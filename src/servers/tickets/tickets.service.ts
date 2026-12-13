@@ -74,14 +74,14 @@ export class TicketsService {
     const ticketId: string = ctx.params.id;
     const userId: string = ctx.get(Headers.X_USER_ID);
     const { id: artifactId }: AttachArtifactInput = input;
+    // NOTE: read before the transaction, so an attach never holds two connections of the pool
+    const artifact: Artifact | undefined = await this.artifactsModel.getById(artifactId);
 
     const attached: AttachedArtifact = await this.ticketsModel.transaction(
       async (model: TicketsModel): Promise<AttachedArtifact> => {
         const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
 
         if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
-
-        const artifact: Artifact | undefined = await this.artifactsModel.getById(artifactId);
 
         if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
 

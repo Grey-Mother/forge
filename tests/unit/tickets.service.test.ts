@@ -44,6 +44,7 @@ describe('When publishing station.requested', function () {
     {} as ArtifactsModel,
     producer,
   );
+
   let requestId: string;
   let context: RequestContext;
 
@@ -138,6 +139,7 @@ describe('When getting the input of a run', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
   );
+
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
   const ticket: Ticket = buildTicket({
     title: 'Remove the legacy checkout flag',
@@ -299,6 +301,7 @@ describe('When listing tickets', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
   );
+
   let pagination: Pagination;
   let filters: TicketFilters;
   let ctx: Context;
@@ -351,6 +354,7 @@ describe('When deleting a ticket', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
   );
+
   let ticketId: string;
 
   beforeEach(function () {
@@ -402,6 +406,7 @@ describe('When attaching an artifact to a ticket', function () {
     artifactsModel,
     {} as KafkaProducer,
   );
+
   let ticket: PipelineTicket;
   let artifact: Artifact;
   let userId: string;
@@ -484,7 +489,6 @@ describe('When attaching an artifact to a ticket', function () {
     });
 
     await expect(result).rejects.toEqual(expected);
-    expect(getById).not.toHaveBeenCalled();
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
@@ -510,6 +514,7 @@ describe('When removing an artifact from a ticket', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
   );
+
   let artifactId: string;
   let ticketId: string;
   let ctx: Context;

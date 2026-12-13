@@ -22,7 +22,7 @@ export class ArtifactsService {
     return { artifact: existing, created: false };
   }
 
-  // NOTE: missing only when the artifact was deleted between the insert and the read; a retry creates it
+  // NOTE: missing only if the artifact was deleted after the insert; a retry creates it
   private async getExistingByUrl(url: string): Promise<Artifact> {
     const existing: Artifact | undefined = await this.artifactsModel.getByUrl(url);
 
