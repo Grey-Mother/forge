@@ -150,8 +150,8 @@ describe('POST /v1/hooks/github', function () {
       const { status } = await deliver(body, { 'X-GitHub-Delivery': deliveryId });
 
       expect(status).toBe(HttpStatusCodes.OK);
-      expect(merged).toMatchObject({ merged_at: expect.any(Number) });
-      // NOTE: a second apply would set merged_at and modified again
+      expect(merged).toMatchObject({ merged: expect.any(Number) });
+      // NOTE: a second apply would set merged and modified again
       expect(await DB.getPullRequest(pull.repo.toLowerCase(), pull.number)).toEqual(merged);
       expect(stateOf(await getTicket(waiting.id))).toMatchObject({ status: 'waiting' });
     });
@@ -198,7 +198,7 @@ describe('POST /v1/hooks/github', function () {
       expect(status).toBe(HttpStatusCodes.OK);
       expect(await getTicket(waiting.id)).toEqual(waiting);
       expect(await DB.getPullRequest(pull.repo.toLowerCase(), pull.number)).toMatchObject({
-        merged_at: null,
+        merged: null,
       });
     });
 
@@ -238,7 +238,7 @@ describe('POST /v1/hooks/github', function () {
       expect(status).toBe(HttpStatusCodes.OK);
       expect(await getTicket(waiting.id)).toEqual(cancelled);
       expect(await DB.getPullRequest(pull.repo.toLowerCase(), pull.number)).toMatchObject({
-        merged_at: null,
+        merged: null,
       });
     });
   });
