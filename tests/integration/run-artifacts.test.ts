@@ -76,7 +76,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([saved]));
+      const expected: Ticket = waitingWith([saved]);
+
+      await expectTicket(expected);
     });
 
     it('should drop U+0000 from the name of an artifact', async function () {
@@ -94,7 +96,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([saved]));
+      const expected: Ticket = waitingWith([saved]);
+
+      await expectTicket(expected);
     });
 
     it('should attach the artifact that has the url, unchanged, and save no other', async function () {
@@ -112,7 +116,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([existing]));
+      const expected: Ticket = waitingWith([existing]);
+
+      await expectTicket(expected);
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -144,7 +150,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           body: { ...run, status: 'succeeded' },
         });
 
-        await expectTicket(waitingWith([]));
+        const expected: Ticket = waitingWith([]);
+
+        await expectTicket(expected);
       },
     );
 
@@ -184,10 +192,12 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           body: { ...run, status: reported },
         });
 
+        const saved: Artifact = buildAgentArtifact(input);
+
         await expectTicket({
           ...ticket,
           stations: [{ ...run, status: reported }, retry],
-          artifacts: [buildAgentArtifact(input)],
+          artifacts: [saved],
           modified: expect.any(String),
         });
       },
@@ -212,7 +222,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([attached, saved]));
+      const expected: Ticket = waitingWith([attached, saved]);
+
+      await expectTicket(expected);
     });
 
     it('should save one artifact and one link for a url that is in the report two times', async function () {
@@ -229,7 +241,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([saved]));
+      const expected: Ticket = waitingWith([saved]);
+
+      await expectTicket(expected);
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -253,7 +267,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([]));
+      const expected: Ticket = waitingWith([]);
+
+      await expectTicket(expected);
 
       const found: Artifact[] = await API.listArtifactsByUrl(input.url, headers);
 
@@ -474,7 +490,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith(attached));
+      const expected: Ticket = waitingWith(attached);
+
+      await expectTicket(expected);
     });
 
     it('should accept the rejected report again once an artifact is removed from the ticket', async function () {
@@ -496,7 +514,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: { ...run, status: 'succeeded' },
       });
 
-      await expectTicket(waitingWith([...remaining, saved]));
+      const expected: Ticket = waitingWith([...remaining, saved]);
+
+      await expectTicket(expected);
     });
   });
 });

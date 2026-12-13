@@ -117,10 +117,10 @@ export class TicketsService {
     items: CreateArtifactInput[],
   ): Promise<void> {
     const artifactsModel: ArtifactsModel = model.artifacts();
-    const sorted: CreateArtifactInput[] = this.uniqueByUrl(items);
+    const inUrlOrder: CreateArtifactInput[] = this.uniqueByUrl(items);
 
     // NOTE: sequential on purpose: the rows are written on the transaction's one connection
-    for (const item of sorted) {
+    for (const item of inUrlOrder) {
       const { artifact }: CreatedArtifact = await this.artifactsService.createOrGet(
         artifactsModel,
         item,

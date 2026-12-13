@@ -572,10 +572,11 @@ describe('When saving the artifacts of a run report', function () {
     countArtifacts,
   } as unknown as TicketsModel;
 
+  const artifactsService: ArtifactsService = new ArtifactsService({} as ArtifactsModel);
   const ticketsService: TicketsService = new TicketsService(
     {} as TicketsModel,
     {} as ArtifactsModel,
-    new ArtifactsService({} as ArtifactsModel),
+    artifactsService,
     {} as KafkaProducer,
   );
 
