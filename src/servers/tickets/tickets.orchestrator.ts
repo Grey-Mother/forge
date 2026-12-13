@@ -104,7 +104,7 @@ export class TicketsOrchestrator {
 
     const decided: DecidedGate = await this.ticketsModel.transaction(async (model) => {
       const ticket: PipelineTicket = await this.lockGateTicket(model, open);
-      const gate: Gate = await model.decideGate(open.id, input, userId);
+      const gate: Gate = await this.closeGate(model, open.id, input, userId);
       const decision: GateDecidedInput = {
         type: 'gate_decided',
         kind: gate.kind,
@@ -275,11 +275,25 @@ export class TicketsOrchestrator {
     const decidedBy: string = this.toDecidedBy(merged_by);
 
     if (this.isCodeReview(ticket.gate))
-      await model.decideGate(ticket.gate.id, { status: 'approved' }, decidedBy);
+      await this.closeGate(model, ticket.gate.id, { status: 'approved' }, decidedBy);
 
     const applied: Applied = await this.apply(model, context, ticket, input);
 
     return applied;
+  }
+
+  // NOTE: callers lock and check the gate first; a gate decided anyway is a conflict
+  private async closeGate(
+    model: TicketsModel,
+    gateId: string,
+    input: DecideGateInput,
+    decidedBy: string,
+  ): Promise<Gate> {
+    const gate: Gate | undefined = await model.decideGate(gateId, input, decidedBy);
+
+    if (!gate) throw new ConflictError(`Gate '${gateId}' was already decided`);
+
+    return gate;
   }
 
   private isCodeReview(gate: OpenGate | null): gate is OpenGate {

@@ -21,9 +21,8 @@ import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { LIVE_TICKET_STATUSES } from './tickets.types';
 import { Postgres } from '../../integrations/postgres';
-import { ConflictError } from '../../helpers/errors';
-import { isEmpty } from '../../helpers/utils';
 import { sql, SQL, SQLWrapper } from 'drizzle-orm';
+import { isEmpty } from '../../helpers/utils';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
@@ -491,7 +490,12 @@ export class TicketsModel {
   }
 
   /** Closes an open gate with a person's decision; the orchestrator checked it is open under the lock. */
-  async decideGate(gateId: string, input: DecideGateInput, decidedBy: string): Promise<Gate> {
+  // NOTE: undefined when the gate is no longer open
+  async decideGate(
+    gateId: string,
+    input: DecideGateInput,
+    decidedBy: string,
+  ): Promise<Gate | undefined> {
     const { status, comment } = input;
     const decided: number = Date.now();
 
@@ -501,10 +505,7 @@ export class TicketsModel {
       .where(and(eq(gates.id, gateId), eq(gates.status, 'open')))
       .returning();
 
-    // NOTE: callers lock and check the gate first; without the lock a decided gate is a conflict
-    if (!row) throw new ConflictError(`Gate '${gateId}' was already decided`);
-
-    const gate: Gate = this.toGate(row);
+    const gate: Gate | undefined = row ? this.toGate(row) : undefined;
 
     return gate;
   }
