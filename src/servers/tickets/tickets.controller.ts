@@ -115,13 +115,22 @@ export class TicketsController {
     const { result }: RunReportBody = body;
     const parsed: ZodSafeParseResult<ReportedArtifacts> = reportedArtifactsSchema.safeParse(result);
     const artifacts: CreateArtifactInput[] | undefined = parsed.data?.artifacts;
+    const isUnreadable: boolean = !parsed.success && this.namesArtifacts(result);
     const isRunningWithArtifacts: boolean = !hasEnded && this.hasArtifacts(artifacts);
+
+    // NOTE: swagger rejects these first; this keeps artifacts from being dropped quietly if the two drift apart
+    if (isUnreadable) throw new BadRequestError('result.artifacts is not valid');
 
     if (isRunningWithArtifacts) {
       throw new BadRequestError('A running report cannot have result.artifacts');
     }
 
     return artifacts;
+  }
+
+  // NOTE: a result that is not an object, or has no `artifacts` key, carries none and may be anything
+  private namesArtifacts(result: unknown): boolean {
+    return typeof result === 'object' && result !== null && 'artifacts' in result;
   }
 
   private hasArtifacts(artifacts?: CreateArtifactInput[]): boolean {

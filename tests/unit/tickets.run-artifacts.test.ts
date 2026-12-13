@@ -113,10 +113,7 @@ describe('When saving the artifacts of a run report', function () {
   });
 
   it('should fail when the artifact of a taken url is gone before it is read', async function () {
-    const expected: Error = new Error(
-      `Artifact with url '${item.url}' was deleted during the report`,
-    );
-
+    const expected: Error = new Error('An artifact of the report was deleted during the report');
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(undefined);
 

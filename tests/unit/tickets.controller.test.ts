@@ -118,6 +118,17 @@ describe('When a run reports', function () {
       expect(reportRun).not.toHaveBeenCalled();
     });
 
+    it.each([
+      { name: 'an item of an unknown type', artifacts: [{ type: 'archive', name: 'Plan' }] },
+      { name: 'artifacts that are not a list', artifacts: 'Plan' },
+    ])('should refuse a report with $name, and record nothing', async function ({ artifacts }) {
+      const body: Record<string, unknown> = { status: 'succeeded', result: { artifacts } };
+      const expected: BadRequestError = new BadRequestError('result.artifacts is not valid');
+
+      await expect(reportOf(body)).rejects.toEqual(expected);
+      expect(reportRun).not.toHaveBeenCalled();
+    });
+
     it('should answer the run with the artifacts the report saved', async function () {
       const { id, name, status, attempt }: StationRecord = buildRun({ status: 'succeeded' });
       const run: StationRecord = { id, name, status, attempt };

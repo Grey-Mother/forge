@@ -53,7 +53,7 @@ async function createOrGet(
 
   const existing: Artifact | undefined = await artifactsModel.getByUrl(item.url);
 
-  if (!existing) throw new Error(`Artifact with url '${item.url}' was deleted during the report`);
+  if (!existing) throw new Error('An artifact of the report was deleted during the report');
 
   return existing;
 }

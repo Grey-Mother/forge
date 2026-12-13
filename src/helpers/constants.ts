@@ -43,7 +43,7 @@ export const Kafka = {
 
 export const Artifacts = {
   MAX_PER_TICKET: 20,
-  // NOTE: the owner of what an agent's run report saves; no user has this id
+  // NOTE: marks an artifact or link saved from an agent's run report
   AGENT_USER_ID: '*',
 };
 
