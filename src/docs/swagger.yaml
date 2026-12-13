@@ -13,8 +13,7 @@ info:
     Every ticket and artifact request needs an `X-Request-Id` header, which is used to follow the
     request in the logs, and an `X-User-Id` header, the user who makes the request. `X-User-Id` is
     any non-empty string; an agent sends `*`. The agent pod's run routes
-    (`/v1/tickets/{id}/runs/...`) are exempt: they take no `X-User-Id`, they take `X-Request-Id`
-    when it is sent, and forge makes one up when it is not.
+    (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too, and take no `X-User-Id`.
 servers:
   - url: http://localhost:3000
 
@@ -299,11 +298,11 @@ paths:
         A code run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
         succeeded code run, and 404 when there is none. A run that has ended, or a run of a cancelled
-        ticket, has no input: 404, so a stale pod does not start work. `X-Request-Id` is optional
-        here.
+        ticket, has no input: 404, so a stale pod does not start work.
       tags:
-        - Runs
+        - Tickets
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/TicketId'
         - $ref: '#/components/parameters/RunId'
       responses:
@@ -337,10 +336,20 @@ paths:
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
-        `X-Request-Id` is optional here.
+
+        A report that ends the run can carry `result.artifacts`, up to 20 resources the run made.
+        Each one is saved as an artifact with `user_id` `*`, or the artifact that already has its
+        `url` is used unchanged, and it is attached to the ticket unless the ticket has it. This
+        happens in the transaction that records the report. The response returns them as stored,
+        one per item, in the order of the report; `artifacts` is empty for a report without the
+        field, a running report and a report that changes nothing. 400 for an item that is not
+        valid, and for a running report that has `result.artifacts`, an empty list included. 409
+        when the report would leave the ticket with more than 20 artifacts: nothing is saved, the
+        run stays open, and the report can be sent again once artifacts are removed from the ticket.
       tags:
-        - Runs
+        - Tickets
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/TicketId'
         - $ref: '#/components/parameters/RunId'
       requestBody:
@@ -351,17 +360,13 @@ paths:
               $ref: '#/components/schemas/RunReport'
       responses:
         '200':
-          description: The run after the report
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StationRecord'
+          $ref: '#/components/responses/RunReported'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/RunConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '500':
@@ -588,6 +593,22 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    RunConflict:
+      description: >-
+        The ticket's state cannot take this report, or the report would leave the ticket with more
+        than 20 artifacts
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    RunReported:
+      description: The run after the report, with the artifacts the report saved
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunReported'
 
     PayloadTooLarge:
       description: The body is over 10 MB
@@ -1103,8 +1124,8 @@ components:
         {status: running} when the agent starts. When the run ends, the agent's output document, of
         which forge reads status, error (why the run did not succeed) and, for a succeeded review run,
         result.reviews[].verdict (at least one, each approve, request_changes or comment; otherwise
-        the run is recorded as failed). Only status is checked here. The whole document is stored as
-        it is, so the agent can add fields. Up to 10 MB.
+        the run is recorded as failed) and result.artifacts. Only status and result.artifacts are
+        checked here. The whole document is stored as it is, so the agent can add fields. Up to 10 MB.
       required:
         - status
       properties:
@@ -1116,6 +1137,20 @@ components:
           type: string
           nullable: true
           example: null
+        # NOTE: no type and not required on purpose; only `artifacts` is checked, and only when
+        # `result` is an object.
+        result:
+          description: What the run made. Forge checks only `artifacts`; the rest belongs to the agent.
+          properties:
+            artifacts:
+              type: array
+              maxItems: 20
+              description: >-
+                Resources the run made, such as the plan. Forge saves each one as an artifact and
+                attaches it to the ticket. Only in a report that ends the run.
+              items:
+                $ref: '#/components/schemas/CreateArtifact'
+          additionalProperties: true
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -1130,6 +1165,42 @@ components:
             - repo: Grey-Mother/forge
               number: 87
               verdict: approve
+          artifacts:
+            - type: link
+              name: Review of pull request 87
+              url: https://github.com/Grey-Mother/forge/pull/87
+
+    RunReported:
+      type: object
+      description: >-
+        The run after a report, and the artifacts the report saved: one per item of
+        `result.artifacts`, in the order of the report, each as it is stored. An artifact that
+        already existed keeps its `user_id`. Not the full list of the ticket's artifacts.
+      required:
+        - id
+        - name
+        - status
+        - attempt
+        - artifacts
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        name:
+          $ref: '#/components/schemas/Station'
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        attempt:
+          type: integer
+          minimum: 1
+          description: Counts up each time the ticket loops back to this station
+          example: 1
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Artifact'
+      additionalProperties: false
 
     RunInput:
       description: >-
