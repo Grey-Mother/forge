@@ -1,4 +1,7 @@
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import { buildArtifactInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
@@ -93,6 +96,61 @@ class API {
     const ids: string[] = this.createdArtifacts.splice(0);
 
     await Promise.all(ids.map((id: string) => this.deleteArtifactById(id, headers)));
+  }
+
+  // NOTE: tickets go first: an artifact cannot be deleted while a ticket has it
+  async deleteCreated(): Promise<void> {
+    await this.deleteCreatedTickets();
+    await this.deleteCreatedArtifacts();
+  }
+
+  // NOTE: one after the other, so their `created` times and ids follow the order of the list
+  async createArtifacts(count: number, headers: any = {}): Promise<Artifact[]> {
+    const artifacts: Artifact[] = [];
+
+    for (let created: number = 0; created < count; created++) {
+      const input: CreateArtifactInput = buildArtifactInput();
+      const { data: artifact }: AxiosResponse<Artifact> = await this.createArtifact(input, headers);
+
+      artifacts.push(artifact);
+    }
+
+    return artifacts;
+  }
+
+  async attachArtifact(id: string, body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/artifacts`;
+    const response: AxiosResponse<any> = await this.client.post(url, body, { headers });
+
+    return response;
+  }
+
+  // NOTE: one after the other, so the ticket's artifacts follow the order of the list
+  async attachArtifacts(
+    id: string,
+    artifacts: Artifact[],
+    headers: any = {},
+  ): Promise<AxiosResponse<any>[]> {
+    const responses: AxiosResponse<any>[] = [];
+
+    for (const { id: artifact_id } of artifacts) {
+      const response: AxiosResponse<any> = await this.attachArtifact(id, { artifact_id }, headers);
+
+      responses.push(response);
+    }
+
+    return responses;
+  }
+
+  async detachArtifact(
+    id: string,
+    artifactId: string,
+    headers: any = {},
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/artifacts/${artifactId}`;
+    const response: AxiosResponse<any> = await this.client.delete(url, { headers });
+
+    return response;
   }
 
   async listArtifacts(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
