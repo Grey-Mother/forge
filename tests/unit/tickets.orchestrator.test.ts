@@ -445,9 +445,23 @@ describe('TicketsOrchestrator', function () {
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
           status: 'succeeded',
           output: body,
-          artifacts: [item],
         });
         expect(saveOrder).toBeLessThan(updateOrder);
+      });
+
+      it('should drop U+0000 from the name and url of each', async function () {
+        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const withNul: CreateArtifactInput = {
+          type: item.type,
+          name: `\u0000${item.name}\u0000`,
+          url: `${item.url}\u0000`,
+        };
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'succeeded', result: { artifacts: [withNul] } });
+
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
       });
 
       it.each([

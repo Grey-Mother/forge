@@ -1,6 +1,5 @@
-import { CreateArtifactInput, createArtifactSchema } from '../artifacts/artifacts.types';
+import { Artifact, artifactSchema, createArtifactSchema } from '../artifacts/artifacts.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { Artifact, artifactSchema } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
@@ -275,8 +274,6 @@ export interface RunReport {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
-  // NOTE: what the run made, to save and attach to the ticket
-  artifacts?: CreateArtifactInput[];
 }
 
 // NOTE: agent results are free-form: a bad one fails the run, to be retried, rather than a 400

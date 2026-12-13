@@ -26,8 +26,8 @@ import {
   Risk,
   Run,
 } from './tickets.types';
-import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { BadRequestError, NotFoundError, toLoggable } from '../../helpers/errors';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { stripNul, stripNulFromDocument } from '../../helpers/utils';
 import { Headers, RunReasons, Runs } from '../../helpers/constants';
 import { CreateArtifactInput } from '../artifacts/artifacts.types';
@@ -40,8 +40,8 @@ import { TicketsMerges } from './tickets.merges';
 import { TicketsModel } from './tickets.model';
 import { TicketsGates } from './tickets.gates';
 import { logger } from '../../helpers/logger';
-import { env } from '../../helpers/env';
 import { ZodSafeParseResult } from 'zod';
+import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 
@@ -94,6 +94,7 @@ export class TicketsOrchestrator {
     const context: RequestContext = ctx.context;
     const { id: ticketId, run_id: runId } = ctx.params;
     const report: RunReport = this.toReport(body);
+    const artifacts: CreateArtifactInput[] = this.readArtifacts(body);
 
     const recorded: Recorded = await this.ticketsModel.transaction(async (model) => {
       const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
@@ -104,7 +105,7 @@ export class TicketsOrchestrator {
 
       if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
-      return this.record(model, context, ticket, run, report);
+      return this.record(model, context, ticket, run, report, artifacts);
     });
 
     if (recorded.applied) await this.merges.afterCommit(context, recorded.applied);
@@ -220,7 +221,7 @@ export class TicketsOrchestrator {
 
       if (!this.isOverdue(cutoffs, run)) return undefined;
 
-      return this.record(model, context, ticket, run, report, 'incomplete');
+      return this.record(model, context, ticket, run, report, [], 'incomplete');
     });
 
     if (recorded?.applied) await this.merges.afterCommit(context, recorded.applied);
@@ -229,8 +230,8 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * Records a report on a run of a ticket that is locked. `countsAs` overrides the ended status the
-   * retry rules see, for a timeout.
+   * Records a report on a run of a ticket that is locked, with the artifacts it made. `countsAs`
+   * overrides the ended status the retry rules see, for a timeout.
    */
   private async record(
     model: TicketsModel,
@@ -238,6 +239,7 @@ export class TicketsOrchestrator {
     ticket: PipelineTicket,
     run: Run,
     reported: RunReport,
+    artifacts: CreateArtifactInput[],
     countsAs?: EndedRunStatus,
   ): Promise<Recorded> {
     const log = {
@@ -253,7 +255,7 @@ export class TicketsOrchestrator {
       return ignored;
     }
 
-    await this.ticketsService.saveRunArtifacts(model, ticket.id, reported.artifacts ?? []);
+    await this.ticketsService.saveRunArtifacts(model, ticket.id, artifacts);
 
     const checked: CheckedReport = await checkReport(model, ticket, run, reported, log);
     const updated: Run = await model.updateRun(run.id, checked.report);
@@ -296,43 +298,46 @@ export class TicketsOrchestrator {
   /**
    * A running report carries nothing else. An ended one is the run's output document, and its error
    * the run's reason, cut to Runs.MAX_REASON_LENGTH; a succeeded run has no reason. U+0000 is
-   * dropped from both, since Postgres cannot store it. Its `result.artifacts` are passed on to be
-   * saved; on a running report they are a 400.
+   * dropped from both, since Postgres cannot store it.
    */
   private toReport(body: RunReportBody): RunReport {
     const { status, error } = body;
     const reason: string = stripNul(error ?? '').slice(0, Runs.MAX_REASON_LENGTH);
     const hasEnded: boolean = isEnded(status);
     const keepsReason: boolean = hasEnded && status !== 'succeeded' && reason.length > 0;
-    const artifacts: CreateArtifactInput[] | undefined = this.readArtifacts(body, hasEnded);
 
     const report: RunReport = {
       status,
       ...(hasEnded && { output: stripNulFromDocument(body) }),
       ...(keepsReason && { reason }),
-      ...(artifacts && { artifacts }),
     };
 
     return report;
   }
 
-  // NOTE: swagger validated the items but cannot state a rule between `status` and `result`
-  private readArtifacts(body: RunReportBody, hasEnded: boolean): CreateArtifactInput[] | undefined {
-    const parsed: ZodSafeParseResult<ReportedArtifacts> = reportedArtifactsSchema.safeParse(
-      body.result,
-    );
-    const artifacts: CreateArtifactInput[] | undefined = parsed.data?.artifacts;
-    const isRunningWithArtifacts: boolean = !hasEnded && this.hasArtifacts(artifacts);
+  /**
+   * The `result.artifacts` of a report, without U+0000, to save; the list also stays in the output
+   * document. Swagger validated the items but cannot state a rule between `status` and `result`:
+   * a running report with the field is a 400.
+   */
+  private readArtifacts({ status, result }: RunReportBody): CreateArtifactInput[] {
+    const { data }: ZodSafeParseResult<ReportedArtifacts> =
+      reportedArtifactsSchema.safeParse(result);
+
+    const isRunningWithArtifacts: boolean = !isEnded(status) && Boolean(data?.artifacts);
 
     if (isRunningWithArtifacts) {
       throw new BadRequestError('A running report cannot have result.artifacts');
     }
 
-    return artifacts;
-  }
+    const { artifacts = [] }: ReportedArtifacts = data ?? {};
+    const items: CreateArtifactInput[] = artifacts.map(({ type, name, url }) => ({
+      type,
+      name: stripNul(name),
+      url: stripNul(url),
+    }));
 
-  private hasArtifacts(artifacts?: CreateArtifactInput[]): boolean {
-    return artifacts !== undefined;
+    return items;
   }
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one

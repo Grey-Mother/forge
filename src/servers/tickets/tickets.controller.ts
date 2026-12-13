@@ -1,7 +1,7 @@
 import { CreateTicketInput, Recorded, RunReportBody } from './tickets.types';
 import { AttachArtifactInput, attachArtifactSchema } from './tickets.types';
-import { TicketFilters, ticketFiltersSchema } from './tickets.types';
 import { createTicketSchema, runReportSchema } from './tickets.types';
+import { TicketFilters, ticketFiltersSchema } from './tickets.types';
 import { TicketsOrchestrator } from './tickets.orchestrator';
 import { TicketsService } from './tickets.service';
 import { AttachedArtifact } from './tickets.types';

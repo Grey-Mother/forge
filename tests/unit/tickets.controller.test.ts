@@ -1,4 +1,4 @@
-import { Recorded, RunReportBody } from '../../src/servers/tickets/tickets.types';
+import { Recorded, Run, RunReportBody } from '../../src/servers/tickets/tickets.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { TicketsController } from '../../src/servers/tickets/tickets.controller';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -25,7 +25,7 @@ describe('When a run reports', function () {
   });
 
   it('should pass the parsed body on and answer the run only', async function () {
-    const { id, name, status, attempt } = buildRun({ status: 'succeeded' });
+    const { id, name, status, attempt }: Run = buildRun({ status: 'succeeded' });
     const recorded: Recorded = { run: { id, name, status, attempt }, changed: true };
     const body: RunReportBody = { status: 'succeeded', result: { artifacts: [] } };
     const ctx = { request: { body } } as unknown as Context;
