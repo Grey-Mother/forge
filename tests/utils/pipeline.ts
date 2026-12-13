@@ -6,7 +6,7 @@ import {
 import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
-import { randomUUID } from 'crypto';
+import { randomInt, randomUUID } from 'crypto';
 import API from './api';
 
 // NOTE: moves tickets through the pipeline over the API, reporting their runs as agent pods would
@@ -60,8 +60,40 @@ export async function getTicket(id: string): Promise<Ticket> {
   return ticket;
 }
 
-// NOTE: ends the ticket's open run as succeeded, with the output its agent type sends; answers the ticket
-export async function succeed(ticket: Ticket, agentType: AgentType): Promise<Ticket> {
+// NOTE: a pull request a code run opened, as the hook and GitHub name it
+export interface PullRequestRef {
+  repo: string;
+  number: number;
+}
+
+// NOTE: a pull request no other test reports, so its row and GitHub calls are the test's own
+export function newPullRequest(repo: string = 'Grey-Mother/forge'): PullRequestRef {
+  const pull: PullRequestRef = { repo, number: randomInt(1, 2_000_000_000) };
+
+  return pull;
+}
+
+// NOTE: a code run's result that opened these pull requests
+export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
+  const pullRequests: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
+    repo,
+    number,
+    url: `https://github.com/${repo}/pull/${number}`,
+  }));
+  const result: Record<string, unknown> = { ...results.code, pull_requests: pullRequests };
+
+  return result;
+}
+
+/**
+ * Ends the ticket's open run as succeeded, with the output its agent type sends, or `result`
+ * instead of its usual result; answers the ticket.
+ */
+export async function succeed(
+  ticket: Ticket,
+  agentType: AgentType,
+  result: Record<string, unknown> = results[agentType],
+): Promise<Ticket> {
   const run: StationRecord = ticket.stations[ticket.stations.length - 1];
   const output: Record<string, unknown> = {
     version: 1,
@@ -70,7 +102,7 @@ export async function succeed(ticket: Ticket, agentType: AgentType): Promise<Tic
     agent_type: agentType,
     status: 'succeeded',
     error: null,
-    result: results[agentType],
+    result,
   };
 
   await API.reportRun(ticket.id, run.id, output);
@@ -89,18 +121,28 @@ export async function atPlanApproval(): Promise<Ticket> {
 }
 
 // NOTE: an R1 ticket whose review approved every pull request, waiting at its code_review gate
-export async function atCodeReview(): Promise<Ticket> {
+export async function atCodeReview(
+  pulls: PullRequestRef[] = [{ repo: 'Grey-Mother/forge', number: 87 }],
+): Promise<Ticket> {
   const created: Ticket = await createTicket('R1');
   const planned: Ticket = await succeed(created, 'plan');
-  const built: Ticket = await succeed(planned, 'code');
+  const built: Ticket = await succeed(planned, 'code', codeResultOf(pulls));
   const waiting: Ticket = await succeed(built, 'review');
 
   return waiting;
 }
 
+// NOTE: an R0 ticket whose build opened these pull requests, with its review run still open
+export async function inReview(pulls: PullRequestRef[]): Promise<Ticket> {
+  const created: Ticket = await createTicket('R0');
+  const reviewing: Ticket = await succeed(created, 'code', codeResultOf(pulls));
+
+  return reviewing;
+}
+
 const gateTickets: Record<GateKind, () => Promise<Ticket>> = {
   plan_approval: atPlanApproval,
-  code_review: atCodeReview,
+  code_review: () => atCodeReview(),
 };
 
 // NOTE: a ticket waiting at an open gate of this kind
@@ -108,6 +150,17 @@ export async function atGate(kind: GateKind): Promise<Ticket> {
   const waiting: Ticket = await gateTickets[kind]();
 
   return waiting;
+}
+
+// NOTE: where a ticket is and the gate it waits at, for one assertion
+export function stateOf({
+  status,
+  station,
+  gate,
+}: Ticket): Pick<Ticket, 'status' | 'station' | 'gate'> {
+  const state: Pick<Ticket, 'status' | 'station' | 'gate'> = { status, station, gate };
+
+  return state;
 }
 
 export function openGateOf(ticket: Ticket): OpenGate {

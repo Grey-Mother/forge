@@ -5,14 +5,14 @@ import { stations } from '../../src/integrations/postgres/postgres.definitions';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { and, eq, sql } from 'drizzle-orm';
+import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
-import { Pool } from 'pg';
 
 dotenv.config({ path: `.env`, quiet: true });
 
-// NOTE: direct access to forge's Postgres, only for what the API cannot do: backdate a run, and read
-// a run's reason and output, a ticket's gates or a pull request
+// NOTE: direct access to forge's Postgres, only for what the API cannot do: backdate a run, hold a
+// ticket's lock, and read a run's reason and output, a ticket's gates or a pull request
 class DB {
   private readonly pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
   private readonly db: Postgres = drizzle(this.pool);
@@ -72,6 +72,22 @@ class DB {
       .where(and(eq(pullRequests.repo, repo), eq(pullRequests.number, number)));
 
     return row;
+  }
+
+  /**
+   * Holds the ticket's row lock, as a slow transaction would, until the answered function is called;
+   * no API holds a lock on purpose.
+   */
+  async lockTicket(ticketId: string): Promise<() => Promise<void>> {
+    const client: PoolClient = await this.pool.connect();
+
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM tickets WHERE id = $1 FOR UPDATE', [ticketId]);
+
+    return async (): Promise<void> => {
+      await client.query('COMMIT');
+      client.release();
+    };
   }
 
   async close(): Promise<void> {
