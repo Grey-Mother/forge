@@ -14,6 +14,7 @@ import { RunEndedInput, StationRecord, Ticket } from './tickets.types';
 import { ReportedPullRequest, Risk, RiskLevel } from './tickets.types';
 import { EndedRun, HeldPullRequest, LogFields } from './tickets.types';
 import { STATION_AGENT_TYPES, Transition } from './tickets.types';
+import { REVIEW_VERDICTS_WORST_FIRST } from './tickets.types';
 import { MergedPullRequest, OpenGate } from './tickets.types';
 import { riskSentSchema, RiskSent } from './tickets.types';
 import { RequestContext } from '../../middlewares/context';
@@ -1029,9 +1030,15 @@ export class TicketsOrchestrator {
     pull: PullRequestRow,
     log: object,
   ): ReviewVerdict {
-    const review: PullRequestReview | undefined = reviews.find((r) => this.isOf(r, pull));
+    const given: ReviewVerdict[] = reviews
+      .filter((review) => this.isOf(review, pull))
+      .map(({ verdict }) => verdict);
 
-    if (review) return review.verdict;
+    const worst: ReviewVerdict | undefined = REVIEW_VERDICTS_WORST_FIRST.find((verdict) =>
+      given.includes(verdict),
+    );
+
+    if (worst) return worst;
 
     logger.info(
       { ...log, repo: pull.repo, number: pull.number },

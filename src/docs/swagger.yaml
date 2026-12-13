@@ -859,6 +859,8 @@ components:
           minItems: 1
           items:
             type: string
+            description: owner/name on GitHub; a name of . or .. is refused
+            pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
           example: [Grey-Mother/forge]
         tags:
           type: array

@@ -202,6 +202,12 @@ describe('POST /v1/tickets', function () {
         description: '["body/repositories should NOT have fewer than 1 items"]',
       },
       {
+        name: 'a repository named ..',
+        change: { repositories: ['Grey-Mother/..'] },
+        description:
+          '["body/repositories[0] should match pattern \\"^[A-Za-z0-9-]+/(?!\\\\.\\\\.?$)[A-Za-z0-9._-]+$\\""]',
+      },
+      {
         name: 'a missing dod',
         change: { dod: undefined },
         description: `["body should have required property 'dod'"]`,
