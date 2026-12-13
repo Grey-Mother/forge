@@ -1,15 +1,18 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
 import { AddressInfo } from 'net';
+import dotenv from 'dotenv';
+
+dotenv.config({ path: `.env`, quiet: true });
 
 /*
   NOTE: a fake GitHub for forge's GitHub client, served over HTTP from the test process. Unit tests
-  listen on any port; integration tests listen on the port of GITHUB_API_URL, so the running forge
-  calls it. It accepts any token and records every request. A pull request it was not told about
+  start their own on any port; integration tests serve() the default one on the port of
+  GITHUB_API_URL, so the running forge calls it. It accepts any token and records every request. A pull request it was not told about
   is open, not a draft, and merges.
  */
 
-export const INSTALLATION_ID: number = 42;
+const INSTALLATION_ID: number = 42;
 
 export interface FakePullRequest {
   title: string;
@@ -89,6 +92,13 @@ export class GitHubFake {
     const { port: listening } = server.address() as AddressInfo;
 
     return `http://127.0.0.1:${listening}`;
+  }
+
+  // NOTE: for integration tests: on GITHUB_API_URL's port, where the running forge calls GitHub
+  async serve(): Promise<void> {
+    const port: number = Number(new URL(process.env.GITHUB_API_URL as string).port);
+
+    await this.start(port);
   }
 
   async stop(): Promise<void> {
@@ -244,3 +254,5 @@ async function readBody(req: IncomingMessage): Promise<Record<string, any> | und
 
   return text ? JSON.parse(text) : undefined;
 }
+
+export default new GitHubFake();

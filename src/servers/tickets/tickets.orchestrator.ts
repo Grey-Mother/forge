@@ -10,12 +10,13 @@ import { Headers, RunReasons, Runs } from '../../helpers/constants';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { STATION_AGENT_TYPES, Transition } from './tickets.types';
 import { isAgentStation, transition } from './tickets.transition';
+import { TicketsPullRequests } from './tickets.pull-requests';
 import { RequestContext } from '../../middlewares/context';
+import { LoggedTicket, OverdueRun } from './tickets.types';
 import { TicketsService } from './tickets.service';
 import { EndedRunStatus } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
-import { OverdueRun } from './tickets.types';
 import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
@@ -24,9 +25,10 @@ import { Context } from 'koa';
 /**
  * The only code that moves a ticket past ready. Each change runs in one transaction with the ticket
  * row locked: it records the change, asks `transition` for the next step and writes the ticket, run
- * and gate rows. station.requested is published after the commit, so nothing is called from inside
- * the transaction. A publish that fails leaves the run requested: the timeout sweep fails it and
- * the normal retry follows.
+ * and gate rows. station.requested is published, and GitHub called, after the commit, so nothing is
+ * called from inside the transaction. A publish that fails leaves the run requested: the timeout
+ * sweep fails it and the normal retry follows. A merge cut short leaves the ticket merge-pending:
+ * the sweep merges it again.
  */
 export class TicketsOrchestrator {
   readonly shutdownPriority: number = 1;
@@ -38,6 +40,7 @@ export class TicketsOrchestrator {
   constructor(
     private readonly ticketsModel: TicketsModel,
     private readonly ticketsService: TicketsService,
+    private readonly pullRequests: TicketsPullRequests,
   ) {}
 
   async create(ctx: Context, input: CreateTicketInput): Promise<Ticket> {
@@ -50,7 +53,7 @@ export class TicketsOrchestrator {
       return this.apply(model, context, created, { type: 'created' });
     });
 
-    await this.publish(context, applied);
+    await this.afterCommit(context, applied);
 
     return applied.ticket;
   }
@@ -77,7 +80,7 @@ export class TicketsOrchestrator {
       return this.record(model, context, ticket, run, report);
     });
 
-    if (recorded.applied) await this.publish(context, recorded.applied);
+    if (recorded.applied) await this.afterCommit(context, recorded.applied);
 
     return recorded;
   }
@@ -105,7 +108,7 @@ export class TicketsOrchestrator {
       return { gate, applied };
     });
 
-    await this.publish(context, decided.applied);
+    await this.afterCommit(context, decided.applied);
 
     return decided.gate;
   }
@@ -202,7 +205,7 @@ export class TicketsOrchestrator {
       return this.record(model, context, ticket, run, report, 'incomplete');
     });
 
-    if (recorded?.applied) await this.publish(context, recorded.applied);
+    if (recorded?.applied) await this.afterCommit(context, recorded.applied);
 
     return recorded?.changed ?? false;
   }
@@ -317,13 +320,13 @@ export class TicketsOrchestrator {
 
     if (!next) return this.refuse(log, ticket, state, input);
 
-    const requested: RequestedRun[] = await this.performAll(model, ticket, next.actions, log);
+    const requested: RequestedRun[] = await this.performAll(model, ticket, next.actions);
     const runs: Run[] = [...ticket.stations, ...requested];
     const updated: Ticket = await model.updateState(ticket.id, next.state, runs);
 
     this.logMove(log, ticket, next);
 
-    return { ticket: updated, requested };
+    return { ticket: updated, requested, actions: next.actions };
   }
 
   private toState(ticket: PipelineTicket): PipelineState {
@@ -354,13 +357,12 @@ export class TicketsOrchestrator {
     model: TicketsModel,
     ticket: PipelineTicket,
     actions: readonly PipelineAction[],
-    log: object,
   ): Promise<RequestedRun[]> {
     const requested: RequestedRun[] = [];
 
     // NOTE: sequential on purpose: the rows are written on the transaction's one connection
     for (const action of actions) {
-      const run: RequestedRun | undefined = await this.perform(model, ticket, action, log);
+      const run: RequestedRun | undefined = await this.perform(model, ticket, action);
 
       if (run) requested.push(run);
     }
@@ -373,7 +375,6 @@ export class TicketsOrchestrator {
     model: TicketsModel,
     ticket: PipelineTicket,
     action: PipelineAction,
-    log: object,
   ): Promise<RequestedRun | undefined> {
     switch (action.type) {
       case 'request_run': {
@@ -388,15 +389,9 @@ export class TicketsOrchestrator {
         await model.createGate(ticket.id, action.kind);
 
         return undefined;
+      // NOTE: both call GitHub, so they run after the commit (afterCommit)
       case 'merge':
-        // TODO: merge the run's pull requests through GitHub, whose merge hook then moves the ticket to done
-        logger.warn(log, 'Ticket waits for merge (GM-025)');
-
-        return undefined;
       case 'close_pull_requests':
-        // TODO: close the run's unmerged pull requests on GitHub after the commit (GM-025)
-        logger.warn(log, 'Pull requests left open (GM-025)');
-
         return undefined;
       default: {
         const unhandled: never = action;
@@ -426,6 +421,107 @@ export class TicketsOrchestrator {
     }
   }
 
+  // NOTE: what a move calls out to, once its transaction has committed
+  private async afterCommit(context: RequestContext, applied: Applied): Promise<void> {
+    const { ticket, actions } = applied;
+
+    await this.publish(context, applied);
+
+    if (actions.some((action) => this.isMerge(action))) await this.merge(context, ticket);
+
+    if (actions.some((action) => this.isClose(action)))
+      await this.closePullRequests(context, ticket);
+  }
+
+  private isMerge(action: PipelineAction): boolean {
+    return action.type === 'merge';
+  }
+
+  private isClose(action: PipelineAction): boolean {
+    return action.type === 'close_pull_requests';
+  }
+
+  /**
+   * Merges the ticket's pull requests on GitHub, then feeds merged or merge_failed through the
+   * pipeline under the ticket's lock. A merge that throws leaves the ticket merge-pending, for the
+   * sweep to merge again.
+   */
+  private async merge(context: RequestContext, ticket: LoggedTicket): Promise<void> {
+    const log = this.logFields(context, ticket);
+
+    try {
+      const merged: boolean = await this.pullRequests.merge(log, ticket.id);
+      const input: PipelineInput = merged ? { type: 'merged' } : { type: 'merge_failed' };
+
+      const applied: Applied | undefined = await this.ticketsModel.transaction((model) =>
+        this.applyMerge(model, context, ticket.id, input),
+      );
+
+      if (applied) await this.afterCommit(context, applied);
+    } catch (err) {
+      logger.error(
+        { ...log, err },
+        'Failed to merge the pull requests; the sweep merges them again',
+      );
+    }
+  }
+
+  // NOTE: only while the ticket still waits for this merge: the hook may have finished it first
+  private async applyMerge(
+    model: TicketsModel,
+    context: RequestContext,
+    ticketId: string,
+    input: PipelineInput,
+  ): Promise<Applied | undefined> {
+    const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
+
+    if (!ticket || !this.isMergePending(ticket)) {
+      logger.info(
+        { context, ticket_id: ticketId, input },
+        'Dropped the merge of a ticket that moved on',
+      );
+
+      return undefined;
+    }
+
+    const applied: Applied = await this.apply(model, context, ticket, input);
+
+    return applied;
+  }
+
+  // NOTE: in progress at review with no open run: review approved, and the merge not applied yet
+  private isMergePending(ticket: PipelineTicket): boolean {
+    const pending: boolean =
+      this.isInProgress(ticket) && this.isAtReview(ticket) && !this.hasOpenRun(ticket);
+
+    return pending;
+  }
+
+  private isInProgress(ticket: PipelineTicket): boolean {
+    return ticket.status === 'in_progress';
+  }
+
+  private isAtReview(ticket: PipelineTicket): boolean {
+    return ticket.station === 'review';
+  }
+
+  private hasOpenRun(ticket: PipelineTicket): boolean {
+    const open: boolean = ticket.stations.some(({ status }) => !isEnded(status));
+
+    return open;
+  }
+
+  // NOTE: best effort: the ticket stays cancelled whatever GitHub answers
+  private async closePullRequests(context: RequestContext, ticket: LoggedTicket): Promise<void> {
+    const log = this.logFields(context, ticket);
+
+    try {
+      await this.pullRequests.close(log, ticket.id);
+    } catch (err) {
+      logger.error({ ...log, err }, 'Failed to close the pull requests');
+    }
+  }
+
   private async publish(context: RequestContext, { ticket, requested }: Applied): Promise<void> {
     for (const run of requested) {
       try {
@@ -446,7 +542,7 @@ export class TicketsOrchestrator {
   }
 
   // NOTE: the fields every log line about a ticket carries
-  private logFields(context: RequestContext, ticket: PipelineTicket) {
+  private logFields(context: RequestContext, ticket: LoggedTicket) {
     const fields = { context, ticket_id: ticket.id, ticket_key: ticket.key };
 
     return fields;

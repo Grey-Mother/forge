@@ -1,4 +1,5 @@
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { randomUUID } from 'crypto';
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
@@ -74,21 +75,22 @@ export function buildArtifactUrl(): string {
   return url;
 }
 
-export function buildArtifactInput(): CreateArtifactInput {
-  const url: string = buildArtifactUrl();
-  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', url };
+// NOTE: a pull request row of a code run, open and not merged yet
+export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullRequestRow {
+  const now: number = Date.now();
+  const number: number = overrides.number ?? 87;
 
-  return input;
-}
-
-export function buildTicketInput(): CreateTicketInput {
-  const input: CreateTicketInput = {
-    title: 'Remove the legacy checkout flag',
-    description: 'The flag has been fully rolled out since March.',
-    origin: 'api',
-    repositories: ['Grey-Mother/forge'],
-    dod: ['The flag is removed from the code and the config'],
+  return {
+    id: randomUUID(),
+    ticket_id: randomUUID(),
+    run_id: randomUUID(),
+    repo: 'grey-mother/forge',
+    number,
+    url: `https://github.com/grey-mother/forge/pull/${number}`,
+    merged_at: null,
+    merge_error: null,
+    created: now,
+    modified: now,
+    ...overrides,
   };
-
-  return input;
 }

@@ -3,12 +3,18 @@ import { atGate, atPlanApproval, getTicket, openGateOf } from '../utils/pipeline
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
+import GitHub from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
+
+beforeAll(async function () {
+  await GitHub.serve();
+});
 
 afterAll(async function () {
   await API.deleteCreatedTickets();
   await DB.close();
+  await GitHub.stop();
 });
 
 describe('GET /v1/gates/:id', function () {
@@ -127,10 +133,10 @@ describe('PATCH /v1/gates/:id', function () {
         runs: ['plan:succeeded:1'],
       },
       {
-        name: 'an approved code_review leaves the ticket waiting for its merge',
+        name: 'an approved code_review merges the pull requests and finishes the ticket at deploy',
         kind: 'code_review',
         decision: 'approved',
-        moved: { status: 'in_progress', station: 'review' },
+        moved: { status: 'done', station: 'deploy' },
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
       {

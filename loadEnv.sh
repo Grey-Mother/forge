@@ -207,8 +207,8 @@ case "$ENV" in
     setv RUN_SWEEP_INTERVAL=1000 # How often the timeout sweep looks for stuck runs (ms); short, so the integration tests see it
     setv GITHUB_APP_ID=1 # Fake: staging/production get the GitHub App from the github-app Secret
     setv GITHUB_ORG=forge-local
-    setv GITHUB_APP_PRIVATE_KEY=local-placeholder-not-a-key # Never a real key: GitHub is mocked in tests
-    setv GITHUB_API_URL="http://$HOST_IP:4501" # Fake GitHub, never the real one; the integration tests serve it
+    setv GITHUB_APP_PRIVATE_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | awk '{printf "%s\\n", $0}')" # A throwaway key on one line (\n for newlines); only the fake GitHub sees what it signs
+    setv GITHUB_API_URL="http://$HOST_IP:4510" # Fake GitHub, never the real one; the integration tests serve it (tests/utils/github.ts)
     setv GITHUB_WEBHOOK_SECRET=local-webhook-secret
     ;;
 
