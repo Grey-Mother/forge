@@ -17,6 +17,7 @@ const BAD_CREDENTIALS: Reply = {
   status: HttpStatusCodes.UNAUTHORIZED,
   body: { message: 'Bad credentials' },
 };
+
 const MINTED_TOKEN: RegExp = /^Bearer token-(\d+)$/;
 
 export interface FakePullRequest {

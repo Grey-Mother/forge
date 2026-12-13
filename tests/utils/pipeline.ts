@@ -37,7 +37,9 @@ const results: Record<AgentType, Record<string, unknown>> = {
 };
 
 function isCreated(status: number): boolean {
-  return status === HttpStatusCodes.CREATED;
+  const created: boolean = status === HttpStatusCodes.CREATED;
+
+  return created;
 }
 
 export function headers(): Record<string, string> {

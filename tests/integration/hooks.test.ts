@@ -1,17 +1,20 @@
 import {
+  PullRequestRef,
+  newPullRequest,
+  reviewResultOf,
+  decidedGateOf,
   atCodeReview,
-  fail,
+  openGateOf,
   getTicket,
   inReview,
-  newPullRequest,
-  decidedGateOf,
+  stateOf,
+  succeed,
+  fail,
 } from '../utils/pipeline';
 import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
-import { openGateOf, PullRequestRef, stateOf, succeed } from '../utils/pipeline';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { deliver, pullRequestEvent, sign } from '../utils/hooks';
 import { GitHub, Headers } from '../../src/helpers/constants';
-import { reviewResultOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
