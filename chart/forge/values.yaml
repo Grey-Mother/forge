@@ -96,8 +96,8 @@ ingress:
   # Required when enabled: the host GitHub sends deliveries to.
   host: ''
   className: ''
-  # ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 5 MB here:
-  #   nginx.ingress.kubernetes.io/proxy-body-size: 5m
+  # ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: 10m
   annotations: {}
   # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-tls }].
   tls: []

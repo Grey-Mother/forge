@@ -253,9 +253,9 @@ ticket and closes its unmerged pull requests (best effort: a failure is logged).
 
 - `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: missing, wrong or
   malformed is `401`, and so is every request while the secret is unset or empty. Then the body is
-  validated. The body may be up to 5 MB; a larger one is `413`. Forge's body parser reads up to
-  10 MB before the signature is checked, so keep the Ingress's `proxy-body-size` at `5m` (below):
-  it refuses larger bodies before they reach Forge.
+  validated. The body may be up to 10 MB, as a run report may; a larger one is `413`, from the body
+  parser, before the signature is checked. The Ingress's `proxy-body-size` of `10m` (below) refuses
+  larger bodies before they reach Forge.
 - `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id. Each delivery is applied once,
   in the same transaction as the move: a redelivery answers `200` and changes nothing.
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
@@ -409,11 +409,11 @@ merged by hand:
      -p '{"stringData":{"webhook-secret":"<the secret>"}}'
    ```
    Without that key Forge still starts, and answers every delivery `401`.
-3. Enable the Ingress. ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 5 MB:
+3. Enable the Ingress. ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
    ```bash
    helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reuse-values \
      --set ingress.enabled=true --set ingress.host=forge.example.com --set ingress.className=nginx \
-     --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=5m'
+     --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=10m'
    ```
 
 Branch protection blocks Forge's merge like anyone's: a rule that requires a review, or required

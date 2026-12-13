@@ -33,12 +33,6 @@ export class UnauthorizedError extends AppError {
   }
 }
 
-export class PayloadTooLargeError extends AppError {
-  constructor(message: string, detail?: string) {
-    super(HttpStatusCodes.REQUEST_TOO_LONG, message, detail);
-  }
-}
-
 export class UnsupportedMediaTypeError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.UNSUPPORTED_MEDIA_TYPE, message, detail);

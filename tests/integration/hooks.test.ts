@@ -14,7 +14,7 @@ import {
 import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { deliver, pullRequestEvent, sign } from '../utils/hooks';
-import { GitHub, Headers } from '../../src/helpers/constants';
+import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
@@ -243,7 +243,7 @@ describe('POST /v1/hooks/github', function () {
 
     it.each([
       { name: '2 MB', size: 2 * 1024 * 1024 },
-      { name: 'exactly 5 MB', size: GitHub.HOOK_BODY_LIMIT_BYTES },
+      { name: '8 MB', size: 8 * 1024 * 1024 },
     ])('should take a $name body', async function ({ size }) {
       const waiting: Ticket = await atCodeReview([pull]);
       const event: Record<string, unknown> = JSON.parse(pullRequestEvent(pull, login));
@@ -425,16 +425,14 @@ describe('POST /v1/hooks/github', function () {
       expect(await getTicket(waiting.id)).toEqual(waiting);
     });
 
-    it('should reject a body over 5 MB with 413', async function () {
-      const body: string = JSON.stringify({
-        padding: 'x'.repeat(GitHub.HOOK_BODY_LIMIT_BYTES),
-      });
+    it('should reject a body over 10 MB with 413', async function () {
+      const body: string = JSON.stringify({ padding: 'x'.repeat(11_000_000) });
 
       const { status, data }: AxiosResponse<unknown> = await deliver(body);
 
       expect({ status, body: data }).toEqual({
         status: HttpStatusCodes.REQUEST_TOO_LONG,
-        body: { description: 'The body is over 5 MB' },
+        body: { description: 'request entity too large' },
       });
     });
   });

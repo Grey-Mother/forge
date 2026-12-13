@@ -1,5 +1,5 @@
 import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
-import { json, limit } from '../../middlewares/github-body';
+import { json } from '../../middlewares/github-body';
 import { Common, Headers } from '../../helpers/constants';
 import { signature } from '../../middlewares/signature';
 import { validate } from '../../middlewares/swagger';
@@ -31,8 +31,8 @@ export function hooksRouter(orchestrator: TicketsOrchestrator): Middleware {
   const hooksService: HooksService = new HooksService(orchestrator);
   const hooksController: HooksController = new HooksController(hooksService);
 
-  // NOTE: size, then signature, then JSON, then validate: unsigned junk is 401, not 400
-  router.post('/github', context, limit, signature, json, validate, (ctx: Context): Promise<void> =>
+  // NOTE: signature, then JSON, then validate: unsigned junk is 401, not 400
+  router.post('/github', context, signature, json, validate, (ctx: Context): Promise<void> =>
     hooksController.receiveGitHub(ctx),
   );
 

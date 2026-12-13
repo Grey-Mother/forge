@@ -454,7 +454,7 @@ paths:
       description: |
         GitHub App webhook. Only a `pull_request` event for a pull request that was merged
         (`closed` with `merged` true) changes anything; every other event answers 200 and is
-        ignored. The body must be `application/json` (else 415), at most 5 MB; a larger one is 413.
+        ignored. The body must be `application/json` (else 415), at most 10 MB; a larger one is 413.
 
         `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: a missing, wrong or
         malformed signature is 401, and so is every request while the secret is not set. Then the
@@ -488,7 +488,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '413':
-          $ref: '#/components/responses/HookTooLarge'
+          $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/HookNotJson'
         '500':
@@ -774,13 +774,6 @@ components:
 
     PayloadTooLarge:
       description: The body is over 10 MB
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
-    HookTooLarge:
-      description: The body is over 5 MB
       content:
         application/json:
           schema:

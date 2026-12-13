@@ -119,8 +119,6 @@ export const GitHub = {
   APP_PATH: '/app',
   // NOTE: the App's bot user is its slug and this suffix, e.g. forge[bot]
   BOT_SUFFIX: '[bot]',
-  // NOTE: the hook's body limit; pull_request payloads are far smaller, GitHub's own cap is 25 MB
-  HOOK_BODY_LIMIT_BYTES: 5 * 1024 * 1024,
   // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body
   SIGNATURE_PREFIX: 'sha256=',
   SIGNATURE_ALGORITHM: 'sha256',
