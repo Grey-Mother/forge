@@ -287,6 +287,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/runs/{run_id}/input:
     get:
@@ -486,6 +488,8 @@ paths:
           $ref: '#/components/responses/ArtifactAttached'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
 components:
   parameters:
