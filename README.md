@@ -26,7 +26,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
-- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
+- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run and the saved artifacts
 - `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
@@ -176,8 +176,26 @@ plan, build and review stations). The pod only reports on that run:
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
-  documents, and a failed query is logged without its params. These routes do not need
-  `X-Request-Id`; forge makes one up when it is missing.
+  documents, and a failed query is logged without its params.
+- **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
+  carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules
+  of `POST /v1/artifacts`. Example:
+  `{ "status": "succeeded", "result": { "artifacts": [{ "type": "plan", "name": "Plan", "url": "https://..." }] } }`.
+  In the transaction that records the report, each item is saved as an artifact with `user_id`
+  `*` (the agent), or the artifact that already has its `url` is used and not changed, and it is
+  attached to the ticket unless the ticket has it; the link's `user_id` is `*` too. The `200` is
+  the run plus `artifacts`: one stored artifact per item, in the order of the report, so an
+  artifact that existed keeps its `user_id`. It is `[]` for a report without the field, a `running`
+  report and a report that changes nothing, and it is not the full list of the ticket, which
+  `GET /v1/tickets/:id` shows. The list stays in the run's output document. An item that is not
+  valid is a `400`, and so is a `running` report that has `result.artifacts`, an empty list
+  included. A report that would leave the ticket with more than 20 artifacts is a `409` that gives
+  the count and the limit: nothing is saved, the report is not recorded and the run stays open, so
+  the pod can send it again after a person removes artifacts from the ticket. The rest of `result`
+  is not checked, and a `result` that is not an object carries no artifacts. No Kafka event is
+  sent for an artifact.
+- **Headers:** both run routes need a non-empty `X-Request-Id`, like every other route; a call
+  without it is a `400`. They take no `X-User-Id`.
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
