@@ -5,7 +5,9 @@ import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service'
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { Pagination } from '../../src/middlewares/paginate';
+import { Database } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
+import { DatabaseError } from 'pg';
 import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
 
@@ -114,8 +116,7 @@ describe('When listing artifacts', function () {
 
 describe('When deleting an artifact', function () {
   const deleteById: Mock = vi.fn();
-  const isAttached: Mock = vi.fn();
-  const model: object = { deleteById, isAttached };
+  const model: object = { deleteById };
   const artifactsModel: ArtifactsModel = model as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let artifactId: string;
@@ -126,22 +127,31 @@ describe('When deleting an artifact', function () {
 
     artifactId = randomUUID();
     ctx = { params: { id: artifactId } } as unknown as Context;
-
-    isAttached.mockResolvedValue(false);
   });
 
-  it('should reject with ConflictError and delete nothing while a ticket has the artifact', async function () {
+  it('should reject with ConflictError when Postgres refuses to delete an attached artifact', async function () {
     const expected: ConflictError = new ConflictError(
       `Artifact '${artifactId}' is attached to a ticket`,
     );
 
-    isAttached.mockResolvedValue(true);
+    const refused: DatabaseError = Object.assign(new DatabaseError('foreign key', 0, 'error'), {
+      code: Database.FOREIGN_KEY_VIOLATION,
+    });
+
+    deleteById.mockRejectedValue(refused);
 
     const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
 
     await expect(result).rejects.toEqual(expected);
-    expect(isAttached).toHaveBeenCalledWith(artifactId);
-    expect(deleteById).not.toHaveBeenCalled();
+  });
+
+  it('should reject with the error itself when the delete fails for another reason', async function () {
+    const failure: Error = new Error('connection lost');
+    deleteById.mockRejectedValue(failure);
+
+    const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
+
+    await expect(result).rejects.toBe(failure);
   });
 
   it('should delete the artifact with the id in the path', async function () {

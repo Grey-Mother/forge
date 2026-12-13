@@ -389,7 +389,9 @@ describe('DELETE /v1/tickets/:id/artifacts/:artifact_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
-        body: { description: `Ticket '${ticketId}' does not exist` },
+        body: {
+          description: `Artifact '${artifact.id}' is not attached to ticket '${ticketId}'`,
+        },
       });
     });
 

@@ -1,7 +1,7 @@
-import { artifacts, ticketArtifacts } from '../../integrations/postgres/postgres.definitions';
-import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { ArtifactFilters, ArtifactPage, CreateArtifactInput } from './artifacts.types';
+import { artifacts } from '../../integrations/postgres/postgres.definitions';
 import { Artifact, DeletedArtifact, toArtifact } from './artifacts.types';
+import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { and, asc, desc, eq, SQL, sql } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
@@ -78,21 +78,6 @@ export class ArtifactsModel {
       .returning({ id: artifacts.id });
 
     return deleted;
-  }
-
-  // NOTE: true while one or more tickets have the artifact
-  async isAttached(artifactId: string): Promise<boolean> {
-    const where: SQL = eq(ticketArtifacts.artifact_id, artifactId);
-
-    const [link]: Pick<TicketArtifactRow, 'ticket_id'>[] = await this.db
-      .select({ ticket_id: ticketArtifacts.ticket_id })
-      .from(ticketArtifacts)
-      .where(where)
-      .limit(1);
-
-    const attached: boolean = Boolean(link);
-
-    return attached;
   }
 
   private async findOne(where: SQL): Promise<Artifact | undefined> {

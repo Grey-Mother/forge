@@ -43,11 +43,8 @@ export function ticketsRouter(
     ticketsController.attachArtifact(ctx),
   );
 
-  router.delete(
-    '/:id/artifacts/:artifact_id',
-    validate,
-    ticketById,
-    (ctx: Context): Promise<void> => ticketsController.detachArtifact(ctx),
+  router.delete('/:id/artifacts/:artifact_id', validate, (ctx: Context): Promise<void> =>
+    ticketsController.detachArtifact(ctx),
   );
 
   // NOTE: the agent pod's State API

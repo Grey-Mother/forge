@@ -59,6 +59,7 @@ export class TicketsController {
   }
 
   async detachArtifact(ctx: Context): Promise<void> {
+    ctx.context.ticket_id = ctx.params.id;
     ctx.context.artifact_id = ctx.params.artifact_id;
 
     await this.ticketsService.detachArtifact(ctx);

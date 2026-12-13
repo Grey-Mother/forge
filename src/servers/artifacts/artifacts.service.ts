@@ -1,3 +1,4 @@
+import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
 import { ArtifactFilters, ArtifactList, CreatedArtifact } from './artifacts.types';
 import { Artifact, ArtifactPage, CreateArtifactInput } from './artifacts.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -42,12 +43,23 @@ export class ArtifactsService {
 
   async deleteArtifactById(ctx: Context): Promise<void> {
     const artifactId: string = ctx.params.id;
-    const attached: boolean = await this.artifactsModel.isAttached(artifactId);
-
-    if (attached) throw new ConflictError(`Artifact '${artifactId}' is attached to a ticket`);
-
-    const deleted: DeletedArtifact | undefined = await this.artifactsModel.deleteById(artifactId);
+    const deleted: DeletedArtifact | undefined = await this.deleteUnlessAttached(artifactId);
 
     if (!deleted) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
+  }
+
+  // NOTE: the ticket_artifacts foreign key makes Postgres refuse the delete while a ticket has the artifact
+  private async deleteUnlessAttached(artifactId: string): Promise<DeletedArtifact | undefined> {
+    try {
+      const deleted: DeletedArtifact | undefined = await this.artifactsModel.deleteById(artifactId);
+
+      return deleted;
+    } catch (err: unknown) {
+      const isAttached: boolean = isForeignKeyViolation(err);
+
+      if (isAttached) throw new ConflictError(`Artifact '${artifactId}' is attached to a ticket`);
+
+      throw err;
+    }
   }
 }
