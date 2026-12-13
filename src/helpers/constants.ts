@@ -39,6 +39,10 @@ export const Kafka = {
   PRODUCER_RETRY: { retries: 3, maxRetryTime: 1_000 },
 };
 
+export const Artifacts = {
+  MAX_PER_TICKET: 20,
+};
+
 // NOTE: why forge, not the agent, ended a run
 export const RunReasons = {
   TIMEOUT: 'timeout',
