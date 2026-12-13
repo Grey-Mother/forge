@@ -8,23 +8,44 @@ import {
   tickets,
   gates,
 } from '../../integrations/postgres/postgres.definitions';
+import {
+  ticketPullRequestSchema,
+  LIVE_TICKET_STATUSES,
+  stationRecordSchema,
+  ReportedPullRequest,
+  ticketFieldsSchema,
+  OPEN_RUN_STATUSES,
+  TicketPullRequest,
+  CreateTicketInput,
+  DecideGateInput,
+  PipelineTicket,
+  openGateSchema,
+  TicketSummary,
+  StationRecord,
+  TicketFilters,
+  AgentStation,
+  TicketFields,
+  ticketSchema,
+  TicketState,
+  GateStatus,
+  OverdueRun,
+  gateSchema,
+  RunReport,
+  GateKind,
+  OpenGate,
+  Ticket,
+  Risk,
+  Gate,
+  Run,
+} from './tickets.types';
 import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { AgentStation, OPEN_RUN_STATUSES, TicketState, TicketSummary } from './tickets.types';
 import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { ticketPullRequestSchema, TicketFields, TicketPullRequest } from './tickets.types';
-import { ticketSchema, ticketFieldsSchema, stationRecordSchema } from './tickets.types';
-import { Run, RunReport, StationRecord, Ticket, TicketFilters } from './tickets.types';
-import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.types';
-import { ReportedPullRequest, PipelineTicket, Risk } from './tickets.types';
-import { DecideGateInput, Gate, gateSchema } from './tickets.types';
 import { Artifact, toArtifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { OpenGate, openGateSchema } from './tickets.types';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
-import { LIVE_TICKET_STATUSES } from './tickets.types';
 import { Postgres } from '../../integrations/postgres';
 import { sql, SQL, SQLWrapper } from 'drizzle-orm';
 import { isEmpty } from '../../helpers/utils';

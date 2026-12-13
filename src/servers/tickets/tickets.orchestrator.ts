@@ -1,8 +1,28 @@
-import { DecideGateInput, Gate, Applied, CheckedReport, CreateTicketInput } from './tickets.types';
-import { PipelineTicket, isEnded, RISK_LEVELS, Recorded, Run, RunReport } from './tickets.types';
-import { ReportedPullRequest, Risk, RiskLevel, EndedRun, LogFields } from './tickets.types';
-import { Cutoffs, RunEndedInput, StationRecord, Ticket } from './tickets.types';
-import { MergedPullRequest, OverdueRun, EndedRunStatus } from './tickets.types';
+import {
+  ReportedPullRequest,
+  CreateTicketInput,
+  MergedPullRequest,
+  DecideGateInput,
+  PipelineTicket,
+  EndedRunStatus,
+  CheckedReport,
+  RunEndedInput,
+  StationRecord,
+  RISK_LEVELS,
+  OverdueRun,
+  RunReport,
+  RiskLevel,
+  LogFields,
+  Recorded,
+  EndedRun,
+  Applied,
+  isEnded,
+  Cutoffs,
+  Ticket,
+  Gate,
+  Risk,
+  Run,
+} from './tickets.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { Headers, RunReasons } from '../../helpers/constants';

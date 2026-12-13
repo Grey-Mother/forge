@@ -1,17 +1,27 @@
-import { DecideGateInput, Gate, GATE_STATIONS } from '../../src/servers/tickets/tickets.types';
-import { CreateTicketInput, PipelineTicket } from '../../src/servers/tickets/tickets.types';
-import { RunReport, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import {
+  ReportedPullRequest,
+  CreateTicketInput,
+  MergedPullRequest,
+  DecideGateInput,
+  PipelineTicket,
+  GATE_STATIONS,
+  StationRecord,
+  TicketState,
+  RunReport,
+  OpenGate,
+  Recorded,
+  Ticket,
+  Gate,
+  Risk,
+  Run,
+} from '../../src/servers/tickets/tickets.types';
 import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
-import { MergedPullRequest, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
-import { ReportedPullRequest, Risk } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { Recorded, Run } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { TicketState } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Headers } from '../../src/helpers/constants';
 import { buildPullRequest } from '../utils/builders';
