@@ -26,11 +26,9 @@ import {
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { Headers, RunReasons } from '../../helpers/constants';
-import { TicketsPullRequests } from './tickets.pull-requests';
 import { apply, isDone, logFields } from './tickets.pipeline';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsGitHubHook } from './tickets.github-hook';
-import { TicketsService } from './tickets.service';
 import { checkReport } from './tickets.run-output';
 import { TicketsMerges } from './tickets.merges';
 import { TicketsModel } from './tickets.model';
@@ -55,19 +53,13 @@ export class TicketsOrchestrator {
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
   private closing: boolean = false;
-  private readonly merges: TicketsMerges;
-  private readonly gates: TicketsGates;
-  private readonly hook: TicketsGitHubHook;
 
   constructor(
     private readonly ticketsModel: TicketsModel,
-    ticketsService: TicketsService,
-    pullRequests: TicketsPullRequests,
-  ) {
-    this.merges = new TicketsMerges(ticketsModel, ticketsService, pullRequests);
-    this.gates = new TicketsGates(ticketsModel, this.merges);
-    this.hook = new TicketsGitHubHook(ticketsModel, this.merges);
-  }
+    private readonly merges: TicketsMerges,
+    private readonly gates: TicketsGates,
+    private readonly hook: TicketsGitHubHook,
+  ) {}
 
   async create(ctx: Context, input: CreateTicketInput): Promise<Ticket> {
     const context: RequestContext = ctx.context;

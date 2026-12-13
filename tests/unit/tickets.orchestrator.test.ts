@@ -18,9 +18,12 @@ import {
 import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
+import { TicketsGitHubHook } from '../../src/servers/tickets/tickets.github-hook';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { TicketsMerges } from '../../src/servers/tickets/tickets.merges';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { TicketsGates } from '../../src/servers/tickets/tickets.gates';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { RequestContext } from '../../src/middlewares/context';
 import { Headers } from '../../src/helpers/constants';
@@ -115,6 +118,19 @@ describe('TicketsOrchestrator', function () {
     }));
   }
 
+  // NOTE: an orchestrator wired as index.ts wires it, on the mocked model, service and pull requests
+  function wire(): TicketsOrchestrator {
+    const ticketsModel: TicketsModel = model as unknown as TicketsModel;
+    const service: TicketsService = { publishStationRequested } as unknown as TicketsService;
+    const pulls: TicketsPullRequests = pullRequests as unknown as TicketsPullRequests;
+    const merges: TicketsMerges = new TicketsMerges(ticketsModel, service, pulls);
+    const gates: TicketsGates = new TicketsGates(ticketsModel, merges);
+    const hook: TicketsGitHubHook = new TicketsGitHubHook(ticketsModel, merges);
+    const wired: TicketsOrchestrator = new TicketsOrchestrator(ticketsModel, merges, gates, hook);
+
+    return wired;
+  }
+
   function toRecord({ id, name, status, attempt }: Run): StationRecord {
     return { id, name, status, attempt };
   }
@@ -122,11 +138,7 @@ describe('TicketsOrchestrator', function () {
   beforeEach(function () {
     vi.resetAllMocks();
 
-    orchestrator = new TicketsOrchestrator(
-      model as unknown as TicketsModel,
-      { publishStationRequested } as unknown as TicketsService,
-      pullRequests as unknown as TicketsPullRequests,
-    );
+    orchestrator = wire();
 
     model.transaction.mockImplementation((work) => work(model));
     model.listMergePending.mockResolvedValue([]);
@@ -1466,11 +1478,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should merge a ticket once when two replicas sweep it', async function () {
       const ticket: PipelineTicket = pending();
-      const replica: TicketsOrchestrator = new TicketsOrchestrator(
-        model as unknown as TicketsModel,
-        { publishStationRequested } as unknown as TicketsService,
-        pullRequests as unknown as TicketsPullRequests,
-      );
+      const replica: TicketsOrchestrator = wire();
       let claimed: PipelineTicket = ticket;
 
       model.getByIdForUpdate.mockImplementation(async () => claimed);
