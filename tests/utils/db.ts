@@ -6,6 +6,7 @@ import { stations } from '../../src/integrations/postgres/postgres.definitions';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { PullRequestRef } from './pipeline';
 import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
 import dotenv from 'dotenv';
@@ -84,29 +85,30 @@ class DB {
     });
   }
 
-  async getPullRequest(repo: string, number: number): Promise<PullRequestRow | undefined> {
+  // NOTE: by the repo as reported, in any letters; forge stores it lower-cased
+  async getPullRequest({ repo, number }: PullRequestRef): Promise<PullRequestRow | undefined> {
+    const stored: string = repo.toLowerCase();
     const [row]: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(and(eq(pullRequests.repo, repo), eq(pullRequests.number, number)));
+      .where(and(eq(pullRequests.repo, stored), eq(pullRequests.number, number)));
 
     return row;
   }
 
-  /**
-   * Holds the ticket's row lock, as a slow transaction would, until the answered function is called;
-   * no API holds a lock on purpose.
-   */
+  // NOTE: holds the ticket's row lock, as a slow transaction would, until unlock is called
   async lockTicket(ticketId: string): Promise<() => Promise<void>> {
     const client: PoolClient = await this.pool.connect();
 
     await client.query('BEGIN');
     await client.query('SELECT id FROM tickets WHERE id = $1 FOR UPDATE', [ticketId]);
 
-    return async (): Promise<void> => {
+    const unlock: () => Promise<void> = async (): Promise<void> => {
       await client.query('COMMIT');
       client.release();
     };
+
+    return unlock;
   }
 
   async close(): Promise<void> {

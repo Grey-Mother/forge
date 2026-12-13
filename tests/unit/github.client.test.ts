@@ -13,7 +13,7 @@ const env: Record<string, string | number> = vi.hoisted(() => ({
   HTTP_TIMEOUT: 5_000,
 }));
 
-// env.ts hard-exits when a var is missing (no .env in CI).
+// NOTE: env.ts hard-exits when a var is missing (no .env in CI)
 vi.mock('../../src/helpers/env', () => ({ env }));
 
 describe('GitHubClient', function () {
@@ -25,18 +25,21 @@ describe('GitHubClient', function () {
 
   // NOTE: the claims of the App JWT the request was signed with, after checking its signature
   function claimsOf({ authorization }: FakeRequest): Record<string, number | string> {
-    const [header, payload, signature] = (authorization ?? '').replace('Bearer ', '').split('.');
+    const jwt: string = (authorization ?? '').replace('Bearer ', '');
+    const [header, payload, signature]: string[] = jwt.split('.');
+    const signed: string = `${header}.${payload}`;
     const verified: boolean = createVerify('RSA-SHA256')
-      .update(`${header}.${payload}`)
+      .update(signed)
       .verify(publicKey, signature, 'base64url');
 
-    expect(verified).toBe(true);
-    expect(JSON.parse(Buffer.from(header, 'base64url').toString())).toEqual({
-      alg: 'RS256',
-      typ: 'JWT',
-    });
+    const headerJson: string = Buffer.from(header, 'base64url').toString();
+    const payloadJson: string = Buffer.from(payload, 'base64url').toString();
+    const claims: Record<string, number | string> = JSON.parse(payloadJson);
 
-    return JSON.parse(Buffer.from(payload, 'base64url').toString());
+    expect(verified).toBe(true);
+    expect(JSON.parse(headerJson)).toEqual({ alg: 'RS256', typ: 'JWT' });
+
+    return claims;
   }
 
   function tokenRequests(): FakeRequest[] {
@@ -44,7 +47,11 @@ describe('GitHubClient', function () {
   }
 
   beforeAll(async function () {
-    const { privateKey, publicKey: key } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const { privateKey, publicKey: key }: Record<'privateKey' | 'publicKey', KeyObject> =
+      generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+      });
+
     pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     publicKey = key;
     // NOTE: as loadEnv.sh writes it: one line, with \n for its newlines
@@ -79,7 +86,7 @@ describe('GitHubClient', function () {
       'GET /repos/grey-mother/forge/pulls/7',
     ]);
 
-    const { iat, exp, iss } = claimsOf(github.requests[0]);
+    const { iat, exp, iss }: Record<string, number | string> = claimsOf(github.requests[0]);
 
     expect(iss).toBe('1234');
     expect(iat).toBeGreaterThanOrEqual(now - 61);
@@ -202,7 +209,7 @@ describe('GitHubClient', function () {
       github.setPull(repo, 7, { draft: true });
 
       const client: GitHubClient = new GitHubClient();
-      const { node_id } = await client.getPullRequest(repo, 7);
+      const { node_id }: GitHubPullRequest = await client.getPullRequest(repo, 7);
 
       await client.markReadyForReview(node_id);
 

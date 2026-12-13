@@ -764,7 +764,16 @@ describe('TicketsOrchestrator', function () {
 
     // NOTE: a succeeded run's output, with the risk the agent reports in its result
     function outputWith(result: Record<string, unknown>, risk?: unknown): Record<string, unknown> {
-      return { status: 'succeeded', result: { ...result, ...(risk !== undefined && { risk }) } };
+      const reported: Record<string, unknown> = isMissing(risk) ? result : { ...result, risk };
+      const output: Record<string, unknown> = { status: 'succeeded', result: reported };
+
+      return output;
+    }
+
+    function isMissing(value: unknown): boolean {
+      const missing: boolean = value === undefined;
+
+      return missing;
     }
 
     it('should raise an R1 ticket whose plan reports R2, and open plan_approval', async function () {
@@ -971,7 +980,6 @@ describe('TicketsOrchestrator', function () {
     it('should close an approved plan_approval, request build and publish it after the commit', async function () {
       const { gate, ticket } = waitingAt('plan_approval');
       const input: DecideGateInput = { status: 'approved', comment: 'Looks right' };
-
       const decided: Gate = await orchestrator.decideGate(decisionFor(gate), input);
 
       expect(decided).toEqual({

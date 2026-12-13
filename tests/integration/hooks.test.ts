@@ -1,28 +1,33 @@
-import { atCodeReview, fail, getTicket, inReview, newPullRequest } from '../utils/pipeline';
+import {
+  atCodeReview,
+  fail,
+  getTicket,
+  inReview,
+  newPullRequest,
+  decidedGateOf,
+} from '../utils/pipeline';
 import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
-import { deleteDeliveries, deliver, pullRequestEvent, sign } from '../utils/hooks';
 import { openGateOf, PullRequestRef, stateOf, succeed } from '../utils/pipeline';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { GitHub as Constants, Headers } from '../../src/helpers/constants';
+import { deliver, pullRequestEvent, sign } from '../utils/hooks';
+import { GitHub, Headers } from '../../src/helpers/constants';
 import { reviewResultOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
+import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
+import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
-import GitHub from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
 
 // NOTE: pull request rows are read straight from the database: no API returns them
 
 beforeAll(async function () {
-  await GitHub.serve();
+  await githubFake.serve();
 });
 
 afterAll(async function () {
-  await API.deleteCreatedTickets();
-  await deleteDeliveries();
-  await DB.close();
-  await GitHub.stop();
+  await tearDown();
 });
 
 describe('POST /v1/hooks/github', function () {
@@ -37,7 +42,7 @@ describe('POST /v1/hooks/github', function () {
   let deliveryId: string;
 
   beforeEach(function () {
-    GitHub.reset();
+    githubFake.reset();
 
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     pull = newPullRequest();
@@ -46,16 +51,13 @@ describe('POST /v1/hooks/github', function () {
     deliveryId = uuid();
   });
 
-  function getPullRequest({ repo, number }: PullRequestRef): Promise<PullRequestRow | undefined> {
-    return DB.getPullRequest(repo.toLowerCase(), number);
-  }
-
   describe('2xx', function () {
     it('should finish a ticket waiting at code_review at deploy and close its gate as github:<login>', async function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const gate: OpenGate = openGateOf(waiting);
-
-      const { status, data: body } = await deliver(pullRequestEvent(pull, login));
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(
+        pullRequestEvent(pull, login),
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
       expect(stateOf(await getTicket(waiting.id))).toEqual({
@@ -79,14 +81,15 @@ describe('POST /v1/hooks/github', function () {
         },
       });
 
-      expect(GitHub.requests).toEqual([]);
+      expect(githubFake.requests).toEqual([]);
     });
 
     it('should close the code_review gate as github when GitHub names no one who merged', async function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const gate: OpenGate = openGateOf(waiting);
-
-      const { status, data: body } = await deliver(pullRequestEvent(pull, null));
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(
+        pullRequestEvent(pull, null),
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
       expect(stateOf(await getTicket(waiting.id))).toMatchObject({ status: 'done' });
@@ -94,7 +97,7 @@ describe('POST /v1/hooks/github', function () {
 
       expect({ status: read.status, body: read.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: expect.objectContaining({ id: gate.id, status: 'approved', decided_by: 'github' }),
+        body: decidedGateOf(waiting, gate, 'approved', 'github'),
       });
     });
 
@@ -124,7 +127,7 @@ describe('POST /v1/hooks/github', function () {
         stations: [done.stations[0], { ...reviewRun, status: 'succeeded' }],
       });
 
-      expect(GitHub.requests).toEqual([]);
+      expect(githubFake.requests).toEqual([]);
       expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy', gate: null });
     });
 
@@ -145,11 +148,7 @@ describe('POST /v1/hooks/github', function () {
 
       expect({ status: read.status, body: read.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: expect.objectContaining({
-          id: gate.id,
-          status: 'changes_requested',
-          decided_by: headers[Headers.X_USER_ID],
-        }),
+        body: decidedGateOf(waiting, gate, 'changes_requested', headers[Headers.X_USER_ID]),
       });
     });
 
@@ -213,11 +212,7 @@ describe('POST /v1/hooks/github', function () {
 
       expect({ status: read.status, body: read.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: expect.objectContaining({
-          id: gate.id,
-          status: 'approved',
-          decided_by: `github:${login}`,
-        }),
+        body: decidedGateOf(waiting, gate, 'approved', `github:${login}`),
       });
     });
 
@@ -227,7 +222,7 @@ describe('POST /v1/hooks/github', function () {
 
       await deliver(body, { [Headers.X_GITHUB_DELIVERY]: deliveryId });
 
-      const merged: PullRequestRow | undefined = await getPullRequest(pull);
+      const merged: PullRequestRow | undefined = await DB.getPullRequest(pull);
       const again: AxiosResponse<unknown> = await deliver(body, {
         [Headers.X_GITHUB_DELIVERY]: deliveryId,
       });
@@ -239,20 +234,19 @@ describe('POST /v1/hooks/github', function () {
 
       expect(merged).toMatchObject({ merged: expect.any(Number) });
       // NOTE: a second apply would set merged and modified again
-      expect(await getPullRequest(pull)).toEqual(merged);
+      expect(await DB.getPullRequest(pull)).toEqual(merged);
       expect(stateOf(await getTicket(waiting.id))).toMatchObject({ status: 'waiting' });
     });
 
     it.each([
       { name: '2 MB', size: 2 * 1024 * 1024 },
-      { name: 'exactly 5 MB', size: Constants.HOOK_BODY_LIMIT_BYTES },
+      { name: 'exactly 5 MB', size: GitHub.HOOK_BODY_LIMIT_BYTES },
     ])('should take a $name body', async function ({ size }) {
       const waiting: Ticket = await atCodeReview([pull]);
       const event: Record<string, unknown> = JSON.parse(pullRequestEvent(pull, login));
       const unpadded: number = JSON.stringify({ ...event, padding: '' }).length;
       const body: string = JSON.stringify({ ...event, padding: 'x'.repeat(size - unpadded) });
-
-      const { status, data } = await deliver(body);
+      const { status, data }: AxiosResponse<unknown> = await deliver(body);
 
       expect({ size: Buffer.byteLength(body), status, body: data }).toEqual({
         size,
@@ -309,14 +303,16 @@ describe('POST /v1/hooks/github', function () {
       });
 
       expect(await getTicket(waiting.id)).toEqual(waiting);
-      expect(await getPullRequest(pull)).toMatchObject({ merged: null });
+      expect(await DB.getPullRequest(pull)).toMatchObject({ merged: null });
     });
 
     it('should answer 200 to a pull request no run opened', async function () {
-      const { status, data: body } = await deliver(pullRequestEvent(pull, login));
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(
+        pullRequestEvent(pull, login),
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
-      expect(await getPullRequest(pull)).toBeUndefined();
+      expect(await DB.getPullRequest(pull)).toBeUndefined();
     });
 
     it('should answer 200 to a pull request of a done ticket and change nothing', async function () {
@@ -325,13 +321,14 @@ describe('POST /v1/hooks/github', function () {
       await deliver(pullRequestEvent(pull, login));
 
       const done: Ticket = await getTicket(reviewing.id);
-      const merged: PullRequestRow | undefined = await getPullRequest(pull);
-
-      const { status, data: body } = await deliver(pullRequestEvent(pull, login));
+      const merged: PullRequestRow | undefined = await DB.getPullRequest(pull);
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(
+        pullRequestEvent(pull, login),
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
       expect(await getTicket(reviewing.id)).toEqual(done);
-      expect(await getPullRequest(pull)).toEqual(merged);
+      expect(await DB.getPullRequest(pull)).toEqual(merged);
     });
 
     it('should answer 200 to a pull request of a cancelled ticket and change nothing', async function () {
@@ -340,11 +337,13 @@ describe('POST /v1/hooks/github', function () {
       await API.decideGate(openGateOf(waiting).id, { status: 'rejected' }, headers);
 
       const cancelled: Ticket = await getTicket(waiting.id);
-      const { status, data: body } = await deliver(pullRequestEvent(pull, login));
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(
+        pullRequestEvent(pull, login),
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
       expect(await getTicket(waiting.id)).toEqual(cancelled);
-      expect(await getPullRequest(pull)).toMatchObject({ merged: null });
+      expect(await DB.getPullRequest(pull)).toMatchObject({ merged: null });
     });
   });
 
@@ -358,7 +357,7 @@ describe('POST /v1/hooks/github', function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const body: string = pullRequestEvent(pull, login);
 
-      const { status, data } = await deliver(body, {
+      const { status, data }: AxiosResponse<unknown> = await deliver(body, {
         [Headers.X_HUB_SIGNATURE_256]: signature(body),
       });
 
@@ -373,7 +372,7 @@ describe('POST /v1/hooks/github', function () {
     it('should reject unsigned junk with 401 before validating it', async function () {
       const body: string = JSON.stringify({ pull_request: 'junk', repository: 42 });
 
-      const { status, data } = await deliver(body, {
+      const { status, data }: AxiosResponse<unknown> = await deliver(body, {
         [Headers.X_HUB_SIGNATURE_256]: undefined,
         [Headers.X_GITHUB_DELIVERY]: undefined,
         [Headers.X_GITHUB_EVENT]: undefined,
@@ -399,7 +398,7 @@ describe('POST /v1/hooks/github', function () {
         description: '["body/pull_request.number should be integer"]',
       },
     ])('should reject a signed delivery with $name with 400', async function (row) {
-      const { status, data: body } = await deliver(row.body(), row.headers);
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(row.body(), row.headers);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
@@ -411,7 +410,7 @@ describe('POST /v1/hooks/github', function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const body: string = `payload=${encodeURIComponent(pullRequestEvent(pull, login))}`;
 
-      const { status, data } = await deliver(body, {
+      const { status, data }: AxiosResponse<unknown> = await deliver(body, {
         [Headers.CONTENT_TYPE]: 'application/x-www-form-urlencoded',
       });
 
@@ -425,10 +424,10 @@ describe('POST /v1/hooks/github', function () {
 
     it('should reject a body over 5 MB with 413', async function () {
       const body: string = JSON.stringify({
-        padding: 'x'.repeat(Constants.HOOK_BODY_LIMIT_BYTES),
+        padding: 'x'.repeat(GitHub.HOOK_BODY_LIMIT_BYTES),
       });
 
-      const { status, data } = await deliver(body);
+      const { status, data }: AxiosResponse<unknown> = await deliver(body);
 
       expect({ status, body: data }).toEqual({
         status: HttpStatusCodes.REQUEST_TOO_LONG,
@@ -441,6 +440,7 @@ describe('POST /v1/hooks/github', function () {
     it('should answer 503 and save nothing, the delivery included, when the ticket stays locked', async function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const body: string = pullRequestEvent(pull, login);
+      // NOTE: the lock is taken in the database directly: no API holds a ticket's lock
       const unlock: () => Promise<void> = await DB.lockTicket(waiting.id);
 
       const failed: AxiosResponse<unknown> = await deliver(body, {

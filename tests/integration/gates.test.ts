@@ -1,21 +1,26 @@
-import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { atGate, atPlanApproval, getTicket, openGateOf } from '../utils/pipeline';
-import { Headers } from '../../src/helpers/constants';
+import {
+  Gate,
+  GateKind,
+  OpenGate,
+  Ticket,
+  TicketList,
+} from '../../src/servers/tickets/tickets.types';
+import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
+import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
+import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
+import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
-import GitHub from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
 
 beforeAll(async function () {
-  await GitHub.serve();
+  await githubFake.serve();
 });
 
 afterAll(async function () {
-  await API.deleteCreatedTickets();
-  await DB.close();
-  await GitHub.stop();
+  await tearDown();
 });
 
 describe('GET /v1/gates/:id', function () {
@@ -43,7 +48,10 @@ describe('GET /v1/gates/:id', function () {
         }),
       },
     ])('should return an open gate $name', async function ({ sent }) {
-      const { status, data: body } = await API.getGateById(gate.id, sent(headers));
+      const { status, data: body }: AxiosResponse<unknown> = await API.getGateById(
+        gate.id,
+        sent(headers),
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -65,8 +73,7 @@ describe('GET /v1/gates/:id', function () {
   describe('4xx', function () {
     it('should return 404 for a gate that does not exist', async function () {
       const gateId: string = uuid();
-
-      const { status, data: body } = await API.getGateById(gateId, headers);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getGateById(gateId, headers);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
@@ -90,7 +97,10 @@ describe('GET /v1/gates/:id', function () {
         description: `["headers should have required property 'x-request-id'"]`,
       },
     ])('should reject $name with 400', async function ({ id, headers: toSend, description }) {
-      const { status, data: body } = await API.getGateById(id(), toSend(headers));
+      const { status, data: body }: AxiosResponse<unknown> = await API.getGateById(
+        id(),
+        toSend(headers),
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
@@ -161,7 +171,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       expect(gate).toEqual({ id: expect.any(String), kind, created: expect.any(String) });
 
-      const { status, data: body } = await API.decideGate(
+      const { status, data: body }: AxiosResponse<Gate> = await API.decideGate(
         gate.id,
         { status: decision, comment },
         headers,
@@ -176,10 +186,11 @@ describe('PATCH /v1/gates/:id', function () {
         decided: expect.any(String),
         comment,
         created: gate.created,
-        modified: body.decided,
+        modified: expect.any(String),
       };
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: decided });
+      expect(body.modified).toBe(body.decided);
 
       const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
 
@@ -207,7 +218,10 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
       const replan: Ticket = await getTicket(waiting.id);
-      const { status, data: body } = await API.getRunInput(replan.id, replan.stations[1].id);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInput(
+        replan.id,
+        replan.stations[1].id,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -220,8 +234,11 @@ describe('PATCH /v1/gates/:id', function () {
     it('should decide a gate without a comment', async function () {
       const waiting: Ticket = await atPlanApproval();
       const gate: OpenGate = openGateOf(waiting);
-
-      const { status, data: body } = await API.decideGate(gate.id, { status: 'approved' }, headers);
+      const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+        gate.id,
+        { status: 'approved' },
+        headers,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -240,10 +257,23 @@ describe('PATCH /v1/gates/:id', function () {
     it('should show the open gate on the ticket and in the list while it waits, and null after', async function () {
       const waiting: Ticket = await atPlanApproval();
       const gate: OpenGate = openGateOf(waiting);
+      // NOTE: checks the list answers the ticket as GET does, and gives back its gate
       const listed = async (): Promise<unknown> => {
-        const { data } = await API.listTickets({ user_id: waiting.user_id }, headers);
+        const { stations: _stations, ...summary }: Ticket = await getTicket(waiting.id);
+        const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
+          { user_id: waiting.user_id },
+          headers,
+        );
 
-        return data.data[0].gate;
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: {
+            metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
+            data: [summary],
+          },
+        });
+
+        return summary.gate;
       };
 
       expect(gate).toEqual({
@@ -274,7 +304,7 @@ describe('PATCH /v1/gates/:id', function () {
         .toSorted((a, b) => a.status - b.status);
 
       expect(answers).toEqual([
-        { status: HttpStatusCodes.OK, body: expect.objectContaining({ status: 'approved' }) },
+        { status: HttpStatusCodes.OK, body: decidedGateOf(waiting, gate, 'approved', userId) },
         {
           status: HttpStatusCodes.CONFLICT,
           body: { description: `Gate '${gate.id}' was already decided` },
@@ -298,7 +328,11 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'approved' }, headers);
 
       const before: Ticket = await getTicket(waiting.id);
-      const { status, data: body } = await API.decideGate(gate.id, { status: 'rejected' }, headers);
+      const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+        gate.id,
+        { status: 'rejected' },
+        headers,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.CONFLICT,
@@ -311,14 +345,17 @@ describe('PATCH /v1/gates/:id', function () {
 
       expect({ status: read.status, body: read.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: expect.objectContaining({ id: gate.id, status: 'approved', decided_by: userId }),
+        body: decidedGateOf(waiting, gate, 'approved', userId),
       });
     });
 
     it('should return 404 for a gate that does not exist', async function () {
       const gateId: string = uuid();
-
-      const { status, data: body } = await API.decideGate(gateId, { status: 'approved' }, headers);
+      const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+        gateId,
+        { status: 'approved' },
+        headers,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
@@ -379,8 +416,11 @@ describe('PATCH /v1/gates/:id', function () {
       async function ({ headers: toSend, body: sent, description }) {
         const waiting: Ticket = await atPlanApproval();
         const gate: OpenGate = openGateOf(waiting);
-
-        const { status, data: body } = await API.decideGate(gate.id, sent, toSend(headers));
+        const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+          gate.id,
+          sent,
+          toSend(headers),
+        );
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.BAD_REQUEST,

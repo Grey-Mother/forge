@@ -3,15 +3,15 @@ import { HooksService } from '../../src/servers/hooks/hooks.service';
 import { GitHub, Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
+import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
-import { vi } from 'vitest';
 
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 describe('HooksService', function () {
-  const orchestrator = { mergedOnGitHub: vi.fn() };
+  const orchestrator: { mergedOnGitHub: Mock } = { mergedOnGitHub: vi.fn() };
   const service: HooksService = new HooksService(orchestrator as unknown as TicketsOrchestrator);
 
   let context: Record<string, string>;
@@ -23,9 +23,13 @@ describe('HooksService', function () {
       [Headers.X_GITHUB_DELIVERY]: randomUUID(),
     };
 
-    const ctx = { context, request: { body }, get: (name: string) => headers[name] ?? '' };
+    const ctx: Context = {
+      context,
+      request: { body },
+      get: (name: string): string => headers[name] ?? '',
+    } as unknown as Context;
 
-    return ctx as unknown as Context;
+    return ctx;
   }
 
   beforeEach(function () {

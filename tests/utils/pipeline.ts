@@ -1,16 +1,18 @@
 import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { Gate, GateDecision } from '../../src/servers/tickets/tickets.types';
 import { StationRecord } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';
+import { AxiosResponse } from 'axios';
 import API from './api';
 
 type EndedStatus = 'succeeded' | 'failed';
 
 // NOTE: moves tickets through the pipeline over the API, reporting their runs as agent pods would
 
-const ticketInput: CreateTicketInput = {
+export const ticketInput: CreateTicketInput = {
   title: 'Remove the legacy checkout flag',
   description: 'The flag has been fully rolled out since March.',
   origin: 'api',
@@ -38,15 +40,18 @@ function isCreated(status: number): boolean {
   return status === HttpStatusCodes.CREATED;
 }
 
-function headers(): Record<string, string> {
-  return { [Headers.X_REQUEST_ID]: randomUUID(), [Headers.X_USER_ID]: randomUUID() };
+export function headers(): Record<string, string> {
+  const sent: Record<string, string> = {
+    [Headers.X_REQUEST_ID]: randomUUID(),
+    [Headers.X_USER_ID]: randomUUID(),
+  };
+
+  return sent;
 }
 
 export async function createTicket(level: RiskLevel): Promise<Ticket> {
-  const { status, data: ticket } = await API.createTicket(
-    { ...ticketInput, risk: { level } },
-    headers(),
-  );
+  const input: CreateTicketInput = { ...ticketInput, risk: { level } };
+  const { status, data: ticket }: AxiosResponse<Ticket> = await API.createTicket(input, headers());
 
   if (!isCreated(status)) throw new Error(`Ticket not created: ${status}`);
 
@@ -54,7 +59,7 @@ export async function createTicket(level: RiskLevel): Promise<Ticket> {
 }
 
 export async function getTicket(id: string): Promise<Ticket> {
-  const { data: ticket } = await API.getTicketById(id, headers());
+  const { data: ticket }: AxiosResponse<Ticket> = await API.getTicketById(id, headers());
 
   return ticket;
 }
@@ -98,10 +103,7 @@ export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown>
   return result;
 }
 
-/**
- * Ends the ticket's open run as succeeded, with the output its agent type sends, or `result`
- * instead of its usual result; answers the ticket.
- */
+// NOTE: ends the ticket's open run as succeeded, with its agent type's output or `result` instead
 export async function succeed(
   ticket: Ticket,
   agentType: AgentType,
@@ -192,6 +194,28 @@ export function stateOf({
   const state: Pick<Ticket, 'status' | 'station' | 'gate'> = { status, station, gate };
 
   return state;
+}
+
+// NOTE: a gate as the API answers it once decided; when it was decided may be any time
+export function decidedGateOf(
+  ticket: Ticket,
+  gate: OpenGate,
+  status: GateDecision,
+  decided_by: string,
+): Gate {
+  const decided: Gate = {
+    id: gate.id,
+    ticket_id: ticket.id,
+    kind: gate.kind,
+    status,
+    decided_by,
+    decided: expect.any(String),
+    comment: null,
+    created: gate.created,
+    modified: expect.any(String),
+  };
+
+  return decided;
 }
 
 export function openGateOf(ticket: Ticket): OpenGate {
