@@ -199,6 +199,11 @@ jobs:
             echo "::error::With ingress.enabled and no ingress controller peer, the NetworkPolicy must fail to render, naming why."
             exit 1
           fi
+          if ! fails_with 'networkPolicy.ingressController has no selector' --set-json "$prometheus" \
+            --set ingress.enabled=true --set ingress.host=forge.example.com; then
+            echo "::error::extraIngress must not stand in for the ingress controller peer: it would drop GitHub's deliveries."
+            exit 1
+          fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 \

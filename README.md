@@ -416,8 +416,7 @@ NetworkPolicy that lets in only:
   in the release's namespace),
 - forge-ui's nginx (`networkPolicy.ui`),
 - the ingress controller (`networkPolicy.ingressController`), only when `ingress.enabled`, so
-  GitHub's deliveries reach the hook. It is then required: the install fails without it, unless
-  `networkPolicy.extraIngress` lets the deliveries in,
+  GitHub's deliveries reach the hook. It is then required: the install fails without it,
 - whatever `networkPolicy.extraIngress` adds, such as Prometheus scraping `/metrics`.
 
 Each peer is a `namespaceSelector` and a `podSelector`. An empty `namespaceSelector` means the

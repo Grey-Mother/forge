@@ -126,8 +126,8 @@ networkPolicy:
   ui:
     namespaceSelector: {}
     podSelector: {}
-  # The ingress controller's pods. Used only when ingress.enabled, and then required (or a rule in
-  # extraIngress), so GitHub's webhook deliveries get through. For example, for ingress-nginx:
+  # The ingress controller's pods. Used only when ingress.enabled, and then required, so GitHub's
+  # webhook deliveries get through. For example, for ingress-nginx:
   #   namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
   #   podSelector: { matchLabels: { app.kubernetes.io/name: ingress-nginx } }
   ingressController:
