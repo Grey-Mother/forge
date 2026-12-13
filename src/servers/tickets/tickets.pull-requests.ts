@@ -19,7 +19,16 @@ export class TicketsPullRequests {
    * that fails keeps GitHub's error as its merge_error; the others are still merged.
    */
   async merge(log: object, ticketId: string): Promise<boolean> {
-    const unmerged: PullRequestRow[] = await this.listUnmerged(ticketId);
+    const pulls: PullRequestRow[] = await this.ticketsModel.listPullRequests(ticketId);
+
+    // NOTE: another ticket's run reported them all since: nothing is merged, so a person decides
+    if (this.isEmpty(pulls)) {
+      logger.error(log, 'The ticket has no pull requests left to merge');
+
+      return false;
+    }
+
+    const unmerged: PullRequestRow[] = pulls.filter((pull) => !isMerged(pull));
     const merged: boolean[] = [];
 
     // NOTE: sequential, so a slow GitHub sees one call of forge's at a time
@@ -45,7 +54,7 @@ export class TicketsPullRequests {
 
   private async listUnmerged(ticketId: string): Promise<PullRequestRow[]> {
     const pulls: PullRequestRow[] = await this.ticketsModel.listPullRequests(ticketId);
-    const unmerged: PullRequestRow[] = pulls.filter((pull) => this.isUnmerged(pull));
+    const unmerged: PullRequestRow[] = pulls.filter((pull) => !isMerged(pull));
 
     return unmerged;
   }
@@ -115,7 +124,11 @@ export class TicketsPullRequests {
     }
   }
 
-  private isUnmerged(pull: PullRequestRow): boolean {
-    return pull.merged_at === null;
+  private isEmpty(pulls: PullRequestRow[]): boolean {
+    return pulls.length === 0;
   }
+}
+
+export function isMerged(pull: PullRequestRow): boolean {
+  return pull.merged !== null;
 }

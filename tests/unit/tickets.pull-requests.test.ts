@@ -74,6 +74,18 @@ describe('TicketsPullRequests', function () {
       expect(model.setMergeError).not.toHaveBeenCalled();
     });
 
+    it('should answer not merged, and log it, when the ticket has no pull requests left', async function () {
+      lists();
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        log,
+        'The ticket has no pull requests left to merge',
+      );
+      expect(github.requests).toEqual([]);
+    });
+
     it('should mark a draft ready for review, then merge it', async function () {
       const pull: PullRequestRow = buildPullRequest();
 
@@ -93,7 +105,7 @@ describe('TicketsPullRequests', function () {
     });
 
     it('should skip a pull request already recorded merged, and call GitHub for nothing', async function () {
-      lists(buildPullRequest({ merged_at: Date.now() }));
+      lists(buildPullRequest({ merged: Date.now() }));
 
       await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
@@ -156,7 +168,7 @@ describe('TicketsPullRequests', function () {
     });
 
     it('should retry only the pull requests a failed merge left unmerged, and clear their error', async function () {
-      const merged: PullRequestRow = buildPullRequest({ number: 7, merged_at: Date.now() });
+      const merged: PullRequestRow = buildPullRequest({ number: 7, merged: Date.now() });
       const failed: PullRequestRow = buildPullRequest({ number: 8, merge_error: 'conflict' });
 
       lists(merged, failed);
@@ -165,7 +177,7 @@ describe('TicketsPullRequests', function () {
 
       expect(github.requestsTo('PUT', merged.repo, 7, '/merge')).toEqual([]);
       expect(github.requestsTo('PUT', failed.repo, 8, '/merge')).toHaveLength(1);
-      // NOTE: setMerged clears merge_error with merged_at
+      // NOTE: setMerged clears merge_error with merged
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(failed.id);
     });
   });
@@ -173,7 +185,7 @@ describe('TicketsPullRequests', function () {
   describe('When closing', function () {
     it('should close every unmerged pull request', async function () {
       const open: PullRequestRow = buildPullRequest({ number: 7 });
-      const merged: PullRequestRow = buildPullRequest({ number: 8, merged_at: Date.now() });
+      const merged: PullRequestRow = buildPullRequest({ number: 8, merged: Date.now() });
 
       lists(open, merged);
 

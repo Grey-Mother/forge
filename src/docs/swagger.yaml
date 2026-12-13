@@ -11,10 +11,10 @@ info:
     not its content. Use this API to manage tickets and artifacts.
 
     Every ticket, gate and artifact request needs an `X-Request-Id` header, which is used to follow
-    the request in the logs. Every gate and artifact request and some ticket requests also need
-    `X-User-Id`, the user who makes the request. The agent pod's run routes
+    the request in the logs. A gate decision, every artifact request and some ticket requests also
+    need `X-User-Id`, the user who makes the request. The agent pod's run routes
     (`/v1/tickets/{id}/runs/...`) are exempt: they take `X-Request-Id` when it is sent, and forge
-    makes one up when it is not.
+    makes one up when it is not. The GitHub hook uses `X-GitHub-Delivery` as its request id.
 servers:
   - url: http://localhost:3000
 
@@ -320,7 +320,6 @@ paths:
         - Gates
       parameters:
         - $ref: '#/components/parameters/RequestId'
-        - $ref: '#/components/parameters/UserId'
         - $ref: '#/components/parameters/GateId'
       responses:
         '200':
@@ -385,7 +384,7 @@ paths:
       description: |
         GitHub App webhook. Only a `pull_request` event for a pull request that was merged
         (`closed` with `merged` true) changes anything; every other event answers 200 and is
-        ignored. The body must be `application/json`, at most 5 MB; a larger one is 413.
+        ignored. The body must be `application/json` (else 415), at most 5 MB; a larger one is 413.
 
         `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: a missing, wrong or
         malformed signature is 401, and so is every request while the secret is not set. Then the
@@ -394,7 +393,8 @@ paths:
         A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
         request of no run, of an older build run, or of a done or cancelled ticket is ignored. Once
         every pull request of the ticket's latest build run is merged, the ticket is done at deploy;
-        an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged.
+        an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged
+        (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
         A ticket whose state cannot take the merge is logged and answers 200. Any error saves
         nothing, the delivery included, and answers 5xx: redeliver it from the App's Recent
         deliveries page, since GitHub does not redeliver on its own.
@@ -419,6 +419,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '413':
           $ref: '#/components/responses/HookTooLarge'
+        '415':
+          $ref: '#/components/responses/HookNotJson'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -694,6 +696,13 @@ components:
 
     HookTooLarge:
       description: The body is over 5 MB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    HookNotJson:
+      description: The body is not `application/json`
       content:
         application/json:
           schema:

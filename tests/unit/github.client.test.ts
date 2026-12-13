@@ -2,6 +2,7 @@ import { GitHubClient, toGraphqlUrl } from '../../src/integrations/github/github
 import { GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
 import { GitHubFake, FakeRequest } from '../utils/github';
+import HttpStatusCodes from 'http-status-codes';
 import { vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -120,6 +121,21 @@ describe('GitHubClient', function () {
 
     vi.setSystemTime(start + 56 * 60_000);
     await client.getPullRequest(repo, 10);
+
+    expect(tokenRequests()).toHaveLength(2);
+    expect(github.requests.at(-1)?.authorization).toBe('Bearer token-2');
+  });
+
+  it('should drop a token GitHub refuses, and get a new one for the next call', async function () {
+    const client: GitHubClient = new GitHubClient();
+
+    await client.getPullRequest(repo, 7);
+    github.revokeTokens();
+
+    await expect(client.getPullRequest(repo, 8)).rejects.toMatchObject({
+      response: { status: HttpStatusCodes.UNAUTHORIZED },
+    });
+    await client.getPullRequest(repo, 9);
 
     expect(tokenRequests()).toHaveLength(2);
     expect(github.requests.at(-1)?.authorization).toBe('Bearer token-2');

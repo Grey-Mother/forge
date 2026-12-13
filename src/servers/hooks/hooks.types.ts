@@ -1,19 +1,18 @@
-import { GitHub } from '../../helpers/constants';
 import { z } from 'zod';
 
-// NOTE: narrows a body swagger's GitHubEvent already validated to a merged pull request's event
-export const mergedEventSchema = z
+// NOTE: narrows a pull_request event's body, which swagger's GitHubEvent validated loosely
+export const pullRequestEventSchema = z
   .object({
-    action: z.literal(GitHub.HOOK_ACTION),
+    action: z.string(),
     pull_request: z
       .object({
         number: z.number(),
-        merged: z.literal(true),
-        merged_by: z.object({ login: z.string() }).loose(),
+        merged: z.boolean(),
+        merged_by: z.object({ login: z.string() }).loose().nullable(),
       })
       .loose(),
     repository: z.object({ full_name: z.string() }).loose(),
   })
   .loose();
 
-export type MergedEvent = z.infer<typeof mergedEventSchema>;
+export type PullRequestEvent = z.infer<typeof pullRequestEventSchema>;

@@ -25,6 +25,14 @@ export const Common = {
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
+  // NOTE: bodies not logged: run reports and inputs carry whole agent output documents, and GitHub's
+  // hook payloads run to megabytes
+  UNLOGGED_BODY_ROUTES: [
+    '/v1/tickets/:id/runs/:run_id',
+    '/v1/tickets/:id/runs/:run_id/input',
+    '/v1/hooks/github',
+  ],
+  JSON_TYPE: 'application/json',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
 };
@@ -58,8 +66,6 @@ export const Runs = {
   LOGGED_REASON_LENGTH: 200,
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
-  // NOTE: run reports and inputs carry whole agent output documents, so their bodies are not logged
-  ROUTES: ['/v1/tickets/:id/runs/:run_id', '/v1/tickets/:id/runs/:run_id/input'],
   REPORT_BODY_LIMIT: '10mb',
 };
 
@@ -71,6 +77,13 @@ export const GitHub = {
   JWT_TTL_S: 540,
   JWT_HEADER: { alg: 'RS256', typ: 'JWT' },
   JWT_SIGN_ALGORITHM: 'RSA-SHA256',
+  JWT_ENCODING: 'base64url',
+  MS_PER_S: 1_000,
+  // NOTE: an env file holds one line per value, so a key written there carries \n for its newlines
+  ESCAPED_NEWLINE: '\\n',
+  NEWLINE: '\n',
+  TRAILING_SLASHES: /\/+$/,
+  GRAPHQL_ERROR_SEPARATOR: '; ',
   AUTH_SCHEME: 'Bearer',
   // NOTE: a cached installation token is replaced this long before it expires
   TOKEN_REFRESH_MARGIN_MS: 300_000,
@@ -85,12 +98,14 @@ export const GitHub = {
   // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body
   SIGNATURE_PREFIX: 'sha256=',
   SIGNATURE_ALGORITHM: 'sha256',
+  SIGNATURE_ENCODING: 'hex',
   // NOTE: the hook's only event and action that move a ticket: a pull request closed, when merged
   HOOK_EVENT: 'pull_request',
   HOOK_ACTION: 'closed',
   // NOTE: webhook_deliveries.provider of GitHub's deliveries
   PROVIDER: 'github',
-  // NOTE: gates.decided_by of a code_review closed by a merge on GitHub is this prefix and the login
+  // NOTE: gates.decided_by of a code_review closed by a merge on GitHub is this prefix and the login,
+  // or PROVIDER alone when GitHub names no one
   DECIDED_BY_PREFIX: 'github:',
   MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {
     markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId }
