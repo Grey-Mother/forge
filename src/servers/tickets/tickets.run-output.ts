@@ -57,10 +57,16 @@ async function checkOutput(
   if (!isSucceeded(report)) return { report };
 
   switch (run.name) {
-    case 'build':
-      return checkCode(model, ticket, report, log);
-    case 'review':
-      return checkReview(model, ticket, report, log);
+    case 'build': {
+      const checked: CheckedReport = await checkCode(model, ticket, report, log);
+
+      return checked;
+    }
+    case 'review': {
+      const checked: CheckedReport = await checkReview(model, ticket, report, log);
+
+      return checked;
+    }
     case 'intake':
     case 'plan':
     case 'deploy':

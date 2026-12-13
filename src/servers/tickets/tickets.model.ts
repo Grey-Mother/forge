@@ -180,8 +180,9 @@ export class TicketsModel {
 
   private async getOpenGate(ticketId: string): Promise<GateRow | null> {
     const [row]: GateRow[] = await this.db.select().from(gates).where(openGateOf(ticketId));
+    const gate: GateRow | null = row ?? null;
 
-    return row ?? null;
+    return gate;
   }
 
   private async listRuns(ticketId: string): Promise<Run[]> {

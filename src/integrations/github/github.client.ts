@@ -36,9 +36,10 @@ export class GitHubClient {
 
   async getPullRequest(repo: string, number: number): Promise<GitHubPullRequest> {
     const headers: Record<string, string> = await this.authorize();
+    const path: string = `${toRepoPath(repo)}/pulls/${number}`;
 
     const { data }: AxiosResponse<GitHubPullRequest> = await this.http.get<GitHubPullRequest>(
-      `${toRepoPath(repo)}/pulls/${number}`,
+      path,
       {
         headers,
       },
@@ -73,15 +74,17 @@ export class GitHubClient {
   async squashMerge(repo: string, number: number, title: string): Promise<void> {
     const headers: Record<string, string> = await this.authorize();
     const body: Record<string, string> = { merge_method: GitHub.MERGE_METHOD, commit_title: title };
+    const path: string = `${toRepoPath(repo)}/pulls/${number}/merge`;
 
-    await this.http.put(`${toRepoPath(repo)}/pulls/${number}/merge`, body, { headers });
+    await this.http.put(path, body, { headers });
   }
 
   async closePullRequest(repo: string, number: number): Promise<void> {
     const headers: Record<string, string> = await this.authorize();
     const body: Record<string, string> = { state: GitHub.STATE.CLOSED };
+    const path: string = `${toRepoPath(repo)}/pulls/${number}`;
 
-    await this.http.patch(`${toRepoPath(repo)}/pulls/${number}`, body, { headers });
+    await this.http.patch(path, body, { headers });
   }
 
   // NOTE: the App's bot login, from GET /app with the App JWT; read once, as a slug never changes

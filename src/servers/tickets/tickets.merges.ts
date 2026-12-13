@@ -1,7 +1,7 @@
 import { PipelineAction, PipelineInput, PipelineTicket, isEnded, Applied } from './tickets.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { isMerged, TicketsPullRequests } from './tickets.pull-requests';
-import { STATION_AGENT_TYPES, LoggedTicket } from './tickets.types';
+import { STATION_AGENT_TYPES, LoggedTicket, LogFields } from './tickets.types';
 import { isInProgress, isReview } from './tickets.transition';
 import { RequestContext } from '../../middlewares/context';
 import { apply, logFields } from './tickets.pipeline';
@@ -70,7 +70,7 @@ export class TicketsMerges {
    * sweep to merge again.
    */
   private async merge(context: RequestContext, ticket: LoggedTicket): Promise<void> {
-    const log = logFields(context, ticket);
+    const log: LogFields = logFields(context, ticket);
 
     try {
       await this.pullRequests.merge(log, ticket.id);
@@ -136,7 +136,7 @@ export class TicketsMerges {
 
   // NOTE: best effort: the ticket stays cancelled whatever GitHub answers
   private async closePullRequests(context: RequestContext, ticket: LoggedTicket): Promise<void> {
-    const log = logFields(context, ticket);
+    const log: LogFields = logFields(context, ticket);
 
     try {
       await this.pullRequests.close(log, ticket.id);
@@ -193,7 +193,9 @@ export class TicketsMerges {
 
     if (!claimed) return;
 
-    logger.warn(logFields(context, claimed), 'Merging again a ticket left waiting for its merge');
+    const log: LogFields = logFields(context, claimed);
+
+    logger.warn(log, 'Merging again a ticket left waiting for its merge');
 
     await this.merge(context, claimed);
   }
