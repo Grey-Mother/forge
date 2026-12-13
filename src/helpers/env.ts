@@ -1,5 +1,5 @@
 import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
-import { Common } from './constants';
+import { Common, EnvDefaults } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -36,35 +36,43 @@ const githubApiUrl = makeValidator<string>((input: string): string => {
 
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
 const env = cleanEnv(process.env, {
-  CLUSTER: str({ default: 'production' }),
-  LOG_LEVEL: str({ default: 'info' }),
-  APP_NAME: str({ default: 'forge' }),
-  PORT: int({ default: 3000 }),
-  HTTP_TIMEOUT: num({ default: 30_000 }),
-  SERVER_KEEP_ALIVE_TIMEOUT: int({ default: 60_000 }),
-  SERVER_SHUTDOWN_TIMEOUT: int({ default: 30_000 }),
-  SERVER_SHUTDOWN_DELAY: int({ default: 5_000 }),
-  EXIT_ON_PROCESS_ERROR: bool({ default: false }),
+  CLUSTER: str({ default: EnvDefaults.CLUSTER }),
+  LOG_LEVEL: str({ default: EnvDefaults.LOG_LEVEL }),
+  APP_NAME: str({ default: EnvDefaults.APP_NAME }),
+  PORT: int({ default: EnvDefaults.PORT }),
+  HTTP_TIMEOUT: num({ default: EnvDefaults.HTTP_TIMEOUT }),
+  SERVER_KEEP_ALIVE_TIMEOUT: int({ default: EnvDefaults.SERVER_KEEP_ALIVE_TIMEOUT }),
+  SERVER_SHUTDOWN_TIMEOUT: int({ default: EnvDefaults.SERVER_SHUTDOWN_TIMEOUT }),
+  SERVER_SHUTDOWN_DELAY: int({ default: EnvDefaults.SERVER_SHUTDOWN_DELAY }),
+  EXIT_ON_PROCESS_ERROR: bool({ default: EnvDefaults.EXIT_ON_PROCESS_ERROR }),
   DATABASE_URL: str(),
-  DATABASE_STATEMENT_TIMEOUT: int({ default: 10_000 }),
+  DATABASE_STATEMENT_TIMEOUT: int({ default: EnvDefaults.DATABASE_STATEMENT_TIMEOUT }),
   KAFKA_HOST: str(),
   // 0 is rejected: the broker confirms nothing, so a lost send would look like a success.
-  KAFKA_ACKS: num({ choices: [-1, 1], default: 1 }),
-  KAFKA_STATION_REQUESTED_TOPIC: str({ default: 'forge.station.requested' }),
-  TICKET_KEY_PREFIX: str({ default: 'GM' }),
+  KAFKA_ACKS: num({ choices: [-1, 1], default: EnvDefaults.KAFKA_ACKS }),
+  KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
+  TICKET_KEY_PREFIX: str({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // How often the timeout sweep looks for stuck runs (ms). Node runs a longer timer after 1 ms.
-  RUN_SWEEP_INTERVAL: intBetween(1_000, Common.MAX_TIMER_DELAY, 60_000),
+  RUN_SWEEP_INTERVAL: intBetween(1_000, Common.MAX_TIMER_DELAY, EnvDefaults.RUN_SWEEP_INTERVAL),
   // A run still requested this long after it was created is failed (ms).
-  RUN_REQUESTED_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY, 900_000),
+  RUN_REQUESTED_TIMEOUT: intBetween(
+    60_000,
+    Common.MAX_TIMER_DELAY,
+    EnvDefaults.RUN_REQUESTED_TIMEOUT,
+  ),
   // A run still running this long after it started is failed (ms). At least the Job's 55-minute
   // deadline, or the sweep would fail runs the pod is still working on.
-  RUN_RUNNING_TIMEOUT: intBetween(3_300_000, Common.MAX_TIMER_DELAY, 3_600_000),
+  RUN_RUNNING_TIMEOUT: intBetween(
+    3_300_000,
+    Common.MAX_TIMER_DELAY,
+    EnvDefaults.RUN_RUNNING_TIMEOUT,
+  ),
   // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
-  RUN_MERGE_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY, 300_000),
+  RUN_MERGE_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY, EnvDefaults.RUN_MERGE_TIMEOUT),
   GITHUB_APP_ID: str(),
   GITHUB_ORG: str(),
   GITHUB_APP_PRIVATE_KEY: str(),
-  GITHUB_API_URL: githubApiUrl({ default: 'https://api.github.com' }),
+  GITHUB_API_URL: githubApiUrl({ default: EnvDefaults.GITHUB_API_URL }),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
 });

@@ -14,6 +14,7 @@ export const Headers = {
 export const Common = {
   CLUSTER: {
     LOCAL: 'local',
+    PRODUCTION: 'production',
   },
   INBOUND_REQUEST: 'Inbound Request',
   OUTBOUND_REQUEST: 'Outbound Request',
@@ -34,6 +35,28 @@ export const Common = {
   JSON_TYPE: 'application/json',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
+};
+
+// NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
+export const EnvDefaults = {
+  CLUSTER: Common.CLUSTER.PRODUCTION,
+  LOG_LEVEL: 'info',
+  APP_NAME: 'forge',
+  PORT: 3_000,
+  HTTP_TIMEOUT: 30_000,
+  SERVER_KEEP_ALIVE_TIMEOUT: 60_000,
+  SERVER_SHUTDOWN_TIMEOUT: 30_000,
+  SERVER_SHUTDOWN_DELAY: 5_000,
+  EXIT_ON_PROCESS_ERROR: false,
+  DATABASE_STATEMENT_TIMEOUT: 10_000,
+  KAFKA_ACKS: 1,
+  KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
+  TICKET_KEY_PREFIX: 'GM',
+  RUN_SWEEP_INTERVAL: 60_000,
+  RUN_REQUESTED_TIMEOUT: 900_000,
+  RUN_RUNNING_TIMEOUT: 3_600_000,
+  RUN_MERGE_TIMEOUT: 300_000,
+  GITHUB_API_URL: 'https://api.github.com',
 };
 
 export const Database = {
