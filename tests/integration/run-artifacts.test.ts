@@ -342,7 +342,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       },
       {
         name: 'an unknown field',
-        change: { user_id: '*' },
+        change: { user_id: Artifacts.AGENT_USER_ID },
         description: `["body/result.artifacts[0] should NOT have additional properties 'user_id'"]`,
       },
     ])(
@@ -667,6 +667,7 @@ describe('When a run route is called without a request id', function () {
       status: HttpStatusCodes.OK,
       body: { task: expect.any(String) },
     });
+
     expect({ status: reported.status, body: reported.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: { ...run, status: 'running', artifacts: [] },
