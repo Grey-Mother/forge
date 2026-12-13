@@ -30,10 +30,7 @@ export class GitHubClient {
     // NOTE: a token GitHub refuses (the App was reinstalled, the token revoked) is not used again
     this.http.interceptors.response.use(undefined, (err: unknown) => this.forgetRefused(err));
 
-    const pem: string = env.GITHUB_APP_PRIVATE_KEY.replaceAll(
-      GitHub.ESCAPED_NEWLINE,
-      GitHub.NEWLINE,
-    );
+    const pem: string = toPem(env.GITHUB_APP_PRIVATE_KEY);
 
     this.key = createPrivateKey(pem);
     this.graphqlUrl = toGraphqlUrl(env.GITHUB_API_URL);
@@ -42,7 +39,7 @@ export class GitHubClient {
   async getPullRequest(repo: string, number: number): Promise<GitHubPullRequest> {
     const headers: Record<string, string> = await this.authorize();
 
-    const { data } = await this.http.get<GitHubPullRequest>(`/repos/${repo}/pulls/${number}`, {
+    const { data } = await this.http.get<GitHubPullRequest>(`${toRepoPath(repo)}/pulls/${number}`, {
       headers,
     });
 
@@ -72,14 +69,14 @@ export class GitHubClient {
     const headers: Record<string, string> = await this.authorize();
     const body: Record<string, string> = { merge_method: GitHub.MERGE_METHOD, commit_title: title };
 
-    await this.http.put(`/repos/${repo}/pulls/${number}/merge`, body, { headers });
+    await this.http.put(`${toRepoPath(repo)}/pulls/${number}/merge`, body, { headers });
   }
 
   async closePullRequest(repo: string, number: number): Promise<void> {
     const headers: Record<string, string> = await this.authorize();
     const body: Record<string, string> = { state: GitHub.STATE.CLOSED };
 
-    await this.http.patch(`/repos/${repo}/pulls/${number}`, body, { headers });
+    await this.http.patch(`${toRepoPath(repo)}/pulls/${number}`, body, { headers });
   }
 
   // NOTE: as the installation, with its cached token or a new one once that is due for refresh
@@ -173,6 +170,29 @@ export function toGitHubError(err: unknown): string {
 }
 
 /** GitHub's GraphQL URL for a REST API URL: /graphql beside it, or /api/graphql on Enterprise. */
+// NOTE: a PEM (on one line with \n, as a k8s Secret may hold it) or the PEM base64-encoded, as .env holds it
+export function toPem(key: string): string {
+  if (key.startsWith(GitHub.PEM_PREFIX)) {
+    const pem: string = key.replaceAll(GitHub.ESCAPED_NEWLINE, GitHub.NEWLINE);
+
+    return pem;
+  }
+
+  const decoded: string = Buffer.from(key, GitHub.KEY_ENCODING).toString();
+
+  return decoded;
+}
+
+// NOTE: owner and name encoded, so a repo name can never change which API path is called
+function toRepoPath(repo: string): string {
+  const separator: number = repo.indexOf(GitHub.REPO_SEPARATOR);
+  const owner: string = encodeURIComponent(repo.slice(0, separator));
+  const name: string = encodeURIComponent(repo.slice(separator + 1));
+  const path: string = `/repos/${owner}/${name}`;
+
+  return path;
+}
+
 export function toGraphqlUrl(apiUrl: string): string {
   const base: string = apiUrl.replace(GitHub.TRAILING_SLASHES, Common.EMPTY_STRING);
   const url: string = isEnterprise(base)
