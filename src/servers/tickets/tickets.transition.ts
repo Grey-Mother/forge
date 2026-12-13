@@ -86,18 +86,6 @@ function cancelAndClosePullRequests(state: PipelineState): Transition {
   return { state: { ...state, status: 'cancelled' }, actions: [{ type: 'close_pull_requests' }] };
 }
 
-function isApproved(decision: GateDecision): boolean {
-  const approved: boolean = decision === 'approved';
-
-  return approved;
-}
-
-function isRejected(decision: GateDecision): boolean {
-  const rejected: boolean = decision === 'rejected';
-
-  return rejected;
-}
-
 export function isInProgress(status: TicketStatus): boolean {
   const inProgress: boolean = status === 'in_progress';
 
@@ -216,20 +204,36 @@ function onGateDecided(state: PipelineState, input: GateDecidedInput): Transitio
 }
 
 function onPlanDecided(state: PipelineState, decision: GateDecision): Transition {
-  if (isRejected(decision)) return end(state, 'cancelled');
+  switch (decision) {
+    case 'approved':
+      return requestRun(state, 'build');
+    case 'changes_requested':
+      return requestRun(state, 'plan');
+    case 'rejected':
+      return end(state, 'cancelled');
+    default: {
+      const unhandled: never = decision;
 
-  const next: AgentStation = isApproved(decision) ? 'build' : 'plan';
-
-  return requestRun(state, next);
+      return unhandled;
+    }
+  }
 }
 
 // NOTE: changes requested on code review keeps waiting until fix rounds exist
 function onCodeReviewDecided(state: PipelineState, decision: GateDecision): Transition {
-  if (isRejected(decision)) return cancelAndClosePullRequests(state);
+  switch (decision) {
+    case 'approved':
+      return merge(state);
+    case 'changes_requested':
+      return wait(state);
+    case 'rejected':
+      return cancelAndClosePullRequests(state);
+    default: {
+      const unhandled: never = decision;
 
-  if (isApproved(decision)) return merge(state);
-
-  return wait(state);
+      return unhandled;
+    }
+  }
 }
 
 /**
