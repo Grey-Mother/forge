@@ -297,6 +297,7 @@ export class TicketsModel {
       eq(ticketArtifacts.ticket_id, ticketId),
       eq(ticketArtifacts.artifact_id, artifactId),
     ];
+
     const where: SQL | undefined = and(...conditions);
 
     return where;

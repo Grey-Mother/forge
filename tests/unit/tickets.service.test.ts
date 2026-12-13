@@ -415,7 +415,8 @@ describe('When attaching an artifact to a ticket', function () {
 
   it('should save the last link the limit allows', async function () {
     const expected: AttachedArtifact = { artifact, created: true };
-    countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET - 1);
+    const last: number = Artifacts.MAX_PER_TICKET - 1;
+    countArtifacts.mockResolvedValue(last);
 
     const result: AttachedArtifact = await ticketsService.attachArtifact(ctx, {
       artifact_id: artifact.id,

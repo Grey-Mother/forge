@@ -169,6 +169,7 @@ describe('When deleting an artifact', function () {
     const expected: ConflictError = new ConflictError(
       `Artifact '${artifactId}' is attached to a ticket`,
     );
+
     isAttached.mockResolvedValue(true);
 
     const result: Promise<void> = artifactsService.deleteArtifactById(ctx);
