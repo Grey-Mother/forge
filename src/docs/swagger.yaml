@@ -1171,6 +1171,7 @@ components:
           example: 87
         url:
           type: string
+          format: uri
           example: https://github.com/Grey-Mother/forge/pull/87
         merged:
           type: string
