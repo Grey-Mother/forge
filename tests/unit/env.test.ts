@@ -143,6 +143,7 @@ describe('When loading the environment', function () {
       'LOG_LEVEL',
       'Value "verbose" not in choices [trace,debug,info,warn,error,fatal,silent]',
     );
+
     const loading: Promise<Record<string, unknown>> = loadEnv({ LOG_LEVEL: 'verbose' });
 
     await expect(loading).rejects.toBe(exitError);

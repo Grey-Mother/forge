@@ -75,6 +75,7 @@ describe('When loading the migration environment', function () {
       'LOG_LEVEL',
       'Value "verbose" not in choices [trace,debug,info,warn,error,fatal,silent]',
     );
+
     const loading: Promise<Record<string, unknown>> = loadMigrateEnv({
       DATABASE_URL: databaseUrl,
       LOG_LEVEL: 'verbose',
