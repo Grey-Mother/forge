@@ -29,6 +29,7 @@ describe('TicketsPullRequests', function () {
     setMerged: vi.fn(),
     setMergeError: vi.fn(),
   };
+
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
   let pullRequests: TicketsPullRequests;
   let ticketId: string;

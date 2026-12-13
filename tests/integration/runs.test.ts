@@ -33,13 +33,6 @@ const planResult: Record<string, unknown> = {
   plan_md: '## Goal',
 };
 
-// NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
-let pull: PullRequestRef;
-
-beforeEach(function () {
-  pull = newPullRequest('Grey-Mother/Forge');
-});
-
 // NOTE: an output document as the agent sends it
 function outputOf(
   ticket: Ticket,
@@ -117,6 +110,13 @@ afterAll(async function () {
 });
 
 describe('When a ticket goes through its pipeline', function () {
+  // NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
+  let pull: PullRequestRef;
+
+  beforeEach(function () {
+    pull = newPullRequest('Grey-Mother/Forge');
+  });
+
   it('should run plan, build and review, then wait at code review on R1', async function () {
     // NOTE: created: plan requested
     const created: Ticket = await createTicket('R1');
@@ -213,6 +213,13 @@ describe('When a ticket goes through its pipeline', function () {
 });
 
 describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
+  // NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
+  let pull: PullRequestRef;
+
+  beforeEach(function () {
+    pull = newPullRequest('Grey-Mother/Forge');
+  });
+
   describe('2xx', function () {
     it('should change state once for a duplicate report', async function () {
       const ticket: Ticket = await createTicket('R1');
@@ -380,7 +387,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     );
 
     it('should save the pull requests of a code run, and refuse them to another live ticket', async function () {
-      const { repo, number } = pull;
+      const { repo, number }: PullRequestRef = pull;
       const url: string = `https://github.com/${repo}/pull/${number}`;
       const result: Record<string, unknown> = codeResultOf([pull]);
 
@@ -607,6 +614,13 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
 
 // NOTE: the running app's own sweep fails these runs; the tests only backdate them
 describe('When runs time out', function () {
+  // NOTE: mixed case, as an agent may report it; forge stores the repo lower-cased
+  let pull: PullRequestRef;
+
+  beforeEach(function () {
+    pull = newPullRequest('Grey-Mother/Forge');
+  });
+
   it('should fail an overdue requested run once and retry it', async function () {
     const ticket: Ticket = await createTicket('R1');
     const [planRun] = ticket.stations;

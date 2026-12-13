@@ -43,7 +43,11 @@ describe('GitHubClient', function () {
   }
 
   function tokenRequests(): FakeRequest[] {
-    return github.requests.filter(({ path }) => path.endsWith('/access_tokens'));
+    const requests: FakeRequest[] = github.requests.filter(({ path }) =>
+      path.endsWith('/access_tokens'),
+    );
+
+    return requests;
   }
 
   beforeAll(async function () {

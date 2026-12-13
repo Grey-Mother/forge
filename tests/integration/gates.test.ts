@@ -1,11 +1,6 @@
-import {
-  Gate,
-  GateKind,
-  OpenGate,
-  Ticket,
-  TicketList,
-} from '../../src/servers/tickets/tickets.types';
 import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
+import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
@@ -258,7 +253,7 @@ describe('PATCH /v1/gates/:id', function () {
       const waiting: Ticket = await atPlanApproval();
       const gate: OpenGate = openGateOf(waiting);
       // NOTE: checks the list answers the ticket as GET does, and gives back its gate
-      const listed = async (): Promise<unknown> => {
+      const listed: () => Promise<unknown> = async (): Promise<unknown> => {
         const { stations: _stations, ...summary }: Ticket = await getTicket(waiting.id);
         const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
           { user_id: waiting.user_id },

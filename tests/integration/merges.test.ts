@@ -1,13 +1,17 @@
 import {
+  PullRequestRef,
+  newPullRequest,
+  reviewResultOf,
+  decidedGateOf,
   atCodeReview,
   codeResultOf,
   createTicket,
+  openGateOf,
   getTicket,
-  decidedGateOf,
+  stateOf,
+  succeed,
 } from '../utils/pipeline';
 import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
-import { newPullRequest, openGateOf, PullRequestRef } from '../utils/pipeline';
-import { reviewResultOf, stateOf, succeed } from '../utils/pipeline';
 import githubFake, { FakePullRequest } from '../utils/github';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { Headers } from '../../src/helpers/constants';
@@ -115,6 +119,7 @@ describe('Merging a ticket', function () {
       merged: expect.any(Number),
       merge_error: null,
     });
+
     expect(await DB.getPullRequest(other)).toMatchObject({
       merged: null,
       merge_error: expect.stringContaining('Required status check'),
@@ -289,8 +294,6 @@ describe('Raising risk from a run', function () {
       runs: ['build:succeeded', 'review:succeeded'],
     });
 
-    expect(githubFake.requestsTo('PUT', pull.repo.toLowerCase(), pull.number, '/merge')).toEqual(
-      [],
-    );
+    expect(githubFake.mergesOf(pull)).toEqual([]);
   });
 });
