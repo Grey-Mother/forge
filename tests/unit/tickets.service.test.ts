@@ -1,5 +1,6 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
@@ -8,7 +9,7 @@ import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
@@ -546,5 +547,117 @@ describe('When removing an artifact from a ticket', function () {
     const result: Promise<void> = ticketsService.detachArtifact(ctx);
 
     await expect(result).rejects.toEqual(expected);
+  });
+});
+
+describe('When saving the artifacts of a run report', function () {
+  const create: Mock = vi.fn();
+  const getByUrl: Mock = vi.fn();
+  const artifacts: Mock = vi.fn();
+  const hasArtifact: Mock = vi.fn();
+  const attachArtifact: Mock = vi.fn();
+  const countArtifacts: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { create, getByUrl } as unknown as ArtifactsModel;
+  const model: TicketsModel = {
+    artifacts,
+    hasArtifact,
+    attachArtifact,
+    countArtifacts,
+  } as unknown as TicketsModel;
+  const ticketsService: TicketsService = new TicketsService(
+    {} as TicketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+  );
+
+  let item: CreateArtifactInput;
+  let artifact: Artifact;
+  let ticketId: string;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    ticketId = randomUUID();
+    item = buildArtifactInput();
+    artifact = buildArtifact(item);
+
+    artifacts.mockReturnValue(artifactsModel);
+    hasArtifact.mockResolvedValue(false);
+    countArtifacts.mockResolvedValue(0);
+  });
+
+  it('should save a new artifact and attach it, both as the agent', async function () {
+    create.mockResolvedValue(artifact);
+
+    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    expect(create).toHaveBeenCalledWith(item, Artifacts.AGENT_USER_ID);
+    expect(getByUrl).not.toHaveBeenCalled();
+    expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+  });
+
+  it('should attach the artifact that already has the url', async function () {
+    create.mockResolvedValue(undefined);
+    getByUrl.mockResolvedValue(artifact);
+
+    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    expect(getByUrl).toHaveBeenCalledWith(item.url);
+    expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+  });
+
+  it('should save no new link for an artifact the ticket already has', async function () {
+    create.mockResolvedValue(artifact);
+    hasArtifact.mockResolvedValue(true);
+
+    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    expect(hasArtifact).toHaveBeenCalledWith(ticketId, artifact.id);
+    expect(attachArtifact).not.toHaveBeenCalled();
+  });
+
+  it('should attach each item in the order of the report', async function () {
+    const otherItem: CreateArtifactInput = buildArtifactInput();
+    const other: Artifact = buildArtifact(otherItem);
+    create.mockResolvedValueOnce(other).mockResolvedValueOnce(artifact);
+
+    await ticketsService.saveRunArtifacts(model, ticketId, [otherItem, item]);
+
+    expect(attachArtifact.mock.calls).toEqual([
+      [ticketId, other.id, Artifacts.AGENT_USER_ID],
+      [ticketId, artifact.id, Artifacts.AGENT_USER_ID],
+    ]);
+  });
+
+  it('should reject with ConflictError when the ticket is full', async function () {
+    const expected: ConflictError = new ConflictError(
+      `Ticket '${ticketId}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
+    );
+
+    create.mockResolvedValue(artifact);
+    countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
+
+    const saved: Promise<void> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    await expect(saved).rejects.toEqual(expected);
+    expect(attachArtifact).not.toHaveBeenCalled();
+  });
+
+  it('should fail when the artifact of a taken url is gone before it is read', async function () {
+    const expected: Error = new Error('An artifact of the report was deleted during the report');
+    create.mockResolvedValue(undefined);
+    getByUrl.mockResolvedValue(undefined);
+
+    const saved: Promise<void> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    await expect(saved).rejects.toEqual(expected);
+    expect(attachArtifact).not.toHaveBeenCalled();
+  });
+
+  it('should write nothing for an empty list', async function () {
+    await ticketsService.saveRunArtifacts(model, ticketId, []);
+
+    expect(create).not.toHaveBeenCalled();
+    expect(attachArtifact).not.toHaveBeenCalled();
   });
 });

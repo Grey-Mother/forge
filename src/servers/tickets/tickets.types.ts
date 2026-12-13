@@ -465,14 +465,7 @@ export interface Recorded {
   run: StationRecord;
   // NOTE: false when the report was a no-op: a repeat, an ended run or a cancelled ticket
   changed: boolean;
-  // NOTE: one per artifact of the report, in its order; empty when the report saved none
-  artifacts: Artifact[];
   applied?: Applied;
-}
-
-// NOTE: mirrors RunReported in swagger.yaml: the run after the report, with the artifacts it saved
-export interface RunReported extends StationRecord {
-  artifacts: Artifact[];
 }
 
 // NOTE: a report checked against the run's agent type, with what forge reads from a succeeded run

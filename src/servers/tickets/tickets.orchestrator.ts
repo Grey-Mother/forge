@@ -1,13 +1,16 @@
 import {
+  reportedArtifactsSchema,
   ReportedPullRequest,
   CreateTicketInput,
   MergedPullRequest,
+  ReportedArtifacts,
   DecideGateInput,
   PipelineTicket,
   EndedRunStatus,
   CheckedReport,
   RunEndedInput,
   StationRecord,
+  RunReportBody,
   RISK_LEVELS,
   OverdueRun,
   RunReport,
@@ -24,19 +27,21 @@ import {
   Run,
 } from './tickets.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { NotFoundError, toLoggable } from '../../helpers/errors';
-import { Headers, RunReasons } from '../../helpers/constants';
+import { BadRequestError, NotFoundError, toLoggable } from '../../helpers/errors';
+import { stripNul, stripNulFromDocument } from '../../helpers/utils';
+import { Headers, RunReasons, Runs } from '../../helpers/constants';
+import { CreateArtifactInput } from '../artifacts/artifacts.types';
 import { apply, isDone, logFields } from './tickets.pipeline';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsGitHubHook } from './tickets.github-hook';
-import { saveRunArtifacts } from './tickets.run-artifacts';
-import { Artifact } from '../artifacts/artifacts.types';
 import { checkReport } from './tickets.run-output';
+import { TicketsService } from './tickets.service';
 import { TicketsMerges } from './tickets.merges';
 import { TicketsModel } from './tickets.model';
 import { TicketsGates } from './tickets.gates';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
+import { ZodSafeParseResult } from 'zod';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 
@@ -58,6 +63,7 @@ export class TicketsOrchestrator {
 
   constructor(
     private readonly ticketsModel: TicketsModel,
+    private readonly ticketsService: TicketsService,
     private readonly merges: TicketsMerges,
     private readonly gates: TicketsGates,
     private readonly hook: TicketsGitHubHook,
@@ -84,9 +90,10 @@ export class TicketsOrchestrator {
    * cancelled ticket a logged no-op. Otherwise the report's artifacts are saved and attached to the
    * ticket, the run is updated, and a run that ended moves the ticket on, unless the ticket is done.
    */
-  async reportRun(ctx: Context, report: RunReport): Promise<Recorded> {
+  async reportRun(ctx: Context, body: RunReportBody): Promise<Recorded> {
     const context: RequestContext = ctx.context;
     const { id: ticketId, run_id: runId } = ctx.params;
+    const report: RunReport = this.toReport(body);
 
     const recorded: Recorded = await this.ticketsModel.transaction(async (model) => {
       const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
@@ -241,15 +248,16 @@ export class TicketsOrchestrator {
     };
 
     if (this.isIgnored(ticket, run, reported, log)) {
-      const ignored: Recorded = { run: this.toRecord(run), changed: false, artifacts: [] };
+      const ignored: Recorded = { run: this.toRecord(run), changed: false };
 
       return ignored;
     }
 
-    const artifacts: Artifact[] = await saveRunArtifacts(model, ticket.id, reported.artifacts);
+    await this.ticketsService.saveRunArtifacts(model, ticket.id, reported.artifacts ?? []);
+
     const checked: CheckedReport = await checkReport(model, ticket, run, reported, log);
     const updated: Run = await model.updateRun(run.id, checked.report);
-    const recorded: Recorded = { run: this.toRecord(updated), changed: true, artifacts };
+    const recorded: Recorded = { run: this.toRecord(updated), changed: true };
     const { status } = checked.report;
 
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
@@ -283,6 +291,48 @@ export class TicketsOrchestrator {
     const applied: Applied = await apply(model, context, current, input, checked.report.reason);
 
     return applied;
+  }
+
+  /**
+   * A running report carries nothing else. An ended one is the run's output document, and its error
+   * the run's reason, cut to Runs.MAX_REASON_LENGTH; a succeeded run has no reason. U+0000 is
+   * dropped from both, since Postgres cannot store it. Its `result.artifacts` are passed on to be
+   * saved; on a running report they are a 400.
+   */
+  private toReport(body: RunReportBody): RunReport {
+    const { status, error } = body;
+    const reason: string = stripNul(error ?? '').slice(0, Runs.MAX_REASON_LENGTH);
+    const hasEnded: boolean = isEnded(status);
+    const keepsReason: boolean = hasEnded && status !== 'succeeded' && reason.length > 0;
+    const artifacts: CreateArtifactInput[] | undefined = this.readArtifacts(body, hasEnded);
+
+    const report: RunReport = {
+      status,
+      ...(hasEnded && { output: stripNulFromDocument(body) }),
+      ...(keepsReason && { reason }),
+      ...(artifacts && { artifacts }),
+    };
+
+    return report;
+  }
+
+  // NOTE: swagger validated the items but cannot state a rule between `status` and `result`
+  private readArtifacts(body: RunReportBody, hasEnded: boolean): CreateArtifactInput[] | undefined {
+    const parsed: ZodSafeParseResult<ReportedArtifacts> = reportedArtifactsSchema.safeParse(
+      body.result,
+    );
+    const artifacts: CreateArtifactInput[] | undefined = parsed.data?.artifacts;
+    const isRunningWithArtifacts: boolean = !hasEnded && this.hasArtifacts(artifacts);
+
+    if (isRunningWithArtifacts) {
+      throw new BadRequestError('A running report cannot have result.artifacts');
+    }
+
+    return artifacts;
+  }
+
+  private hasArtifacts(artifacts?: CreateArtifactInput[]): boolean {
+    return artifacts !== undefined;
   }
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one

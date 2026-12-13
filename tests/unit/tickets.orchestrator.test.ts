@@ -6,6 +6,7 @@ import {
   PipelineTicket,
   GATE_STATIONS,
   StationRecord,
+  RunReportBody,
   TicketState,
   RunReport,
   OpenGate,
@@ -16,19 +17,19 @@ import {
   Run,
 } from '../../src/servers/tickets/tickets.types';
 import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { TicketsGitHubHook } from '../../src/servers/tickets/tickets.github-hook';
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsMerges } from '../../src/servers/tickets/tickets.merges';
-import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsGates } from '../../src/servers/tickets/tickets.gates';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
+import { buildArtifactInput } from '../utils/builders';
 import { buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
@@ -67,10 +68,6 @@ describe('TicketsOrchestrator', function () {
     updateRun: vi.fn(),
     createGate: vi.fn(),
     listOverdueRuns: vi.fn(),
-    artifacts: vi.fn(),
-    hasArtifact: vi.fn(),
-    attachArtifact: vi.fn(),
-    countArtifacts: vi.fn(),
     upsertPullRequests: vi.fn(),
     updateRisk: vi.fn(),
     decideGate: vi.fn(),
@@ -83,6 +80,7 @@ describe('TicketsOrchestrator', function () {
     listHeldByLiveTickets: vi.fn(),
   };
   const publishStationRequested = vi.fn();
+  const saveRunArtifacts = vi.fn();
   // NOTE: the pull request a code run reports by default, and a review's approval of it
   const reportedPull: ReportedPullRequest = {
     repo: 'Grey-Mother/forge',
@@ -111,8 +109,8 @@ describe('TicketsOrchestrator', function () {
     return ctx as unknown as Context;
   }
 
-  function report(ticket: PipelineTicket, run: Run, reported: RunReport): Promise<Recorded> {
-    return orchestrator.reportRun(requestFor(ticket.id, run.id), reported);
+  function report(ticket: PipelineTicket, run: Run, body: RunReportBody): Promise<Recorded> {
+    return orchestrator.reportRun(requestFor(ticket.id, run.id), body);
   }
 
   // NOTE: the ticket the model reads under the lock, and its run as the update answers it
@@ -127,12 +125,21 @@ describe('TicketsOrchestrator', function () {
   // NOTE: an orchestrator wired as index.ts wires it, on the mocked model, service and pull requests
   function wire(): TicketsOrchestrator {
     const ticketsModel: TicketsModel = model as unknown as TicketsModel;
-    const service: TicketsService = { publishStationRequested } as unknown as TicketsService;
+    const service: TicketsService = {
+      publishStationRequested,
+      saveRunArtifacts,
+    } as unknown as TicketsService;
     const pulls: TicketsPullRequests = pullRequests as unknown as TicketsPullRequests;
     const merges: TicketsMerges = new TicketsMerges(ticketsModel, service, pulls);
     const gates: TicketsGates = new TicketsGates(ticketsModel, merges);
     const hook: TicketsGitHubHook = new TicketsGitHubHook(ticketsModel, merges);
-    const wired: TicketsOrchestrator = new TicketsOrchestrator(ticketsModel, merges, gates, hook);
+    const wired: TicketsOrchestrator = new TicketsOrchestrator(
+      ticketsModel,
+      service,
+      merges,
+      gates,
+      hook,
+    );
 
     return wired;
   }
@@ -271,11 +278,7 @@ describe('TicketsOrchestrator', function () {
 
       const reported: Recorded = await report(ticket, run, { status: 'running' });
 
-      expect(reported).toEqual({
-        run: { ...toRecord(run), status: 'running' },
-        changed: true,
-        artifacts: [],
-      });
+      expect(reported).toEqual({ run: { ...toRecord(run), status: 'running' }, changed: true });
       expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, false);
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'running' });
       expect(model.updateState).not.toHaveBeenCalled();
@@ -296,7 +299,7 @@ describe('TicketsOrchestrator', function () {
 
         const reported: Recorded = await report(ticket, run, { status: stored });
 
-        expect(reported).toEqual({ run: toRecord(run), changed: false, artifacts: [] });
+        expect(reported).toEqual({ run: toRecord(run), changed: false });
         expect(model.updateRun).not.toHaveBeenCalled();
         expect(logger.warn).not.toHaveBeenCalled();
       },
@@ -334,7 +337,7 @@ describe('TicketsOrchestrator', function () {
 
         const reported: Recorded = await report(ticket, run, { status: reportedStatus });
 
-        expect(reported).toEqual({ run: toRecord(run), changed: false, artifacts: [] });
+        expect(reported).toEqual({ run: toRecord(run), changed: false });
         expect(model.updateRun).not.toHaveBeenCalled();
         expect(model.updateState).not.toHaveBeenCalled();
         expect(publishStationRequested).not.toHaveBeenCalled();
@@ -352,43 +355,140 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
-    describe('with artifacts', function () {
-      const create = vi.fn();
+    it('should record a running report with nothing else', async function () {
+      const run: Run = buildRun({ status: 'requested' });
+      const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'running', error: 'ignored' });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, { status: 'running' });
+    });
+
+    it('should keep the error of a failed run as its reason, cut to 2,000 characters', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const body: RunReportBody = { status: 'failed', error: 'e'.repeat(3_000) };
+
+      reads(ticket);
+
+      await report(ticket, run, body);
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+        status: 'failed',
+        output: body,
+        reason: 'e'.repeat(2_000),
+      });
+    });
+
+    it('should give a succeeded run no reason, even with an error', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R2' },
+        stations: [run],
+      });
+      const body: RunReportBody = { status: 'succeeded', error: 'a warning' };
+
+      reads(ticket);
+
+      await report(ticket, run, body);
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+        status: 'succeeded',
+        output: body,
+      });
+    });
+
+    it('should drop U+0000 from the output document and the reason', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const body: RunReportBody = {
+        status: 'incomplete',
+        error: 'stopped\u0000',
+        result: { 'log\u0000': ['a\u0000b'] },
+      };
+
+      reads(ticket);
+
+      await report(ticket, run, body);
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+        status: 'incomplete',
+        output: { status: 'incomplete', error: 'stopped', result: { log: ['ab'] } },
+        reason: 'stopped',
+      });
+    });
+
+    describe('with result.artifacts', function () {
       let item: CreateArtifactInput;
-      let artifact: Artifact;
       let run: Run;
 
       beforeEach(function () {
         item = buildArtifactInput();
-        artifact = buildArtifact(item);
         run = buildRun({ name: 'plan', status: 'running' });
-
-        create.mockReset();
-        create.mockResolvedValue(artifact);
-        model.artifacts.mockReturnValue({ create });
-        model.hasArtifact.mockResolvedValue(false);
-        model.countArtifacts.mockResolvedValue(1);
       });
 
-      it('should save and attach them before it updates the run, and return them', async function () {
+      it('should save them before it updates the run, and keep them in the output', async function () {
         const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
-        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
+        const body: RunReportBody = { status: 'succeeded', result: { artifacts: [item] } };
 
         reads(ticket);
 
-        const reported: Recorded = await report(ticket, run, ended);
-        const [attachOrder]: number[] = model.attachArtifact.mock.invocationCallOrder;
+        await report(ticket, run, body);
+
+        const [saveOrder]: number[] = saveRunArtifacts.mock.invocationCallOrder;
         const [updateOrder]: number[] = model.updateRun.mock.invocationCallOrder;
 
-        expect(reported.artifacts).toEqual([artifact]);
-        expect(model.attachArtifact).toHaveBeenCalledExactlyOnceWith(
-          ticket.id,
-          artifact.id,
-          Artifacts.AGENT_USER_ID,
-        );
-        expect(attachOrder).toBeLessThan(updateOrder);
-        expect(publishStationRequested).not.toHaveBeenCalled();
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+          status: 'succeeded',
+          output: body,
+          artifacts: [item],
+        });
+        expect(saveOrder).toBeLessThan(updateOrder);
       });
+
+      it.each([
+        { name: 'no result', result: undefined },
+        { name: 'a result without artifacts', result: { title: 'Plan' } },
+        { name: 'a result that is not an object', result: 'Plan' },
+        { name: 'a result that is a list', result: ['Plan'] },
+      ])('should save none for $name', async function ({ result }) {
+        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'succeeded', result });
+
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, []);
+      });
+
+      it.each([
+        { name: 'an empty list', count: 0 },
+        { name: 'one artifact', count: 1 },
+      ])(
+        'should refuse a running report with $name, and record nothing',
+        async function ({ count }) {
+          const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+          const artifacts: CreateArtifactInput[] = [item].slice(0, count);
+          const expected: BadRequestError = new BadRequestError(
+            'A running report cannot have result.artifacts',
+          );
+
+          reads(ticket);
+
+          const reported: Promise<Recorded> = report(ticket, run, {
+            status: 'running',
+            result: { artifacts },
+          });
+
+          await expect(reported).rejects.toEqual(expected);
+          expect(model.transaction).not.toHaveBeenCalled();
+          expect(saveRunArtifacts).not.toHaveBeenCalled();
+        },
+      );
 
       it.each([
         { name: 'a cancelled ticket', stored: 'requested', ticketStatus: 'cancelled' },
@@ -401,29 +501,26 @@ describe('TicketsOrchestrator', function () {
           stations: [ignored],
         });
 
-        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
-
         reads(ticket);
 
-        const reported: Recorded = await report(ticket, ignored, ended);
+        await report(ticket, ignored, { status: 'succeeded', result: { artifacts: [item] } });
 
-        expect(reported).toEqual({ run: toRecord(ignored), changed: false, artifacts: [] });
-        expect(model.artifacts).not.toHaveBeenCalled();
-        expect(model.attachArtifact).not.toHaveBeenCalled();
+        expect(saveRunArtifacts).not.toHaveBeenCalled();
       });
 
-      it('should refuse a report that leaves the ticket over its limit, and keep the run open', async function () {
+      it('should keep the run open when the ticket cannot take them', async function () {
         const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
-        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
-        const count: number = Artifacts.MAX_PER_TICKET + 1;
         const expected: ConflictError = new ConflictError(
-          `Ticket '${ticket.id}' would have ${count} artifacts; the limit is ${Artifacts.MAX_PER_TICKET}`,
+          `Ticket '${ticket.id}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
         );
 
         reads(ticket);
-        model.countArtifacts.mockResolvedValue(count);
+        saveRunArtifacts.mockRejectedValue(expected);
 
-        const reported: Promise<Recorded> = report(ticket, run, ended);
+        const reported: Promise<Recorded> = report(ticket, run, {
+          status: 'succeeded',
+          result: { artifacts: [item] },
+        });
 
         await expect(reported).rejects.toEqual(expected);
         expect(model.updateRun).not.toHaveBeenCalled();
@@ -438,22 +535,15 @@ describe('TicketsOrchestrator', function () {
           stations: [run],
         });
 
-        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
-
         reads(ticket);
 
-        const reported: Recorded = await report(ticket, run, ended);
-
-        expect(reported).toEqual({
-          run: { ...toRecord(run), status: 'succeeded' },
-          changed: true,
-          artifacts: [artifact],
+        const reported: Recorded = await report(ticket, run, {
+          status: 'succeeded',
+          result: { artifacts: [item] },
         });
-        expect(model.attachArtifact).toHaveBeenCalledExactlyOnceWith(
-          ticket.id,
-          artifact.id,
-          Artifacts.AGENT_USER_ID,
-        );
+
+        expect(reported).toEqual({ run: { ...toRecord(run), status: 'succeeded' }, changed: true });
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
         expect(model.updateState).not.toHaveBeenCalled();
       });
     });
@@ -474,14 +564,13 @@ describe('TicketsOrchestrator', function () {
 
         reads(ticket);
 
-        const reported: Recorded = await report(ticket, run, { status, output });
+        const reported: Recorded = await report(ticket, run, { ...output, status });
 
-        expect(reported).toEqual({
-          run: { ...toRecord(run), status },
-          changed: true,
-          artifacts: [],
+        expect(reported).toEqual({ run: { ...toRecord(run), status }, changed: true });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+          status,
+          output: { ...output, status },
         });
-        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, { status, output });
         expect(model.updateState).not.toHaveBeenCalled();
         expect(model.createRun).not.toHaveBeenCalled();
         expect(publishStationRequested).not.toHaveBeenCalled();
@@ -521,7 +610,7 @@ describe('TicketsOrchestrator', function () {
       reads(ticket);
       model.upsertPullRequests.mockResolvedValue([taken]);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(logger.warn).toHaveBeenCalledWith(
         {
@@ -555,7 +644,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
       expect(model.upsertPullRequests).toHaveBeenCalledExactlyOnceWith(ticket.id, run.id, [
@@ -594,7 +683,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'failed', reason: 'oom' });
+      await report(ticket, run, { status: 'failed', error: 'oom' });
 
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'plan', 2);
     });
@@ -609,7 +698,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, second, { status: 'failed', reason: 'model error' });
+      await report(ticket, second, { status: 'failed', error: 'model error' });
 
       expect(model.updateState).toHaveBeenCalledWith(
         ticket.id,
@@ -634,9 +723,13 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'failed', reason });
+      await report(ticket, run, { status: 'failed', error: reason });
 
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'failed', reason });
+      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
+        status: 'failed',
+        output: { status: 'failed', error: reason },
+        reason,
+      });
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ reason: reason.slice(0, 200) }),
         'Ticket moved',
@@ -668,7 +761,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output: {} });
+      await report(ticket, run, { status: 'succeeded' });
 
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
       expect(model.updateState).toHaveBeenCalledWith(
@@ -697,7 +790,7 @@ describe('TicketsOrchestrator', function () {
         buildPullRequest({ number: 88 }),
       ]);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.createGate).toHaveBeenCalledWith(ticket.id, 'code_review');
       expect(model.updateState).toHaveBeenCalledWith(
@@ -718,7 +811,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.createGate).not.toHaveBeenCalled();
       expect(model.createRun).not.toHaveBeenCalled();
@@ -752,7 +845,7 @@ describe('TicketsOrchestrator', function () {
         buildPullRequest({ number: 88 }),
       ]);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(pullRequests.merge).not.toHaveBeenCalled();
       expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
@@ -789,7 +882,7 @@ describe('TicketsOrchestrator', function () {
 
         reads(ticket);
 
-        await report(ticket, run, { status: 'succeeded', output });
+        await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(pullRequests.merge).not.toHaveBeenCalled();
         expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
@@ -816,12 +909,12 @@ describe('TicketsOrchestrator', function () {
 
         reads(ticket);
 
-        const reported: Recorded = await report(ticket, run, { status: 'succeeded', output });
+        const reported: Recorded = await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(reported.changed).toBe(true);
         expect(model.updateRun).toHaveBeenCalledWith(run.id, {
           status: 'failed',
-          output,
+          output: { ...output, status: 'succeeded' },
           reason: 'invalid review output',
         });
         expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'review', 2);
@@ -869,12 +962,12 @@ describe('TicketsOrchestrator', function () {
 
         reads(ticket);
 
-        const reported: Recorded = await report(ticket, run, { status: 'succeeded', output });
+        const reported: Recorded = await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(reported.changed).toBe(true);
         expect(model.updateRun).toHaveBeenCalledWith(run.id, {
           status: 'failed',
-          output,
+          output: { ...output, status: 'succeeded' },
           reason: 'invalid code output',
         });
         expect(model.upsertPullRequests).not.toHaveBeenCalled();
@@ -894,14 +987,14 @@ describe('TicketsOrchestrator', function () {
       reads(ticket);
       model.listHeldByLiveTickets.mockResolvedValue([buildPullRequest()]);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.listHeldByLiveTickets).toHaveBeenCalledExactlyOnceWith(ticket.id, [
         reportedPull,
       ]);
       expect(model.updateRun).toHaveBeenCalledWith(run.id, {
         status: 'failed',
-        output,
+        output: { ...output, status: 'succeeded' },
         reason: 'invalid code output',
       });
       expect(model.upsertPullRequests).not.toHaveBeenCalled();
@@ -917,7 +1010,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await expect(report(ticket, run, { status: 'succeeded', output: {} })).rejects.toBeInstanceOf(
+      await expect(report(ticket, run, { status: 'succeeded' })).rejects.toBeInstanceOf(
         ConflictError,
       );
 
@@ -966,7 +1059,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
         level: 'R2',
@@ -994,7 +1087,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
         level: 'R1',
@@ -1023,7 +1116,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, codeRun, { status: 'succeeded', output });
+      await report(ticket, codeRun, { ...output, status: 'succeeded' });
 
       expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, raised);
       expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, 'review', 1);
@@ -1038,8 +1131,8 @@ describe('TicketsOrchestrator', function () {
       reads(atReview);
 
       await report(atReview, reviewRun, {
+        ...outputWith({ reviews: [approve] }),
         status: 'succeeded',
-        output: outputWith({ reviews: [approve] }),
       });
 
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(atReview.id, 'code_review');
@@ -1065,7 +1158,7 @@ describe('TicketsOrchestrator', function () {
 
         reads(ticket);
 
-        await report(ticket, run, { status: 'succeeded', output });
+        await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
         expect(model.updateRisk).not.toHaveBeenCalled();
@@ -1087,7 +1180,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.updateRisk).not.toHaveBeenCalled();
       expect(model.updateState).toHaveBeenCalledWith(
@@ -1119,7 +1212,7 @@ describe('TicketsOrchestrator', function () {
 
       reads(ticket);
 
-      await report(ticket, run, { status, output });
+      await report(ticket, run, { ...output, status });
 
       expect(model.updateRisk).not.toHaveBeenCalled();
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
@@ -1296,7 +1389,7 @@ describe('TicketsOrchestrator', function () {
     it('should finish the ticket at deploy once every pull request merged', async function () {
       const { ticket, run, output } = approving();
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.transaction).toHaveBeenCalledTimes(2);
       expect(model.getByIdForUpdate).toHaveBeenLastCalledWith(ticket.id, false);
@@ -1314,7 +1407,7 @@ describe('TicketsOrchestrator', function () {
       pullRequests.merge.mockResolvedValue(false);
       model.listPullRequests.mockResolvedValue([buildPullRequest()]);
 
-      await report(ticket, run, { status: 'succeeded', output });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
       expect(model.updateState).toHaveBeenLastCalledWith(
         ticket.id,
@@ -1336,7 +1429,9 @@ describe('TicketsOrchestrator', function () {
         model.listPullRequests.mockResolvedValue([buildPullRequest()]);
         model.listPullRequests.mockResolvedValue([buildPullRequest()]);
 
-        await expect(report(ticket, run, { status: 'succeeded', output })).resolves.toMatchObject({
+        await expect(
+          report(ticket, run, { ...output, status: 'succeeded' }),
+        ).resolves.toMatchObject({
           changed: true,
         });
 
@@ -1355,7 +1450,7 @@ describe('TicketsOrchestrator', function () {
 
       pullRequests.merge.mockRejectedValue(err);
 
-      await expect(report(ticket, run, { status: 'succeeded', output })).resolves.toMatchObject({
+      await expect(report(ticket, run, { ...output, status: 'succeeded' })).resolves.toMatchObject({
         changed: true,
       });
 

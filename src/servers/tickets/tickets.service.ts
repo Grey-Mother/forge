@@ -2,6 +2,7 @@ import { StationRecord, StationRequested, Ticket, TicketFilters } from './ticket
 import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
 import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
+import { Artifact, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -9,7 +10,6 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
-import { Artifact } from '../artifacts/artifacts.types';
 import { pipelineOf } from './tickets.transition';
 import { RiskPipeline } from './tickets.types';
 import { TicketsModel } from './tickets.model';
@@ -106,6 +106,25 @@ export class TicketsService {
   }
 
   /**
+   * Saves the artifacts of a run report and attaches them to the ticket, inside the transaction
+   * that records the report: going over Artifacts.MAX_PER_TICKET throws and rolls it all back.
+   */
+  async saveRunArtifacts(
+    model: TicketsModel,
+    ticketId: string,
+    items: CreateArtifactInput[],
+  ): Promise<void> {
+    const artifactsModel: ArtifactsModel = model.artifacts();
+
+    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
+    for (const item of items) {
+      const artifact: Artifact = await this.createOrGetArtifact(artifactsModel, item);
+
+      await this.attachOnce(model, ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+    }
+  }
+
+  /**
    * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
    * ticket_key, so the events of one ticket go to the same partition.
    */
@@ -167,6 +186,25 @@ export class TicketsService {
 
   private isFull(count: number): boolean {
     return count >= Artifacts.MAX_PER_TICKET;
+  }
+
+  // NOTE: insert first, so the unique constraint settles parallel saves of one url
+  private async createOrGetArtifact(
+    artifactsModel: ArtifactsModel,
+    item: CreateArtifactInput,
+  ): Promise<Artifact> {
+    const created: Artifact | undefined = await artifactsModel.create(
+      item,
+      Artifacts.AGENT_USER_ID,
+    );
+
+    if (created) return created;
+
+    const existing: Artifact | undefined = await artifactsModel.getByUrl(item.url);
+
+    if (!existing) throw new Error('An artifact of the report was deleted during the report');
+
+    return existing;
   }
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan
