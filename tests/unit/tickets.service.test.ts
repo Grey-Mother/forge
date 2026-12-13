@@ -3,6 +3,7 @@ import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
@@ -43,6 +44,7 @@ describe('When publishing station.requested', function () {
   const ticketsService: TicketsService = new TicketsService(
     {} as TicketsModel,
     {} as ArtifactsModel,
+    {} as ArtifactsService,
     producer,
   );
 
@@ -138,6 +140,7 @@ describe('When getting the input of a run', function () {
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
     {} as ArtifactsModel,
+    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -300,6 +303,7 @@ describe('When listing tickets', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
+    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -353,6 +357,7 @@ describe('When deleting a ticket', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
+    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -405,6 +410,7 @@ describe('When attaching an artifact to a ticket', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
+    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -513,6 +519,7 @@ describe('When removing an artifact from a ticket', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
+    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -564,9 +571,11 @@ describe('When saving the artifacts of a run report', function () {
     attachArtifact,
     countArtifacts,
   } as unknown as TicketsModel;
+
   const ticketsService: TicketsService = new TicketsService(
     {} as TicketsModel,
     {} as ArtifactsModel,
+    new ArtifactsService({} as ArtifactsModel),
     {} as KafkaProducer,
   );
 
@@ -616,16 +625,18 @@ describe('When saving the artifacts of a run report', function () {
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
-  it('should attach each item in the order of the report', async function () {
-    const otherItem: CreateArtifactInput = buildArtifactInput();
-    const other: Artifact = buildArtifact(otherItem);
-    create.mockResolvedValueOnce(other).mockResolvedValueOnce(artifact);
+  it('should save the items sorted by url, keeping the first of a repeated url', async function () {
+    const later: CreateArtifactInput = { ...item, url: `https://b.example.com/${randomUUID()}` };
+    const earlier: CreateArtifactInput = { ...item, url: `https://a.example.com/${randomUUID()}` };
+    const repeat: CreateArtifactInput = { ...later, name: 'Repeat' };
 
-    await ticketsService.saveRunArtifacts(model, ticketId, [otherItem, item]);
+    create.mockImplementation(async (input: CreateArtifactInput) => buildArtifact(input));
 
-    expect(attachArtifact.mock.calls).toEqual([
-      [ticketId, other.id, Artifacts.AGENT_USER_ID],
-      [ticketId, artifact.id, Artifacts.AGENT_USER_ID],
+    await ticketsService.saveRunArtifacts(model, ticketId, [later, earlier, repeat]);
+
+    expect(create.mock.calls).toEqual([
+      [earlier, Artifacts.AGENT_USER_ID],
+      [later, Artifacts.AGENT_USER_ID],
     ]);
   });
 
@@ -644,7 +655,7 @@ describe('When saving the artifacts of a run report', function () {
   });
 
   it('should fail when the artifact of a taken url is gone before it is read', async function () {
-    const expected: Error = new Error('An artifact of the report was deleted during the report');
+    const expected: Error = new Error(`Artifact with url '${item.url}' was deleted during create`);
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(undefined);
 
