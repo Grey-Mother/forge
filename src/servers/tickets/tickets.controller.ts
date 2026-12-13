@@ -115,7 +115,7 @@ export class TicketsController {
     const { result }: RunReportBody = body;
     const parsed: ZodSafeParseResult<ReportedArtifacts> = reportedArtifactsSchema.safeParse(result);
     const artifacts: CreateArtifactInput[] | undefined = parsed.data?.artifacts;
-    const isRunningWithArtifacts: boolean = !hasEnded && this.isSent(artifacts);
+    const isRunningWithArtifacts: boolean = !hasEnded && this.hasArtifacts(artifacts);
 
     if (isRunningWithArtifacts) {
       throw new BadRequestError('A running report cannot have result.artifacts');
@@ -124,7 +124,7 @@ export class TicketsController {
     return artifacts;
   }
 
-  private isSent(artifacts?: CreateArtifactInput[]): boolean {
+  private hasArtifacts(artifacts?: CreateArtifactInput[]): boolean {
     return artifacts !== undefined;
   }
 }

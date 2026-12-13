@@ -4,12 +4,7 @@ import { ConflictError } from '../../helpers/errors';
 import { Artifacts } from '../../helpers/constants';
 import { TicketsModel } from './tickets.model';
 
-/**
- * Saves the artifacts of a run report and attaches them to the run's ticket, as the agent. Only
- * useful inside the transaction that records the report, on its `model`: a ticket left with more
- * than Artifacts.MAX_PER_TICKET artifacts throws, which rolls the whole report back. Answers one
- * artifact per item, in the order of the report.
- */
+// NOTE: only inside the transaction that records the report: going over the limit throws and rolls it all back
 export async function saveRunArtifacts(
   model: TicketsModel,
   ticketId: string,
@@ -47,8 +42,7 @@ async function saveOne(
   return artifact;
 }
 
-// NOTE: the insert goes first, so the unique constraint settles parallel saves of one url; an
-// artifact that has the url is answered as it is
+// NOTE: insert first, so the unique constraint settles parallel saves of one url
 async function createOrGet(
   artifactsModel: ArtifactsModel,
   item: CreateArtifactInput,

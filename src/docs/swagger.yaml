@@ -1137,8 +1137,7 @@ components:
           type: string
           nullable: true
           example: null
-        # NOTE: no type and not required on purpose; only `artifacts` is checked, and only when
-        # `result` is an object.
+        # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
           description: What the run made. Forge checks only `artifacts`; the rest belongs to the agent.
           properties:

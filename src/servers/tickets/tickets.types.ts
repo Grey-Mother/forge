@@ -209,12 +209,12 @@ export const reportedArtifactsSchema = z
 
 export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
 
-// NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not
-// succeed, `artifacts` what the run made, to save and attach to the ticket
+// NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not succeed
 export interface RunReport {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
+  // NOTE: what the run made, to save and attach to the ticket
   artifacts?: CreateArtifactInput[];
 }
 
