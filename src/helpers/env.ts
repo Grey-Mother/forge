@@ -1,4 +1,4 @@
-import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
+import { cleanEnv, str, num, bool, url, makeValidator, RequiredValidatorSpec } from 'envalid';
 import { Common } from './constants';
 import dotenv from 'dotenv';
 
@@ -52,6 +52,14 @@ const env = cleanEnv(process.env, {
   // A run still running this long after it started is failed (ms). At least the Job's 55-minute
   // deadline, or the sweep would fail runs the pod is still working on.
   RUN_RUNNING_TIMEOUT: intBetween(3_300_000, Common.MAX_TIMER_DELAY),
+  // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
+  RUN_MERGE_TIMEOUT: intBetween(60_000, Common.MAX_TIMER_DELAY),
+  GITHUB_APP_ID: str(),
+  GITHUB_ORG: str(),
+  GITHUB_APP_PRIVATE_KEY: str(),
+  GITHUB_API_URL: url(),
+  // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
+  GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
 });
 
 export { env };
