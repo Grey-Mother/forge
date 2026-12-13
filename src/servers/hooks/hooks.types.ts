@@ -8,7 +8,7 @@ export const pullRequestEventSchema = z
       .object({
         number: z.number(),
         merged: z.boolean(),
-        merged_by: z.object({ login: z.string() }).loose().nullable(),
+        merged_by: z.object({ login: z.string() }).loose().nullish(),
       })
       .loose(),
     repository: z.object({ full_name: z.string() }).loose(),

@@ -87,22 +87,33 @@ describe('POST /v1/hooks/github', function () {
       expect(githubFake.requests).toEqual([]);
     });
 
-    it('should close the code_review gate as github when GitHub names no one who merged', async function () {
-      const waiting: Ticket = await atCodeReview([pull]);
-      const gate: OpenGate = openGateOf(waiting);
-      const { status, data: body }: AxiosResponse<unknown> = await deliver(
-        pullRequestEvent(pull, null),
-      );
+    it.each([
+      { name: 'null', omit: false },
+      { name: 'left out', omit: true },
+    ])(
+      'should close the code_review gate as github when merged_by is $name',
+      async function ({ omit }) {
+        const waiting: Ticket = await atCodeReview([pull]);
+        const gate: OpenGate = openGateOf(waiting);
+        const event: Record<string, Record<string, unknown>> = JSON.parse(
+          pullRequestEvent(pull, null),
+        );
 
-      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
-      expect(stateOf(await getTicket(waiting.id))).toMatchObject({ status: 'done' });
-      const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
+        if (omit) delete event.pull_request.merged_by;
 
-      expect({ status: read.status, body: read.data }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: decidedGateOf(waiting, gate, 'approved', 'github'),
-      });
-    });
+        const sent: string = JSON.stringify(event);
+        const { status, data: body }: AxiosResponse<unknown> = await deliver(sent);
+
+        expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
+        expect(stateOf(await getTicket(waiting.id))).toMatchObject({ status: 'done' });
+        const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
+
+        expect({ status: read.status, body: read.data }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: decidedGateOf(waiting, gate, 'approved', 'github'),
+        });
+      },
+    );
 
     it('should take a delivery without X-Request-Id and answer with X-GitHub-Delivery as the request id', async function () {
       const sent: AxiosResponse<unknown> = await deliver(pullRequestEvent(pull, login), {

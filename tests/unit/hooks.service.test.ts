@@ -51,10 +51,7 @@ describe('HooksService', function () {
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
       {
         context,
-        issues: [
-          expect.objectContaining({ path: ['pull_request', 'merged'] }),
-          expect.objectContaining({ path: ['pull_request', 'merged_by'] }),
-        ],
+        issues: [expect.objectContaining({ path: ['pull_request', 'merged'] })],
       },
       'Ignored an unreadable pull_request event',
     );
