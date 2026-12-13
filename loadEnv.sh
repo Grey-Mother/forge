@@ -116,6 +116,14 @@ fi
 
 FILE=".env"
 
+# A throwaway key, base64 so .env holds it unquoted for both `source` and docker --env-file.
+# Made before .env is touched, and without the ERR trap, so a failure leaves no partial .env.
+github_app_private_key="$(trap - ERR; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | base64 | tr -d '\n')" || github_app_private_key=""
+if [ -z "$github_app_private_key" ]; then
+  echo "openssl could not generate the throwaway GitHub App key: is openssl installed?" >&2
+  exit 1
+fi
+
 create_dotenv
 
 setv HOST_IP="$(get_ip)"
@@ -131,12 +139,6 @@ setv SERVER_SHUTDOWN_DELAY=1
 setv RUN_SWEEP_INTERVAL=1000 # Short, so the integration tests see the sweep
 setv GITHUB_APP_ID=1 # Fake, like the rest of the GitHub settings: only the fake GitHub sees them
 setv GITHUB_ORG=forge-local
-# A throwaway key, base64 so .env holds it unquoted for both `source` and docker --env-file
-github_app_private_key="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | base64 | tr -d '\n')" || github_app_private_key=""
-if [ -z "$github_app_private_key" ]; then
-  echo "openssl could not generate the throwaway GitHub App key: is openssl installed?" >&2
-  exit 1
-fi
 setv GITHUB_APP_PRIVATE_KEY="$github_app_private_key"
 setv GITHUB_API_URL="http://$HOST_IP:4510" # Fake GitHub, never the real one; the integration tests serve it (tests/utils/github.ts)
 setv GITHUB_WEBHOOK_SECRET=local-webhook-secret
