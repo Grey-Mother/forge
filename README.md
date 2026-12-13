@@ -733,7 +733,8 @@ How migrations run:
 - Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
 
 **The history restarts at `0000_init`.** GM-025 replaced the earlier `0000_init` with a new baseline
-of the same name that holds the whole schema; the next migration is `0001_...`. A database that ran
+of the same name that holds the whole schema, `0001_ticket_artifacts` (GM-020) folded in; the next
+migration is `0001_...`. A database that ran
 the old migrations cannot take it: drop and recreate it (local devstack, any dev environment), then
 run the migrations again. The "never edit a deployed migration" rule applies from this baseline on.
 
