@@ -10,6 +10,7 @@ import { CreateTicketInput, GateKind, GateStatus, OverdueRun } from './tickets.t
 import { ticketsKeySeq } from '../../integrations/postgres/postgres.definitions';
 import { Artifact, toArtifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
@@ -45,6 +46,13 @@ export class TicketsModel {
     });
 
     return result;
+  }
+
+  // NOTE: on this model's connection, so inside `transaction` it reads and writes in the transaction
+  artifacts(): ArtifactsModel {
+    const model: ArtifactsModel = new ArtifactsModel(this.db);
+
+    return model;
   }
 
   /**

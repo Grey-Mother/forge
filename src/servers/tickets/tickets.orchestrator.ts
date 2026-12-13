@@ -6,7 +6,9 @@ import { Headers, RunReasons, Runs } from '../../helpers/constants';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { STATION_AGENT_TYPES, Transition } from './tickets.types';
 import { isEnded, reviewOutputSchema } from './tickets.types';
+import { saveRunArtifacts } from './tickets.run-artifacts';
 import { RequestContext } from '../../middlewares/context';
+import { Artifact } from '../artifacts/artifacts.types';
 import { TicketsService } from './tickets.service';
 import { transition } from './tickets.transition';
 import { EndedRunStatus } from './tickets.types';
@@ -54,8 +56,8 @@ export class TicketsOrchestrator {
   /**
    * Records a run's report from its pod, under the ticket's lock. Only requested -> running -> ended
    * and requested -> ended change anything: a repeat is a quiet no-op, a report on an ended run or a
-   * cancelled ticket a logged no-op. Otherwise the run is updated, and a run that ended moves the
-   * ticket on.
+   * cancelled ticket a logged no-op. Otherwise the report's artifacts are saved and attached to the
+   * ticket, the run is updated, and a run that ended moves the ticket on.
    */
   async reportRun(ctx: Context, report: RunReport): Promise<Recorded> {
     const context: RequestContext = ctx.context;
@@ -195,11 +197,12 @@ export class TicketsOrchestrator {
     };
 
     if (this.isIgnored(ticket, run, reported, log))
-      return { run: this.toRecord(run), changed: false };
+      return { run: this.toRecord(run), changed: false, artifacts: [] };
 
+    const artifacts: Artifact[] = await saveRunArtifacts(model, ticket.id, reported.artifacts);
     const { report, verdicts }: CheckedReport = this.checkReport(run, reported, log);
     const updated: Run = await model.updateRun(run.id, report);
-    const recorded: Recorded = { run: this.toRecord(updated), changed: true };
+    const recorded: Recorded = { run: this.toRecord(updated), changed: true, artifacts };
     const { status } = report;
 
     if (!isEnded(status)) return recorded;

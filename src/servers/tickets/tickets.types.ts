@@ -1,3 +1,4 @@
+import { CreateArtifactInput, createArtifactSchema } from '../artifacts/artifacts.types';
 import { Artifact, artifactSchema } from '../artifacts/artifacts.types';
 import { z } from 'zod';
 
@@ -201,11 +202,20 @@ export const runReportSchema = z
 
 export type RunReportBody = z.infer<typeof runReportSchema>;
 
-// NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not succeed
+// NOTE: the part of a report's `result` forge saves; a result that is not an object carries none
+export const reportedArtifactsSchema = z
+  .object({ artifacts: z.array(createArtifactSchema).optional() })
+  .loose();
+
+export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
+
+// NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not
+// succeed, `artifacts` what the run made, to save and attach to the ticket
 export interface RunReport {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
+  artifacts?: CreateArtifactInput[];
 }
 
 // NOTE: the part of a review run's output forge reads: one verdict per pull request
@@ -304,7 +314,14 @@ export interface Recorded {
   run: StationRecord;
   // NOTE: false when the report was a no-op: a repeat, an ended run or a cancelled ticket
   changed: boolean;
+  // NOTE: one per artifact of the report, in its order; empty when the report saved none
+  artifacts: Artifact[];
   applied?: Applied;
+}
+
+// NOTE: mirrors RunReported in swagger.yaml: the run after the report, with the artifacts it saved
+export interface RunReported extends StationRecord {
+  artifacts: Artifact[];
 }
 
 // NOTE: a report checked against the run's agent type, with the verdicts of a succeeded review

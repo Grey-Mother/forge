@@ -1,8 +1,11 @@
+import { Recorded, RunReport, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { TicketsController } from '../../src/servers/tickets/tickets.controller';
+import { buildArtifact, buildArtifactInput, buildRun } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { RunReport } from '../../src/servers/tickets/tickets.types';
-import { buildRun } from '../utils/builders';
+import { BadRequestError } from '../../src/helpers/errors';
+import HttpStatusCodes from 'http-status-codes';
 import { Context } from 'koa';
 import { vi } from 'vitest';
 
@@ -31,7 +34,7 @@ describe('When a run reports', function () {
 
   beforeEach(function () {
     vi.resetAllMocks();
-    reportRun.mockResolvedValue({ run: buildRun(), changed: true });
+    reportRun.mockResolvedValue({ run: buildRun(), changed: true, artifacts: [] });
   });
 
   it('should send a running report with nothing else', async function () {
@@ -67,5 +70,69 @@ describe('When a run reports', function () {
     };
 
     expect(await reportOf(body)).toEqual(expected);
+  });
+
+  describe('with result.artifacts', function () {
+    let item: CreateArtifactInput;
+
+    beforeEach(function () {
+      item = buildArtifactInput();
+    });
+
+    it('should pass the artifacts of an ended report on, and keep them in the output', async function () {
+      const body: Record<string, unknown> = { status: 'succeeded', result: { artifacts: [item] } };
+      const expected: RunReport = { status: 'succeeded', output: body, artifacts: [item] };
+
+      expect(await reportOf(body)).toEqual(expected);
+    });
+
+    it('should pass an empty list of an ended report on', async function () {
+      const body: Record<string, unknown> = { status: 'failed', result: { artifacts: [] } };
+      const expected: RunReport = { status: 'failed', output: body, artifacts: [] };
+
+      expect(await reportOf(body)).toEqual(expected);
+    });
+
+    it.each([
+      { name: 'a result without artifacts', result: { title: 'Plan' } },
+      { name: 'a result that is not an object', result: 'Plan' },
+      { name: 'a result that is a list', result: ['Plan'] },
+    ])('should read no artifacts from $name', async function ({ result }) {
+      const body: Record<string, unknown> = { status: 'succeeded', result };
+      const expected: RunReport = { status: 'succeeded', output: body };
+
+      expect(await reportOf(body)).toEqual(expected);
+    });
+
+    it.each([
+      { name: 'an empty list', count: 0 },
+      { name: 'one artifact', count: 1 },
+    ])('should refuse a running report with $name, and record nothing', async function ({ count }) {
+      const artifacts: CreateArtifactInput[] = [item].slice(0, count);
+      const body: Record<string, unknown> = { status: 'running', result: { artifacts } };
+      const expected: BadRequestError = new BadRequestError(
+        'A running report cannot have result.artifacts',
+      );
+
+      await expect(reportOf(body)).rejects.toEqual(expected);
+      expect(reportRun).not.toHaveBeenCalled();
+    });
+
+    it('should answer the run with the artifacts the report saved', async function () {
+      const { id, name, status, attempt }: StationRecord = buildRun({ status: 'succeeded' });
+      const run: StationRecord = { id, name, status, attempt };
+      const artifact: Artifact = buildArtifact(item);
+      const recorded: Recorded = { run, changed: true, artifacts: [artifact] };
+      const body: Record<string, unknown> = { status: 'succeeded', result: { artifacts: [item] } };
+      const ctx = { request: { body } } as unknown as Context;
+      reportRun.mockResolvedValue(recorded);
+
+      await controller.reportRun(ctx);
+
+      expect({ status: ctx.status, body: ctx.body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...run, artifacts: [artifact] },
+      });
+    });
   });
 });

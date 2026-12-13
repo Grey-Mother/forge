@@ -1,4 +1,5 @@
 import { CreateTicketInput, PipelineTicket } from '../../src/servers/tickets/tickets.types';
+import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { RunReport, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
@@ -7,8 +8,9 @@ import { Recorded, Run } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { TicketState } from '../../src/servers/tickets/tickets.types';
+import { buildArtifact, buildArtifactInput } from '../utils/builders';
+import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
-import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -44,6 +46,10 @@ describe('TicketsOrchestrator', function () {
     updateRun: vi.fn(),
     createGate: vi.fn(),
     listOverdueRuns: vi.fn(),
+    artifacts: vi.fn(),
+    hasArtifact: vi.fn(),
+    attachArtifact: vi.fn(),
+    countArtifacts: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   let orchestrator: TicketsOrchestrator;
@@ -199,7 +205,11 @@ describe('TicketsOrchestrator', function () {
 
       const reported: Recorded = await report(ticket, run, { status: 'running' });
 
-      expect(reported).toEqual({ run: { ...toRecord(run), status: 'running' }, changed: true });
+      expect(reported).toEqual({
+        run: { ...toRecord(run), status: 'running' },
+        changed: true,
+        artifacts: [],
+      });
       expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, false);
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'running' });
       expect(model.updateState).not.toHaveBeenCalled();
@@ -220,7 +230,7 @@ describe('TicketsOrchestrator', function () {
 
         const reported: Recorded = await report(ticket, run, { status: stored });
 
-        expect(reported).toEqual({ run: toRecord(run), changed: false });
+        expect(reported).toEqual({ run: toRecord(run), changed: false, artifacts: [] });
         expect(model.updateRun).not.toHaveBeenCalled();
         expect(logger.warn).not.toHaveBeenCalled();
       },
@@ -258,7 +268,7 @@ describe('TicketsOrchestrator', function () {
 
         const reported: Recorded = await report(ticket, run, { status: reportedStatus });
 
-        expect(reported).toEqual({ run: toRecord(run), changed: false });
+        expect(reported).toEqual({ run: toRecord(run), changed: false, artifacts: [] });
         expect(model.updateRun).not.toHaveBeenCalled();
         expect(model.updateState).not.toHaveBeenCalled();
         expect(publishStationRequested).not.toHaveBeenCalled();
@@ -275,6 +285,85 @@ describe('TicketsOrchestrator', function () {
         );
       },
     );
+
+    describe('with artifacts', function () {
+      const create = vi.fn();
+      let item: CreateArtifactInput;
+      let artifact: Artifact;
+      let run: Run;
+
+      beforeEach(function () {
+        item = buildArtifactInput();
+        artifact = buildArtifact(item);
+        run = buildRun({ name: 'plan', status: 'running' });
+
+        create.mockReset();
+        create.mockResolvedValue(artifact);
+        model.artifacts.mockReturnValue({ create });
+        model.hasArtifact.mockResolvedValue(false);
+        model.countArtifacts.mockResolvedValue(1);
+      });
+
+      it('should save and attach them before it updates the run, and return them', async function () {
+        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, run, ended);
+        const [attachOrder]: number[] = model.attachArtifact.mock.invocationCallOrder;
+        const [updateOrder]: number[] = model.updateRun.mock.invocationCallOrder;
+
+        expect(reported.artifacts).toEqual([artifact]);
+        expect(model.attachArtifact).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          artifact.id,
+          Artifacts.AGENT_USER_ID,
+        );
+        expect(attachOrder).toBeLessThan(updateOrder);
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { name: 'a cancelled ticket', stored: 'requested', ticketStatus: 'cancelled' },
+        { name: 'a run that already ended', stored: 'failed', ticketStatus: 'in_progress' },
+        { name: 'a repeated report', stored: 'succeeded', ticketStatus: 'in_progress' },
+      ] as const)('should save nothing for $name', async function ({ stored, ticketStatus }) {
+        const ignored: Run = buildRun({ status: stored });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          status: ticketStatus,
+          stations: [ignored],
+        });
+        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, ignored, ended);
+
+        expect(reported).toEqual({ run: toRecord(ignored), changed: false, artifacts: [] });
+        expect(model.artifacts).not.toHaveBeenCalled();
+        expect(model.attachArtifact).not.toHaveBeenCalled();
+      });
+
+      it('should refuse a report that leaves the ticket over its limit, and keep the run open', async function () {
+        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ended: RunReport = { status: 'succeeded', artifacts: [item] };
+        const count: number = Artifacts.MAX_PER_TICKET + 1;
+        const expected: ConflictError = new ConflictError(
+          `Ticket '${ticket.id}' would have ${count} artifacts; the limit is ${Artifacts.MAX_PER_TICKET}`,
+        );
+
+        reads(ticket);
+        model.countArtifacts.mockResolvedValue(count);
+
+        const reported: Promise<Recorded> = report(ticket, run, ended);
+
+        await expect(reported).rejects.toEqual(expected);
+        expect(model.updateRun).not.toHaveBeenCalled();
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      });
+    });
 
     it('should answer not found for a ticket that does not exist', async function () {
       const ticketId: string = randomUUID();

@@ -43,6 +43,8 @@ export const Kafka = {
 
 export const Artifacts = {
   MAX_PER_TICKET: 20,
+  // NOTE: the owner of what an agent's run report saves; no user has this id
+  AGENT_USER_ID: '*',
 };
 
 // NOTE: why forge, not the agent, ended a run

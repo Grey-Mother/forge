@@ -163,7 +163,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: running.status, body: running.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planRun, status: 'running' },
+      body: { ...planRun, status: 'running', artifacts: [] },
     });
 
     const planOutput: Record<string, unknown> = outputOf(created, planRun, 'plan', planResult);
@@ -171,7 +171,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: planEnded.status, body: planEnded.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planRun, status: 'succeeded' },
+      body: { ...planRun, status: 'succeeded', artifacts: [] },
     });
 
     const atBuild: Ticket = await getTicket(created.id);
@@ -243,7 +243,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       expect([first, second, late].map(({ status, data: body }) => ({ status, body }))).toEqual(
         Array.from({ length: 3 }, () => ({
           status: HttpStatusCodes.OK,
-          body: { ...planRun, status: 'succeeded' },
+          body: { ...planRun, status: 'succeeded', artifacts: [] },
         })),
       );
 
@@ -269,7 +269,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       expect(responses.map(({ status, data: body }) => ({ status, body }))).toEqual(
         Array.from({ length: 2 }, () => ({
           status: HttpStatusCodes.OK,
-          body: { ...planRun, status: 'succeeded' },
+          body: { ...planRun, status: 'succeeded', artifacts: [] },
         })),
       );
 
@@ -328,7 +328,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.OK,
-          body: { ...reviewRun, status: 'failed' },
+          body: { ...reviewRun, status: 'failed', artifacts: [] },
         });
         expect(await DB.getRun(reviewRun.id)).toMatchObject({
           status: 'failed',
@@ -358,7 +358,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...planRun, status: 'failed' },
+        body: { ...planRun, status: 'failed', artifacts: [] },
       });
       expect(await DB.getRun(planRun.id)).toMatchObject({
         status: 'failed',
@@ -384,7 +384,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...planRun, status: 'failed' },
+        body: { ...planRun, status: 'failed', artifacts: [] },
       });
       expect(await DB.getRun(planRun.id)).toMatchObject({
         status: 'failed',
