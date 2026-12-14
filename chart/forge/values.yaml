@@ -116,7 +116,7 @@ ingress:
 # the policy with no peer at all fails the install.
 networkPolicy:
   enabled: false
-  # The agent pods, which read a run's input and report it back. The default matches the agent
+  # The agent pods, which read a run's prompt and report it back. The default matches the agent
   # chart's pods in the release's namespace. To drop this peer, set its podSelector to null.
   agents:
     namespaceSelector: {}
