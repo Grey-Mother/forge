@@ -344,13 +344,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       );
     });
 
-    it.each([
-      { name: 'without verdicts', result: {} },
-      {
-        name: 'with an unknown verdict',
-        result: { reviews: [{ repo: 'Grey-Mother/forge', verdict: 'lgtm' }] },
-      },
-    ])(
+    it.each([{ name: 'without verdicts', result: {} }])(
       'should record a succeeded review $name as failed and retry it',
       async function ({ result }) {
         const r0: Ticket = await createTicket('R0');
@@ -390,10 +384,6 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     it.each([
       { name: 'without pull requests', result: {} },
       { name: 'with an empty pull_requests list', result: { pull_requests: [] } },
-      {
-        name: 'with a pull request without a url',
-        result: { pull_requests: [{ repo: 'Grey-Mother/forge', number: 87 }] },
-      },
       {
         name: "with a pull request outside the ticket's repositories",
         result: codeResultOf([{ repo: 'Grey-Mother/billing', number: 1 }]),
@@ -618,6 +608,44 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         body: { description },
       });
     });
+
+    it.each([
+      {
+        name: 'a review with an unknown verdict',
+        result: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'lgtm' }] },
+        description:
+          '["body/result.reviews[0].verdict should be equal to one of the allowed values [approve,request_changes,comment]"]',
+      },
+      {
+        name: 'a pull request number that is not positive',
+        result: {
+          pull_requests: [
+            { repo: 'Grey-Mother/forge', number: 0, url: 'https://github.com/Grey-Mother/forge' },
+          ],
+        },
+        description: '["body/result.pull_requests[0].number should be >= 1"]',
+      },
+      {
+        name: 'a risk with an unknown level',
+        result: { risk: { level: 'R9', reason: 'touches billing' } },
+        description:
+          '["body/result.risk.level should be equal to one of the allowed values [R0,R1,R2,R3]"]',
+      },
+    ])(
+      'should reject $name with 400 and keep the run open',
+      async function ({ result, description }) {
+        const report: Record<string, unknown> = { status: 'succeeded', result };
+
+        const { status, data: body } = await API.reportRun(ticket.id, planRun.id, report);
+        const after: Ticket = await getTicket(ticket.id);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description },
+        });
+        expect(after).toEqual(ticket);
+      },
+    );
 
     it('should reject a report over 10 MB with 413', async function () {
       const report: Record<string, unknown> = { status: 'succeeded', log: 'x'.repeat(11_000_000) };
