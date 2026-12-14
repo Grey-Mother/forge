@@ -31,7 +31,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
-- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
+- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `409` when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
 - `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
@@ -307,9 +307,8 @@ in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the
 - **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and `url`
   (at most 512 characters, starting with `https://`, `http://` or `s3://`) are required; a miss is a
   `400` and nothing is saved. Do not use a presigned S3 link. It expires.
-- **Idempotent on `url`:** `url` is unique and compared as sent, so a different case or a trailing
-  `/` is another `url`. Creating a `url` that is already saved answers `200` with the saved artifact
-  and changes nothing.
+- **Unique `url`:** `url` is unique and compared as sent, so a different case or a trailing `/` is
+  another `url`. Creating a `url` that is already saved answers `409` and changes nothing. A run report that names a saved `url` reuses its artifact instead.
 - **Owner:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.

@@ -1,4 +1,4 @@
-import { Artifact, CreateArtifactInput, CreatedArtifact } from '../artifacts/artifacts.types';
+import { Artifact, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { isEnded, RunArtifact, stationRequestedSchema, TicketList } from './tickets.types';
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
 import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
@@ -6,7 +6,6 @@ import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
-import { ArtifactsService } from '../artifacts/artifacts.service';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
@@ -22,7 +21,6 @@ export class TicketsService {
   constructor(
     private readonly ticketsModel: TicketsModel,
     private readonly artifactsModel: ArtifactsModel,
-    private readonly artifactsService: ArtifactsService,
     private readonly producer: KafkaProducer,
   ) {}
 
@@ -123,11 +121,7 @@ export class TicketsService {
 
     // NOTE: sequential on purpose: the rows are written on the transaction's one connection
     for (const item of inUrlOrder) {
-      const { artifact }: CreatedArtifact = await this.artifactsService.createOrGet(
-        artifactsModel,
-        item,
-        Artifacts.AGENT_USER_ID,
-      );
+      const artifact: Artifact = await artifactsModel.createOrGet(item, Artifacts.AGENT_USER_ID);
 
       await this.attachOnce(model, ticketId, artifact.id, Artifacts.AGENT_USER_ID);
 

@@ -23,6 +23,11 @@ describe('POST /v1/artifacts', function () {
   const listOfUser = (): Promise<AxiosResponse<any>> =>
     API.listArtifacts({ user_id: userId }, headers);
 
+  const isCreated = ({ status }: AxiosResponse<unknown>): boolean =>
+    status === HttpStatusCodes.CREATED;
+  const isConflict = ({ status }: AxiosResponse<unknown>): boolean =>
+    status === HttpStatusCodes.CONFLICT;
+
   // NOTE: the artifact the API should answer for an input this test's user created
   const toSaved = (input: CreateArtifactInput): Artifact => ({
     ...input,
@@ -87,13 +92,16 @@ describe('POST /v1/artifacts', function () {
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
     });
 
-    it('should return the first artifact with 200 for a url that is saved, and change nothing', async function () {
+    it('should answer 409 for a url that is saved, and change nothing', async function () {
       const { data: first } = await API.createArtifact(artifactInput, headers);
       const second: CreateArtifactInput = { type: 'link', name: 'Another', url: first.url };
       const otherHeaders: Record<string, string> = { ...headers, [Headers.X_USER_ID]: uuid() };
       const { status, data: body } = await API.createArtifact(second, otherHeaders);
 
-      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: first });
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: 'An artifact with this url already exists' },
+      });
 
       const { status: listStatus, data: list } = await listOfUser();
 
@@ -127,18 +135,22 @@ describe('POST /v1/artifacts', function () {
       );
 
       const statuses: number[] = responses.map(({ status }) => status).sort();
-      const ids: Set<string> = new Set(responses.map(({ data: body }) => body.id));
+      const [created]: AxiosResponse<any>[] = responses.filter(isCreated);
+      const conflict: string = 'An artifact with this url already exists';
+      const conflicts: string[] = responses
+        .filter(isConflict)
+        .map(({ data: body }) => body.description);
       const { data: list } = await listOfUser();
 
       expect(statuses).toEqual([
-        ...Array.from({ length: creates - 1 }, () => HttpStatusCodes.OK),
         HttpStatusCodes.CREATED,
+        ...Array.from({ length: creates - 1 }, () => HttpStatusCodes.CONFLICT),
       ]);
 
-      expect(ids.size).toBe(1);
+      expect(conflicts).toEqual(Array.from({ length: creates - 1 }, () => conflict));
       expect(list).toEqual({
         metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
-        data: [responses[0].data],
+        data: [created.data],
       });
     });
   });

@@ -80,6 +80,7 @@ export const Database = {
   LOCK_TIMEOUT_MS: 5_000,
   // NOTE: not in ERROR_CODES, which lists the codes a caller may retry
   FOREIGN_KEY_VIOLATION: '23503',
+  UNIQUE_VIOLATION: '23505',
   ERROR_CODES: {
     LOCK_NOT_AVAILABLE: '55P03',
     QUERY_CANCELED: '57014',

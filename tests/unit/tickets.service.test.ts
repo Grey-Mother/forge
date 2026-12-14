@@ -3,7 +3,6 @@ import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
-import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
@@ -44,7 +43,6 @@ describe('When publishing station.requested', function () {
   const ticketsService: TicketsService = new TicketsService(
     {} as TicketsModel,
     {} as ArtifactsModel,
-    {} as ArtifactsService,
     producer,
   );
 
@@ -140,7 +138,6 @@ describe('When getting the input of a run', function () {
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
     {} as ArtifactsModel,
-    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -303,7 +300,6 @@ describe('When listing tickets', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
-    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -357,7 +353,6 @@ describe('When deleting a ticket', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
-    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -410,7 +405,6 @@ describe('When attaching an artifact to a ticket', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
-    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -519,7 +513,6 @@ describe('When removing an artifact from a ticket', function () {
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
-    {} as ArtifactsService,
     {} as KafkaProducer,
   );
 
@@ -558,13 +551,12 @@ describe('When removing an artifact from a ticket', function () {
 });
 
 describe('When saving the artifacts of a run report', function () {
-  const create: Mock = vi.fn();
-  const getByUrl: Mock = vi.fn();
+  const createOrGet: Mock = vi.fn();
   const artifacts: Mock = vi.fn();
   const hasArtifact: Mock = vi.fn();
   const attachArtifact: Mock = vi.fn();
   const countArtifacts: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { create, getByUrl } as unknown as ArtifactsModel;
+  const artifactsModel: ArtifactsModel = { createOrGet } as unknown as ArtifactsModel;
   const model: TicketsModel = {
     artifacts,
     hasArtifact,
@@ -572,11 +564,9 @@ describe('When saving the artifacts of a run report', function () {
     countArtifacts,
   } as unknown as TicketsModel;
 
-  const artifactsService: ArtifactsService = new ArtifactsService({} as ArtifactsModel);
   const ticketsService: TicketsService = new TicketsService(
     {} as TicketsModel,
     {} as ArtifactsModel,
-    artifactsService,
     {} as KafkaProducer,
   );
 
@@ -597,31 +587,28 @@ describe('When saving the artifacts of a run report', function () {
   });
 
   it('should save a new artifact and attach it, both as the agent', async function () {
-    create.mockResolvedValue(artifact);
+    createOrGet.mockResolvedValue(artifact);
 
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [item]);
 
     expect(saved).toEqual([{ id: artifact.id, ...item }]);
-    expect(create).toHaveBeenCalledWith(item, Artifacts.AGENT_USER_ID);
-    expect(getByUrl).not.toHaveBeenCalled();
+    expect(createOrGet).toHaveBeenCalledWith(item, Artifacts.AGENT_USER_ID);
     expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
   });
 
   it('should attach the artifact that already has the url', async function () {
     const sent: CreateArtifactInput = { ...item, name: 'Another name' };
 
-    create.mockResolvedValue(undefined);
-    getByUrl.mockResolvedValue(artifact);
+    createOrGet.mockResolvedValue(artifact);
 
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [sent]);
 
     expect(saved).toEqual([{ id: artifact.id, ...sent }]);
-    expect(getByUrl).toHaveBeenCalledWith(item.url);
     expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
   });
 
   it('should save no new link for an artifact the ticket already has', async function () {
-    create.mockResolvedValue(artifact);
+    createOrGet.mockResolvedValue(artifact);
     hasArtifact.mockResolvedValue(true);
 
     await ticketsService.saveRunArtifacts(model, ticketId, [item]);
@@ -638,7 +625,7 @@ describe('When saving the artifacts of a run report', function () {
     const earlierArtifact: Artifact = buildArtifact(earlier);
     const laterArtifact: Artifact = buildArtifact(later);
 
-    create.mockResolvedValueOnce(earlierArtifact).mockResolvedValueOnce(laterArtifact);
+    createOrGet.mockResolvedValueOnce(earlierArtifact).mockResolvedValueOnce(laterArtifact);
 
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [
       later,
@@ -646,7 +633,7 @@ describe('When saving the artifacts of a run report', function () {
       repeat,
     ]);
 
-    expect(create.mock.calls).toEqual([
+    expect(createOrGet.mock.calls).toEqual([
       [earlier, Artifacts.AGENT_USER_ID],
       [later, Artifacts.AGENT_USER_ID],
     ]);
@@ -662,19 +649,8 @@ describe('When saving the artifacts of a run report', function () {
       `Ticket '${ticketId}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
     );
 
-    create.mockResolvedValue(artifact);
+    createOrGet.mockResolvedValue(artifact);
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
-
-    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
-
-    await expect(saved).rejects.toEqual(expected);
-    expect(attachArtifact).not.toHaveBeenCalled();
-  });
-
-  it('should fail when the artifact of a taken url is gone before it is read', async function () {
-    const expected: Error = new Error(`Artifact with url '${item.url}' was deleted during create`);
-    create.mockResolvedValue(undefined);
-    getByUrl.mockResolvedValue(undefined);
 
     const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
 
@@ -686,7 +662,7 @@ describe('When saving the artifacts of a run report', function () {
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, []);
 
     expect(saved).toEqual([]);
-    expect(create).not.toHaveBeenCalled();
+    expect(createOrGet).not.toHaveBeenCalled();
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 });

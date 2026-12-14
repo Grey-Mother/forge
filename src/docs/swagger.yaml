@@ -561,9 +561,10 @@ paths:
       description: |
         Saves a reference to a resource. Forge does not open the URL and does not store the content.
 
-        Idempotent on `url`: when an artifact with the same `url` exists, it is returned unchanged
-        with `200` and nothing is saved. The whole string is compared as sent, so a different case or
-        a trailing `/` is a different `url`.
+        `url` is unique: when an artifact with the same `url` exists, the answer is `409` and nothing
+        is saved. The whole string is compared as sent, so a
+        different case or a trailing `/` is a different `url`. (A run report that names a saved `url`
+        reuses its artifact instead: see `reportRun`.)
       tags:
         - Artifacts
       parameters:
@@ -576,12 +577,12 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateArtifact'
       responses:
-        '200':
-          $ref: '#/components/responses/ExistingArtifact'
         '201':
           $ref: '#/components/responses/CreatedArtifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/ArtifactUrlTaken'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -849,12 +850,12 @@ components:
           schema:
             $ref: '#/components/schemas/Artifact'
 
-    ExistingArtifact:
-      description: An artifact with this `url` already exists; it is returned unchanged
+    ArtifactUrlTaken:
+      description: An artifact with this `url` already exists
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Artifact'
+            $ref: '#/components/schemas/ErrorResponse'
 
     AttachedArtifact:
       description: The artifact, now attached to the ticket

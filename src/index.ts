@@ -2,7 +2,6 @@ import { TicketsPullRequests } from './servers/tickets/tickets.pull-requests';
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
 import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
 import { TicketsGitHubHook } from './servers/tickets/tickets.github-hook';
-import { ArtifactsService } from './servers/artifacts/artifacts.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
@@ -51,13 +50,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 function wire(pg: Postgres, producer: KafkaProducer): Wired {
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
-  const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
-  const ticketsService: TicketsService = new TicketsService(
-    ticketsModel,
-    artifactsModel,
-    artifactsService,
-    producer,
-  );
+  const ticketsService: TicketsService = new TicketsService(ticketsModel, artifactsModel, producer);
   const github: GitHubClient = new GitHubClient();
   const pullRequests: TicketsPullRequests = new TicketsPullRequests(ticketsModel, github);
   const merges: TicketsMerges = new TicketsMerges(ticketsModel, ticketsService, pullRequests);

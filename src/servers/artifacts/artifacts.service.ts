@@ -1,5 +1,8 @@
-import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
-import { ArtifactFilters, ArtifactList, CreatedArtifact } from './artifacts.types';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../../integrations/postgres/postgres.errors';
+import { ArtifactFilters, ArtifactList } from './artifacts.types';
 import { Artifact, ArtifactPage, CreateArtifactInput } from './artifacts.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { Pagination } from '../../middlewares/paginate';
@@ -11,35 +14,20 @@ import { Context } from 'koa';
 export class ArtifactsService {
   constructor(private readonly artifactsModel: ArtifactsModel) {}
 
-  async createArtifact(ctx: Context, input: CreateArtifactInput): Promise<CreatedArtifact> {
-    const userId: string = ctx.get(Headers.X_USER_ID);
-    const created: CreatedArtifact = await this.createOrGet(this.artifactsModel, input, userId);
+  // NOTE: external, for the API: a taken url is a 409 (run reports reuse it, see ArtifactsModel.createOrGet)
+  async createArtifact(ctx: Context, input: CreateArtifactInput): Promise<Artifact> {
+    try {
+      const userId: string = ctx.get(Headers.X_USER_ID);
+      const artifact: Artifact = await this.artifactsModel.create(input, userId);
 
-    return created;
-  }
+      return artifact;
+    } catch (err: unknown) {
+      const isTaken: boolean = isUniqueViolation(err);
 
-  // NOTE: insert first, so the unique constraint settles parallel creates of one url; `model` may be a transaction's
-  async createOrGet(
-    model: ArtifactsModel,
-    input: CreateArtifactInput,
-    userId: string,
-  ): Promise<CreatedArtifact> {
-    const artifact: Artifact | undefined = await model.create(input, userId);
+      if (isTaken) throw new ConflictError('An artifact with this url already exists');
 
-    if (artifact) return { artifact, created: true };
-
-    const existing: Artifact = await this.getExistingByUrl(model, input.url);
-
-    return { artifact: existing, created: false };
-  }
-
-  // NOTE: missing only if the artifact was deleted after the insert; a retry creates it
-  private async getExistingByUrl(model: ArtifactsModel, url: string): Promise<Artifact> {
-    const existing: Artifact | undefined = await model.getByUrl(url);
-
-    if (!existing) throw new Error(`Artifact with url '${url}' was deleted during create`);
-
-    return existing;
+      throw err;
+    }
   }
 
   async listArtifacts(ctx: Context, filters: ArtifactFilters): Promise<ArtifactList> {

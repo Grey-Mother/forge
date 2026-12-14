@@ -1,8 +1,8 @@
 import { CreateArtifactInput, createArtifactSchema } from './artifacts.types';
 import { ArtifactFilters, artifactFiltersSchema } from './artifacts.types';
 import { ArtifactsService } from './artifacts.service';
-import { CreatedArtifact } from './artifacts.types';
 import HttpStatusCodes from 'http-status-codes';
+import { Artifact } from './artifacts.types';
 import { Context } from 'koa';
 
 export class ArtifactsController {
@@ -10,13 +10,10 @@ export class ArtifactsController {
 
   async createArtifact(ctx: Context): Promise<void> {
     const input: CreateArtifactInput = createArtifactSchema.parse(ctx.request.body);
-    const { artifact, created }: CreatedArtifact = await this.artifactsService.createArtifact(
-      ctx,
-      input,
-    );
+    const artifact: Artifact = await this.artifactsService.createArtifact(ctx, input);
 
     ctx.body = artifact;
-    ctx.status = created ? HttpStatusCodes.CREATED : HttpStatusCodes.OK;
+    ctx.status = HttpStatusCodes.CREATED;
   }
 
   async listArtifacts(ctx: Context): Promise<void> {

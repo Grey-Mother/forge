@@ -11,18 +11,31 @@ import { randomUUID } from 'crypto';
 export class ArtifactsModel {
   constructor(private readonly db: Postgres) {}
 
-  // NOTE: undefined when the url is taken; the unique constraint decides, also in parallel creates
-  async create(input: CreateArtifactInput, user_id: string): Promise<Artifact | undefined> {
+  // NOTE: a taken url throws the unique violation; the constraint decides, also in parallel creates
+  async create(input: CreateArtifactInput, user_id: string): Promise<Artifact> {
     const id: string = randomUUID();
     const created: number = Date.now();
 
     const [row]: ArtifactRow[] = await this.db
       .insert(artifacts)
       .values({ id, ...input, user_id, created, modified: created })
-      .onConflictDoNothing({ target: artifacts.url })
       .returning();
 
-    if (!row) return undefined;
+    const artifact: Artifact = toArtifact(row);
+
+    return artifact;
+  }
+
+  // NOTE: one statement that never fails on a taken url, so it is safe inside a transaction; the no-op update returns the saved row unchanged
+  async createOrGet(input: CreateArtifactInput, user_id: string): Promise<Artifact> {
+    const id: string = randomUUID();
+    const created: number = Date.now();
+
+    const [row]: ArtifactRow[] = await this.db
+      .insert(artifacts)
+      .values({ id, ...input, user_id, created, modified: created })
+      .onConflictDoUpdate({ target: artifacts.url, set: { url: sql`excluded.url` } })
+      .returning();
 
     const artifact: Artifact = toArtifact(row);
 
@@ -31,13 +44,6 @@ export class ArtifactsModel {
 
   async getById(artifactId: string): Promise<Artifact | undefined> {
     const where: SQL = eq(artifacts.id, artifactId);
-    const artifact: Artifact | undefined = await this.findOne(where);
-
-    return artifact;
-  }
-
-  async getByUrl(url: string): Promise<Artifact | undefined> {
-    const where: SQL = eq(artifacts.url, url);
     const artifact: Artifact | undefined = await this.findOne(where);
 
     return artifact;
