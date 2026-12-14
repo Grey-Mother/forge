@@ -74,11 +74,13 @@ export class KafkaProducer {
       brokers,
       logLevel: KafkaJS.logLevel.INFO,
     });
+
     // NOTE: the boot check guards the topic; a send must not recreate it
     const producer: KafkaJS.Producer = kafka.producer({
       allowAutoTopicCreation: false,
       retry: Kafka.PRODUCER_RETRY,
     });
+
     const admin: KafkaJS.Admin = kafka.admin();
 
     return { producer, admin };

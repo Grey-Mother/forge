@@ -43,7 +43,7 @@ export class HealthService {
   }
 
   private isFulfilled(result: PromiseSettledResult<boolean>): boolean {
-    const isFulfilled: boolean = result.status === Common.FULFILLED && result?.value === true;
+    const isFulfilled: boolean = result.status === Common.FULFILLED && result.value === true;
 
     return isFulfilled;
   }
