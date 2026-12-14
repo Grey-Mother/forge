@@ -1,7 +1,7 @@
 import { ArtifactsModel } from '../servers/artifacts/artifacts.model';
 import { Artifact } from '../servers/artifacts/artifacts.types';
 import { NotFoundError } from '../helpers/errors';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 
 declare module 'koa' {
   interface DefaultState {

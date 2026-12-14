@@ -1,6 +1,6 @@
-import { Common, GitHub, Headers } from '../helpers/constants';
+import { Headers, Common, GitHub } from '../helpers/constants';
 import { UnauthorizedError } from '../helpers/errors';
-import { createHmac, timingSafeEqual } from 'crypto';
+import { timingSafeEqual, createHmac } from 'crypto';
 import { env } from '../helpers/env';
 import { Context, Next } from 'koa';
 

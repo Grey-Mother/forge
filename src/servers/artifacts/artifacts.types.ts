@@ -1,4 +1,5 @@
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { SQL } from 'drizzle-orm';
 import { z } from 'zod';
 
 export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
@@ -17,19 +18,6 @@ export const artifactSchema = z
   .strict();
 
 export type Artifact = z.infer<typeof artifactSchema>;
-
-// NOTE: a saved row as the API returns it: its times as ISO date-times
-export function toArtifact(row: ArtifactRow): Artifact {
-  const { created, modified, ...rest }: ArtifactRow = row;
-
-  const artifact: Artifact = artifactSchema.parse({
-    ...rest,
-    created: new Date(created).toISOString(),
-    modified: new Date(modified).toISOString(),
-  });
-
-  return artifact;
-}
 
 // NOTE: mirrors CreateArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
 export const createArtifactSchema = artifactSchema.pick({ type: true, name: true, url: true });
@@ -59,3 +47,14 @@ export interface ArtifactPage {
 }
 
 export type DeletedArtifact = Pick<Artifact, 'id'>;
+
+// NOTE: the set of an upsert that keeps the row: the url it already has
+export interface ArtifactUrlSet {
+  url: SQL;
+}
+
+// NOTE: an artifact row with the count of every row its query matched
+export interface CountedArtifact {
+  artifact: ArtifactRow;
+  total: number;
+}

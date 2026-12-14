@@ -1,3 +1,7 @@
+import type { PipelineDefaults, ReviewVerdict } from '../servers/tickets/tickets.types';
+import type { AgentStation, GateKind, Station } from '../servers/tickets/tickets.types';
+import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
+
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
   IDEMPOTENCY_KEY: 'idempotency-key',
@@ -18,11 +22,16 @@ export const Common = {
   },
   INBOUND_REQUEST: 'Inbound Request',
   OUTBOUND_REQUEST: 'Outbound Request',
+  DEFAULT_PAGE: 1,
   DEFAULT_PAGE_SIZE: 25,
+  DEFAULT_SORT: '-created',
+  // NOTE: a leading "-" in sort means descending
+  DESCENDING_PREFIX: '-',
   MAX_PAGE_SIZE: 50,
   EMPTY_STRING: '',
   OK: 'ok',
-  FULFILLED: 'fulfilled',
+  // NOTE: a literal, so a comparison with it narrows a PromiseSettledResult
+  FULFILLED: 'fulfilled' as const,
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
@@ -33,13 +42,20 @@ export const Common = {
     '/v1/hooks/github',
   ],
   JSON_TYPE: 'application/json',
+  PROCESS_ERROR_EVENTS: ['unhandledRejection', 'uncaughtException'],
+  SHUTDOWN_SIGNALS: ['SIGINT', 'SIGTERM'],
+  // NOTE: the name of the database in the health response
+  POSTGRES: 'postgres',
+  RETRY_DELAY_MS: 100,
+  HTTPS_PROTOCOL: 'https:',
+  // NOTE: Postgres text and jsonb cannot hold U+0000
+  NUL: '\u0000',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
 };
 
 // NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
 export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
-
 // NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
 const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
 
@@ -73,6 +89,21 @@ export const EnvBounds = {
   RUN_MERGE_TIMEOUT: 60_000,
 };
 
+export const Logs = {
+  // NOTE: where koa-pino-logger writes these headers
+  REDACT_PATHS: [
+    'request.headers.authorization',
+    'request.headers.cookie',
+    'request.headers["x-hub-signature-256"]',
+  ],
+  CENSOR: '******',
+  // NOTE: probes and browser noise, never logged
+  UNLOGGED_PATHS: ['/health', '/metrics', '/favicon.ico'],
+  // NOTE: the "?" left on a url without a query string
+  EMPTY_QUERY: /\?$/,
+  LEVELS: { ERROR: 'error', INFO: 'info' } as const,
+};
+
 export const Database = {
   // NOTE: bounds the wait for a pool connection, as DATABASE_STATEMENT_TIMEOUT bounds every statement
   CONNECTION_TIMEOUT_MS: 5_000,
@@ -87,9 +118,34 @@ export const Database = {
   },
 };
 
+export const RETRYABLE_DATABASE_ERRORS: string[] = Object.values(Database.ERROR_CODES);
+export const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNAL_SERVER_ERROR);
+
+// NOTE: 1 closes first
+export const ShutdownPriorities = {
+  TICKETS: 1,
+  POSTGRES: 2,
+  KAFKA: 4,
+};
+
 export const Kafka = {
+  HOSTNAME_SEPARATOR: '-',
+  BROKER_SEPARATOR: ',',
+  ACKS_CHOICES: [-1, 1],
   // NOTE: bounds a send that fails, so a broker outage cannot hold a request or the sweep for minutes
   PRODUCER_RETRY: { retries: 3, maxRetryTime: 1_000 },
+};
+
+export const Tickets = {
+  // NOTE: config_version of every ticket until config_versions exists
+  CONFIG_VERSION: 1,
+  // NOTE: the markdown of a plan run's task
+  TITLE_PREFIX: '# ',
+  DOD_HEADING: '## Done when',
+  CHANGES_HEADING: '## Changes requested on the last plan',
+  LIST_ITEM_PREFIX: '- ',
+  SECTION_SEPARATOR: '\n\n',
+  NEWLINE: '\n',
 };
 
 export const Artifacts = {
@@ -129,6 +185,42 @@ export const Runs = {
   REPORT_BODY_LIMIT: '10mb',
 };
 
+// NOTE: built-in pipeline defaults, until config_versions exists
+export const PIPELINE_DEFAULTS: PipelineDefaults = {
+  // NOTE: a run and one retry
+  MAX_ATTEMPTS: 2,
+  // NOTE: a ticket whose risk has not been assessed yet gets the most careful pipeline
+  UNSET_RISK: 'R3',
+  RISKS: {
+    R0: { skipPlan: true, planApproval: false, codeReview: false },
+    R1: { skipPlan: false, planApproval: false, codeReview: true },
+    R2: { skipPlan: false, planApproval: true, codeReview: true },
+    R3: { skipPlan: false, planApproval: true, codeReview: true },
+  },
+};
+
+// NOTE: the station whose latest succeeded output a run of this station starts from
+export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
+  build: 'plan',
+  review: 'build',
+};
+
+// NOTE: the station a ticket waits at while a gate of this kind is open
+export const GATE_STATIONS: Record<GateKind, Station> = {
+  plan_approval: 'plan',
+  code_review: 'review',
+};
+
+// NOTE: the verdict of a pull request of the run the review left out: not approved
+export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
+
+// NOTE: how bad a verdict is; a pull request reviewed twice takes its worst
+export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
+  approve: 0,
+  comment: 1,
+  request_changes: 2,
+};
+
 export const GitHub = {
   API_VERSION: '2022-11-28',
   ACCEPT: 'application/vnd.github+json',
@@ -145,6 +237,8 @@ export const GitHub = {
   PEM_PREFIX: '-----BEGIN',
   KEY_ENCODING: 'base64',
   REPO_SEPARATOR: '/',
+  // NOTE: joins a repo and a number into a pull request's key, e.g. owner/repo#12
+  PULL_KEY_SEPARATOR: '#',
   TRAILING_SLASHES: /\/+$/,
   GRAPHQL_ERROR_SEPARATOR: '; ',
   AUTH_SCHEME: 'Bearer',
@@ -157,6 +251,15 @@ export const GitHub = {
   MERGE_METHOD: 'squash',
   STATE: { OPEN: 'open', CLOSED: 'closed' },
   APP_PATH: '/app',
+  // NOTE: the parts of the REST paths forge calls, joined with an owner, a repo or a number
+  REPOS_PATH: '/repos/',
+  PULLS_PATH: '/pulls/',
+  MERGE_PATH: '/merge',
+  INSTALLATIONS_PATH: '/installations/',
+  ACCESS_TOKENS_PATH: '/access_tokens',
+  ORGS_PATH: '/orgs/',
+  USERS_PATH: '/users/',
+  INSTALLATION_PATH: '/installation',
   // NOTE: the App's bot user is its slug and this suffix, e.g. forge[bot]
   BOT_SUFFIX: '[bot]',
   // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body

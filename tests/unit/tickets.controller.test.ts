@@ -1,5 +1,4 @@
 import { Recorded, RunReportBody, RunResource } from '../../src/servers/tickets/tickets.types';
-import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { TicketsController } from '../../src/servers/tickets/tickets.controller';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import HttpStatusCodes from 'http-status-codes';
@@ -15,10 +14,9 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('When a run reports', function () {
   const reportRun = vi.fn();
-  const controller: TicketsController = new TicketsController(
-    {} as TicketsService,
-    { reportRun } as unknown as TicketsOrchestrator,
-  );
+  const controller: TicketsController = new TicketsController({
+    reportRun,
+  } as unknown as TicketsService);
 
   beforeEach(function () {
     vi.resetAllMocks();

@@ -1,6 +1,8 @@
-import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPullRequest } from '../utils/builders';
@@ -31,7 +33,11 @@ describe('TicketsPullRequests', function () {
   };
 
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
-  let pullRequests: TicketsPullRequests;
+  // NOTE: the pull request merge and close of TicketsService, now private, as the cases call them
+  let pullRequests: {
+    merge: (log: object, ticketId: string) => Promise<boolean>;
+    close: (log: object, ticketId: string) => Promise<void>;
+  };
   let ticketId: string;
 
   // NOTE: the ticket's pull requests, as the model lists them
@@ -53,7 +59,17 @@ describe('TicketsPullRequests', function () {
     github.reset();
 
     ticketId = randomUUID();
-    pullRequests = new TicketsPullRequests(model as unknown as TicketsModel, new GitHubClient());
+    const service: TicketsService = new TicketsService(
+      model as unknown as TicketsModel,
+      {} as ArtifactsModel,
+      {} as KafkaProducer,
+      new GitHubClient(),
+    );
+
+    pullRequests = {
+      merge: (log: object, id: string): Promise<boolean> => service['pullRequestsMerge'](log, id),
+      close: (log: object, id: string): Promise<void> => service['pullRequestsClose'](log, id),
+    };
   });
 
   afterAll(async function () {

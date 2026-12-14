@@ -8,4 +8,4 @@ inputValidation.init(swaggerPath, {
   framework: 'koa',
 });
 
-export const validate = inputValidation.validate;
+export const validate: typeof inputValidation.validate = inputValidation.validate;

@@ -1,5 +1,6 @@
 import { levelFields } from './log-level';
 import pino, { Logger } from 'pino';
+import { Logs } from './constants';
 import { env } from './env';
 
 const logger: Logger = pino({
@@ -7,15 +8,7 @@ const logger: Logger = pino({
   timestamp: pino.stdTimeFunctions.isoTime,
   name: env.APP_NAME,
   formatters: { level: levelFields },
-  redact: {
-    // Paths correspond to where koa-pino-logger middleware outputs these fields [src/middlewares/koa-pino-logger.ts]
-    paths: [
-      'request.headers.authorization',
-      'request.headers.cookie',
-      'request.headers["x-hub-signature-256"]',
-    ],
-    censor: '******',
-  },
+  redact: { paths: Logs.REDACT_PATHS, censor: Logs.CENSOR },
 });
 
 export { logger };

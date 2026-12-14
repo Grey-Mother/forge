@@ -1,5 +1,9 @@
-import { Http2ServerRequest, Http2ServerResponse } from 'http2';
+import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
+import { ArtifactRow } from '../integrations/postgres/postgres.types';
+import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { IncomingMessage, ServerResponse } from 'http';
+import HttpStatusCodes from 'http-status-codes';
+import { Common } from './constants';
 
 export function exit(code: number): void {
   process.exitCode = code;
@@ -11,11 +15,9 @@ export type Callback = (
   res: ServerResponse | Http2ServerResponse,
 ) => Promise<void>;
 
-const NUL: string = '\u0000';
-
 // NOTE: Postgres text and jsonb cannot hold U+0000, so it is dropped before a value is stored
 export function stripNul(text: string): string {
-  const stripped: string = text.replaceAll(NUL, '');
+  const stripped: string = text.replaceAll(Common.NUL, Common.EMPTY_STRING);
 
   return stripped;
 }
@@ -26,30 +28,88 @@ export function stripNulFromDocument(document: Record<string, unknown>): Record<
     stripNul(key),
     stripNulDeep(value),
   ]);
+
   const stripped: Record<string, unknown> = Object.fromEntries(entries);
 
   return stripped;
 }
 
 function stripNulDeep(value: unknown): unknown {
-  if (typeof value === 'string') return stripNul(value);
+  if (isString(value)) {
+    const stripped: string = stripNul(value);
 
-  if (Array.isArray(value)) return value.map(stripNulDeep);
+    return stripped;
+  }
 
-  if (isDocument(value)) return stripNulFromDocument(value);
+  if (Array.isArray(value)) {
+    const stripped: unknown[] = value.map(stripNulDeep);
+
+    return stripped;
+  }
+
+  if (isDocument(value)) {
+    const stripped: Record<string, unknown> = stripNulFromDocument(value);
+
+    return stripped;
+  }
 
   return value;
 }
 
 // NOTE: a JSON object: not null and not a list
 export function isDocument(value: unknown): value is Record<string, unknown> {
-  const isObject: boolean = typeof value === 'object' && value !== null && !Array.isArray(value);
+  const isRecord: boolean = isObject(value) && !Array.isArray(value);
 
-  return isObject;
+  return isRecord;
+}
+
+// NOTE: typeof null is 'object', so null is checked apart
+export function isObject(value: unknown): value is object {
+  const isNonNull: boolean = typeof value === 'object' && value !== null;
+
+  return isNonNull;
+}
+
+export function isString(value: unknown): value is string {
+  const isText: boolean = typeof value === 'string';
+
+  return isText;
+}
+
+export function isNumber(value: unknown): value is number {
+  const isNumeric: boolean = typeof value === 'number';
+
+  return isNumeric;
+}
+
+export function isServerError(status: number): boolean {
+  const isServer: boolean = status >= HttpStatusCodes.INTERNAL_SERVER_ERROR;
+
+  return isServer;
+}
+
+// NOTE: ctx.get returns '' for a header the caller did not send
+export function isSent(header: string): boolean {
+  const isPresent: boolean = header !== Common.EMPTY_STRING;
+
+  return isPresent;
 }
 
 export function isEmpty(items: readonly unknown[]): boolean {
   const empty: boolean = items.length === 0;
 
   return empty;
+}
+
+// NOTE: a saved row as the API returns it: its times as ISO date-times
+export function toArtifact(row: ArtifactRow): Artifact {
+  const { created, modified, ...rest }: ArtifactRow = row;
+
+  const artifact: Artifact = artifactSchema.parse({
+    ...rest,
+    created: new Date(created).toISOString(),
+    modified: new Date(modified).toISOString(),
+  });
+
+  return artifact;
 }

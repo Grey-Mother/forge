@@ -1,7 +1,11 @@
 import { PipelineInput, PipelineState, Transition } from '../../src/servers/tickets/tickets.types';
 import { AgentStation, GateKind, RiskLevel } from '../../src/servers/tickets/tickets.types';
-import { transition } from '../../src/servers/tickets/tickets.transition';
+import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { GitHubClient } from '../../src/integrations/github/github.client';
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ReviewVerdict } from '../../src/servers/tickets/tickets.types';
+import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { vi } from 'vitest';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
@@ -9,6 +13,16 @@ vi.mock('../../src/helpers/env', () => ({ env: {} }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
+
+// NOTE: transition is a private method of TicketsService; the cases call it as before
+const service: TicketsService = new TicketsService(
+  {} as TicketsModel,
+  {} as ArtifactsModel,
+  {} as KafkaProducer,
+  {} as GitHubClient,
+);
+const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>
+  service['transition'](state, input);
 
 const RISKS: (RiskLevel | undefined)[] = ['R0', 'R1', 'R2', 'R3', undefined];
 const NOT_APPROVED: ReviewVerdict[][] = [

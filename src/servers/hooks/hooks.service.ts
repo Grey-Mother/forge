@@ -1,14 +1,14 @@
 import { pullRequestEventSchema, PullRequestEvent } from './hooks.types';
-import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
 import { MergedPullRequest } from '../tickets/tickets.types';
+import { TicketsService } from '../tickets/tickets.service';
 import { RequestContext } from '../../middlewares/context';
-import { GitHub, Headers } from '../../helpers/constants';
+import { Headers, GitHub } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { ZodSafeParseResult } from 'zod';
 import { Context } from 'koa';
 
 export class HooksService {
-  constructor(private readonly orchestrator: TicketsOrchestrator) {}
+  constructor(private readonly ticketsService: TicketsService) {}
 
   // NOTE: only a merged pull request moves a ticket; every other event is answered and ignored
   async receiveGitHub(ctx: Context): Promise<void> {
@@ -49,7 +49,7 @@ export class HooksService {
 
     const merged: MergedPullRequest = this.toMerged(ctx, parsed.data);
 
-    await this.orchestrator.mergedOnGitHub(context, merged);
+    await this.ticketsService.mergedOnGitHub(context, merged);
   }
 
   private isPullRequestEvent(event: string): boolean {

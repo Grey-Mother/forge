@@ -1,4 +1,4 @@
-import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { HooksService } from '../../src/servers/hooks/hooks.service';
 import { GitHub, Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
@@ -12,7 +12,7 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('HooksService', function () {
   const orchestrator: { mergedOnGitHub: Mock } = { mergedOnGitHub: vi.fn() };
-  const service: HooksService = new HooksService(orchestrator as unknown as TicketsOrchestrator);
+  const service: HooksService = new HooksService(orchestrator as unknown as TicketsService);
 
   let context: Record<string, string>;
 

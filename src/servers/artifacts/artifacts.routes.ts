@@ -4,7 +4,7 @@ import { ArtifactsService } from './artifacts.service';
 import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { ArtifactsModel } from './artifacts.model';
-import { Context, Middleware } from 'koa';
+import { Middleware, Context } from 'koa';
 import Router from '@koa/router';
 
 export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
@@ -29,6 +29,8 @@ export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
     artifactsController.deleteArtifactById(ctx),
   );
 
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const routes: Middleware = router.routes() as Middleware;
 
   return routes;

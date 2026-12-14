@@ -1,7 +1,7 @@
 import { TicketsModel } from '../servers/tickets/tickets.model';
 import { Ticket } from '../servers/tickets/tickets.types';
 import { NotFoundError } from '../helpers/errors';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 
 declare module 'koa' {
   interface DefaultState {
@@ -16,7 +16,7 @@ export default function ticketById(ticketsModel: TicketsModel): Middleware {
 
     if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
 
-    // Attach ticket ID to the context for better debugging
+    // NOTE: on the request context, so every log of the request has the ticket
     ctx.context.ticket_id = ticketId;
     ctx.state.ticket = ticket;
 

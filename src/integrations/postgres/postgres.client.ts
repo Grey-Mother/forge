@@ -1,13 +1,13 @@
+import { ShutdownPriorities, Database } from '../../helpers/constants';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Database } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Postgres } from './postgres.types';
 import { env } from '../../helpers/env';
 import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 
-class _PostgresClient {
-  readonly shutdownPriority: number = 2;
+class PostgresClient {
+  readonly shutdownPriority: number = ShutdownPriorities.POSTGRES;
 
   private pool?: Pool;
   private db?: Postgres;
@@ -64,6 +64,6 @@ class _PostgresClient {
   }
 }
 
-const Pg: _PostgresClient = new _PostgresClient();
+const Pg: PostgresClient = new PostgresClient();
 
 export { Pg };

@@ -1,6 +1,7 @@
 import { ExtendableContext, Middleware, Next } from 'koa';
-import { Common, Headers } from '../helpers/constants';
-import { randomUUID } from 'node:crypto';
+import { Headers } from '../helpers/constants';
+import { isSent } from '../helpers/utils';
+import { randomUUID } from 'crypto';
 
 export interface RequestContext {
   [Headers.X_REQUEST_ID]?: string;
@@ -18,21 +19,20 @@ declare module 'koa' {
   }
 }
 
-export function contextMiddleware(): Middleware {
+export function context(): Middleware {
   return async (ctx: ExtendableContext, next: Next): Promise<void> => {
-    // Guarantee a correlation id: use the caller's header, else mint one so every request is
-    // traceable end-to-end. Echo it back so the caller can correlate too.
+    // NOTE: minted when the caller sent none, and echoed back, so every request can be traced
     const requestId: string = ctx.get(Headers.X_REQUEST_ID) || randomUUID();
+
     ctx.set(Headers.X_REQUEST_ID, requestId);
 
-    // Keep only the headers that were actually present (ctx.get returns '' when absent).
     const idempotencyKey: string = ctx.get(Headers.IDEMPOTENCY_KEY);
     const userId: string = ctx.get(Headers.X_USER_ID);
 
     ctx.context = {
       [Headers.X_REQUEST_ID]: requestId,
-      ...(idempotencyKey !== Common.EMPTY_STRING && { [Headers.IDEMPOTENCY_KEY]: idempotencyKey }),
-      ...(userId !== Common.EMPTY_STRING && { [Headers.X_USER_ID]: userId }),
+      ...(isSent(idempotencyKey) && { [Headers.IDEMPOTENCY_KEY]: idempotencyKey }),
+      ...(isSent(userId) && { [Headers.X_USER_ID]: userId }),
     };
 
     await next();
