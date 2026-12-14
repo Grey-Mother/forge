@@ -4,8 +4,10 @@ import {
   StationRequested,
   StationRecord,
   AgentStation,
+  RunResource,
   TicketList,
   AgentType,
+  RunStatus,
   Ticket,
 } from '../../src/servers/tickets/tickets.types';
 import {
@@ -73,6 +75,27 @@ function outputOf(
     started_at: '2026-12-09T10:00:00.000Z',
     finished_at: '2026-12-09T10:10:00.000Z',
   };
+}
+
+// NOTE: a run as its report answers it; forge sets its times
+function runOf(
+  ticket: Ticket,
+  run: StationRecord,
+  status: RunStatus,
+  error: string | null = null,
+  result: Record<string, unknown> | null = null,
+): RunResource {
+  const resource: RunResource = {
+    ...run,
+    ticket_id: ticket.id,
+    status,
+    error,
+    result,
+    created: expect.any(String),
+    modified: expect.any(String),
+  };
+
+  return resource;
 }
 
 function event(ticket: Ticket, run: StationRecord, station: AgentStation): StationRequested {
@@ -154,7 +177,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: running.status, body: running.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planRun, status: 'running' },
+      body: runOf(created, planRun, 'running'),
     });
 
     const planOutput: Record<string, unknown> = outputOf(created, planRun, 'plan', planResult);
@@ -162,7 +185,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: planEnded.status, body: planEnded.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planRun, status: 'succeeded' },
+      body: runOf(created, planRun, 'succeeded', null, planResult),
     });
 
     const atBuild: Ticket = await getTicket(created.id);
@@ -238,7 +261,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
   });
 
   describe('2xx', function () {
-    it('should change state once for a duplicate report', async function () {
+    it('should change state once for a duplicate report, and answer the stored run to the others', async function () {
       const ticket: Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const output: Record<string, unknown> = outputOf(ticket, planRun, 'plan', planResult);
@@ -247,11 +270,12 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const second = await API.reportRun(ticket.id, planRun.id, output);
       const late = await API.reportRun(ticket.id, planRun.id, { status: 'running' });
 
-      expect([first, second, late].map(({ status, data: body }) => ({ status, body }))).toEqual(
-        Array.from({ length: 3 }, () => ({
-          status: HttpStatusCodes.OK,
-          body: { ...planRun, status: 'succeeded' },
-        })),
+      expect({ status: first.status, body: first.data }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: runOf(ticket, planRun, 'succeeded', null, planResult),
+      });
+      expect([second, late].map(({ status, data: body }) => ({ status, body }))).toEqual(
+        Array.from({ length: 2 }, () => ({ status: HttpStatusCodes.OK, body: first.data })),
       );
 
       const after: Ticket = await getTicket(ticket.id);
@@ -276,9 +300,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       expect(responses.map(({ status, data: body }) => ({ status, body }))).toEqual(
         Array.from({ length: 2 }, () => ({
           status: HttpStatusCodes.OK,
-          body: { ...planRun, status: 'succeeded' },
+          body: runOf(ticket, planRun, 'succeeded', null, planResult),
         })),
       );
+      expect(responses[1].data).toEqual(responses[0].data);
 
       const after: Ticket = await getTicket(ticket.id);
 
@@ -300,7 +325,12 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         error: 'clone failed',
       };
 
-      await API.reportRun(ticket.id, planRun.id, failed);
+      const { status, data: body } = await API.reportRun(ticket.id, planRun.id, failed);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: runOf(ticket, planRun, 'failed', 'clone failed', {}),
+      });
 
       const after: Ticket = await getTicket(ticket.id);
 
@@ -339,7 +369,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.OK,
-          body: { ...reviewRun, status: 'failed' },
+          body: runOf(r0, reviewRun, 'failed', 'invalid review output', result),
         });
         expect(await DB.getRun(reviewRun.id)).toMatchObject({
           status: 'failed',
@@ -386,7 +416,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.OK,
-          body: { ...buildRun, status: 'failed' },
+          body: runOf(r0, buildRun, 'failed', 'invalid code output', result),
         });
         expect(await DB.getRun(buildRun.id)).toMatchObject({
           status: 'failed',
@@ -432,7 +462,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...secondRun, status: 'failed' },
+        body: runOf(second, secondRun, 'failed', 'invalid code output', result),
       });
       expect(await DB.getRun(secondRun.id)).toMatchObject({ reason: 'invalid code output' });
       expect(await DB.getPullRequest(pull)).toMatchObject({
@@ -479,7 +509,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...planRun, status: 'failed' },
+        body: runOf(ticket, planRun, 'failed', 'e'.repeat(2_000), { log: 'x'.repeat(2_000_000) }),
       });
       expect(await DB.getRun(planRun.id)).toMatchObject({
         status: 'failed',
@@ -505,7 +535,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...planRun, status: 'failed' },
+        body: runOf(ticket, planRun, 'failed', 'stopped at ', { log: ['binary  output'] }),
       });
       expect(await DB.getRun(planRun.id)).toMatchObject({
         status: 'failed',
