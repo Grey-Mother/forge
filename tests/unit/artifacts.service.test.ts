@@ -1,11 +1,12 @@
 import { ArtifactFilters, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Database } from '../../src/helpers/constants';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { DatabaseError } from 'pg';
 import { Mock, vi } from 'vitest';
@@ -43,6 +44,21 @@ describe('When creating an artifact', function () {
     const refused: DatabaseError = Object.assign(new DatabaseError('unique', 0, 'error'), {
       code: Database.UNIQUE_VIOLATION,
     });
+
+    create.mockRejectedValue(refused);
+
+    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
+
+    await expect(result).rejects.toEqual(expected);
+  });
+
+  it('should answer 409 when the taken url arrives wrapped in a DrizzleQueryError', async function () {
+    const expected: ConflictError = new ConflictError('An artifact with this url already exists');
+    const cause: DatabaseError = Object.assign(new DatabaseError('unique', 0, 'error'), {
+      code: Database.UNIQUE_VIOLATION,
+    });
+
+    const refused: DrizzleQueryError = new DrizzleQueryError('insert', [], cause);
 
     create.mockRejectedValue(refused);
 
