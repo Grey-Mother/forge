@@ -39,7 +39,6 @@ export const Common = {
   UNLOGGED_BODY_ROUTES: [
     '/v1/tickets/:id/runs/:run_id',
     '/v1/tickets/:id/runs/:run_id/prompt',
-    '/v1/tickets/:id/runs/:run_id/input',
     '/v1/hooks/github',
   ],
   JSON_TYPE: 'application/json',

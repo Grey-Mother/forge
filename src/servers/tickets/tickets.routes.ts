@@ -47,8 +47,7 @@ export function ticketsRouter(
 
   // NOTE: the agent pod's State API
   router.get(
-    // NOTE: /input is /prompt's old path, for deploys in any order; GM-033 removes it once the agent ships /prompt
-    ['/:id/runs/:run_id/prompt', '/:id/runs/:run_id/input'],
+    '/:id/runs/:run_id/prompt',
     context,
     validate,
     ticketById,

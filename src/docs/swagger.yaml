@@ -322,33 +322,6 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
-  /v1/tickets/{id}/runs/{run_id}/input:
-    get:
-      operationId: getRunPromptDeprecated
-      summary: Get what a run starts from, by its old path
-      description: >-
-        The old name of `/v1/tickets/{id}/runs/{run_id}/prompt`, and the same answer. Kept so forge
-        and the agent can deploy in any order; GM-033 removes it once the agent pod ships with
-        `/prompt`.
-      deprecated: true
-      tags:
-        - Tickets
-      parameters:
-        - $ref: '#/components/parameters/RequestId'
-        - $ref: '#/components/parameters/TicketId'
-        - $ref: '#/components/parameters/RunId'
-      responses:
-        '200':
-          $ref: '#/components/responses/RunPrompt'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-
   /v1/tickets/{id}/runs/{run_id}:
     patch:
       operationId: reportRun
