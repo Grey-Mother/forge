@@ -21,7 +21,7 @@ import { PipelineInput, PipelineState, RiskPipeline, RunEndedInput } from './tic
 import { GateDecidedInput, PipelineAction, Station } from './tickets.types';
 import { PipelineDefaults, RiskLevel, TicketStatus, Transition } from './tickets.types';
 import { RequestedRun, Run, DecideGateInput, Gate, Applied } from './tickets.types';
-import { LogFields, LoggedTicket } from './tickets.types';
+import { LogFields, LoggedTicket, DecidedGate } from './tickets.types';
 import { REVIEW_VERDICT_RANKS, MISSING_REVIEW_VERDICT, ReportedPullRequest } from './tickets.types';
 import { reviewOutputSchema, PullRequestReview, codeOutputSchema } from './tickets.types';
 import { riskOutputSchema, CheckedReport, ReviewOutput, CodeOutput } from './tickets.types';
@@ -1240,5 +1240,52 @@ export class TicketsService {
     const before: boolean = Date.parse(ticket.modified) < cutoff;
 
     return before;
+  }
+
+  // NOTE: one transaction under the ticket's lock: the gate closes with the move, or a 409
+  async decideGate(ctx: Context, input: DecideGateInput): Promise<Gate> {
+    const context: RequestContext = ctx.context;
+    const open: Gate = ctx.state.gate;
+    const userId: string = ctx.get(Headers.X_USER_ID);
+
+    const decided: DecidedGate = await this.ticketsModel.transaction(async (model) => {
+      const ticket: PipelineTicket = await this.lockGateTicket(model, open);
+      const gate: Gate = await this.closeGate(model, open.id, input, userId);
+      const decision: GateDecidedInput = {
+        type: 'gate_decided',
+        kind: gate.kind,
+        decision: input.status,
+      };
+
+      const applied: Applied = await this.apply(model, context, ticket, decision);
+
+      return { gate, applied };
+    });
+
+    await this.afterCommit(context, decided.applied);
+
+    return decided.gate;
+  }
+
+  // NOTE: the gate's ticket, locked, while the gate is still the one it waits at
+  private async lockGateTicket(
+    model: TicketsModel,
+    { id: gateId, ticket_id }: Gate,
+  ): Promise<PipelineTicket> {
+    const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticket_id, false);
+
+    // NOTE: the ticket was deleted since the gate was read, and its gates with it
+    if (!ticket) throw new NotFoundError(`Gate '${gateId}' does not exist`);
+
+    if (!this.isOpenGate(ticket, gateId))
+      throw new ConflictError(`Gate '${gateId}' was already decided`);
+
+    return ticket;
+  }
+
+  private isOpenGate(ticket: PipelineTicket, gateId: string): boolean {
+    const openGate: boolean = ticket.gate?.id === gateId;
+
+    return openGate;
   }
 }
