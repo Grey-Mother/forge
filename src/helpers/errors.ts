@@ -51,7 +51,7 @@ export function databaseErrorCode(err: unknown): string | undefined {
 
   if (!isObject(cause) || !('code' in cause)) return undefined;
 
-  const { code } = cause;
+  const { code }: { code: unknown } = cause;
 
   if (!isString(code)) return undefined;
 
@@ -62,7 +62,7 @@ export function databaseErrorCode(err: unknown): string | undefined {
 export function toLoggable(err: unknown): unknown {
   if (!(err instanceof DrizzleQueryError)) return err;
 
-  const { query, cause } = err;
+  const { query, cause }: DrizzleQueryError = err;
   const loggable: object = {
     type: DrizzleQueryError.name,
     query,

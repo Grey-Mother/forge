@@ -10,7 +10,8 @@ export class KafkaProducer {
   readonly shutdownPriority: number = ShutdownPriorities.KAFKA;
 
   constructor() {
-    const { producer, admin } = this.getProducerAndAdmin();
+    const { producer, admin }: { producer: KafkaJS.Producer; admin: KafkaJS.Admin } =
+      this.getProducerAndAdmin();
 
     this.producer = producer;
     this.admin = admin;
@@ -64,19 +65,22 @@ export class KafkaProducer {
   }
 
   private getProducerAndAdmin(): { producer: KafkaJS.Producer; admin: KafkaJS.Admin } {
-    // NOTE: the pod's hash suffix (e.g. "82w52"); split always returns a part, so ?? never applies
-    const podSuffix: string = os.hostname().split(Kafka.HOSTNAME_SEPARATOR).at(-1) ?? '';
+    const hostname: string = os.hostname();
+    const podSuffix: string = hostname.slice(hostname.lastIndexOf(Kafka.HOSTNAME_SEPARATOR) + 1);
     const clientId: string = `${env.APP_NAME}${Kafka.HOSTNAME_SEPARATOR}${podSuffix}`;
+    const brokers: string[] = env.KAFKA_HOST.split(Kafka.BROKER_SEPARATOR);
     const kafka: KafkaJS.Kafka = new KafkaJS.Kafka({
       clientId,
-      brokers: env.KAFKA_HOST.split(Kafka.BROKER_SEPARATOR),
+      brokers,
       logLevel: KafkaJS.logLevel.INFO,
     });
+    // NOTE: the boot check guards the topic; a send must not recreate it
+    const producer: KafkaJS.Producer = kafka.producer({
+      allowAutoTopicCreation: false,
+      retry: Kafka.PRODUCER_RETRY,
+    });
+    const admin: KafkaJS.Admin = kafka.admin();
 
-    return {
-      // NOTE: the boot check guards the topic; a send must not recreate it
-      producer: kafka.producer({ allowAutoTopicCreation: false, retry: Kafka.PRODUCER_RETRY }),
-      admin: kafka.admin(),
-    };
+    return { producer, admin };
   }
 }

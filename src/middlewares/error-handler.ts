@@ -1,20 +1,19 @@
+import { RETRYABLE_DATABASE_ERRORS, SERVER_ERROR_TEXT, Common } from '../helpers/constants';
 import { databaseErrorCode, toLoggable, AppError } from '../helpers/errors';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import { isServerError, isNumber, isObject } from '../helpers/utils';
 import { InputValidationError } from 'openapi-validator-middleware';
 import { Middleware, Context, Next } from 'koa';
-import { Database } from '../helpers/constants';
 import { logger } from '../helpers/logger';
-
-const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNAL_SERVER_ERROR);
-const RETRYABLE_DATABASE_ERRORS: string[] = Object.values(Database.ERROR_CODES);
 
 // NOTE: reads the status off an unknown throw without a cast
 function statusOf(err: unknown): number {
   if (err instanceof AppError) return err.statusCode;
 
   // NOTE: a lock or statement timeout passes, so the caller may retry
-  const isRetryable: boolean = RETRYABLE_DATABASE_ERRORS.includes(databaseErrorCode(err) ?? '');
+  const isRetryable: boolean = RETRYABLE_DATABASE_ERRORS.includes(
+    databaseErrorCode(err) ?? Common.EMPTY_STRING,
+  );
 
   if (isRetryable) return HttpStatusCodes.SERVICE_UNAVAILABLE;
 
@@ -30,7 +29,7 @@ function statusOf(err: unknown): number {
 // NOTE: the body is client-safe: never the stack or the detail
 function respondWithError(ctx: Context, err: unknown): void {
   if (err instanceof InputValidationError) {
-    const { errors } = err;
+    const { errors }: InputValidationError = err;
 
     ctx.status = HttpStatusCodes.BAD_REQUEST;
     ctx.body = { description: Array.isArray(errors) ? JSON.stringify(errors) : errors };
@@ -51,7 +50,7 @@ function respondWithError(ctx: Context, err: unknown): void {
 
 // NOTE: no route set a body, so the endpoint does not exist
 function isUnmatched(ctx: Context): boolean {
-  const { status, body } = ctx;
+  const { status, body }: Context = ctx;
   const isMissing: boolean =
     status === HttpStatusCodes.NOT_FOUND && (body === undefined || body === null);
 
@@ -63,7 +62,7 @@ export function errorHandler(): Middleware {
     try {
       await next();
 
-      const { status } = ctx;
+      const { status }: Context = ctx;
 
       if (isUnmatched(ctx))
         ctx.throw(

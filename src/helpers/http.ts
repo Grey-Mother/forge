@@ -79,12 +79,20 @@ export class HTTP {
   }
 
   private logAxiosResponse(response: AxiosResponse): AxiosResponse {
-    const { status, config, data: resData } = response;
-    const { context, url, method, metadata, baseURL, data: reqData, headers } = config;
+    const { status, config, data: resData }: AxiosResponse = response;
+    const {
+      context,
+      url,
+      method,
+      metadata,
+      baseURL,
+      data: reqData,
+      headers,
+    }: InternalAxiosRequestConfig = config;
     const startTime: number = Number(metadata?.start);
     const elapsed: number = Date.now() - startTime;
 
-    const log = {
+    const log: Record<string, unknown> = {
       request: {
         data: reqData,
         headers,

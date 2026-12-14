@@ -1,11 +1,11 @@
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
-import { EnvDefaults, EnvBounds, LogLevels, Common } from './constants';
+import { EnvDefaults, EnvBounds, LogLevels, Common, Kafka } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
 function toInt(input: string): number {
-  const coerced = Number(input);
+  const coerced: number = Number(input);
   if (!Number.isInteger(coerced)) throw new Error(`Expected an integer, got "${input}"`);
   return coerced;
 }
@@ -23,6 +23,7 @@ function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number>
       if (coerced < min || coerced > max) {
         throw new Error(`Expected between ${min} and ${max}, got "${input}"`);
       }
+
       return coerced;
     },
   )({ default: EnvDefaults[name] });
@@ -66,7 +67,7 @@ const env = cleanEnv(process.env, {
   DATABASE_STATEMENT_TIMEOUT: int({ default: EnvDefaults.DATABASE_STATEMENT_TIMEOUT }),
   KAFKA_HOST: str(),
   // NOTE: 0 is rejected: the broker confirms nothing, so a lost send would look like a success
-  KAFKA_ACKS: num({ choices: [-1, 1], default: EnvDefaults.KAFKA_ACKS }),
+  KAFKA_ACKS: num({ choices: Kafka.ACKS_CHOICES, default: EnvDefaults.KAFKA_ACKS }),
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
   TICKET_KEY_PREFIX: str({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // NOTE: how often the timeout sweep looks for stuck runs (ms)

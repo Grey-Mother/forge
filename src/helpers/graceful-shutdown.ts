@@ -50,7 +50,7 @@ export async function shutdown(opts: Options): Promise<void> {
 
   inProgress = true;
 
-  const { server, forceShutdownTimeout, shutdownDelay, clients } = opts;
+  const { server, forceShutdownTimeout, shutdownDelay, clients }: Options = opts;
 
   logger.info(`Starting graceful shutdown...`);
   logger.info(`Waiting ${shutdownDelay}ms before shutdown...`);
@@ -97,7 +97,7 @@ async function forceCloseAfterTimeout(
 }
 
 async function onServerClosed(err: Error | undefined, clients: Client[]): Promise<void> {
-  if (err !== undefined) {
+  if (err) {
     logger.error({ err }, 'Failed to close HTTP server...');
     await closeClients(clients);
 
@@ -130,7 +130,7 @@ export async function closeClients(clients: Client[] = []): Promise<void> {
 }
 
 export function sortByPriority(clients: Client[]): Client[] {
-  const sorted: Client[] = [...clients].toSorted(
+  const sorted: Client[] = clients.toSorted(
     (clientA: Client, clientB: Client) => clientA.shutdownPriority - clientB.shutdownPriority,
   );
 

@@ -14,7 +14,9 @@ export function koaPinoLogger(): Middleware {
     if (dontLog) return;
 
     const log: Record<string, unknown> = toLog(ctx, start);
-    const logLevel: 'error' | 'info' = isServerError(ctx.response.status) ? 'error' : 'info';
+    const logLevel: 'error' | 'info' = isServerError(ctx.response.status)
+      ? Logs.LEVELS.ERROR
+      : Logs.LEVELS.INFO;
 
     logger[logLevel](log, Common.INBOUND_REQUEST);
   };
@@ -22,7 +24,7 @@ export function koaPinoLogger(): Middleware {
 
 // NOTE: the request and response, without the bodies of routes that must not log them
 function toLog(ctx: Context, start: Date): Record<string, unknown> {
-  const { context, query, request, response, _matchedRoute, originalUrl } = ctx;
+  const { context, query, request, response, _matchedRoute, originalUrl }: Context = ctx;
   const urlPrefix: string = _matchedRoute || originalUrl;
   const url: string = `${urlPrefix}?${request.querystring}`.replace(
     Logs.EMPTY_QUERY,

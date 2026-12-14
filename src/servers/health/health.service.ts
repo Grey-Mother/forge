@@ -23,22 +23,34 @@ export class HealthService {
 
   // NOTE: a 500 when a dependency is unhealthy, so the probe fails
   toStatus(health: HealthResponse): number {
-    return this.isOk(health) ? HttpStatusCodes.OK : HttpStatusCodes.INTERNAL_SERVER_ERROR;
+    const status: number = this.isOk(health)
+      ? HttpStatusCodes.OK
+      : HttpStatusCodes.INTERNAL_SERVER_ERROR;
+
+    return status;
   }
 
   private isOk(health: HealthResponse): boolean {
-    return health.status === Common.OK;
+    const isOk: boolean = health.status === Common.OK;
+
+    return isOk;
   }
 
   private isHealthy({ status }: DependencyHealth): boolean {
-    return status === Common.HEALTHY;
+    const isHealthy: boolean = status === Common.HEALTHY;
+
+    return isHealthy;
   }
 
   private isFulfilled(result: PromiseSettledResult<boolean>): boolean {
-    return result.status === 'fulfilled' && result?.value === true;
+    const isFulfilled: boolean = result.status === Common.FULFILLED && result?.value === true;
+
+    return isFulfilled;
   }
 
   private mapHealthState(name: string, ok: boolean): DependencyHealth {
-    return { name, status: ok ? Common.HEALTHY : Common.UNHEALTHY };
+    const health: DependencyHealth = { name, status: ok ? Common.HEALTHY : Common.UNHEALTHY };
+
+    return health;
   }
 }

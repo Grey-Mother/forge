@@ -1,9 +1,6 @@
-import type {
-  PipelineDefaults,
-  ReviewVerdict,
-  AgentStation,
-} from '../servers/tickets/tickets.types';
-import type { Station } from '../servers/tickets/tickets.types';
+import type { PipelineDefaults, ReviewVerdict } from '../servers/tickets/tickets.types';
+import type { AgentStation, Station } from '../servers/tickets/tickets.types';
+import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -33,7 +30,8 @@ export const Common = {
   MAX_PAGE_SIZE: 50,
   EMPTY_STRING: '',
   OK: 'ok',
-  FULFILLED: 'fulfilled',
+  // NOTE: a literal, so a comparison with it narrows a PromiseSettledResult
+  FULFILLED: 'fulfilled' as const,
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
@@ -104,6 +102,7 @@ export const Logs = {
   UNLOGGED_PATHS: ['/health', '/metrics', '/favicon.ico'],
   // NOTE: the "?" left on a url without a query string
   EMPTY_QUERY: /\?$/,
+  LEVELS: { ERROR: 'error', INFO: 'info' } as const,
 };
 
 export const Database = {
@@ -120,6 +119,10 @@ export const Database = {
   },
 };
 
+export const RETRYABLE_DATABASE_ERRORS: string[] = Object.values(Database.ERROR_CODES);
+
+export const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNAL_SERVER_ERROR);
+
 // NOTE: 1 closes first
 export const ShutdownPriorities = {
   TICKETS: 1,
@@ -130,6 +133,7 @@ export const ShutdownPriorities = {
 export const Kafka = {
   HOSTNAME_SEPARATOR: '-',
   BROKER_SEPARATOR: ',',
+  ACKS_CHOICES: [-1, 1],
   // NOTE: bounds a send that fails, so a broker outage cannot hold a request or the sweep for minutes
   PRODUCER_RETRY: { retries: 3, maxRetryTime: 1_000 },
 };

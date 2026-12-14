@@ -34,14 +34,14 @@ function isPositiveInteger(value: number): boolean {
 
 // NOTE: reads page, limit and sort from the query; a leading "-" in sort means descending
 export async function paginate(ctx: Context, next: Next): Promise<void> {
-  const { query } = ctx;
+  const { query }: Context = ctx;
   const requestedLimit: number = toPositive(query.limit, Common.DEFAULT_PAGE_SIZE);
   const limit: number = Math.min(requestedLimit, Common.MAX_PAGE_SIZE);
   const page: number = toPositive(query.page, Common.DEFAULT_PAGE);
   const offset: number = (page - 1) * limit;
   const field: string = isString(query.sort) ? query.sort : Common.DEFAULT_SORT;
   const isDescending: boolean = field.startsWith(Common.DESCENDING_PREFIX);
-  const sortBy: string = isDescending ? field.slice(1) : field;
+  const sortBy: string = isDescending ? field.slice(Common.DESCENDING_PREFIX.length) : field;
   const sort: SortOrder = isDescending ? 'desc' : 'asc';
 
   ctx.state.pagination = { page, limit, offset, sort, sortBy };
