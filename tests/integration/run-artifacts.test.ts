@@ -129,7 +129,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       });
     });
 
-    it('should attach the artifact that has the url, unchanged, and save no other', async function () {
+    it('should attach the artifact that has the url, unchanged, answer it as saved and save no other', async function () {
       const { data: existing }: AxiosResponse<Artifact> = await API.createArtifact(input, headers);
       const item: CreateArtifactInput = { type: 'link', name: 'Another name', url: input.url };
       const report: Record<string, unknown> = buildRunReport('succeeded', [item]);
@@ -141,7 +141,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: answered('succeeded', { artifacts: [itemOf(existing, item)] }),
+        body: answered('succeeded', { artifacts: [itemOf(existing, existing)] }),
       });
 
       const expected: Ticket = waitingWith([existing]);

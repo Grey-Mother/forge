@@ -358,10 +358,11 @@ paths:
 
         The response is the run: the fields the report sends under the same names (`status`,
         `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, null
-        when it has none. `result` is the stored `result`: as sent, plus forge's `id` on each artifact item; null while the run has no output
-        or when the result is not an object. Each item of `result.artifacts` carries the `id` of the
-        artifact it was saved as, and the output document the next run reads carries it too. The
-        full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
+        when it has none. `result` is the stored `result`: as sent, except that each item of
+        `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); null while the run
+        has no output or when the result is not an object. For a url forge already had, the item is
+        the saved artifact's values, not the report's. The output document the next run reads
+        carries the same items. The full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
         nothing answers the run as it is stored.
       tags:
         - Tickets
@@ -1518,13 +1519,13 @@ components:
           type: object
           nullable: true
           description: >-
-            The `result` of the run's output document: as sent, plus forge's `id` on each item of
-            `result.artifacts`; null while the run has no output or
+            The `result` of the run's output document: as sent, except that each item of
+            `result.artifacts` is the artifact as saved; null while the run has no output or
             when the result is not an object.
           properties:
             artifacts:
               type: array
-              description: The report's artifacts, each with the id of the artifact it was saved as
+              description: The report's artifacts, each as saved (for a reused url, the saved values)
               items:
                 $ref: '#/components/schemas/RunArtifact'
             reviews:
@@ -1551,7 +1552,7 @@ components:
 
     RunArtifact:
       type: object
-      description: An item of a report's `result.artifacts`, with the id of the artifact it was saved as
+      description: An item of a report's `result.artifacts`, as saved; for a reused url, the saved artifact's values
       required:
         - id
         - type

@@ -455,7 +455,7 @@ export interface DecidedGate {
   applied: Applied;
 }
 
-// NOTE: an item of a stored `result.artifacts`: the report's item, with the id of the artifact it was saved as
+// NOTE: an item of a stored `result.artifacts`: the artifact as saved (for a reused url, the saved values)
 export interface RunArtifact extends CreateArtifactInput {
   id: string;
 }

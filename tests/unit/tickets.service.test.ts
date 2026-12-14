@@ -596,15 +596,17 @@ describe('When saving the artifacts of a run report', function () {
     expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
   });
 
-  it('should attach the artifact that already has the url', async function () {
+  it('should attach the artifact that already has the url and answer it as saved', async function () {
     const sent: CreateArtifactInput = { ...item, name: 'Another name' };
 
     createOrGet.mockResolvedValue(artifact);
 
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [sent]);
 
-    expect(saved).toEqual([{ id: artifact.id, ...sent }]);
-    expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+    const { id, type, name, url }: Artifact = artifact;
+
+    expect(saved).toEqual([{ id, type, name, url }]);
+    expect(attachArtifact).toHaveBeenCalledWith(ticketId, id, Artifacts.AGENT_USER_ID);
   });
 
   it('should save no new link for an artifact the ticket already has', async function () {
@@ -617,7 +619,7 @@ describe('When saving the artifacts of a run report', function () {
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
-  it('should save the items sorted by url, keeping the first of a repeated url, and answer each with its id', async function () {
+  it('should save the items sorted by url, keeping the first of a repeated url, and answer each as saved', async function () {
     const later: CreateArtifactInput = { ...item, url: `https://b.example.com/${randomUUID()}` };
     const earlier: CreateArtifactInput = { ...item, url: `https://a.example.com/${randomUUID()}` };
     const repeat: CreateArtifactInput = { ...later, name: 'Repeat' };
@@ -640,7 +642,7 @@ describe('When saving the artifacts of a run report', function () {
     expect(saved).toEqual([
       { id: laterArtifact.id, ...later },
       { id: earlierArtifact.id, ...earlier },
-      { id: laterArtifact.id, ...repeat },
+      { id: laterArtifact.id, ...later },
     ]);
   });
 

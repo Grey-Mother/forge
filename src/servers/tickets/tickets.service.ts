@@ -1,8 +1,8 @@
-import { Artifact, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { isEnded, RunArtifact, stationRequestedSchema, TicketList } from './tickets.types';
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
 import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
+import { Artifact, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -121,6 +121,7 @@ export class TicketsService {
 
     // NOTE: sequential on purpose: the rows are written on the transaction's one connection
     for (const item of inUrlOrder) {
+      // NOTE: calls the model directly because it must use the transaction's model
       const artifact: Artifact = await artifactsModel.createOrGet(item, Artifacts.AGENT_USER_ID);
 
       await this.attachOnce(model, ticketId, artifact.id, Artifacts.AGENT_USER_ID);
@@ -128,11 +129,13 @@ export class TicketsService {
       saved.push(artifact);
     }
 
-    const withIds: RunArtifact[] = items.flatMap((item) =>
-      saved.filter(({ url }) => url === item.url).map(({ id }) => ({ id, ...item })),
+    const asSaved: RunArtifact[] = items.flatMap((item) =>
+      saved
+        .filter(({ url }) => url === item.url)
+        .map(({ id, type, name, url }) => ({ id, type, name, url })),
     );
 
-    return withIds;
+    return asSaved;
   }
 
   /**
