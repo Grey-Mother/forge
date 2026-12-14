@@ -25,6 +25,7 @@ describe('POST /v1/artifacts', function () {
 
   const isCreated = ({ status }: AxiosResponse<unknown>): boolean =>
     status === HttpStatusCodes.CREATED;
+
   const isConflict = ({ status }: AxiosResponse<unknown>): boolean =>
     status === HttpStatusCodes.CONFLICT;
 
@@ -140,6 +141,7 @@ describe('POST /v1/artifacts', function () {
       const conflicts: string[] = responses
         .filter(isConflict)
         .map(({ data: body }) => body.description);
+
       const { data: list } = await listOfUser();
 
       expect(statuses).toEqual([

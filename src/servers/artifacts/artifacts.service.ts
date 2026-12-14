@@ -1,10 +1,8 @@
-import {
-  isForeignKeyViolation,
-  isUniqueViolation,
-} from '../../integrations/postgres/postgres.errors';
-import { ArtifactFilters, ArtifactList } from './artifacts.types';
+import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
+import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
 import { Artifact, ArtifactPage, CreateArtifactInput } from './artifacts.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { ArtifactFilters, ArtifactList } from './artifacts.types';
 import { Pagination } from '../../middlewares/paginate';
 import { DeletedArtifact } from './artifacts.types';
 import { ArtifactsModel } from './artifacts.model';
