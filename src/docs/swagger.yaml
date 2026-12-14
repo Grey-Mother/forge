@@ -1582,12 +1582,13 @@ components:
         (a positive integer) and url (a URL); each repo one of the ticket's repositories, none listed
         twice, none held by another ticket still in the pipeline; one of an ended ticket moves to this
         run), and otherwise the run is recorded as failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
-        ticket's raises it, with reason "raised by the <agent_type> agent: <reason>", and a lower,
+        ticket's raises it, with reason "raised by the <plan, code or review> agent: <reason>" (the run's agent), and a lower,
         equal or invalid one is ignored. Only status is checked here: forge checks result.pull_requests,
         result.reviews and result.risk itself, and records a run with a bad one as failed (and retries
         it) instead of answering 400. The exception is result.artifacts of a report that ends the
         run, which is checked here (400) and saved as artifacts of the ticket. The whole document is
-        stored as it is, so the agent can add fields. Up to 10 MB.
+        stored as it is, so the agent can add fields. The body is status, error and result; the run
+        and ticket come from the route. Up to 10 MB.
       required:
         - status
       properties:
@@ -1615,10 +1616,6 @@ components:
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
-        version: 1
-        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
-        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
-        agent_type: review
         status: succeeded
         error: null
         result:
@@ -1641,10 +1638,6 @@ components:
           description: An output document
           additionalProperties: true
       example:
-        version: 1
-        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
-        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
-        agent_type: plan
         status: succeeded
         error: null
         result:
