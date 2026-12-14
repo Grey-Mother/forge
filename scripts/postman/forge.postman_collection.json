@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Forge state machine",
-    "description": "Walks one ticket through forge's state machine (forge main). Every request saves what the next one needs: `ticket_id`, `run_id` (the ticket's open run) and `gate_id` (its open gate). After a run report, a gate decision or a GitHub hook, the collection reads the ticket again and logs where it is in the Postman console.\n\nSet `risk` in the environment to choose the path:\n- R0: build -> review -> forge merges (no plan, no gates)\n- R1: plan -> build -> review -> code_review gate\n- R2 / R3: plan -> plan_approval gate -> build -> review -> code_review gate\n\nHappy path for R2: 1. Submit, 2. Plan (3 requests), 3. Plan gate: approve, 4. Build (3), 5. Review: running and approve, 7. GitHub.\n\nForge publishes station.requested to Kafka for each run. Run it with no forge controller listening, or a real pod will report the runs too.",
+    "description": "Walks one ticket through forge's state machine (forge main), with the requests the agent pod really sends (Grey-Mother/agent main) and the GitHub events its work causes. Every request saves what the next one needs: `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate) and the run's `task`. After a run report, a gate decision or a GitHub hook, the collection reads the ticket again and logs where it is in the Postman console.\n\nSet `risk` in the environment to choose the path:\n- R0: build -> review -> forge merges (no plan, no gates)\n- R1: plan -> build -> review -> code_review gate\n- R2 / R3: plan -> plan_approval gate -> build -> review -> code_review gate\n\nHappy path for R2: 1. Submit, 2. Plan (prepare, input, running, succeeded), 3. Plan gate: approve, 4. Build (prepare, input, running, succeeded), 5. Review (prepare, input, running, approve), 7. GitHub: Pull request merged.\n\nForge publishes station.requested to Kafka for each run. Run it with no forge controller listening, or a real pod will report the runs too.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -64,6 +64,14 @@
     {
       "key": "pr_number",
       "value": ""
+    },
+    {
+      "key": "delivery_id",
+      "value": ""
+    },
+    {
+      "key": "task_json",
+      "value": "\"\""
     }
   ],
   "item": [
@@ -111,7 +119,8 @@
                   "pm.collectionVariables.set('pr_number', Math.floor(Math.random() * 900000) + 100000);",
                   "pm.collectionVariables.set('ticket_id', '');",
                   "pm.collectionVariables.set('run_id', '');",
-                  "pm.collectionVariables.set('gate_id', '');"
+                  "pm.collectionVariables.set('gate_id', '');",
+                  "pm.collectionVariables.set('task_json', '\"\"');"
                 ]
               }
             },
@@ -183,10 +192,10 @@
     },
     {
       "name": "2. Plan run",
-      "description": "Plays the pod of the plan run. R2 and R3 then wait at plan_approval; R1 goes on to build.",
+      "description": "Plays the pod of the plan run, with the requests and the output document the agent sends. Succeeded: R2 and R3 wait at plan_approval, R1 goes on to build.",
       "item": [
         {
-          "name": "Plan: get input",
+          "name": "Plan: prepare, read the ticket's artifacts",
           "event": [
             {
               "listen": "test",
@@ -201,7 +210,40 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "*"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent."
+          }
+        },
+        {
+          "name": "Plan: get input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const input = pm.response.json();",
+                  "",
+                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
@@ -224,7 +266,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -260,7 +302,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -271,7 +313,79 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {\n    \"title\": \"Postman ticket\",\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\",\n    \"artifacts\": [\n      {\n        \"type\": \"plan\",\n        \"name\": \"Plan from Postman\",\n        \"url\": \"https://example.com/postman/plans/{{run_id}}\"\n      }\n    ]\n  }\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"write\",\n        \"base\": null,\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\"\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Plan: report incomplete (no repository to change)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "What the plan agent sends when the task needs no code change. Forge retries the station once, then the ticket waits with no gate.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"incomplete\",\n  \"error\": \"The plan changes no repository\",\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"read\",\n        \"base\": null,\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\"\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Plan: report succeeded with an artifact",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "Forge saves result.artifacts and attaches them to the ticket. No agent type sends artifacts today.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"write\",\n        \"base\": null,\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\",\n    \"artifacts\": [\n      {\n        \"type\": \"plan\",\n        \"name\": \"Plan from Postman\",\n        \"url\": \"https://example.com/postman/plans/{{run_id}}\"\n      }\n    ]\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -433,10 +547,10 @@
     },
     {
       "name": "4. Build run",
-      "description": "Plays the pod of the code run. Its pull request uses `repository` and a random `pr_number`; forge does not call GitHub here. Succeeded requests review.",
+      "description": "Plays the pod of the code run. Its draft pull request uses `repository` and a random `pr_number`; forge does not call GitHub here. Succeeded requests review.",
       "item": [
         {
-          "name": "Build: get input",
+          "name": "Build: prepare, read the ticket's artifacts",
           "event": [
             {
               "listen": "test",
@@ -451,7 +565,40 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "*"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent."
+          }
+        },
+        {
+          "name": "Build: get input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const input = pm.response.json();",
+                  "",
+                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
@@ -474,7 +621,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -510,7 +657,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -521,7 +668,79 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ]\n  }\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"code\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The code agent's final message, from Postman.\",\n  \"result\": {\n    \"branch\": \"agent/{{run_id}}\",\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ],\n    \"unpublished\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Build: report incomplete (unpublished commits)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"code\",\n  \"status\": \"incomplete\",\n  \"error\": \"1 repository has work that was not published\",\n  \"task\": {{task_json}},\n  \"summary\": \"The code agent's final message, from Postman.\",\n  \"result\": {\n    \"branch\": \"agent/{{run_id}}\",\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ],\n    \"unpublished\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"problem\": \"commits that were not pushed\"\n      }\n    ]\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Build: report failed after opening a pull request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "A failed run can still carry the pull requests it opened before it timed out.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"code\",\n  \"status\": \"failed\",\n  \"error\": \"The run timed out\",\n  \"task\": {{task_json}},\n  \"summary\": \"The code agent's final message, from Postman.\",\n  \"result\": {\n    \"branch\": \"agent/{{run_id}}\",\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ],\n    \"unpublished\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -534,10 +753,10 @@
     },
     {
       "name": "5. Review run",
-      "description": "Plays the pod of the review run. approve: R1-R3 wait at code_review, R0 makes forge merge (calls GitHub). request_changes: the ticket waits with no gate.",
+      "description": "Plays the pod of the review run. approve: R1-R3 wait at code_review, R0 makes forge merge (calls GitHub). request_changes or comment: the ticket waits with no gate.",
       "item": [
         {
-          "name": "Review: get input",
+          "name": "Review: prepare, read the ticket's artifacts",
           "event": [
             {
               "listen": "test",
@@ -552,7 +771,40 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "*"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent."
+          }
+        },
+        {
+          "name": "Review: get input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const input = pm.response.json();",
+                  "",
+                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
@@ -575,7 +827,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -611,7 +863,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -622,7 +874,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"approve\"\n      }\n    ]\n  }\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"approve\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -647,7 +899,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -658,7 +910,43 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"request_changes\"\n      }\n    ]\n  }\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"request_changes\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Review: report incomplete (review missing on GitHub)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"incomplete\",\n  \"error\": \"1 pull request got no review\",\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"approve\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"problem\": \"no review from the GitHub App\"\n      }\n    ]\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -820,24 +1108,11 @@
     },
     {
       "name": "7. GitHub",
-      "description": "A person merged the pull request on GitHub: the ticket is done at deploy.",
+      "description": "What GitHub sends forge while the agents work on the ticket's pull request, signed with `github_webhook_secret` (must equal forge's GITHUB_WEBHOOK_SECRET; unset there means 401). Only a merged pull request moves the ticket; the rest answer 200 and change nothing.",
       "item": [
         {
-          "name": "GitHub: pull request merged",
+          "name": "Pull request opened (code agent, ignored)",
           "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
-                  "const hmac = CryptoJS.HmacSHA256(body, pm.variables.get('github_webhook_secret')).toString(CryptoJS.enc.Hex);",
-                  "",
-                  "pm.request.body.update(body);",
-                  "pm.request.headers.upsert({ key: 'X-Hub-Signature-256', value: 'sha256=' + hmac });"
-                ]
-              }
-            },
             {
               "listen": "test",
               "script": {
@@ -850,24 +1125,164 @@
             "method": "POST",
             "header": [
               {
-                "key": "X-Request-Id",
-                "value": "{{$guid}}"
-              },
-              {
-                "key": "X-GitHub-Delivery",
-                "value": "{{$guid}}"
+                "key": "Content-Type",
+                "value": "application/json"
               },
               {
                 "key": "X-GitHub-Event",
                 "value": "pull_request"
-              },
-              {
-                "key": "X-Hub-Signature-256",
-                "value": ""
               }
             ],
             "url": "{{base_url}}/v1/hooks/github",
-            "description": "What GitHub sends when the ticket's pull request is merged. Signed with `github_webhook_secret`, which must equal forge's GITHUB_WEBHOOK_SECRET (unset there means 401). Closes an open code_review gate as approved and moves the ticket to done at deploy.",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"opened\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false,\n    \"merged_by\": null\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Review submitted (review agent, ignored)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "pull_request_review"
+              }
+            ],
+            "url": "{{base_url}}/v1/hooks/github",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"submitted\",\n  \"review\": {\n    \"state\": \"commented\",\n    \"user\": {\n      \"login\": \"grey-mother-agent[bot]\"\n    }\n  },\n  \"pull_request\": {\n    \"number\": {{pr_number}}\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pull request synchronized (fix pushed, ignored)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "pull_request"
+              }
+            ],
+            "url": "{{base_url}}/v1/hooks/github",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"synchronize\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false,\n    \"merged_by\": null\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pull request closed without merge (ignored)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "pull_request"
+              }
+            ],
+            "url": "{{base_url}}/v1/hooks/github",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"closed\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false,\n    \"merged_by\": null\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pull request merged",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Delivery",
+                "value": "{{delivery_id}}"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "pull_request"
+              }
+            ],
+            "url": "{{base_url}}/v1/hooks/github",
+            "description": "Closes an open code_review gate as approved and moves the ticket to done at deploy.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"action\": \"closed\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": true,\n    \"merged_by\": {\n      \"login\": \"postman\"\n    }\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
@@ -877,6 +1292,64 @@
                 }
               }
             }
+          }
+        },
+        {
+          "name": "Pull request merged, redelivered (no change)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Delivery",
+                "value": "{{delivery_id}}"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "pull_request"
+              }
+            ],
+            "url": "{{base_url}}/v1/hooks/github",
+            "description": "The same delivery again, as from the App's Recent deliveries page: 200 and nothing changes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"closed\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": true,\n    \"merged_by\": {\n      \"login\": \"postman\"\n    }\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.info.requestName === 'Pull request merged') pm.collectionVariables.set('delivery_id', pm.variables.replaceIn('{{$guid}}'));",
+              "",
+              "const body = pm.variables.replaceIn(pm.request.body.raw);",
+              "const hmac = CryptoJS.HmacSHA256(body, pm.variables.get('github_webhook_secret')).toString(CryptoJS.enc.Hex);",
+              "",
+              "if (!pm.request.headers.has('X-GitHub-Delivery')) pm.request.headers.add({ key: 'X-GitHub-Delivery', value: pm.variables.replaceIn('{{$guid}}') });",
+              "pm.request.body.update(body);",
+              "pm.request.headers.upsert({ key: 'X-Hub-Signature-256', value: 'sha256=' + hmac });"
+            ]
           }
         }
       ]
@@ -901,7 +1374,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -912,43 +1385,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"failed\",\n  \"error\": \"Failed from Postman\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Run: report incomplete",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
-              }
-            }
-          ],
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "X-Request-Id",
-                "value": "{{$guid}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
-            "description": "",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"status\": \"incomplete\",\n  \"error\": \"Ran out of time\"\n}",
+              "raw": "{\n  \"status\": \"failed\",\n  \"error\": \"Failed from Postman\",\n  \"result\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -973,7 +1410,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{$guid}}"
+                "value": "{{run_id}}"
               },
               {
                 "key": "Content-Type",
@@ -984,7 +1421,43 @@
             "description": "At build or review forge records it as failed (`invalid code output` / `invalid review output`). At plan it succeeds.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"result\": {}\n}",
+              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Run: report with a result forge refuses (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 400', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{run_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "The agent then reports the run as failed, without its result: send Run: report failed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"title\": \"Not in the contract\"\n      }\n    ]\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"

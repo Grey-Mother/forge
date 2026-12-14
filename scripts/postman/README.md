@@ -31,7 +31,18 @@ Run it with no forge controller listening on Kafka, or a real pod reports the ru
 | `repository`            | `Grey-Mother/forge-sandbox` | The ticket's repository and its fake pull request's               |
 | `github_webhook_secret` | `local-webhook-secret`      | Signs the GitHub hook; must equal forge's `GITHUB_WEBHOOK_SECRET` |
 
-The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `artifact_id` and `pr_number` itself. After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
+The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `task_json` (the run's task), `artifact_id`, `pr_number` and `delivery_id` itself. After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
+
+## What the pod sends
+
+The run folders send what the agent pod sends ([Grey-Mother/agent](https://github.com/Grey-Mother/agent), `src/engine/forge-api.ts`), in its order:
+
+1. **prepare:** `GET /v1/tickets/{id}` as user `*`, for the ticket's artifacts.
+2. **get input:** `GET .../runs/{run_id}/input`. The collection keeps its `task` for the report.
+3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
+4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it.
+
+Every pod request carries the run's ID as `X-Request-Id`, as the pod does.
 
 ## Paths
 
@@ -41,14 +52,17 @@ The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (i
 | R1      | plan → build → review → code_review gate                      |
 | R2 / R3 | plan → plan_approval gate → build → review → code_review gate |
 
-Happy path for R2: **1. Submit** → **2. Plan run** (input, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (input, running, succeeded) → **5. Review: running, approve** → **7. GitHub: pull request merged**. The ticket is done at deploy.
+Happy path for R2: **1. Submit** → **2. Plan run** (prepare, input, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, input, running, succeeded) → **5. Review run** (prepare, input, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
 
 Other moves to try:
 
 - **3. Plan gate: request changes** asks for plan again, with the comment in its task. **Reject** cancels the ticket.
+- **Incomplete reports**, as the agents send them: a plan that changes no repository, a code run with unpublished commits, a review missing on GitHub. The first retries the station; the second leaves the ticket waiting with no gate.
+- **Build: report failed after opening a pull request** carries the pull request, as a run that timed out does.
 - **5. Review: report request_changes** leaves the ticket waiting with no gate.
 - **6. Code gate: approve** makes forge merge on GitHub. The pull request is fake, so the merge fails and a new code_review gate opens. Use **7. GitHub** to finish the ticket instead. **Reject** cancels it and closes the pull requests.
-- **8. Failures** work on whatever run is open. The first failure retries the station. The second fails the ticket at plan, and leaves it waiting with no gate at build or review. A succeeded build or review run without output is recorded as failed (`invalid code output` / `invalid review output`).
+- **7. GitHub** also sends the events the agents' work causes: pull request opened, review submitted, synchronize (a fix pushed) and closed without merge. Forge answers 200 and changes nothing. **Pull request merged, redelivered** sends the merge's delivery again, which changes nothing either.
+- **8. Failures** work on whatever run is open. The first failure retries the station. The second fails the ticket at plan, and leaves it waiting with no gate at build or review. A succeeded build or review run without output is recorded as failed (`invalid code output` / `invalid review output`). A result forge refuses is a 400; the pod then reports the run as failed without it.
 - **9. Artifacts** creates an artifact and attaches it to the ticket, then detaches and deletes it. **10. Tickets** lists your tickets and deletes the current one.
 
 Each run of **1. Submit** starts a new ticket with a new random `pr_number`, so tickets do not hold each other's pull requests.
