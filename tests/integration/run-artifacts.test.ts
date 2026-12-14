@@ -676,7 +676,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       ...codeResultOf([pull]),
       artifacts: [itemOf(artifact)],
     };
-    const { status, data: body }: AxiosResponse<unknown> = await API.getRunInput(
+    const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
       created.id,
       review.id,
     );
@@ -766,8 +766,8 @@ describe('When a run route is called without a request id', function () {
 
   const cases: { endpoint: string; call: Call }[] = [
     {
-      endpoint: 'GET /v1/tickets/:id/runs/:run_id/input',
-      call: (sent: Record<string, string>) => API.getRunInput(ticket.id, run.id, sent),
+      endpoint: 'GET /v1/tickets/:id/runs/:run_id/prompt',
+      call: (sent: Record<string, string>) => API.getRunPrompt(ticket.id, run.id, sent),
     },
     {
       endpoint: 'PATCH /v1/tickets/:id/runs/:run_id',
@@ -819,7 +819,7 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
-    const input: AxiosResponse<unknown> = await API.getRunInput(ticket.id, run.id, sent);
+    const input: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
     const reported: AxiosResponse<RunResource> = await API.reportRun(
       ticket.id,
       run.id,

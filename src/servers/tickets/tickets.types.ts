@@ -297,13 +297,13 @@ export const riskOutputSchema = z
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
 
-// NOTE: the input of a plan run: what to do, built from the ticket
-export interface PlanRunInput {
+// NOTE: the prompt of a plan run: what to do, built from the ticket
+export interface PlanRunPrompt {
   task: string;
 }
 
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
-export type RunInput = PlanRunInput | Record<string, unknown>;
+export type RunPrompt = PlanRunPrompt | Record<string, unknown>;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 

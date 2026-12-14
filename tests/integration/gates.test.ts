@@ -208,7 +208,7 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
       const replan: Ticket = await getTicket(waiting.id);
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInput(
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         replan.id,
         replan.stations[1].id,
       );
