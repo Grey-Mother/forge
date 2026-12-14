@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Forge state machine",
-    "description": "Walks one ticket through forge's state machine (forge main), with the requests the agent pod really sends (Grey-Mother/agent main) and the GitHub events its work causes. Every request saves what the next one needs: `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate) and the run's `task`. After a run report, a gate decision or a GitHub hook, the collection reads the ticket again and logs where it is in the Postman console.\n\nSet `risk` in the environment to choose the path:\n- R0: build -> review -> forge merges (no plan, no gates)\n- R1: plan -> build -> review -> code_review gate\n- R2 / R3: plan -> plan_approval gate -> build -> review -> code_review gate\n\nHappy path for R2: 1. Submit, 2. Plan (prepare, input, running, succeeded), 3. Plan gate: approve, 4. Build (prepare, input, running, succeeded), 5. Review (prepare, input, running, approve), 7. GitHub: Pull request merged.\n\nForge publishes station.requested to Kafka for each run. Run it with no forge controller listening, or a real pod will report the runs too.",
+    "description": "Walks one ticket through forge's state machine (forge main), with the requests the agent pod really sends (Grey-Mother/agent main) and the GitHub events its work causes. Every request saves what the next one needs: `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate) and the run's `task`. After a run report, a gate decision or a GitHub hook, the collection reads the ticket again and logs where it is in the Postman console.\n\nSet `risk` in the environment to choose the path:\n- R0: build -> review -> forge merges (no plan, no gates)\n- R1: plan -> build -> review -> code_review gate\n- R2 / R3: plan -> plan_approval gate -> build -> review -> code_review gate\n\nHappy path for R2: 1. Submit, 2. Plan (prepare, prompt, running, succeeded), 3. Plan gate: approve, 4. Build (prepare, prompt, running, succeeded), 5. Review (prepare, prompt, running, approve), 7. GitHub: Pull request merged.\n\nForge publishes station.requested to Kafka for each run. Run it with no forge controller listening, or a real pod will report the runs too.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -199,7 +199,7 @@
           }
         },
         {
-          "name": "03 Plan: get input",
+          "name": "03 Plan: get prompt",
           "event": [
             {
               "listen": "prerequest",
@@ -217,9 +217,9 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
-                  "const input = pm.response.json();",
+                  "const prompt = pm.response.json();",
                   "",
-                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                  "if (typeof prompt.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(prompt.task));"
                 ]
               }
             }
@@ -232,7 +232,7 @@
                 "value": "{{$guid}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/prompt",
             "description": ""
           }
         },
@@ -570,7 +570,7 @@
           }
         },
         {
-          "name": "11 Build: get input",
+          "name": "11 Build: get prompt",
           "event": [
             {
               "listen": "test",
@@ -579,9 +579,9 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
-                  "const input = pm.response.json();",
+                  "const prompt = pm.response.json();",
                   "",
-                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                  "if (typeof prompt.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(prompt.task));"
                 ]
               }
             }
@@ -594,7 +594,7 @@
                 "value": "{{$guid}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/prompt",
             "description": ""
           }
         },
@@ -750,7 +750,7 @@
           }
         },
         {
-          "name": "16 Review: get input",
+          "name": "16 Review: get prompt",
           "event": [
             {
               "listen": "test",
@@ -759,9 +759,9 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
-                  "const input = pm.response.json();",
+                  "const prompt = pm.response.json();",
                   "",
-                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                  "if (typeof prompt.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(prompt.task));"
                 ]
               }
             }
@@ -774,7 +774,7 @@
                 "value": "{{$guid}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/prompt",
             "description": ""
           }
         },
@@ -1148,7 +1148,7 @@
           }
         },
         {
-          "name": "Plan: get input",
+          "name": "Plan: get prompt",
           "event": [
             {
               "listen": "test",
@@ -1157,9 +1157,9 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
-                  "const input = pm.response.json();",
+                  "const prompt = pm.response.json();",
                   "",
-                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                  "if (typeof prompt.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(prompt.task));"
                 ]
               }
             }
@@ -1172,7 +1172,7 @@
                 "value": "{{$guid}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/prompt",
             "description": ""
           }
         },
@@ -1492,7 +1492,7 @@
           }
         },
         {
-          "name": "Build: get input",
+          "name": "Build: get prompt",
           "event": [
             {
               "listen": "test",
@@ -1501,9 +1501,9 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
-                  "const input = pm.response.json();",
+                  "const prompt = pm.response.json();",
                   "",
-                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                  "if (typeof prompt.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(prompt.task));"
                 ]
               }
             }
@@ -1516,7 +1516,7 @@
                 "value": "{{$guid}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/prompt",
             "description": ""
           }
         },
@@ -1708,7 +1708,7 @@
           }
         },
         {
-          "name": "Review: get input",
+          "name": "Review: get prompt",
           "event": [
             {
               "listen": "test",
@@ -1717,9 +1717,9 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
-                  "const input = pm.response.json();",
+                  "const prompt = pm.response.json();",
                   "",
-                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                  "if (typeof prompt.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(prompt.task));"
                 ]
               }
             }
@@ -1732,7 +1732,7 @@
                 "value": "{{$guid}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/prompt",
             "description": ""
           }
         },

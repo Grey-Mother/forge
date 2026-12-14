@@ -814,7 +814,6 @@ components:
                 ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
                 agent_type: plan
                 status: succeeded
-                error: null
                 task: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
                 summary: Planned the flag's removal from the checkout service.
                 result:
@@ -822,7 +821,7 @@ components:
                   repos:
                     - repo: Grey-Mother/checkout
                       access: write
-                      base: null
+                      base: main
                       changes: Delete the flag and its config
                   plan_md: "## Goal\n\nRemove the flag and its config."
                   artifacts:
