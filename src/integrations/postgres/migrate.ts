@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { exit } from '../../helpers/utils';
 import { migrateEnv } from './migrate.env';
 import pino, { Logger } from 'pino';
-import { join } from 'node:path';
+import { join } from 'path';
 import { Pool } from 'pg';
 
 // NOTE: its own logger, as helpers/logger would load every setting of the API through helpers/env
@@ -31,8 +31,14 @@ async function run(pool = new Pool({ connectionString: migrateEnv.DATABASE_URL }
   }
 }
 
-run().catch((err: unknown): void => {
-  logger.fatal({ err }, 'Database migrations failed');
+async function main(): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    logger.fatal({ err }, 'Database migrations failed');
 
-  exit(1);
-});
+    exit(1);
+  }
+}
+
+void main();

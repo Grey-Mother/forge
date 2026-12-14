@@ -1,6 +1,6 @@
 import { ExtendableContext, Middleware, Next } from 'koa';
-import { Common, Headers } from '../helpers/constants';
-import { randomUUID } from 'node:crypto';
+import { Headers, Common } from '../helpers/constants';
+import { randomUUID } from 'crypto';
 
 export interface RequestContext {
   [Headers.X_REQUEST_ID]?: string;

@@ -1,4 +1,4 @@
-import { Http2ServerRequest, Http2ServerResponse } from 'http2';
+import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { IncomingMessage, ServerResponse } from 'http';
 
 export function exit(code: number): void {
@@ -32,11 +32,23 @@ export function stripNulFromDocument(document: Record<string, unknown>): Record<
 }
 
 function stripNulDeep(value: unknown): unknown {
-  if (typeof value === 'string') return stripNul(value);
+  if (typeof value === 'string') {
+    const stripped: string = stripNul(value);
 
-  if (Array.isArray(value)) return value.map(stripNulDeep);
+    return stripped;
+  }
 
-  if (isDocument(value)) return stripNulFromDocument(value);
+  if (Array.isArray(value)) {
+    const stripped: unknown[] = value.map(stripNulDeep);
+
+    return stripped;
+  }
+
+  if (isDocument(value)) {
+    const stripped: Record<string, unknown> = stripNulFromDocument(value);
+
+    return stripped;
+  }
 
   return value;
 }

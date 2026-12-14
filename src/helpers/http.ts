@@ -1,7 +1,7 @@
 import axios, { InternalAxiosRequestConfig, AxiosResponse, AxiosInstance, AxiosError } from 'axios';
 import { RequestContext } from '../middlewares/context';
-import { Common } from './constants';
 import { setTimeout as sleep } from 'timers/promises';
+import { Common } from './constants';
 import { logger } from './logger';
 
 declare module 'axios' {
@@ -55,7 +55,9 @@ export class HTTP {
         config.retryCount = (config.retryCount ?? 0) + 1;
         await sleep(config.retryCount * 100);
 
-        return this.client.request(config);
+        const response: AxiosResponse = await this.client.request(config);
+
+        return response;
       });
     }
 
@@ -72,7 +74,7 @@ export class HTTP {
   private logAxiosResponse(response: AxiosResponse): AxiosResponse {
     const { status, config, data: resData } = response;
     const { context, url, method, metadata, baseURL, data: reqData, headers } = config;
-    const startTime: number = metadata?.start as number;
+    const startTime: number = Number(metadata?.start);
     const elapsed: number = Date.now() - startTime;
 
     const log = {
@@ -96,15 +98,15 @@ export class HTTP {
     return response;
   }
 
-  get get() {
+  get get(): AxiosInstance['get'] {
     return this.client.get;
   }
 
-  get post() {
+  get post(): AxiosInstance['post'] {
     return this.client.post;
   }
 
-  get delete() {
+  get delete(): AxiosInstance['delete'] {
     return this.client.delete;
   }
 }

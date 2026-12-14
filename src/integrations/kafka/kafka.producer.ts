@@ -51,16 +51,21 @@ export class KafkaProducer {
   }
 
   async send(record: KafkaJS.ProducerRecord): Promise<KafkaJS.RecordMetadata[]> {
-    return this.producer.send(record);
+    const metadata: KafkaJS.RecordMetadata[] = await this.producer.send(record);
+
+    return metadata;
   }
 
   async sendBatch(batch: KafkaJS.ProducerBatch): Promise<KafkaJS.RecordMetadata[]> {
-    return this.producer.sendBatch(batch);
+    const metadata: KafkaJS.RecordMetadata[] = await this.producer.sendBatch(batch);
+
+    return metadata;
   }
 
   private getProducerAndAdmin(): { producer: KafkaJS.Producer; admin: KafkaJS.Admin } {
     // Extracts the unique pod hash suffix from the hostname (e.g. "82w52")
-    const podSuffix = os.hostname().split('-').pop() as string;
+    // NOTE: split always returns at least one part, so the fallback never applies
+    const podSuffix: string = os.hostname().split('-').at(-1) ?? '';
     const clientId = `${env.APP_NAME}-${podSuffix}`;
     const kafka = new KafkaJS.Kafka({
       clientId,

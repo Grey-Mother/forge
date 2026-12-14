@@ -23,10 +23,14 @@ let inProgress: boolean = false;
  * so a rejection that escapes them would leave the process alive holding open connections until
  * the orchestrator SIGKILLs it — the exact failure graceful shutdown exists to prevent.
  */
-function exitOnShutdownFailure(err: unknown): void {
-  logger.error({ err }, 'Graceful shutdown failed; forcing exit...');
+async function exitOnShutdownFailure(shutdownTask: Promise<void>): Promise<void> {
+  try {
+    await shutdownTask;
+  } catch (err) {
+    logger.error({ err }, 'Graceful shutdown failed; forcing exit...');
 
-  exit(1);
+    exit(1);
+  }
 }
 
 export function register(opts: Options): void {
@@ -36,7 +40,7 @@ export function register(opts: Options): void {
     process.on(event.toUpperCase(), (): void => {
       logger.info(`Server received an '${event}' event...`);
 
-      shutdown(opts).catch(exitOnShutdownFailure);
+      void exitOnShutdownFailure(shutdown(opts));
     });
   });
 }
@@ -70,7 +74,7 @@ export async function shutdown(opts: Options): Promise<void> {
   server.close((err: Error | undefined): void => {
     forceShutdown.abort();
 
-    onServerClosed(err, clients).catch(exitOnShutdownFailure);
+    void exitOnShutdownFailure(onServerClosed(err, clients));
   });
 
   await forceCloseAfterTimeout(forceShutdownTimeout, clients, forceShutdown.signal);
@@ -135,7 +139,9 @@ export async function closeClients(clients: Client[] = []): Promise<void> {
 }
 
 export function sortClientsByShutdownPriority(clients: Client[]): Client[] {
-  return [...clients].toSorted(
+  const sorted: Client[] = [...clients].toSorted(
     (clientA: Client, clientB: Client) => clientA.shutdownPriority - clientB.shutdownPriority,
   );
+
+  return sorted;
 }
