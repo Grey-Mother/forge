@@ -51,6 +51,10 @@ export default tseslint.config(
       'no-restricted-syntax': [
         'error',
         {
+          selector: 'ImportDeclaration[specifiers.length>10]',
+          message: 'Rule 1: an import of more than 10 names is a namespace import (import * as X).',
+        },
+        {
           selector: 'ReturnStatement > :matches(CallExpression, AwaitExpression)',
           message: 'Rule 4: return a name or a literal; put the result in a typed const first.',
         },
