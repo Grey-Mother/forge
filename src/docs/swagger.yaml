@@ -147,7 +147,7 @@ paths:
       operationId: createTicket
       summary: Submit a ticket
       description: >-
-        Runs the intake gate, then starts the ticket's pipeline. A ticket is saved or not saved at all;
+        Saves the ticket at intake, then starts its pipeline. A ticket is saved or not saved at all;
         there are no drafts. The saved ticket is in_progress at plan (build for R0) with one requested
         run, and station.requested is published for that run after the commit. A failed publish still
         answers 201: the run stays requested until the timeout sweep fails and retries it.
@@ -952,7 +952,7 @@ components:
           $ref: '#/components/schemas/RiskLevel'
         reason:
           type: string
-          description: Why this level was chosen. Required when lowering the risk after submit.
+          description: Why this level was chosen
           example: Copy change only
       additionalProperties: false
 
@@ -1737,7 +1737,9 @@ components:
       properties:
         task:
           type: string
-          description: Markdown built from the ticket's title, description and done criteria
+          description: >-
+            Markdown built from the ticket's title, description and done criteria, and the comment of
+            the last plan's changes_requested decision
           example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
       additionalProperties: false
 
