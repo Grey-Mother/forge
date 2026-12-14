@@ -80,15 +80,8 @@ export class HTTP {
 
   private logAxiosResponse(response: AxiosResponse): AxiosResponse {
     const { status, config, data: resData }: AxiosResponse = response;
-    const {
-      context,
-      url,
-      method,
-      metadata,
-      baseURL,
-      data: reqData,
-      headers,
-    }: InternalAxiosRequestConfig = config;
+    const { context, url, method, metadata }: InternalAxiosRequestConfig = config;
+    const { baseURL, data: reqData, headers }: InternalAxiosRequestConfig = config;
     const startTime: number = Number(metadata?.start);
     const elapsed: number = Date.now() - startTime;
 
