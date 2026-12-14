@@ -1,4 +1,3 @@
-import { TicketsOrchestrator } from './tickets.orchestrator';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
 import { paginate } from '../../middlewares/paginate';
@@ -19,10 +18,9 @@ async function context(ctx: Context, next: Next): Promise<void> {
 export function ticketsRouter(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
-  orchestrator: TicketsOrchestrator,
 ): Middleware {
   const router = new Router({ prefix: '/v1/tickets' });
-  const ticketsController: TicketsController = new TicketsController(ticketsService, orchestrator);
+  const ticketsController: TicketsController = new TicketsController(ticketsService);
   const ticketById: Middleware = TicketById(ticketsModel);
 
   router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));

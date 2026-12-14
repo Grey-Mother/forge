@@ -1,4 +1,4 @@
-import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
+import { TicketsService } from '../tickets/tickets.service';
 import { json } from '../../middlewares/github-body';
 import { Common, Headers } from '../../helpers/constants';
 import { signature } from '../../middlewares/signature';
@@ -26,9 +26,9 @@ function isSent(header: string): boolean {
   return sent;
 }
 
-export function hooksRouter(orchestrator: TicketsOrchestrator): Middleware {
+export function hooksRouter(ticketsService: TicketsService): Middleware {
   const router: Router = new Router({ prefix: '/v1/hooks' });
-  const hooksService: HooksService = new HooksService(orchestrator);
+  const hooksService: HooksService = new HooksService(ticketsService);
   const hooksController: HooksController = new HooksController(hooksService);
 
   // NOTE: signature, then JSON, then validate: unsigned junk is 401, not 400

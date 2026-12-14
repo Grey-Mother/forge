@@ -1,10 +1,10 @@
 import { DecideGateInput, decideGateSchema } from '../tickets/tickets.types';
-import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
+import { TicketsService } from '../tickets/tickets.service';
 import HttpStatusCodes from 'http-status-codes';
 import { Context } from 'koa';
 
 export class GatesController {
-  constructor(private readonly orchestrator: TicketsOrchestrator) {}
+  constructor(private readonly ticketsService: TicketsService) {}
 
   getGateById(ctx: Context): void {
     ctx.body = ctx.state.gate;
@@ -14,7 +14,7 @@ export class GatesController {
   async decideGate(ctx: Context): Promise<void> {
     const input: DecideGateInput = decideGateSchema.parse(ctx.request.body);
 
-    ctx.body = await this.orchestrator.decideGate(ctx, input);
+    ctx.body = await this.ticketsService.decideGate(ctx, input);
     ctx.status = HttpStatusCodes.OK;
   }
 }

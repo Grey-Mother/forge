@@ -1,4 +1,4 @@
-import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
+import { TicketsService } from '../tickets/tickets.service';
 import { TicketsModel } from '../tickets/tickets.model';
 import { validate } from '../../middlewares/swagger';
 import { GatesController } from './gates.controller';
@@ -15,10 +15,10 @@ async function context(ctx: Context, next: Next): Promise<void> {
 
 export function gatesRouter(
   ticketsModel: TicketsModel,
-  orchestrator: TicketsOrchestrator,
+  ticketsService: TicketsService,
 ): Middleware {
   const router: Router = new Router({ prefix: '/v1/gates' });
-  const gatesController: GatesController = new GatesController(orchestrator);
+  const gatesController: GatesController = new GatesController(ticketsService);
   const gateById: Middleware = GateById(ticketsModel);
 
   router.get('/:id', context, validate, gateById, (ctx: Context): void =>

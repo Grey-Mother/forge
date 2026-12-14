@@ -707,7 +707,7 @@ export class TicketsModel {
   /**
    * Tickets still waiting for their merge (in progress at review with no open run) that last moved
    * before `modifiedBefore`, up to Runs.SWEEP_LIMIT: their merge was cut short, e.g. by a crash.
-   * TicketsMerges.isMergePending defines merge-pending too; change both together.
+   * TicketsService.isMergePending defines merge-pending too; change both together.
    */
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const openRun: SQLWrapper = this.db

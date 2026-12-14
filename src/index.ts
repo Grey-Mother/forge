@@ -1,13 +1,8 @@
-import { TicketsPullRequests } from './servers/tickets/tickets.pull-requests';
 import { register, closeClients, Client } from './helpers/graceful-shutdown';
-import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
-import { TicketsGitHubHook } from './servers/tickets/tickets.github-hook';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
-import { TicketsMerges } from './servers/tickets/tickets.merges';
-import { TicketsGates } from './servers/tickets/tickets.gates';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { Pg, Postgres } from './integrations/postgres';
 import { Callback, exit } from './helpers/utils';
@@ -21,22 +16,21 @@ interface Wired {
   ticketsModel: TicketsModel;
   artifactsModel: ArtifactsModel;
   ticketsService: TicketsService;
-  orchestrator: TicketsOrchestrator;
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
   const pg: Postgres = await Pg.init();
   await producer.connect();
 
-  const { ticketsModel, artifactsModel, ticketsService, orchestrator }: Wired = wire(pg, producer);
-  const app = await createApplication(ticketsModel, ticketsService, orchestrator, artifactsModel);
+  const { ticketsModel, artifactsModel, ticketsService }: Wired = wire(pg, producer);
+  const app = await createApplication(ticketsModel, ticketsService, artifactsModel);
   const server: Server = serve(app.callback());
 
-  orchestrator.startSweep();
+  ticketsService.startSweep();
 
   register({
     server,
-    clients: [...clients, orchestrator],
+    clients: [...clients, ticketsService],
     events: ['SIGINT', 'SIGTERM'],
     shutdownDelay: env.SERVER_SHUTDOWN_DELAY,
     forceShutdownTimeout: env.SERVER_SHUTDOWN_TIMEOUT,
@@ -50,21 +44,15 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 function wire(pg: Postgres, producer: KafkaProducer): Wired {
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
-  const ticketsService: TicketsService = new TicketsService(ticketsModel, artifactsModel, producer);
   const github: GitHubClient = new GitHubClient();
-  const pullRequests: TicketsPullRequests = new TicketsPullRequests(ticketsModel, github);
-  const merges: TicketsMerges = new TicketsMerges(ticketsModel, ticketsService, pullRequests);
-  const gates: TicketsGates = new TicketsGates(ticketsModel, merges);
-  const hook: TicketsGitHubHook = new TicketsGitHubHook(ticketsModel, merges);
-  const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(
+  const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
-    ticketsService,
-    merges,
-    gates,
-    hook,
+    artifactsModel,
+    producer,
+    github,
   );
 
-  const wired: Wired = { ticketsModel, artifactsModel, ticketsService, orchestrator };
+  const wired: Wired = { ticketsModel, artifactsModel, ticketsService };
 
   return wired;
 }

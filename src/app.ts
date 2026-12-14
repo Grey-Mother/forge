@@ -1,4 +1,3 @@
-import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { TicketsService } from './servers/tickets/tickets.service';
@@ -35,7 +34,6 @@ import Koa from 'koa';
 async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
-  orchestrator: TicketsOrchestrator,
   artifactsModel: ArtifactsModel,
 ): Promise<Koa> {
   logger.info('Starting application...');
@@ -50,9 +48,9 @@ async function createApplication(
   app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
 
   app.use(healthRouter());
-  app.use(ticketsRouter(ticketsModel, ticketsService, orchestrator));
-  app.use(gatesRouter(ticketsModel, orchestrator));
-  app.use(hooksRouter(orchestrator));
+  app.use(ticketsRouter(ticketsModel, ticketsService));
+  app.use(gatesRouter(ticketsModel, ticketsService));
+  app.use(hooksRouter(ticketsService));
   app.use(artifactsRouter(artifactsModel));
 
   return app;
