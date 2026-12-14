@@ -1,43 +1,4 @@
 import {
-  ticketPullRequestSchema,
-  LIVE_TICKET_STATUSES,
-  stationRecordSchema,
-  ReportedPullRequest,
-  ticketFieldsSchema,
-  OPEN_RUN_STATUSES,
-  TicketPullRequest,
-  CreateTicketInput,
-  JoinedPullRequest,
-  DecideGateInput,
-  PipelineTicket,
-  openGateSchema,
-  TicketWithGate,
-  JoinedArtifact,
-  SavedDelivery,
-  TicketSummary,
-  StationRecord,
-  CountedTicket,
-  TicketFilters,
-  AgentStation,
-  TicketFields,
-  ticketSchema,
-  TicketState,
-  RunColumns,
-  TicketPage,
-  GateStatus,
-  RunOutcome,
-  OverdueRun,
-  gateSchema,
-  LatestRun,
-  RunReport,
-  GateKind,
-  OpenGate,
-  Ticket,
-  Risk,
-  Gate,
-  Run,
-} from './tickets.types';
-import {
   webhookDeliveries,
   ticketArtifacts,
   ticketsKeySeq,
@@ -59,6 +20,7 @@ import { toArtifact, isEmpty } from '../../helpers/utils';
 import { Artifact } from '../artifacts/artifacts.types';
 import { Postgres } from '../../integrations/postgres';
 import { SQLWrapper, sql, SQL } from 'drizzle-orm';
+import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
@@ -103,10 +65,10 @@ export class TicketsModel {
   }
 
   // NOTE: the key number comes from the sequence inside the insert, so a failed insert only leaves a gap
-  async create(input: CreateTicketInput, user_id: string): Promise<PipelineTicket> {
-    const { title, description, origin, risk }: CreateTicketInput = input;
-    const { repositories, priority, dod, project_id }: CreateTicketInput = input;
-    const { type = 'triage', tags = [] }: CreateTicketInput = input;
+  async create(input: Types.CreateTicketInput, user_id: string): Promise<Types.PipelineTicket> {
+    const { title, description, origin, risk }: Types.CreateTicketInput = input;
+    const { repositories, priority, dod, project_id }: Types.CreateTicketInput = input;
+    const { type = 'triage', tags = [] }: Types.CreateTicketInput = input;
     const created: number = Date.now();
     const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
 
@@ -137,21 +99,24 @@ export class TicketsModel {
       })
       .returning();
 
-    const ticket: PipelineTicket = { ...this.toFields({ ticket: row, gate: null }), stations: [] };
+    const ticket: Types.PipelineTicket = {
+      ...this.toFields({ ticket: row, gate: null }),
+      stations: [],
+    };
 
     return ticket;
   }
 
-  async getById(ticketId: string): Promise<Ticket | undefined> {
+  async getById(ticketId: string): Promise<Types.Ticket | undefined> {
     const [row]: TicketRow[] = await this.db.select().from(tickets).where(eq(tickets.id, ticketId));
 
     if (!row) return undefined;
 
-    const runs: Run[] = await this.listRuns(ticketId);
+    const runs: Types.Run[] = await this.listRuns(ticketId);
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
     const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
+    const ticket: Types.Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
 
     return ticket;
   }
@@ -160,7 +125,7 @@ export class TicketsModel {
   async getByIdForUpdate(
     ticketId: string,
     skipLocked: boolean,
-  ): Promise<PipelineTicket | undefined> {
+  ): Promise<Types.PipelineTicket | undefined> {
     const lock: LockConfig = skipLocked ? { skipLocked } : {};
 
     const [row]: TicketRow[] = await this.db
@@ -171,10 +136,13 @@ export class TicketsModel {
 
     if (!row) return undefined;
 
-    const runs: Run[] = await this.listRuns(ticketId);
+    const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const ticket: PipelineTicket = { ...this.toFields({ ticket: row, gate }), stations: runs };
+    const ticket: Types.PipelineTicket = {
+      ...this.toFields({ ticket: row, gate }),
+      stations: runs,
+    };
 
     return ticket;
   }
@@ -186,14 +154,14 @@ export class TicketsModel {
     return gate;
   }
 
-  private async listRuns(ticketId: string): Promise<Run[]> {
-    const rows: RunColumns[] = await this.db
+  private async listRuns(ticketId: string): Promise<Types.Run[]> {
+    const rows: Types.RunColumns[] = await this.db
       .select(runColumns)
       .from(stations)
       .where(eq(stations.ticket_id, ticketId))
       .orderBy(stations.created, stations.attempt);
 
-    const runs: Run[] = rows.map((row) => this.toRun(row));
+    const runs: Types.Run[] = rows.map((row) => this.toRun(row));
 
     return runs;
   }
@@ -203,7 +171,7 @@ export class TicketsModel {
     const on: SQL = eq(artifacts.id, ticketArtifacts.artifact_id);
     const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
 
-    const rows: JoinedArtifact[] = await this.db
+    const rows: Types.JoinedArtifact[] = await this.db
       .select({ artifact: artifacts })
       .from(ticketArtifacts)
       .innerJoin(artifacts, on)
@@ -217,14 +185,14 @@ export class TicketsModel {
 
   // NOTE: ties are ordered by id, so rows with the same timestamp keep a stable order between pages
   async list(
-    filters: TicketFilters,
+    filters: Types.TicketFilters,
     { limit, offset, sort, sortBy }: Pagination,
-  ): Promise<TicketPage> {
+  ): Promise<Types.TicketPage> {
     const column: PgColumn = this.isModified(sortBy) ? tickets.modified : tickets.created;
     const order: typeof asc = this.isAsc(sort) ? asc : desc;
     const where: SQL | undefined = this.toWhere(filters);
 
-    const rows: CountedTicket[] = await this.db
+    const rows: Types.CountedTicket[] = await this.db
       .select({ ticket: tickets, gate: gates, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(tickets)
       .leftJoin(gates, openGateOf(tickets.id))
@@ -235,7 +203,7 @@ export class TicketsModel {
 
     const ids: string[] = rows.map(({ ticket }) => ticket.id);
     const pulls: PullRequestRow[] = await this.listLatestPullRequests(ids);
-    const data: TicketSummary[] = rows.map((row) => this.toSummary(row, pulls));
+    const data: Types.TicketSummary[] = rows.map((row) => this.toSummary(row, pulls));
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
 
@@ -254,8 +222,8 @@ export class TicketsModel {
     return isAsc;
   }
 
-  private toWhere(filters: TicketFilters): SQL | undefined {
-    const { status, station, risk, tag, user_id, project_id }: TicketFilters = filters;
+  private toWhere(filters: Types.TicketFilters): SQL | undefined {
+    const { status, station, risk, tag, user_id, project_id }: Types.TicketFilters = filters;
     const conditions: SQL[] = [];
 
     if (status !== undefined) conditions.push(eq(tickets.status, status));
@@ -283,8 +251,12 @@ export class TicketsModel {
   }
 
   // NOTE: runs are passed in, as the caller already holds them after the move
-  async updateState(ticketId: string, state: TicketState, runs: Run[]): Promise<Ticket> {
-    const { status, station }: TicketState = state;
+  async updateState(
+    ticketId: string,
+    state: Types.TicketState,
+    runs: Types.Run[],
+  ): Promise<Types.Ticket> {
+    const { status, station }: Types.TicketState = state;
 
     const [row]: TicketRow[] = await this.db
       .update(tickets)
@@ -295,7 +267,7 @@ export class TicketsModel {
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
     const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const ticket: Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
+    const ticket: Types.Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
 
     return ticket;
   }
@@ -356,10 +328,10 @@ export class TicketsModel {
     return where;
   }
 
-  async createRun(ticketId: string, name: AgentStation, attempt: number): Promise<Run> {
+  async createRun(ticketId: string, name: Types.AgentStation, attempt: number): Promise<Types.Run> {
     const created: number = Date.now();
 
-    const [row]: RunColumns[] = await this.db
+    const [row]: Types.RunColumns[] = await this.db
       .insert(stations)
       .values({
         id: randomUUID(),
@@ -372,27 +344,27 @@ export class TicketsModel {
       })
       .returning(runColumns);
 
-    const run: Run = this.toRun(row);
+    const run: Types.Run = this.toRun(row);
 
     return run;
   }
 
   // NOTE: an ended run is never updated, so modified stays its end time and a repeated report a no-op
-  async updateRun(runId: string, { status, output, reason }: RunReport): Promise<Run> {
-    const [row]: RunColumns[] = await this.db
+  async updateRun(runId: string, { status, output, reason }: Types.RunReport): Promise<Types.Run> {
+    const [row]: Types.RunColumns[] = await this.db
       .update(stations)
       .set({ status, output, reason, modified: Date.now() })
-      .where(and(eq(stations.id, runId), inArray(stations.status, [...OPEN_RUN_STATUSES])))
+      .where(and(eq(stations.id, runId), inArray(stations.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(runColumns);
 
-    const run: Run = this.toRun(row);
+    const run: Types.Run = this.toRun(row);
 
     return run;
   }
 
   // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
-  async getRunOutcome(runId: string): Promise<RunOutcome> {
-    const [outcome]: RunOutcome[] = await this.db
+  async getRunOutcome(runId: string): Promise<Types.RunOutcome> {
+    const [outcome]: Types.RunOutcome[] = await this.db
       .select({ output: stations.output, reason: stations.reason })
       .from(stations)
       .where(eq(stations.id, runId));
@@ -402,9 +374,9 @@ export class TicketsModel {
 
   async getLatestSucceededOutput(
     ticketId: string,
-    name: AgentStation,
+    name: Types.AgentStation,
   ): Promise<Record<string, unknown> | undefined> {
-    const run: LatestRun | undefined = await this.getLatestSucceeded(ticketId, name);
+    const run: Types.LatestRun | undefined = await this.getLatestSucceeded(ticketId, name);
     const output: Record<string, unknown> | undefined = run?.output ?? undefined;
 
     return output;
@@ -412,9 +384,9 @@ export class TicketsModel {
 
   private async getLatestSucceeded(
     ticketId: string,
-    name: AgentStation,
-  ): Promise<LatestRun | undefined> {
-    const [row]: LatestRun[] = await this.db
+    name: Types.AgentStation,
+  ): Promise<Types.LatestRun | undefined> {
+    const [row]: Types.LatestRun[] = await this.db
       .select({ id: stations.id, output: stations.output })
       .from(stations)
       .where(
@@ -431,7 +403,7 @@ export class TicketsModel {
   }
 
   // NOTE: only TicketsService calls it, and only with a higher level
-  async updateRisk(ticketId: string, { level, reason }: Risk): Promise<void> {
+  async updateRisk(ticketId: string, { level, reason }: Types.Risk): Promise<void> {
     await this.db
       .update(tickets)
       .set({ risk_level: level, risk_reason: reason, modified: Date.now() })
@@ -442,7 +414,7 @@ export class TicketsModel {
   async upsertPullRequests(
     ticketId: string,
     runId: string,
-    reported: ReportedPullRequest[],
+    reported: Types.ReportedPullRequest[],
   ): Promise<PullRequestRow[]> {
     const taken: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported);
     const now: number = Date.now();
@@ -478,9 +450,9 @@ export class TicketsModel {
   // NOTE: the reported pull requests a ticket still in the pipeline holds; a run cannot take them
   async listHeldByLiveTickets(
     ticketId: string,
-    reported: ReportedPullRequest[],
+    reported: Types.ReportedPullRequest[],
   ): Promise<PullRequestRow[]> {
-    const live: SQL = inArray(tickets.status, [...LIVE_TICKET_STATUSES]);
+    const live: SQL = inArray(tickets.status, [...Types.LIVE_TICKET_STATUSES]);
     const held: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported, live);
 
     return held;
@@ -489,13 +461,13 @@ export class TicketsModel {
   // NOTE: the reported pull requests another ticket holds, of a ticket that also matches `where`
   private async listHeldElsewhere(
     ticketId: string,
-    reported: ReportedPullRequest[],
+    reported: Types.ReportedPullRequest[],
     where?: SQL,
   ): Promise<PullRequestRow[]> {
     const repos: string[] = reported.map(({ repo }) => repo.toLowerCase());
     const numbers: number[] = reported.map(({ number }) => number);
 
-    const joined: JoinedPullRequest[] = await this.db
+    const joined: Types.JoinedPullRequest[] = await this.db
       .select({ pull_requests: pullRequests })
       .from(pullRequests)
       .innerJoin(tickets, eq(tickets.id, pullRequests.ticket_id))
@@ -580,7 +552,7 @@ export class TicketsModel {
 
   // NOTE: answers false for a delivery already saved, so a redelivery changes nothing
   async saveDelivery(provider: string, deliveryId: string): Promise<boolean> {
-    const saved: SavedDelivery[] = await this.db
+    const saved: Types.SavedDelivery[] = await this.db
       .insert(webhookDeliveries)
       .values({ id: randomUUID(), provider, delivery_id: deliveryId, created: Date.now() })
       .onConflictDoNothing({ target: [webhookDeliveries.provider, webhookDeliveries.delivery_id] })
@@ -591,7 +563,7 @@ export class TicketsModel {
     return isNew;
   }
 
-  async createGate(ticketId: string, kind: GateKind): Promise<Gate> {
+  async createGate(ticketId: string, kind: Types.GateKind): Promise<Types.Gate> {
     const created: number = Date.now();
 
     const [row]: GateRow[] = await this.db
@@ -606,17 +578,17 @@ export class TicketsModel {
       })
       .returning();
 
-    const gate: Gate = this.toGate(row);
+    const gate: Types.Gate = this.toGate(row);
 
     return gate;
   }
 
-  async getGate(gateId: string): Promise<Gate | undefined> {
+  async getGate(gateId: string): Promise<Types.Gate | undefined> {
     const [row]: GateRow[] = await this.db.select().from(gates).where(eq(gates.id, gateId));
 
     if (!row) return undefined;
 
-    const gate: Gate = this.toGate(row);
+    const gate: Types.Gate = this.toGate(row);
 
     return gate;
   }
@@ -624,10 +596,10 @@ export class TicketsModel {
   // NOTE: undefined when the gate is no longer open; TicketsService checked it under the lock
   async decideGate(
     gateId: string,
-    input: DecideGateInput,
+    input: Types.DecideGateInput,
     decidedBy: string,
-  ): Promise<Gate | undefined> {
-    const { status, comment }: DecideGateInput = input;
+  ): Promise<Types.Gate | undefined> {
+    const { status, comment }: Types.DecideGateInput = input;
     const decided: number = Date.now();
 
     const [row]: GateRow[] = await this.db
@@ -636,15 +608,15 @@ export class TicketsModel {
       .where(and(eq(gates.id, gateId), eq(gates.status, 'open')))
       .returning();
 
-    const gate: Gate | undefined = row ? this.toGate(row) : undefined;
+    const gate: Types.Gate | undefined = row ? this.toGate(row) : undefined;
 
     return gate;
   }
 
   async getLatestGate(
     ticketId: string,
-    kind: GateKind,
-    status: GateStatus,
+    kind: Types.GateKind,
+    status: Types.GateStatus,
   ): Promise<GateRow | undefined> {
     const [row]: GateRow[] = await this.db
       .select()
@@ -657,8 +629,11 @@ export class TicketsModel {
   }
 
   // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in
-  async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<OverdueRun[]> {
-    const runs: OverdueRun[] = await this.db
+  async listOverdueRuns(
+    requestedBefore: number,
+    runningBefore: number,
+  ): Promise<Types.OverdueRun[]> {
+    const runs: Types.OverdueRun[] = await this.db
       .select({ id: stations.id, ticket_id: stations.ticket_id })
       .from(stations)
       .innerJoin(tickets, eq(tickets.id, stations.ticket_id))
@@ -686,7 +661,10 @@ export class TicketsModel {
       .select({ id: stations.id })
       .from(stations)
       .where(
-        and(eq(stations.ticket_id, tickets.id), inArray(stations.status, [...OPEN_RUN_STATUSES])),
+        and(
+          eq(stations.ticket_id, tickets.id),
+          inArray(stations.status, [...Types.OPEN_RUN_STATUSES]),
+        ),
       );
 
     const rows: Pick<TicketRow, 'id'>[] = await this.db
@@ -713,23 +691,33 @@ export class TicketsModel {
     await this.db.update(tickets).set({ modified: Date.now() }).where(eq(tickets.id, ticketId));
   }
 
-  private toRun(row: RunColumns): Run {
-    const { created, modified }: RunColumns = row;
-    const run: Run = { ...this.toStationRecord(row), created, modified };
+  private toRun(row: Types.RunColumns): Types.Run {
+    const { created, modified }: Types.RunColumns = row;
+    const run: Types.Run = { ...this.toStationRecord(row), created, modified };
 
     return run;
   }
 
-  private toStationRecord({ id, name, status, attempt }: RunColumns | Run): StationRecord {
-    const record: StationRecord = stationRecordSchema.parse({ id, name, status, attempt });
+  private toStationRecord({
+    id,
+    name,
+    status,
+    attempt,
+  }: Types.RunColumns | Types.Run): Types.StationRecord {
+    const record: Types.StationRecord = Types.stationRecordSchema.parse({
+      id,
+      name,
+      status,
+      attempt,
+    });
 
     return record;
   }
 
-  private toGate(row: GateRow): Gate {
+  private toGate(row: GateRow): Types.Gate {
     const { decided, created, modified, ...rest }: GateRow = row;
 
-    const gate: Gate = gateSchema.parse({
+    const gate: Types.Gate = Types.gateSchema.parse({
       ...rest,
       decided: decided ? new Date(decided).toISOString() : null,
       created: new Date(created).toISOString(),
@@ -739,11 +727,11 @@ export class TicketsModel {
     return gate;
   }
 
-  private toOpenGate(row: GateRow | null): OpenGate | null {
+  private toOpenGate(row: GateRow | null): Types.OpenGate | null {
     if (!row) return null;
 
     const { id, kind, created }: GateRow = row;
-    const gate: OpenGate = openGateSchema.parse({
+    const gate: Types.OpenGate = Types.openGateSchema.parse({
       id,
       kind,
       created: new Date(created).toISOString(),
@@ -753,15 +741,15 @@ export class TicketsModel {
   }
 
   private toTicket(
-    row: TicketWithGate,
-    runs: Run[],
+    row: Types.TicketWithGate,
+    runs: Types.Run[],
     pulls: PullRequestRow[],
     attached: Artifact[],
-  ): Ticket {
-    const stationRecords: StationRecord[] = runs.map((run) => this.toStationRecord(run));
-    const summary: TicketSummary = this.toSummary(row, pulls);
+  ): Types.Ticket {
+    const stationRecords: Types.StationRecord[] = runs.map((run) => this.toStationRecord(run));
+    const summary: Types.TicketSummary = this.toSummary(row, pulls);
 
-    const ticket: Ticket = ticketSchema.parse({
+    const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
       stations: stationRecords,
       artifacts: attached,
@@ -771,11 +759,13 @@ export class TicketsModel {
   }
 
   // NOTE: `pulls` may hold other tickets' pull requests too, as the list reads them all at once
-  private toSummary(row: TicketWithGate, pulls: PullRequestRow[]): TicketSummary {
+  private toSummary(row: Types.TicketWithGate, pulls: PullRequestRow[]): Types.TicketSummary {
     const ticketId: string = row.ticket.id;
     const own: PullRequestRow[] = pulls.filter(({ ticket_id }) => ticket_id === ticketId);
-    const pull_requests: TicketPullRequest[] = own.map((pull) => this.toTicketPullRequest(pull));
-    const summary: TicketSummary = { ...this.toFields(row), pull_requests };
+    const pull_requests: Types.TicketPullRequest[] = own.map((pull) =>
+      this.toTicketPullRequest(pull),
+    );
+    const summary: Types.TicketSummary = { ...this.toFields(row), pull_requests };
 
     return summary;
   }
@@ -786,8 +776,8 @@ export class TicketsModel {
     url,
     merged,
     merge_error,
-  }: PullRequestRow): TicketPullRequest {
-    const pull: TicketPullRequest = ticketPullRequestSchema.parse({
+  }: PullRequestRow): Types.TicketPullRequest {
+    const pull: Types.TicketPullRequest = Types.ticketPullRequestSchema.parse({
       repo,
       number,
       url,
@@ -798,11 +788,11 @@ export class TicketsModel {
     return pull;
   }
 
-  private toFields({ ticket, gate }: TicketWithGate): TicketFields {
+  private toFields({ ticket, gate }: Types.TicketWithGate): Types.TicketFields {
     const { risk_level, risk_reason, priority, project_id, created, modified, ...rest }: TicketRow =
       ticket;
 
-    const fields: TicketFields = ticketFieldsSchema.parse({
+    const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({
       ...rest,
       gate: this.toOpenGate(gate),
       ...(risk_level && {
