@@ -10,17 +10,22 @@ import {
   DecideGateInput,
   PipelineTicket,
   openGateSchema,
+  TicketWithGate,
   TicketSummary,
   StationRecord,
+  CountedTicket,
   TicketFilters,
   AgentStation,
   TicketFields,
   ticketSchema,
   TicketState,
+  RunColumns,
+  TicketPage,
   GateStatus,
   RunOutcome,
   OverdueRun,
   gateSchema,
+  LatestRun,
   RunReport,
   GateKind,
   OpenGate,
@@ -42,26 +47,19 @@ import {
 import { arrayContains, notExists, inArray, desc, and, asc, eq, lt, ne, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { TicketArtifactRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { toArtifact, Artifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { Database, Tickets, Runs } from '../../helpers/constants';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
-import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { SQLWrapper, sql, SQL } from 'drizzle-orm';
 import { isEmpty } from '../../helpers/utils';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
-type RunColumns = Pick<StationRow, 'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'>;
-
-type TicketWithGate = { ticket: TicketRow; gate: GateRow | null };
-
-type LatestRun = Pick<StationRow, 'id' | 'output'>;
-
-// NOTE: a ticket's open gate, by its id or, in the list's join, its column. gates_open_idx allows one
-// per kind; one per ticket holds because a gate opens only on waiting, and waiting ends at its decision
+// NOTE: at most one per ticket: a gate opens only on waiting, and waiting ends at its decision
 function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
   const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open'));
 
@@ -81,11 +79,7 @@ const runColumns = {
 export class TicketsModel {
   constructor(private readonly db: Postgres) {}
 
-  /**
-   * Runs `work` in one transaction, with a model bound to it. Everything `work` writes commits
-   * together or not at all. A lock wait over Database.LOCK_TIMEOUT_MS throws and rolls it back; the
-   * pool's statement_timeout bounds every statement.
-   */
+  // NOTE: a lock wait over Database.LOCK_TIMEOUT_MS throws and rolls the whole transaction back
   async transaction<T>(work: (model: TicketsModel) => Promise<T>): Promise<T> {
     const result: T = await this.db.transaction(async (tx) => {
       await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${Database.LOCK_TIMEOUT_MS}`));
@@ -105,14 +99,10 @@ export class TicketsModel {
     return model;
   }
 
-  /**
-   * Saves a submitted ticket as ready at intake. The key number is taken from the sequence inside
-   * the insert itself, so a failed insert saves nothing and only leaves a gap in the numbers.
-   */
+  // NOTE: the key number comes from the sequence inside the insert, so a failed insert only leaves a gap
   async create(input: CreateTicketInput, user_id: string): Promise<PipelineTicket> {
     const { title, description, origin, risk, repositories, priority, dod, project_id } = input;
     const { type = 'triage', tags = [] } = input;
-
     const created: number = Date.now();
     const key = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
 
@@ -137,7 +127,7 @@ export class TicketsModel {
         user_id,
         station: 'intake',
         auto_approve: false,
-        config_version: 1,
+        config_version: Tickets.CONFIG_VERSION,
         created,
         modified: created,
       })
@@ -162,11 +152,7 @@ export class TicketsModel {
     return ticket;
   }
 
-  /**
-   * Reads the ticket and locks its row until the transaction ends (SELECT ... FOR UPDATE), so
-   * changes to one ticket run one at a time. With `skipLocked`, answers undefined for a ticket
-   * another transaction holds instead of waiting for it. Only useful inside `transaction`.
-   */
+  // NOTE: FOR UPDATE, so changes to one ticket run one at a time; skipLocked answers undefined, not waits
   async getByIdForUpdate(
     ticketId: string,
     skipLocked: boolean,
@@ -225,20 +211,16 @@ export class TicketsModel {
     return attached;
   }
 
-  /**
-   * One page of tickets without their station records, so there is no query per ticket.
-   * Ties are ordered by id, so rows with the same timestamp keep a stable order between pages.
-   * The total comes from the same query (count(*) over()), so it matches the returned rows.
-   */
+  // NOTE: ties are ordered by id, so rows with the same timestamp keep a stable order between pages
   async list(
     filters: TicketFilters,
     { limit, offset, sort, sortBy }: Pagination,
-  ): Promise<{ data: TicketSummary[]; total: number }> {
+  ): Promise<TicketPage> {
     const column: PgColumn = this.isModified(sortBy) ? tickets.modified : tickets.created;
     const order: typeof asc = this.isAsc(sort) ? asc : desc;
     const where: SQL | undefined = this.toWhere(filters);
 
-    const rows: (TicketWithGate & { total: number })[] = await this.db
+    const rows: CountedTicket[] = await this.db
       .select({ ticket: tickets, gate: gates, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(tickets)
       .leftJoin(gates, openGateOf(tickets.id))
@@ -281,20 +263,19 @@ export class TicketsModel {
     return where;
   }
 
-  /**
-   * Deletes only the ticket row; its stations go with it through ON DELETE CASCADE.
-   * Answers false when no ticket has that id.
-   */
+  // NOTE: its stations go with it through ON DELETE CASCADE
   async deleteById(ticketId: string): Promise<boolean> {
     const deleted: Pick<TicketRow, 'id'>[] = await this.db
       .delete(tickets)
       .where(eq(tickets.id, ticketId))
       .returning({ id: tickets.id });
 
-    return deleted.length > 0;
+    const isDeleted: boolean = !isEmpty(deleted);
+
+    return isDeleted;
   }
 
-  /** Moves the ticket and answers it with `runs`, its runs after the move, and its open gate. */
+  // NOTE: runs are passed in, as the caller already holds them after the move
   async updateState(ticketId: string, state: TicketState, runs: Run[]): Promise<Ticket> {
     const { status, station } = state;
 
@@ -340,7 +321,7 @@ export class TicketsModel {
       .values({ ticket_id: ticketId, artifact_id: artifactId, user_id, created });
   }
 
-  /** Deletes only the link, never the artifact. Answers false when the ticket has no such link. */
+  // NOTE: deletes only the link, never the artifact
   async detachArtifact(ticketId: string, artifactId: string): Promise<boolean> {
     const where: SQL = this.whereLink(ticketId, artifactId);
 
@@ -389,10 +370,7 @@ export class TicketsModel {
     return run;
   }
 
-  /**
-   * Records a report on a run that is still open. An ended run is never updated, which is what keeps
-   * `modified` its end time and a repeated report a no-op.
-   */
+  // NOTE: an ended run is never updated, so modified stays its end time and a repeated report a no-op
   async updateRun(runId: string, { status, output, reason }: RunReport): Promise<Run> {
     const [row]: RunColumns[] = await this.db
       .update(stations)
@@ -415,7 +393,6 @@ export class TicketsModel {
     return outcome;
   }
 
-  /** The output document of the station's latest succeeded run. */
   async getLatestSucceededOutput(
     ticketId: string,
     name: AgentStation,
@@ -446,7 +423,7 @@ export class TicketsModel {
     return row;
   }
 
-  /** Raises the ticket's risk; only the orchestrator calls it, and only with a higher level. */
+  // NOTE: only TicketsService calls it, and only with a higher level
   async updateRisk(ticketId: string, { level, reason }: Risk): Promise<void> {
     await this.db
       .update(tickets)
@@ -454,11 +431,7 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
   }
 
-  /**
-   * Saves the pull requests a code run opened, repo lower-cased. One that an earlier run (of any
-   * ticket) reported moves to this run, so a report never fails on the unique (repo, number).
-   * Answers those it took from another ticket, as they were.
-   */
+  // NOTE: one an earlier run reported moves to this run, so a report never fails on unique (repo, number)
   async upsertPullRequests(
     ticketId: string,
     runId: string,
@@ -538,7 +511,7 @@ export class TicketsModel {
     return held;
   }
 
-  /** The pull requests of the ticket's latest succeeded build run, the ones its merge waits for. */
+  // NOTE: those of the ticket's latest succeeded build run, the ones its merge waits for
   async listPullRequests(ticketId: string): Promise<PullRequestRow[]> {
     const rows: PullRequestRow[] = await this.listLatestPullRequests([ticketId]);
 
@@ -641,8 +614,7 @@ export class TicketsModel {
     return gate;
   }
 
-  /** Closes an open gate with a person's decision; the orchestrator checked it is open under the lock. */
-  // NOTE: undefined when the gate is no longer open
+  // NOTE: undefined when the gate is no longer open; TicketsService checked it under the lock
   async decideGate(
     gateId: string,
     input: DecideGateInput,
@@ -677,12 +649,7 @@ export class TicketsModel {
     return row;
   }
 
-  /**
-   * Runs of in-progress tickets still requested that were created before `requestedBefore`, and
-   * still running that started (moved to running) before `runningBefore`, up to Runs.SWEEP_LIMIT.
-   * Runs of tickets that are cancelled, done or waiting, and runs of a station the ticket has left,
-   * are left out: they can no longer move the ticket.
-   */
+  // NOTE: runs of a cancelled or waiting ticket, or of a station it has left, can no longer move it
   async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<OverdueRun[]> {
     const runs: OverdueRun[] = await this.db
       .select({ id: stations.id, ticket_id: stations.ticket_id })
@@ -706,11 +673,7 @@ export class TicketsModel {
     return runs;
   }
 
-  /**
-   * Tickets still waiting for their merge (in progress at review with no open run) that last moved
-   * before `modifiedBefore`, up to Runs.SWEEP_LIMIT: their merge was cut short, e.g. by a crash.
-   * TicketsService.isMergePending defines merge-pending too; change both together.
-   */
+  // NOTE: TicketsService.isMergePending defines merge-pending too; change both together
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const openRun: SQLWrapper = this.db
       .select({ id: stations.id })

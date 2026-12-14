@@ -1,26 +1,23 @@
 import {
   reportedArtifactsSchema,
-  MISSING_REVIEW_VERDICT,
   stationRequestedSchema,
-  REVIEW_VERDICT_RANKS,
   AttachArtifactInput,
   ReportedPullRequest,
   STATION_AGENT_TYPES,
   reviewOutputSchema,
+  ENDED_RUN_STATUSES,
   CreateTicketInput,
   MergedPullRequest,
   PullRequestReview,
   ReportedArtifacts,
   AttachedArtifact,
   GateDecidedInput,
-  PipelineDefaults,
   StationRequested,
   codeOutputSchema,
   riskOutputSchema,
   DecideGateInput,
   HeldPullRequest,
   EndedRunStatus,
-  INPUT_STATIONS,
   PipelineAction,
   PipelineTicket,
   CheckedReport,
@@ -40,6 +37,7 @@ import {
   ReviewOutput,
   RiskPipeline,
   TicketStatus,
+  TicketState,
   DecidedGate,
   RISK_LEVELS,
   RunArtifact,
@@ -49,10 +47,12 @@ import {
   RiskOutput,
   RunOutcome,
   TicketList,
+  TicketPage,
   Transition,
   LogFields,
   RiskLevel,
   RunReport,
+  RunStatus,
   EndedRun,
   GateKind,
   OpenGate,
@@ -61,7 +61,6 @@ import {
   Applied,
   Cutoffs,
   Station,
-  isEnded,
   Ticket,
   Gate,
   Risk,
@@ -70,11 +69,14 @@ import {
 import { CodeOutputProblems, RunReasons, Artifacts, Headers, Runs } from '../../helpers/constants';
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
+import { MISSING_REVIEW_VERDICT, REVIEW_VERDICT_RANKS } from '../../helpers/constants';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { ShutdownPriorities, PIPELINE_DEFAULTS } from '../../helpers/constants';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { INPUT_STATIONS, Common } from '../../helpers/constants';
 import { MergeRefusals, GitHub } from '../../helpers/constants';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
@@ -86,30 +88,9 @@ import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 
-// NOTE: built-in pipeline defaults, until config_versions exists
-const PIPELINE_DEFAULTS: PipelineDefaults = {
-  // NOTE: a run and one retry
-  MAX_ATTEMPTS: 2,
-  // NOTE: a ticket whose risk has not been assessed yet gets the most careful pipeline
-  UNSET_RISK: 'R3',
-  RISKS: {
-    R0: { skipPlan: true, planApproval: false, codeReview: false },
-    R1: { skipPlan: false, planApproval: false, codeReview: true },
-    R2: { skipPlan: false, planApproval: true, codeReview: true },
-    R3: { skipPlan: false, planApproval: true, codeReview: true },
-  },
-};
-
-/**
- * The only code that moves a ticket past ready. Each change runs in one transaction with the ticket
- * row locked: it records the change, asks `transition` for the next step and writes the ticket, run
- * and gate rows. station.requested is published, and GitHub called, after the commit, so nothing is
- * called from inside the transaction. A publish that fails leaves the run requested: the timeout
- * sweep fails it and the normal retry follows. A merge cut short leaves the ticket merge-pending:
- * the sweep merges it again.
- */
+// NOTE: the only code that moves a ticket past ready; Kafka and GitHub are called after each commit
 export class TicketsService {
-  readonly shutdownPriority: number = 1;
+  readonly shutdownPriority: number = ShutdownPriorities.TICKETS;
 
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
@@ -122,21 +103,12 @@ export class TicketsService {
     private readonly github: GitHubClient,
   ) {}
 
-  /**
-   * Returns the input a run starts from:
-   * - plan run: a task built from the ticket.
-   * - code run: the output of the latest succeeded plan run, or the task if the ticket has no plan
-   *   station (R0).
-   * - review run: the output of the latest succeeded code run.
-   * A run that has ended, or a run of a cancelled ticket, has no input.
-   */
+  // NOTE: a plan run gets the task; a code run the plan's output (the task on R0); a review the code's
   async getRunInput(ctx: Context): Promise<RunInput> {
     const ticket: Ticket = ctx.state.ticket;
     const run: StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
-    const isPlanRun: boolean = run.name === 'plan';
-    const isCodeRun: boolean = run.name === 'build';
 
-    if (isPlanRun) {
+    if (this.isPlan(run.name)) {
       const input: PlanRunInput = await this.getPlanRunInput(ticket);
 
       return input;
@@ -146,7 +118,7 @@ export class TicketsService {
 
     if (output) return output;
 
-    if (!isCodeRun) throw new NotFoundError(`Run '${run.id}' has no input`);
+    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no input`);
 
     const input: PlanRunInput = await this.getPlanlessCodeRunInput(ctx.context, ticket, run);
 
@@ -155,9 +127,8 @@ export class TicketsService {
 
   async listTickets(ctx: Context, filters: TicketFilters): Promise<TicketList> {
     const pagination: Pagination = ctx.state.pagination;
-    const { page, limit } = pagination;
-
-    const { data, total } = await this.ticketsModel.list(filters, pagination);
+    const { page, limit }: Pagination = pagination;
+    const { data, total }: TicketPage = await this.ticketsModel.list(filters, pagination);
     const list: TicketList = { metadata: { limit, page, total }, data };
 
     return list;
@@ -169,11 +140,7 @@ export class TicketsService {
     if (!deleted) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
   }
 
-  /**
-   * Attaches an artifact to the ticket under the ticket's lock, so parallel attaches to one ticket
-   * cannot pass Artifacts.MAX_PER_TICKET together. Attaching an artifact the ticket already has
-   * changes nothing.
-   */
+  // NOTE: under the ticket's lock, so parallel attaches cannot pass Artifacts.MAX_PER_TICKET together
   async attachArtifact(ctx: Context, input: AttachArtifactInput): Promise<AttachedArtifact> {
     const ticketId: string = ctx.params.id;
     const userId: string = ctx.get(Headers.X_USER_ID);
@@ -209,11 +176,7 @@ export class TicketsService {
     }
   }
 
-  /**
-   * Saves the artifacts of a run report and attaches them to the ticket, inside the transaction
-   * that records the report: going over Artifacts.MAX_PER_TICKET throws and rolls it all back.
-   * Returns the report's items in their order, each with the id of the artifact it was saved as.
-   */
+  // NOTE: in the report's transaction, so going over Artifacts.MAX_PER_TICKET rolls it all back
   async saveRunArtifacts(
     model: TicketsModel,
     ticketId: string,
@@ -242,10 +205,7 @@ export class TicketsService {
     return asSaved;
   }
 
-  /**
-   * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
-   * ticket_key, so the events of one ticket go to the same partition.
-   */
+  // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
   async publishStationRequested(
     context: RequestContext,
     input: StationRequested,
@@ -340,13 +300,11 @@ export class TicketsService {
   // NOTE: a run can take input until it ends or its ticket is cancelled
   private getOpenRun(ticket: Ticket, runId: string): StationRecord {
     const run: StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
-    const isCancelled: boolean = ticket.status === 'cancelled';
-
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
-    if (isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
+    if (this.isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
 
-    if (isCancelled) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
+    if (this.isCancelled(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
 
     return run;
   }
@@ -386,18 +344,14 @@ export class TicketsService {
     return input;
   }
 
-  /** The steps the pipeline takes for a risk level; no risk counts as UNSET_RISK. */
+  // NOTE: no risk counts as UNSET_RISK
   private pipelineOf(risk?: RiskLevel): RiskPipeline {
     const pipeline: RiskPipeline = PIPELINE_DEFAULTS.RISKS[risk ?? PIPELINE_DEFAULTS.UNSET_RISK];
 
     return pipeline;
   }
 
-  /**
-   * The pipeline's state machine: the ticket's state plus what happened gives its next state and
-   * what to do. Pure, so it is tested as a table. Answers undefined for an input that does not fit
-   * the state.
-   */
+  // NOTE: pure, so it is tested as a table; undefined for an input that does not fit the state
   private transition(state: PipelineState, input: PipelineInput): Transition | undefined {
     switch (input.type) {
       case 'created': {
@@ -488,13 +442,12 @@ export class TicketsService {
   }
 
   private onCreated(state: PipelineState): Transition | undefined {
-    const isNew: boolean = state.status === 'ready' && state.station === 'intake';
+    const isNew: boolean = this.isReady(state.status) && this.isIntake(state.station);
 
     if (!isNew) return undefined;
 
     const { skipPlan }: RiskPipeline = this.pipelineOf(state.risk);
     const first: AgentStation = skipPlan ? 'build' : 'plan';
-
     const next: Transition = this.requestRun(state, first);
 
     return next;
@@ -502,13 +455,11 @@ export class TicketsService {
 
   private onRunEnded(state: PipelineState, input: RunEndedInput): Transition | undefined {
     const { station } = input;
-    const isCurrentRun: boolean = state.status === 'in_progress' && state.station === station;
+    const isCurrentRun: boolean = this.isInProgress(state.status) && state.station === station;
 
     if (!isCurrentRun || !this.isAgentStation(station)) return undefined;
 
-    const succeeded: boolean = input.status === 'succeeded';
-
-    if (!succeeded) {
+    if (!this.isSucceeded(input)) {
       const next: Transition = this.onRunNotSucceeded(state, station, input);
 
       return next;
@@ -552,9 +503,7 @@ export class TicketsService {
     return next;
   }
 
-  /**
-   * Retries once. After that a plan that failed fails the ticket; anything else waits for a person.
-   */
+  // NOTE: retries once; then a failed plan fails the ticket and anything else waits for a person
   private onRunNotSucceeded(
     state: PipelineState,
     station: AgentStation,
@@ -568,7 +517,7 @@ export class TicketsService {
       return next;
     }
 
-    const planFailed: boolean = station === 'plan' && status === 'failed';
+    const planFailed: boolean = this.isPlan(station) && this.isFailed(status);
 
     if (planFailed) {
       const next: Transition = this.end(state, 'failed');
@@ -581,12 +530,10 @@ export class TicketsService {
     return next;
   }
 
-  /**
-   * Approved only when every pull request's verdict is approve; comment counts as changes requested.
-   * There are no automatic fix rounds yet, so changes requested waits for a person.
-   */
+  // NOTE: comment counts as changes requested, which waits for a person until fix rounds exist
   private onReviewed(state: PipelineState, verdicts: readonly ReviewVerdict[]): Transition {
-    const approved: boolean = verdicts.length > 0 && verdicts.every((v) => v === 'approve');
+    const approved: boolean =
+      !isEmpty(verdicts) && verdicts.every((verdict) => this.isApprove(verdict));
 
     if (!approved) {
       const next: Transition = this.wait(state);
@@ -610,7 +557,7 @@ export class TicketsService {
   private onGateDecided(state: PipelineState, input: GateDecidedInput): Transition | undefined {
     const { kind, decision } = input;
     const isWaitingAtGate: boolean =
-      state.status === 'waiting' && state.station === GATE_STATIONS[kind];
+      this.isWaiting(state.status) && state.station === GATE_STATIONS[kind];
 
     if (!isWaitingAtGate) return undefined;
 
@@ -684,10 +631,7 @@ export class TicketsService {
     }
   }
 
-  /**
-   * Done from in progress at review (forge's merge, or a person who merged while a review run was
-   * still open) and from waiting at review (a person who merged on GitHub instead of at the gate).
-   */
+  // NOTE: waiting at review too: a person may merge on GitHub instead of at the gate
   private onMerged(state: PipelineState): Transition | undefined {
     const isAtReview: boolean =
       this.isReview(state.station) &&
@@ -828,9 +772,10 @@ export class TicketsService {
       to: { status, station },
       actions: next.actions,
     };
-    const opensGate: boolean = next.actions.some(({ type }) => type === 'open_gate');
-    const failed: boolean = status === 'failed';
-    const waitsWithoutGate: boolean = status === 'waiting' && !opensGate;
+
+    const opensGate: boolean = next.actions.some((action) => this.isOpenGateAction(action));
+    const failed: boolean = this.isFailed(status);
+    const waitsWithoutGate: boolean = this.isWaiting(status) && !opensGate;
     const needsPerson: boolean = failed || waitsWithoutGate;
 
     if (needsPerson) {
@@ -854,7 +799,7 @@ export class TicketsService {
     return gate;
   }
 
-  private isDone(ticket: PipelineTicket): boolean {
+  private isDone(ticket: TicketState): boolean {
     const done: boolean = ticket.status === 'done';
 
     return done;
@@ -1059,8 +1004,8 @@ export class TicketsService {
     return failed;
   }
 
-  private isSucceeded(report: RunReport): boolean {
-    const succeeded: boolean = report.status === 'succeeded';
+  private isSucceeded({ status }: Pick<Run, 'status'>): boolean {
+    const succeeded: boolean = status === 'succeeded';
 
     return succeeded;
   }
@@ -1268,8 +1213,7 @@ export class TicketsService {
           repositories: ticket.repositories,
         });
       } catch {
-        // NOTE: logged by publishStationRequested; the run stays requested until the sweep fails it
-        // and the normal retry follows
+        // NOTE: logged by publishStationRequested; the sweep fails the requested run and it retries
       }
     }
   }
@@ -1332,7 +1276,7 @@ export class TicketsService {
   }
 
   private hasOpenRun(ticket: PipelineTicket): boolean {
-    const open: boolean = ticket.stations.some(({ status }) => !isEnded(status));
+    const open: boolean = ticket.stations.some(({ status }) => !this.isEnded(status));
 
     return open;
   }
@@ -1619,7 +1563,7 @@ export class TicketsService {
     return decidedBy;
   }
 
-  private isCancelled(ticket: PipelineTicket): boolean {
+  private isCancelled(ticket: TicketState): boolean {
     const cancelled: boolean = ticket.status === 'cancelled';
 
     return cancelled;
@@ -1631,7 +1575,6 @@ export class TicketsService {
 
     const applied: Applied = await this.ticketsModel.transaction(async (model) => {
       const created: PipelineTicket = await model.create(input, userId);
-
       const outcome: Applied = await this.apply(model, context, created, { type: 'created' });
 
       return outcome;
@@ -1642,12 +1585,7 @@ export class TicketsService {
     return applied.ticket;
   }
 
-  /**
-   * Records a run's report from its pod, under the ticket's lock. Only requested -> running -> ended
-   * and requested -> ended change anything: a repeat is a quiet no-op, a report on an ended run or a
-   * cancelled ticket a logged no-op. Otherwise the report's artifacts are saved and attached to the
-   * ticket, the run is updated, and a run that ended moves the ticket on, unless the ticket is done.
-   */
+  // NOTE: under the ticket's lock; only requested -> running -> ended and requested -> ended change anything
   async reportRun(ctx: Context, body: RunReportBody): Promise<Recorded> {
     const context: RequestContext = ctx.context;
     const { id: ticketId, run_id: runId } = ctx.params;
@@ -1673,12 +1611,7 @@ export class TicketsService {
     return recorded;
   }
 
-  /**
-   * Fails every run that is still requested or running past its timeout, as if its pod had
-   * reported failed, so the normal retry rules apply, then merges again every ticket left
-   * merge-pending past RUN_MERGE_TIMEOUT. Safe to run on several replicas at once. Stops between
-   * tickets once the orchestrator is closing.
-   */
+  // NOTE: fails overdue runs as if their pod reported failed, so the retry rules apply; safe on replicas
   async sweep(): Promise<void> {
     const now: number = Date.now();
     const mergeCutoff: number = now - env.RUN_MERGE_TIMEOUT;
@@ -1692,6 +1625,7 @@ export class TicketsService {
       requested: now - env.RUN_REQUESTED_TIMEOUT,
       running: now - env.RUN_RUNNING_TIMEOUT,
     };
+
     const overdue: OverdueRun[] = await this.ticketsModel.listOverdueRuns(
       cutoffs.requested,
       cutoffs.running,
@@ -1745,12 +1679,7 @@ export class TicketsService {
     }
   }
 
-  /**
-   * Fails a run that is still overdue when read again under the ticket's lock, and answers whether
-   * it did. A ticket another transaction holds is skipped (SKIP LOCKED) until the next sweep, so a
-   * live report never waits on the sweep. A timeout counts as incomplete for the retry rules, so it
-   * never fails the ticket.
-   */
+  // NOTE: SKIP LOCKED, so a live report never waits on the sweep; incomplete, so it never fails the ticket
   private async timeOut(
     context: RequestContext,
     overdue: OverdueRun,
@@ -1788,10 +1717,7 @@ export class TicketsService {
     return recorded?.changed ?? false;
   }
 
-  /**
-   * Records a report on a run of a ticket that is locked, with the artifacts it made. `countsAs`
-   * overrides the ended status the retry rules see, for a timeout.
-   */
+  // NOTE: countsAs overrides the ended status the retry rules see, for a timeout
   private async record(
     model: TicketsModel,
     context: RequestContext,
@@ -1822,7 +1748,7 @@ export class TicketsService {
     const { status } = checked.report;
 
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
-    if (!isEnded(status) || this.isDone(ticket)) return recorded;
+    if (!this.isEnded(status) || this.isDone(ticket)) return recorded;
 
     const ended: EndedRun = { run: updated, checked, status: countsAs ?? status };
     const applied: Applied = await this.moveOn(model, context, ticket, ended);
@@ -1848,7 +1774,6 @@ export class TicketsService {
     artifacts: CreateArtifactInput[],
   ): Promise<RunReport> {
     const saved: RunArtifact[] = await this.saveRunArtifacts(model, ticket.id, artifacts);
-
     const withIds: RunReport = this.withArtifactIds(reported, saved);
 
     return withIds;
@@ -1898,16 +1823,12 @@ export class TicketsService {
     return applied;
   }
 
-  /**
-   * A running report carries nothing else. An ended one is the run's output document, and its error
-   * the run's reason, cut to Runs.MAX_REASON_LENGTH; a succeeded run has no reason. U+0000 is
-   * dropped from both, since Postgres cannot store it.
-   */
+  // NOTE: an ended report is the output document and its error the reason; a succeeded run has none
   private toReport(body: RunReportBody): RunReport {
     const { status, error } = body;
-    const reason: string = stripNul(error ?? '').slice(0, Runs.MAX_REASON_LENGTH);
-    const hasEnded: boolean = isEnded(status);
-    const keepsReason: boolean = hasEnded && status !== 'succeeded' && reason.length > 0;
+    const reason: string = stripNul(error ?? Common.EMPTY_STRING).slice(0, Runs.MAX_REASON_LENGTH);
+    const hasEnded: boolean = this.isEnded(status);
+    const keepsReason: boolean = hasEnded && !this.isSucceeded(body) && Boolean(reason);
 
     const report: RunReport = {
       status,
@@ -1918,16 +1839,12 @@ export class TicketsService {
     return report;
   }
 
-  /**
-   * The `result.artifacts` of a report, without U+0000, to save; the list also stays in the output
-   * document. Swagger validated the items but cannot state a rule between `status` and `result`:
-   * a running report with the field is a 400.
-   */
+  // NOTE: swagger cannot tie result to status, so a running report with result.artifacts is a 400 here
   private readArtifacts({ status, result }: RunReportBody): CreateArtifactInput[] {
     const { data }: ZodSafeParseResult<ReportedArtifacts> =
       reportedArtifactsSchema.safeParse(result);
 
-    const isRunningWithArtifacts: boolean = !isEnded(status) && Boolean(data?.artifacts);
+    const isRunningWithArtifacts: boolean = !this.isEnded(status) && Boolean(data?.artifacts);
 
     if (isRunningWithArtifacts) {
       throw new BadRequestError('A running report cannot have result.artifacts');
@@ -1946,7 +1863,7 @@ export class TicketsService {
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one
   private isIgnored(ticket: PipelineTicket, run: Run, reported: RunReport, log: object): boolean {
     const isRepeat: boolean = run.status === reported.status;
-    const isTooLate: boolean = ticket.status === 'cancelled' || isEnded(run.status);
+    const isTooLate: boolean = this.isCancelled(ticket) || this.isEnded(run.status);
 
     if (isRepeat) return true;
 
@@ -1960,9 +1877,8 @@ export class TicketsService {
   private isOverdue(cutoffs: Cutoffs, run?: Run): run is Run {
     if (!run) return false;
 
-    const isRequestedOverdue: boolean =
-      run.status === 'requested' && run.created < cutoffs.requested;
-    const isRunningOverdue: boolean = run.status === 'running' && run.modified < cutoffs.running;
+    const isRequestedOverdue: boolean = this.isRequested(run) && run.created < cutoffs.requested;
+    const isRunningOverdue: boolean = this.isRunning(run) && run.modified < cutoffs.running;
 
     return isRequestedOverdue || isRunningOverdue;
   }
@@ -2006,17 +1922,15 @@ export class TicketsService {
     const history: Run[] = runs
       .filter(({ name }) => name === ended.name)
       .toSorted((a, b) => b.attempt - a.attempt);
-    const lastSuccess: number = history.findIndex(({ status }) => status === 'succeeded');
-    const neverSucceeded: boolean = lastSuccess === -1;
+
+    const lastSuccess: number = history.findIndex((run) => this.isSucceeded(run));
+    const neverSucceeded: boolean = this.isMissing(lastSuccess);
     const failures: number = neverSucceeded ? history.length : lastSuccess;
 
     return failures;
   }
 
-  /**
-   * Writes what a succeeded run's output carries before the ticket moves: a code run's pull
-   * requests, and a higher risk, which the transition then reads. Answers the ticket as it now is.
-   */
+  // NOTE: written before the ticket moves, as the transition reads the raised risk
   private async saveOutput(
     model: TicketsModel,
     log: LogFields,
@@ -2067,5 +1981,73 @@ export class TicketsService {
     const higher: boolean = RISK_LEVELS.indexOf(level) > RISK_LEVELS.indexOf(than);
 
     return higher;
+  }
+
+  private isEnded(status: RunStatus): status is EndedRunStatus {
+    const endedStatuses: readonly RunStatus[] = ENDED_RUN_STATUSES;
+    const ended: boolean = endedStatuses.includes(status);
+
+    return ended;
+  }
+
+  private isPlan(station: Station): boolean {
+    const plan: boolean = station === 'plan';
+
+    return plan;
+  }
+
+  private isBuild(station: Station): boolean {
+    const build: boolean = station === 'build';
+
+    return build;
+  }
+
+  private isIntake(station: Station): boolean {
+    const intake: boolean = station === 'intake';
+
+    return intake;
+  }
+
+  private isReady(status: TicketStatus): boolean {
+    const ready: boolean = status === 'ready';
+
+    return ready;
+  }
+
+  private isFailed(status: RunStatus | TicketStatus): boolean {
+    const failed: boolean = status === 'failed';
+
+    return failed;
+  }
+
+  private isRequested({ status }: Run): boolean {
+    const requested: boolean = status === 'requested';
+
+    return requested;
+  }
+
+  private isRunning({ status }: Run): boolean {
+    const running: boolean = status === 'running';
+
+    return running;
+  }
+
+  private isApprove(verdict: ReviewVerdict): boolean {
+    const approve: boolean = verdict === 'approve';
+
+    return approve;
+  }
+
+  private isOpenGateAction({ type }: PipelineAction): boolean {
+    const opensGate: boolean = type === 'open_gate';
+
+    return opensGate;
+  }
+
+  // NOTE: findIndex answers -1 when nothing matches
+  private isMissing(index: number): boolean {
+    const missing: boolean = index === -1;
+
+    return missing;
   }
 }

@@ -19,7 +19,7 @@ export function ticketsRouter(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
 ): Middleware {
-  const router = new Router({ prefix: '/v1/tickets' });
+  const router: Router = new Router({ prefix: '/v1/tickets' });
   const ticketsController: TicketsController = new TicketsController(ticketsService);
   const ticketById: Middleware = TicketById(ticketsModel);
 

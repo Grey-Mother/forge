@@ -1,3 +1,10 @@
+import type {
+  PipelineDefaults,
+  ReviewVerdict,
+  AgentStation,
+} from '../servers/tickets/tickets.types';
+import type { Station } from '../servers/tickets/tickets.types';
+
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
   IDEMPOTENCY_KEY: 'idempotency-key',
@@ -127,6 +134,11 @@ export const Kafka = {
   PRODUCER_RETRY: { retries: 3, maxRetryTime: 1_000 },
 };
 
+export const Tickets = {
+  // NOTE: config_version of every ticket until config_versions exists
+  CONFIG_VERSION: 1,
+};
+
 export const Artifacts = {
   MAX_PER_TICKET: 20,
   // NOTE: marks an artifact or link saved from an agent's run report
@@ -162,6 +174,36 @@ export const Runs = {
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
   REPORT_BODY_LIMIT: '10mb',
+};
+
+// NOTE: built-in pipeline defaults, until config_versions exists
+export const PIPELINE_DEFAULTS: PipelineDefaults = {
+  // NOTE: a run and one retry
+  MAX_ATTEMPTS: 2,
+  // NOTE: a ticket whose risk has not been assessed yet gets the most careful pipeline
+  UNSET_RISK: 'R3',
+  RISKS: {
+    R0: { skipPlan: true, planApproval: false, codeReview: false },
+    R1: { skipPlan: false, planApproval: false, codeReview: true },
+    R2: { skipPlan: false, planApproval: true, codeReview: true },
+    R3: { skipPlan: false, planApproval: true, codeReview: true },
+  },
+};
+
+// NOTE: the station whose latest succeeded output a run of this station starts from
+export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
+  build: 'plan',
+  review: 'build',
+};
+
+// NOTE: the verdict of a pull request of the run the review left out: not approved
+export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
+
+// NOTE: how bad a verdict is; a pull request reviewed twice takes its worst
+export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
+  approve: 0,
+  comment: 1,
+  request_changes: 2,
 };
 
 export const GitHub = {
