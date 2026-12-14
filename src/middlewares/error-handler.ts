@@ -10,10 +10,9 @@ import { logger } from '../helpers/logger';
 function statusOf(err: unknown): number {
   if (err instanceof AppError) return err.statusCode;
 
+  const code: string = databaseErrorCode(err) ?? Common.EMPTY_STRING;
   // NOTE: a lock or statement timeout passes, so the caller may retry
-  const isRetryable: boolean = RETRYABLE_DATABASE_ERRORS.includes(
-    databaseErrorCode(err) ?? Common.EMPTY_STRING,
-  );
+  const isRetryable: boolean = RETRYABLE_DATABASE_ERRORS.includes(code);
 
   if (isRetryable) return HttpStatusCodes.SERVICE_UNAVAILABLE;
 

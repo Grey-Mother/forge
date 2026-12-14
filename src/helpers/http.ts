@@ -53,7 +53,9 @@ export class HTTP {
         if (!config || !isServerError(status) || (config.retryCount ?? 0) >= retries) throw error;
 
         config.retryCount = (config.retryCount ?? 0) + 1;
-        await sleep(config.retryCount * Common.RETRY_DELAY_MS);
+        const delay: number = config.retryCount * Common.RETRY_DELAY_MS;
+
+        await sleep(delay);
 
         const response: AxiosResponse = await this.client.request(config);
 

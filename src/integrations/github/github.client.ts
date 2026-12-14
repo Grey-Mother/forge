@@ -122,7 +122,6 @@ export class GitHubClient {
     const jwt: string = this.signJwt();
     const headers: Record<string, string> = bearer(jwt);
     const installation: number = await this.getInstallationId(headers);
-
     const path: string = `${GitHub.APP_PATH}${GitHub.INSTALLATIONS_PATH}${installation}${GitHub.ACCESS_TOKENS_PATH}`;
 
     const { data }: AxiosResponse<AccessToken> = await this.http.post<AccessToken>(
@@ -165,7 +164,8 @@ export class GitHubClient {
 
   private signJwt(): string {
     const nowMs: number = Date.now();
-    const now: number = Math.floor(nowMs / GitHub.MS_PER_S);
+    const nowS: number = nowMs / GitHub.MS_PER_S;
+    const now: number = Math.floor(nowS);
     const header: string = toBase64Url(GitHub.JWT_HEADER);
     const payload: string = toBase64Url({
       iat: now - GitHub.JWT_BACKDATE_S,
@@ -213,7 +213,8 @@ export function toPem(key: string): string {
 function toRepoPath(repo: string): string {
   const separator: number = repo.indexOf(GitHub.REPO_SEPARATOR);
   const rawOwner: string = repo.slice(0, separator);
-  const rawName: string = repo.slice(separator + 1);
+  const nameStart: number = separator + 1;
+  const rawName: string = repo.slice(nameStart);
   const owner: string = encodeURIComponent(rawOwner);
   const name: string = encodeURIComponent(rawName);
   const path: string = `${GitHub.REPOS_PATH}${owner}${GitHub.REPO_SEPARATOR}${name}`;

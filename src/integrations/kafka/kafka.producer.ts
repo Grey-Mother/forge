@@ -66,7 +66,8 @@ export class KafkaProducer {
 
   private getProducerAndAdmin(): { producer: KafkaJS.Producer; admin: KafkaJS.Admin } {
     const hostname: string = os.hostname();
-    const podSuffix: string = hostname.slice(hostname.lastIndexOf(Kafka.HOSTNAME_SEPARATOR) + 1);
+    const suffixStart: number = hostname.lastIndexOf(Kafka.HOSTNAME_SEPARATOR) + 1;
+    const podSuffix: string = hostname.slice(suffixStart);
     const clientId: string = `${env.APP_NAME}${Kafka.HOSTNAME_SEPARATOR}${podSuffix}`;
     const brokers: string[] = env.KAFKA_HOST.split(Kafka.BROKER_SEPARATOR);
     const kafka: KafkaJS.Kafka = new KafkaJS.Kafka({
