@@ -10,12 +10,29 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
-import { pipelineOf } from './tickets.transition';
-import { RiskPipeline } from './tickets.types';
+import { GATE_STATIONS, STATION_AGENT_TYPES, GateDecision, ReviewVerdict } from './tickets.types';
+import { PipelineInput, PipelineState, RiskPipeline, RunEndedInput } from './tickets.types';
+import { GateDecidedInput, PipelineAction, Station } from './tickets.types';
+import { PipelineDefaults, RiskLevel, TicketStatus, Transition } from './tickets.types';
+import { GateKind } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
 import { Context } from 'koa';
+
+// NOTE: built-in pipeline defaults, until config_versions exists
+const PIPELINE_DEFAULTS: PipelineDefaults = {
+  // NOTE: a run and one retry
+  MAX_ATTEMPTS: 2,
+  // NOTE: a ticket whose risk has not been assessed yet gets the most careful pipeline
+  UNSET_RISK: 'R3',
+  RISKS: {
+    R0: { skipPlan: true, planApproval: false, codeReview: false },
+    R1: { skipPlan: false, planApproval: false, codeReview: true },
+    R2: { skipPlan: false, planApproval: true, codeReview: true },
+    R3: { skipPlan: false, planApproval: true, codeReview: true },
+  },
+};
 
 export class TicketsService {
   constructor(
@@ -268,7 +285,7 @@ export class TicketsService {
     ticket: Ticket,
     run: StationRecord,
   ): Promise<PlanRunInput> {
-    const { skipPlan }: RiskPipeline = pipelineOf(ticket.risk?.level);
+    const { skipPlan }: RiskPipeline = this.pipelineOf(ticket.risk?.level);
 
     if (!skipPlan) {
       logger.warn(
@@ -278,5 +295,246 @@ export class TicketsService {
     }
 
     return this.getPlanRunInput(ticket);
+  }
+
+  /** The steps the pipeline takes for a risk level; no risk counts as UNSET_RISK. */
+  private pipelineOf(risk?: RiskLevel): RiskPipeline {
+    const pipeline: RiskPipeline = PIPELINE_DEFAULTS.RISKS[risk ?? PIPELINE_DEFAULTS.UNSET_RISK];
+
+    return pipeline;
+  }
+
+  /**
+   * The pipeline's state machine: the ticket's state plus what happened gives its next state and
+   * what to do. Pure, so it is tested as a table. Answers undefined for an input that does not fit
+   * the state.
+   */
+  private transition(state: PipelineState, input: PipelineInput): Transition | undefined {
+    switch (input.type) {
+      case 'created':
+        return this.onCreated(state);
+      case 'run_ended':
+        return this.onRunEnded(state, input);
+      case 'gate_decided':
+        return this.onGateDecided(state, input);
+      case 'merged':
+        return this.onMerged(state);
+      case 'merge_failed':
+        return this.onMergeFailed(state);
+      default: {
+        const unhandled: never = input;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private isAgentStation(station: Station): station is AgentStation {
+    const runsAgent: boolean = station in STATION_AGENT_TYPES;
+
+    return runsAgent;
+  }
+
+  private requestRun(state: PipelineState, station: AgentStation): Transition {
+    return {
+      state: { ...state, status: 'in_progress', station },
+      actions: [{ type: 'request_run', station }],
+    };
+  }
+
+  private wait(state: PipelineState, gate?: GateKind): Transition {
+    const actions: PipelineAction[] = gate ? [{ type: 'open_gate', kind: gate }] : [];
+
+    return { state: { ...state, status: 'waiting' }, actions };
+  }
+
+  private end(state: PipelineState, status: TicketStatus): Transition {
+    return { state: { ...state, status }, actions: [] };
+  }
+
+  private transitionMerge(state: PipelineState): Transition {
+    return { state: { ...state, status: 'in_progress' }, actions: [{ type: 'merge' }] };
+  }
+
+  // NOTE: a merged ticket is done at deploy; rollout tracking comes later
+  private done(state: PipelineState): Transition {
+    return { state: { ...state, status: 'done', station: 'deploy' }, actions: [] };
+  }
+
+  private cancelAndClosePullRequests(state: PipelineState): Transition {
+    return { state: { ...state, status: 'cancelled' }, actions: [{ type: 'close_pull_requests' }] };
+  }
+
+  private isInProgress(status: TicketStatus): boolean {
+    const inProgress: boolean = status === 'in_progress';
+
+    return inProgress;
+  }
+
+  private isWaiting(status: TicketStatus): boolean {
+    const waiting: boolean = status === 'waiting';
+
+    return waiting;
+  }
+
+  private isReview(station: Station): boolean {
+    const review: boolean = station === 'review';
+
+    return review;
+  }
+
+  private onCreated(state: PipelineState): Transition | undefined {
+    const isNew: boolean = state.status === 'ready' && state.station === 'intake';
+
+    if (!isNew) return undefined;
+
+    const { skipPlan }: RiskPipeline = this.pipelineOf(state.risk);
+    const first: AgentStation = skipPlan ? 'build' : 'plan';
+
+    return this.requestRun(state, first);
+  }
+
+  private onRunEnded(state: PipelineState, input: RunEndedInput): Transition | undefined {
+    const { station } = input;
+    const isCurrentRun: boolean = state.status === 'in_progress' && state.station === station;
+
+    if (!isCurrentRun || !this.isAgentStation(station)) return undefined;
+
+    const succeeded: boolean = input.status === 'succeeded';
+
+    if (!succeeded) return this.onRunNotSucceeded(state, station, input);
+
+    switch (station) {
+      case 'plan':
+        return this.onPlanned(state);
+      case 'build':
+        return this.requestRun(state, 'review');
+      case 'review':
+        return this.onReviewed(state, input.verdicts ?? []);
+      default: {
+        const unhandled: never = station;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private onPlanned(state: PipelineState): Transition {
+    const { planApproval }: RiskPipeline = this.pipelineOf(state.risk);
+
+    if (planApproval) return this.wait(state, 'plan_approval');
+
+    return this.requestRun(state, 'build');
+  }
+
+  /**
+   * Retries once. After that a plan that failed fails the ticket; anything else waits for a person.
+   */
+  private onRunNotSucceeded(
+    state: PipelineState,
+    station: AgentStation,
+    { status, failures }: RunEndedInput,
+  ): Transition {
+    const canRetry: boolean = failures < PIPELINE_DEFAULTS.MAX_ATTEMPTS;
+
+    if (canRetry) return this.requestRun(state, station);
+
+    const planFailed: boolean = station === 'plan' && status === 'failed';
+
+    if (planFailed) return this.end(state, 'failed');
+
+    return this.wait(state);
+  }
+
+  /**
+   * Approved only when every pull request's verdict is approve; comment counts as changes requested.
+   * There are no automatic fix rounds yet, so changes requested waits for a person.
+   */
+  private onReviewed(state: PipelineState, verdicts: readonly ReviewVerdict[]): Transition {
+    const approved: boolean = verdicts.length > 0 && verdicts.every((v) => v === 'approve');
+
+    if (!approved) return this.wait(state);
+
+    const { codeReview }: RiskPipeline = this.pipelineOf(state.risk);
+
+    if (codeReview) return this.wait(state, 'code_review');
+
+    return this.transitionMerge(state);
+  }
+
+  private onGateDecided(state: PipelineState, input: GateDecidedInput): Transition | undefined {
+    const { kind, decision } = input;
+    const isWaitingAtGate: boolean =
+      state.status === 'waiting' && state.station === GATE_STATIONS[kind];
+
+    if (!isWaitingAtGate) return undefined;
+
+    switch (kind) {
+      case 'plan_approval':
+        return this.onPlanDecided(state, decision);
+      case 'code_review':
+        return this.onCodeReviewDecided(state, decision);
+      default: {
+        const unhandled: never = kind;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private onPlanDecided(state: PipelineState, decision: GateDecision): Transition {
+    switch (decision) {
+      case 'approved':
+        return this.requestRun(state, 'build');
+      case 'changes_requested':
+        return this.requestRun(state, 'plan');
+      case 'rejected':
+        return this.end(state, 'cancelled');
+      default: {
+        const unhandled: never = decision;
+
+        return unhandled;
+      }
+    }
+  }
+
+  // NOTE: changes requested on code review keeps waiting until fix rounds exist
+  private onCodeReviewDecided(state: PipelineState, decision: GateDecision): Transition {
+    switch (decision) {
+      case 'approved':
+        return this.transitionMerge(state);
+      case 'changes_requested':
+        return this.wait(state);
+      case 'rejected':
+        return this.cancelAndClosePullRequests(state);
+      default: {
+        const unhandled: never = decision;
+
+        return unhandled;
+      }
+    }
+  }
+
+  /**
+   * Done from in progress at review (forge's merge, or a person who merged while a review run was
+   * still open) and from waiting at review (a person who merged on GitHub instead of at the gate).
+   */
+  private onMerged(state: PipelineState): Transition | undefined {
+    const isAtReview: boolean =
+      this.isReview(state.station) &&
+      (this.isInProgress(state.status) || this.isWaiting(state.status));
+
+    if (!isAtReview) return undefined;
+
+    return this.done(state);
+  }
+
+  // NOTE: a code_review gate, on R0 too, lets a person retry the merge, reject it or merge by hand
+  private onMergeFailed(state: PipelineState): Transition | undefined {
+    const isMerging: boolean = this.isReview(state.station) && this.isInProgress(state.status);
+
+    if (!isMerging) return undefined;
+
+    return this.wait(state, 'code_review');
   }
 }
