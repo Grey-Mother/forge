@@ -1,5 +1,6 @@
 import { databaseErrorCode, toLoggable, AppError } from '../helpers/errors';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
+import { isServerError, isNumber, isObject } from '../helpers/utils';
 import { InputValidationError } from 'openapi-validator-middleware';
 import { Middleware, Context, Next } from 'koa';
 import { Database } from '../helpers/constants';
@@ -8,7 +9,7 @@ import { logger } from '../helpers/logger';
 const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNAL_SERVER_ERROR);
 const RETRYABLE_DATABASE_ERRORS: string[] = Object.values(Database.ERROR_CODES);
 
-// Read an HTTP status off an unknown throw without an unsafe cast.
+// NOTE: reads the status off an unknown throw without a cast
 function statusOf(err: unknown): number {
   if (err instanceof AppError) return err.statusCode;
 
@@ -17,34 +18,44 @@ function statusOf(err: unknown): number {
 
   if (isRetryable) return HttpStatusCodes.SERVICE_UNAVAILABLE;
 
-  if (typeof err === 'object' && err !== null && 'status' in err) {
+  if (isObject(err) && 'status' in err) {
     const status: unknown = err.status;
-    if (typeof status === 'number') return status;
+
+    if (isNumber(status)) return status;
   }
+
   return HttpStatusCodes.INTERNAL_SERVER_ERROR;
 }
 
-// Serialize a caught error onto the response. Client-safe body only — never the stack/detail.
+// NOTE: the body is client-safe: never the stack or the detail
 function respondWithError(ctx: Context, err: unknown): void {
   if (err instanceof InputValidationError) {
     const { errors } = err;
+
     ctx.status = HttpStatusCodes.BAD_REQUEST;
     ctx.body = { description: Array.isArray(errors) ? JSON.stringify(errors) : errors };
     return;
   }
 
   const responseStatus: number = statusOf(err);
-  const isServerError: boolean = responseStatus >= HttpStatusCodes.INTERNAL_SERVER_ERROR;
+  const isServer: boolean = isServerError(responseStatus);
   const clientMessage: string = err instanceof Error ? err.message : String(err);
 
   ctx.status = responseStatus;
-  // 5xx messages are hidden behind a generic text so internals never leak.
-  ctx.body = { description: isServerError ? getReasonPhrase(responseStatus) : clientMessage };
+  // NOTE: a 5xx message is replaced by its reason phrase, so internals never leak
+  ctx.body = { description: isServer ? getReasonPhrase(responseStatus) : clientMessage };
 
-  // Log full internal detail for 5xx only. pino's default `err` serializer expands the
-  // error into type/message/stack plus our own `statusCode`/`detail` fields.
-  if (isServerError)
-    logger.error({ err: toLoggable(err), context: ctx.context }, SERVER_ERROR_TEXT);
+  // NOTE: pino's err serializer logs the stack, statusCode and detail, for a 5xx only
+  if (isServer) logger.error({ err: toLoggable(err), context: ctx.context }, SERVER_ERROR_TEXT);
+}
+
+// NOTE: no route set a body, so the endpoint does not exist
+function isUnmatched(ctx: Context): boolean {
+  const { status, body } = ctx;
+  const isMissing: boolean =
+    status === HttpStatusCodes.NOT_FOUND && (body === undefined || body === null);
+
+  return isMissing;
 }
 
 export function errorHandler(): Middleware {
@@ -52,10 +63,9 @@ export function errorHandler(): Middleware {
     try {
       await next();
 
-      const { status, body } = ctx;
+      const { status } = ctx;
 
-      // The target endpoint was not found...
-      if (status === HttpStatusCodes.NOT_FOUND && (body === undefined || body === null))
+      if (isUnmatched(ctx))
         ctx.throw(
           status,
           new Error(`The requested endpoint '${ctx.method} ${ctx.path}' does not exist`),

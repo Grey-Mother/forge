@@ -18,7 +18,11 @@ export const Common = {
   },
   INBOUND_REQUEST: 'Inbound Request',
   OUTBOUND_REQUEST: 'Outbound Request',
+  DEFAULT_PAGE: 1,
   DEFAULT_PAGE_SIZE: 25,
+  DEFAULT_SORT: '-created',
+  // NOTE: a leading "-" in sort means descending
+  DESCENDING_PREFIX: '-',
   MAX_PAGE_SIZE: 50,
   EMPTY_STRING: '',
   OK: 'ok',
@@ -33,6 +37,10 @@ export const Common = {
     '/v1/hooks/github',
   ],
   JSON_TYPE: 'application/json',
+  RETRY_DELAY_MS: 100,
+  HTTPS_PROTOCOL: 'https:',
+  // NOTE: Postgres text and jsonb cannot hold U+0000
+  NUL: '\u0000',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
 };
@@ -71,6 +79,20 @@ export const EnvBounds = {
   RUN_REQUESTED_TIMEOUT: 60_000,
   RUN_RUNNING_TIMEOUT: 3_300_000,
   RUN_MERGE_TIMEOUT: 60_000,
+};
+
+export const Logs = {
+  // NOTE: where koa-pino-logger writes these headers
+  REDACT_PATHS: [
+    'request.headers.authorization',
+    'request.headers.cookie',
+    'request.headers["x-hub-signature-256"]',
+  ],
+  CENSOR: '******',
+  // NOTE: probes and browser noise, never logged
+  UNLOGGED_PATHS: ['/health', '/metrics', '/favicon.ico'],
+  // NOTE: the "?" left on a url without a query string
+  EMPTY_QUERY: /\?$/,
 };
 
 export const Database = {

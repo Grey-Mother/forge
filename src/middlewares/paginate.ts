@@ -1,9 +1,6 @@
 import { Common } from '../helpers/constants';
+import { isString } from '../helpers/utils';
 import { Context, Next } from 'koa';
-
-const DEFAULT_PAGE: number = 1;
-const DEFAULT_SORT: string = '-created';
-const DESCENDING_PREFIX: string = '-';
 
 export type SortOrder = 'asc' | 'desc';
 
@@ -24,20 +21,26 @@ declare module 'koa' {
 // NOTE: a HEAD request skips the swagger validation, so a value may be missing or not a number
 function toPositive(value: unknown, fallback: number): number {
   const parsed: number = Number(value);
+  const positive: number = isPositiveInteger(parsed) ? parsed : fallback;
 
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  return positive;
+}
+
+function isPositiveInteger(value: number): boolean {
+  const isPositive: boolean = Number.isInteger(value) && value > 0;
+
+  return isPositive;
 }
 
 // NOTE: reads page, limit and sort from the query; a leading "-" in sort means descending
 export async function paginate(ctx: Context, next: Next): Promise<void> {
   const { query } = ctx;
-
   const requestedLimit: number = toPositive(query.limit, Common.DEFAULT_PAGE_SIZE);
   const limit: number = Math.min(requestedLimit, Common.MAX_PAGE_SIZE);
-  const page: number = toPositive(query.page, DEFAULT_PAGE);
+  const page: number = toPositive(query.page, Common.DEFAULT_PAGE);
   const offset: number = (page - 1) * limit;
-  const field: string = typeof query.sort === 'string' ? query.sort : DEFAULT_SORT;
-  const isDescending: boolean = field.startsWith(DESCENDING_PREFIX);
+  const field: string = isString(query.sort) ? query.sort : Common.DEFAULT_SORT;
+  const isDescending: boolean = field.startsWith(Common.DESCENDING_PREFIX);
   const sortBy: string = isDescending ? field.slice(1) : field;
   const sort: SortOrder = isDescending ? 'desc' : 'asc';
 

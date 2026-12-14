@@ -1,6 +1,8 @@
 import axios, { InternalAxiosRequestConfig, AxiosResponse, AxiosInstance, AxiosError } from 'axios';
 import { RequestContext } from '../middlewares/context';
 import { setTimeout as sleep } from 'timers/promises';
+import HttpStatusCodes from 'http-status-codes';
+import { isServerError } from './utils';
 import { Common } from './constants';
 import { logger } from './logger';
 
@@ -39,21 +41,19 @@ export class HTTP {
       baseURL: baseUrl,
       timeout,
       responseType: 'json',
-      validateStatus: throwHttpErrors
-        ? (status: number) => status >= 200 && status < 300
-        : () => true,
+      validateStatus: throwHttpErrors ? (status: number) => this.isSuccess(status) : () => true,
     });
 
     if (retries) {
-      // Retry 5xx responses (only thrown when throwHttpErrors is set) after 100ms, 200ms, 300ms, etc...
+      // NOTE: a 5xx is only thrown with throwHttpErrors; each retry waits RETRY_DELAY_MS longer
       this.client.interceptors.response.use(undefined, async (error: AxiosError) => {
         const config: InternalAxiosRequestConfig | undefined = error.config;
         const status: number = error.response?.status ?? 0;
 
-        if (!config || status < 500 || (config.retryCount ?? 0) >= retries) throw error;
+        if (!config || !isServerError(status) || (config.retryCount ?? 0) >= retries) throw error;
 
         config.retryCount = (config.retryCount ?? 0) + 1;
-        await sleep(config.retryCount * 100);
+        await sleep(config.retryCount * Common.RETRY_DELAY_MS);
 
         const response: AxiosResponse = await this.client.request(config);
 
@@ -63,6 +63,13 @@ export class HTTP {
 
     this.client.interceptors.request.use((request) => this.markRequestStart(request));
     this.client.interceptors.response.use((response) => this.logAxiosResponse(response));
+  }
+
+  private isSuccess(status: number): boolean {
+    const isSuccess: boolean =
+      status >= HttpStatusCodes.OK && status < HttpStatusCodes.MULTIPLE_CHOICES;
+
+    return isSuccess;
   }
 
   private markRequestStart(request: InternalAxiosRequestConfig): InternalAxiosRequestConfig {

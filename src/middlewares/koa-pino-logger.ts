@@ -1,8 +1,7 @@
+import { Common, Logs } from '../helpers/constants';
+import { isServerError } from '../helpers/utils';
 import { Middleware, Context, Next } from 'koa';
-import { Common } from '../helpers/constants';
 import { logger } from '../helpers/logger';
-
-const excludedPaths: string[] = ['/health', '/metrics', '/favicon.ico'];
 
 export function koaPinoLogger(): Middleware {
   return async function (ctx: Context, next: Next): Promise<void> {
@@ -10,14 +9,13 @@ export function koaPinoLogger(): Middleware {
 
     await next();
 
-    const dontLog: boolean = excludedPaths.includes(ctx.path);
+    const dontLog: boolean = Logs.UNLOGGED_PATHS.includes(ctx.path);
 
     if (dontLog) return;
 
     const log: Record<string, unknown> = toLog(ctx, start);
 
-    // Treat 5xx responses as errors
-    const logLevel: 'error' | 'info' = ctx.response.status >= 500 ? 'error' : 'info';
+    const logLevel: 'error' | 'info' = isServerError(ctx.response.status) ? 'error' : 'info';
 
     logger[logLevel](log, Common.INBOUND_REQUEST);
   };
@@ -27,10 +25,13 @@ export function koaPinoLogger(): Middleware {
 function toLog(ctx: Context, start: Date): Record<string, unknown> {
   const { context, query, request, response, _matchedRoute, originalUrl } = ctx;
   const urlPrefix: string = _matchedRoute || originalUrl;
-  const url: string = `${urlPrefix}?${request.querystring}`.replace(/\?$/, '');
+  const url: string = `${urlPrefix}?${request.querystring}`.replace(
+    Logs.EMPTY_QUERY,
+    Common.EMPTY_STRING,
+  );
+
   const elapsed: string = `${Date.now() - start.getTime()}ms`;
   const isUnlogged: boolean = Common.UNLOGGED_BODY_ROUTES.some((route) => route === _matchedRoute);
-
   const logBodies: boolean = !isUnlogged;
   const log: Record<string, unknown> = {
     context,

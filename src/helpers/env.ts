@@ -10,7 +10,7 @@ function toInt(input: string): number {
   return coerced;
 }
 
-// envalid's num() accepts floats; ports and timeouts must be whole numbers.
+// NOTE: envalid's num() accepts floats; ports and timeouts must be whole numbers
 const int = makeValidator<number>(toInt);
 
 // NOTE: a delay in ms, from the setting's bound in EnvBounds up to the longest a Node timer keeps
@@ -30,12 +30,23 @@ function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number>
   return validator;
 }
 
+function isHttps(protocol: string): boolean {
+  const isSecure: boolean = protocol === Common.HTTPS_PROTOCOL;
+
+  return isSecure;
+}
+
+function isLocal(): boolean {
+  const isLocalCluster: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
+
+  return isLocalCluster;
+}
+
 // NOTE: forge sends the App's tokens here, so only the local fake may be plain http
 const githubApiUrl = makeValidator<string>((input: string): string => {
   const { protocol }: URL = new URL(input);
-  const isLocal: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
 
-  if (protocol !== 'https:' && !isLocal) throw new Error(`Expected an https URL, got "${input}"`);
+  if (!isHttps(protocol) && !isLocal()) throw new Error(`Expected an https URL, got "${input}"`);
 
   return input;
 });
@@ -54,16 +65,15 @@ const env = cleanEnv(process.env, {
   DATABASE_URL: str(),
   DATABASE_STATEMENT_TIMEOUT: int({ default: EnvDefaults.DATABASE_STATEMENT_TIMEOUT }),
   KAFKA_HOST: str(),
-  // 0 is rejected: the broker confirms nothing, so a lost send would look like a success.
+  // NOTE: 0 is rejected: the broker confirms nothing, so a lost send would look like a success
   KAFKA_ACKS: num({ choices: [-1, 1], default: EnvDefaults.KAFKA_ACKS }),
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
   TICKET_KEY_PREFIX: str({ default: EnvDefaults.TICKET_KEY_PREFIX }),
-  // How often the timeout sweep looks for stuck runs (ms). Node runs a longer timer after 1 ms.
+  // NOTE: how often the timeout sweep looks for stuck runs (ms)
   RUN_SWEEP_INTERVAL: timerDelay('RUN_SWEEP_INTERVAL'),
-  // A run still requested this long after it was created is failed (ms).
+  // NOTE: a run still requested this long after it was created is failed (ms)
   RUN_REQUESTED_TIMEOUT: timerDelay('RUN_REQUESTED_TIMEOUT'),
-  // A run still running this long after it started is failed (ms). At least the Job's 55-minute
-  // deadline, or the sweep would fail runs the pod is still working on.
+  // NOTE: at least the Job's 55-minute deadline, or the sweep would fail runs the pod still works on
   RUN_RUNNING_TIMEOUT: timerDelay('RUN_RUNNING_TIMEOUT'),
   // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
   RUN_MERGE_TIMEOUT: timerDelay('RUN_MERGE_TIMEOUT'),
