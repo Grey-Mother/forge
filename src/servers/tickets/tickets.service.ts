@@ -7,13 +7,15 @@ import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { Artifacts, Headers } from '../../helpers/constants';
+import { Artifacts, Headers, Runs } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
 import { GATE_STATIONS, STATION_AGENT_TYPES, GateDecision, ReviewVerdict } from './tickets.types';
 import { PipelineInput, PipelineState, RiskPipeline, RunEndedInput } from './tickets.types';
 import { GateDecidedInput, PipelineAction, Station } from './tickets.types';
 import { PipelineDefaults, RiskLevel, TicketStatus, Transition } from './tickets.types';
+import { RequestedRun, Run, DecideGateInput, Gate, Applied } from './tickets.types';
+import { LogFields, LoggedTicket } from './tickets.types';
 import { GateKind } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
@@ -536,5 +538,157 @@ export class TicketsService {
     if (!isMerging) return undefined;
 
     return this.wait(state, 'code_review');
+  }
+
+  // NOTE: one move of a locked ticket: asks `transition` for the next step and writes its rows
+  private async apply(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: PipelineTicket,
+    input: PipelineInput,
+    reason?: string,
+  ): Promise<Applied> {
+    const state: PipelineState = this.toState(ticket);
+    const next: Transition | undefined = this.transition(state, input);
+    const log = {
+      ...this.logFields(context, ticket),
+      reason: reason?.slice(0, Runs.LOGGED_REASON_LENGTH),
+    };
+
+    if (!next) return this.refuse(log, ticket, state, input);
+
+    const requested: RequestedRun[] = await this.performAll(model, ticket, next.actions);
+    const runs: Run[] = [...ticket.stations, ...requested];
+    const updated: Ticket = await model.updateState(ticket.id, next.state, runs);
+
+    this.logMove(log, ticket, next);
+
+    return { ticket: updated, requested, actions: next.actions };
+  }
+
+  private toState(ticket: PipelineTicket): PipelineState {
+    const state: PipelineState = {
+      status: ticket.status,
+      station: ticket.station,
+      ...(ticket.risk && { risk: ticket.risk.level }),
+    };
+
+    return state;
+  }
+
+  private refuse(
+    log: object,
+    ticket: PipelineTicket,
+    state: PipelineState,
+    input: PipelineInput,
+  ): never {
+    logger.warn({ ...log, state, input }, 'Refused an input that does not fit');
+
+    throw new ConflictError(
+      `Ticket '${ticket.id}' is ${ticket.status} at ${ticket.station}; it cannot take ${input.type}`,
+    );
+  }
+
+  // NOTE: answers the runs the actions requested
+  private async performAll(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    actions: readonly PipelineAction[],
+  ): Promise<RequestedRun[]> {
+    const requested: RequestedRun[] = [];
+
+    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
+    for (const action of actions) {
+      const run: RequestedRun | undefined = await this.perform(model, ticket, action);
+
+      if (run) requested.push(run);
+    }
+
+    return requested;
+  }
+
+  // NOTE: answers the run an action requested, if it requested one
+  private async perform(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    action: PipelineAction,
+  ): Promise<RequestedRun | undefined> {
+    switch (action.type) {
+      case 'request_run': {
+        const { station } = action;
+        const attempt: number = this.nextAttempt(ticket.stations, station);
+        const run: Run = await model.createRun(ticket.id, station, attempt);
+        const requested: RequestedRun = { ...run, name: station };
+
+        return requested;
+      }
+      case 'open_gate':
+        await model.createGate(ticket.id, action.kind);
+
+        return undefined;
+      // NOTE: both call GitHub, so they run after the commit (afterCommit)
+      case 'merge':
+      case 'close_pull_requests':
+        return undefined;
+      default: {
+        const unhandled: never = action;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private nextAttempt(runs: Run[], station: RequestedRun['name']): number {
+    const attempts: number[] = runs.filter(({ name }) => name === station).map((r) => r.attempt);
+    const attempt: number = Math.max(0, ...attempts) + 1;
+
+    return attempt;
+  }
+
+  private logMove(log: object, ticket: PipelineTicket, next: Transition): void {
+    const { status, station } = next.state;
+    const moved = {
+      ...log,
+      from: { status: ticket.status, station: ticket.station },
+      to: { status, station },
+      actions: next.actions,
+    };
+    const opensGate: boolean = next.actions.some(({ type }) => type === 'open_gate');
+    const failed: boolean = status === 'failed';
+    const waitsWithoutGate: boolean = status === 'waiting' && !opensGate;
+    const needsPerson: boolean = failed || waitsWithoutGate;
+
+    if (needsPerson) {
+      logger.warn(moved, 'Ticket needs a person');
+    } else {
+      logger.info(moved, 'Ticket moved');
+    }
+  }
+
+  // NOTE: callers lock and check the gate first; a gate decided anyway is a conflict
+  private async closeGate(
+    model: TicketsModel,
+    gateId: string,
+    input: DecideGateInput,
+    decidedBy: string,
+  ): Promise<Gate> {
+    const gate: Gate | undefined = await model.decideGate(gateId, input, decidedBy);
+
+    if (!gate) throw new ConflictError(`Gate '${gateId}' was already decided`);
+
+    return gate;
+  }
+
+  private isDone(ticket: PipelineTicket): boolean {
+    const done: boolean = ticket.status === 'done';
+
+    return done;
+  }
+
+  // NOTE: the fields every log line about a ticket carries
+  private logFields(context: RequestContext, ticket: LoggedTicket): LogFields {
+    const fields: LogFields = { context, ticket_id: ticket.id, ticket_key: ticket.key };
+
+    return fields;
   }
 }
