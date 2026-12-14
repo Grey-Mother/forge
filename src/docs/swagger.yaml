@@ -16,6 +16,8 @@ info:
     `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too,
     and take no `X-User-Id`. The GitHub hook uses `X-GitHub-Delivery` as its request id and is
     checked by its signature.
+
+    A field with no value is left out of a response, never sent as `null`.
 servers:
   - url: http://localhost:3000
 
@@ -133,7 +135,6 @@ paths:
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
                     pull_requests: []
-                    gate: null
                     auto_approve: false
                     config_version: 1
                     created: '2026-12-08T10:15:00.000Z'
@@ -357,10 +358,10 @@ paths:
         A run of a done ticket is recorded, so its artifacts are saved too.
 
         The response is the run: the fields the report sends under the same names (`status`,
-        `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, null
-        when it has none. `result` is the stored `result`: as sent, except that each item of
-        `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); null while the run
-        has no output or when the result is not an object. For a url forge already had, the item is
+        `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, left
+        out when it has none. `result` is the stored `result`: as sent, except that each item of
+        `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); left out while the
+        run has no output or when the result is not an object. For a url forge already had, the item is
         the saved artifact's values, not the report's. The output document the next run reads
         carries the same items. The full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
         nothing answers the run as it is stored.
@@ -1075,10 +1076,8 @@ components:
         - pipeline_id
         - user_id
         - station
-        - gate
         - pull_requests
         - auto_approve
-        - config_version
         - created
         - modified
       properties:
@@ -1147,8 +1146,7 @@ components:
         gate:
           allOf:
             - $ref: '#/components/schemas/OpenGate'
-          nullable: true
-          description: The gate the ticket waits at, or null when it waits at none
+          description: The gate the ticket waits at; left out when it waits at none
         pull_requests:
           type: array
           description: >-
@@ -1162,8 +1160,7 @@ components:
           example: false
         config_version:
           type: integer
-          nullable: true
-          description: The config version pinned at submit, or null until the factory starts
+          description: The config version pinned at submit; left out until the factory starts
           example: 3
         created:
           type: string
@@ -1181,8 +1178,6 @@ components:
         - repo
         - number
         - url
-        - merged
-        - merge_error
       properties:
         repo:
           type: string
@@ -1199,14 +1194,12 @@ components:
         merged:
           type: string
           format: date-time
-          nullable: true
-          description: When Forge or the GitHub hook saw it merged, or null
+          description: When Forge or the GitHub hook saw it merged; left out until then
           example: '2026-12-08T10:15:00.000Z'
         merge_error:
           type: string
-          nullable: true
-          description: GitHub's answer to the last failed merge, or null
-          example: null
+          description: GitHub's answer to the last failed merge; left out when there is none
+          example: 'Pull Request is not mergeable'
 
     GateKind:
       type: string
@@ -1248,9 +1241,6 @@ components:
         - ticket_id
         - kind
         - status
-        - decided_by
-        - decided
-        - comment
         - created
         - modified
       properties:
@@ -1268,18 +1258,16 @@ components:
           $ref: '#/components/schemas/GateStatus'
         decided_by:
           type: string
-          nullable: true
-          description: The user who decided it, or null while it is open
+          description: The user who decided it; left out while it is open
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         decided:
           type: string
           format: date-time
-          nullable: true
-          description: When it was decided, or null while it is open
+          description: When it was decided; left out while it is open
           example: '2026-12-08T11:00:00.000Z'
         comment:
           type: string
-          nullable: true
+          description: Why it was decided so; left out when it was decided without one
           example: Split the migration into two steps
         created:
           type: string
@@ -1302,6 +1290,7 @@ components:
           example: approved
         comment:
           type: string
+          minLength: 1
           maxLength: 10000
           description: >-
             Why. On a plan_approval with changes_requested, the next plan run's task carries it.
@@ -1486,8 +1475,6 @@ components:
         - name
         - attempt
         - status
-        - error
-        - result
         - created
         - modified
       properties:
@@ -1511,15 +1498,13 @@ components:
           $ref: '#/components/schemas/RunStatus'
         error:
           type: string
-          nullable: true
-          description: Why the run did not succeed, cut to 2,000 characters; null when it has no reason
-          example: null
+          description: Why the run did not succeed, cut to 2,000 characters; left out when it has no reason
+          example: The run timed out
         result:
           type: object
-          nullable: true
           description: >-
             The `result` of the run's output document: as sent, except that each item of
-            `result.artifacts` is the artifact as saved; null while the run has no output or
+            `result.artifacts` is the artifact as saved; left out while the run has no output or
             when the result is not an object.
           properties:
             artifacts:
@@ -1609,8 +1594,9 @@ components:
           example: succeeded
         error:
           type: string
-          nullable: true
-          example: null
+          minLength: 1
+          description: Why the run did not succeed. Left out of a succeeded run.
+          example: The run timed out
         # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
           description: >-
@@ -1642,7 +1628,6 @@ components:
       additionalProperties: true
       example:
         status: succeeded
-        error: null
         result:
           reviews:
             - repo: Grey-Mother/forge
@@ -1724,7 +1709,6 @@ components:
           additionalProperties: true
       example:
         status: succeeded
-        error: null
         result:
           title: Remove the legacy checkout flag
           plan_md: "## Goal\n\nRemove the flag and its config."

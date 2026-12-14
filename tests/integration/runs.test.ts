@@ -52,7 +52,13 @@ const planResult: Record<string, unknown> = {
   plan_md: '## Goal',
 };
 
-// NOTE: an output document as the agent sends it
+function isSucceeded(status: string): boolean {
+  const succeeded: boolean = status === 'succeeded';
+
+  return succeeded;
+}
+
+// NOTE: an output document as the agent sends it; a succeeded run has no error
 function outputOf(
   ticket: Ticket,
   run: StationRecord,
@@ -60,13 +66,15 @@ function outputOf(
   result: Record<string, unknown>,
   status: string = 'succeeded',
 ): Record<string, unknown> {
+  const succeeded: boolean = isSucceeded(status);
+
   return {
     version: 1,
     run_id: run.id,
     ticket_id: ticket.id,
     agent_type,
     status,
-    error: status === 'succeeded' ? null : 'The check found work that was not delivered',
+    ...(!succeeded && { error: 'The check found work that was not delivered' }),
     task: 'what to do',
     summary: 'The agent is done.',
     result,
@@ -82,15 +90,15 @@ function runOf(
   ticket: Ticket,
   run: StationRecord,
   status: RunStatus,
-  error: string | null = null,
-  result: Record<string, unknown> | null = null,
+  error?: string,
+  result?: Record<string, unknown>,
 ): RunResource {
   const resource: RunResource = {
     ...run,
     ticket_id: ticket.id,
     status,
-    error,
-    result,
+    ...(error && { error }),
+    ...(result && { result }),
     created: expect.any(String),
     modified: expect.any(String),
   };
@@ -185,7 +193,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: planEnded.status, body: planEnded.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: runOf(created, planRun, 'succeeded', null, planResult),
+      body: runOf(created, planRun, 'succeeded', undefined, planResult),
     });
 
     const atBuild: Ticket = await getTicket(created.id);
@@ -272,7 +280,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status: first.status, body: first.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: runOf(ticket, planRun, 'succeeded', null, planResult),
+        body: runOf(ticket, planRun, 'succeeded', undefined, planResult),
       });
       expect([second, late].map(({ status, data: body }) => ({ status, body }))).toEqual(
         Array.from({ length: 2 }, () => ({ status: HttpStatusCodes.OK, body: first.data })),
@@ -300,7 +308,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       expect(responses.map(({ status, data: body }) => ({ status, body }))).toEqual(
         Array.from({ length: 2 }, () => ({
           status: HttpStatusCodes.OK,
-          body: runOf(ticket, planRun, 'succeeded', null, planResult),
+          body: runOf(ticket, planRun, 'succeeded', undefined, planResult),
         })),
       );
       expect(responses[1].data).toEqual(responses[0].data);
@@ -599,6 +607,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         name: 'a missing status',
         report: {},
         description: `["body should have required property 'status'"]`,
+      },
+      {
+        name: 'a null error',
+        report: { status: 'succeeded', error: null },
+        description: '["body/error should be string"]',
+      },
+      {
+        name: 'an empty error',
+        report: { status: 'failed', error: '' },
+        description: '["body/error should NOT be shorter than 1 characters"]',
       },
     ])('should reject $name with 400', async function ({ report, description }) {
       const { status, data: body } = await API.reportRun(ticket.id, planRun.id, report);

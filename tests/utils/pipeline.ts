@@ -95,7 +95,7 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
 // NOTE: a pull request as the ticket shows it, by its repo lower-cased
 export function shownPullRequestOf(
   { repo, number }: PullRequestRef,
-  merge: Pick<TicketPullRequest, 'merged' | 'merge_error'> = { merged: null, merge_error: null },
+  merge: Pick<TicketPullRequest, 'merged' | 'merge_error'> = {},
 ): TicketPullRequest {
   const shown: TicketPullRequest = {
     repo: repo.toLowerCase(),
@@ -138,7 +138,10 @@ export async function fail(ticket: Ticket, agentType: AgentType): Promise<Ticket
   return next;
 }
 
-const errors: Record<EndedStatus, string | null> = { succeeded: null, failed: 'The agent stopped' };
+const errors: Record<EndedStatus, string | undefined> = {
+  succeeded: undefined,
+  failed: 'The agent stopped',
+};
 
 async function end(
   ticket: Ticket,
@@ -147,13 +150,14 @@ async function end(
   result: Record<string, unknown>,
 ): Promise<Ticket> {
   const run: StationRecord = ticket.stations[ticket.stations.length - 1];
+  const error: string | undefined = errors[status];
   const output: Record<string, unknown> = {
     version: 1,
     run_id: run.id,
     ticket_id: ticket.id,
     agent_type: agentType,
     status,
-    error: errors[status],
+    ...(error && { error }),
     result,
   };
 
@@ -208,7 +212,11 @@ export function stateOf({
   station,
   gate,
 }: Ticket): Pick<Ticket, 'status' | 'station' | 'gate'> {
-  const state: Pick<Ticket, 'status' | 'station' | 'gate'> = { status, station, gate };
+  const state: Pick<Ticket, 'status' | 'station' | 'gate'> = {
+    status,
+    station,
+    ...(gate && { gate }),
+  };
 
   return state;
 }
@@ -227,7 +235,6 @@ export function decidedGateOf(
     status,
     decided_by,
     decided: expect.any(String),
-    comment: null,
     created: gate.created,
     modified: expect.any(String),
   };

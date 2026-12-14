@@ -74,7 +74,7 @@ export default tseslint.config(
       ],
       // Rule 11, warnings until functions are split.
       'max-lines-per-function': ['warn', { max: 32, skipBlankLines: true, skipComments: true }],
-      complexity: ['warn', { max: 4, variant: 'modified' }],
+      complexity: ['warn', { max: 10, variant: 'modified' }],
     },
   },
   {

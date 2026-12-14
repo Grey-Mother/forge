@@ -75,16 +75,16 @@ export const openGateSchema = z
 
 export type OpenGate = z.infer<typeof openGateSchema>;
 
-// NOTE: decided_by, decided and comment are null until the gate is decided
+// NOTE: decided_by and decided are left out until the gate is decided, comment when it has none
 export const gateSchema = z
   .object({
     id: z.uuid(),
     ticket_id: z.uuid(),
     kind: z.enum(GATE_KINDS),
     status: z.enum(GATE_STATUSES),
-    decided_by: z.string().nullable(),
-    decided: z.iso.datetime().nullable(),
-    comment: z.string().nullable(),
+    decided_by: z.string().optional(),
+    decided: z.iso.datetime().optional(),
+    comment: z.string().optional(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -106,8 +106,8 @@ export const ticketPullRequestSchema = z
     repo: z.string(),
     number: z.number().int().positive(),
     url: z.string(),
-    merged: z.iso.datetime().nullable(),
-    merge_error: z.string().nullable(),
+    merged: z.iso.datetime().optional(),
+    merge_error: z.string().optional(),
   })
   .strict();
 
@@ -135,9 +135,9 @@ export const ticketSchema = z
     stations: z.array(stationRecordSchema),
     pull_requests: z.array(ticketPullRequestSchema),
     artifacts: z.array(artifactSchema),
-    gate: openGateSchema.nullable(),
+    gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
-    config_version: z.number().int().nullable(),
+    config_version: z.number().int().optional(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -234,7 +234,7 @@ export type StationRequested = z.infer<typeof stationRequestedSchema>;
 export const runReportSchema = z
   .object({
     status: z.enum(RUN_STATUSES).exclude(['requested']),
-    error: z.string().nullable().optional(),
+    error: z.string().optional(),
   })
   .loose();
 
@@ -429,8 +429,8 @@ export interface RunOutcome {
 // NOTE: a run as PATCH /v1/tickets/{id}/runs/{run_id} answers it (Run in swagger.yaml)
 export interface RunResource extends StationRecord {
   ticket_id: string;
-  error: string | null;
-  result: Record<string, unknown> | null;
+  error?: string;
+  result?: Record<string, unknown>;
   created: string;
   modified: string;
 }

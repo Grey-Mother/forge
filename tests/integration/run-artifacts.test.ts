@@ -58,13 +58,12 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
   }
 
   // NOTE: the run as a report answers it; forge sets its times
-  function answered(status: RunStatus, result: Record<string, unknown> | null): RunResource {
+  function answered(status: RunStatus, result?: Record<string, unknown>): RunResource {
     const resource: RunResource = {
       ...run,
       ticket_id: ticket.id,
       status,
-      error: null,
-      result,
+      ...(result && { result }),
       created: expect.any(String),
       modified: expect.any(String),
     };
@@ -154,7 +153,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     });
 
     it.each([
-      { name: 'no result', report: { status: 'succeeded' }, result: null },
+      { name: 'no result', report: { status: 'succeeded' }, result: undefined },
       {
         name: 'a result without artifacts',
         report: { status: 'succeeded', result: { title: 'Plan' } },
@@ -163,7 +162,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       {
         name: 'a result that is not an object',
         report: { status: 'succeeded', result: 'Plan' },
-        result: null,
+        result: undefined,
       },
       {
         name: 'an empty list of artifacts',
@@ -200,7 +199,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: answered('running', null),
+        body: answered('running'),
       });
     });
 
@@ -307,7 +306,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         second,
       );
 
-      expect(stored).toEqual(answered('succeeded', null));
+      expect(stored).toEqual(answered('succeeded'));
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: stored });
 
       const expected: Ticket = waitingWith([]);
@@ -593,14 +592,13 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     ticket: Ticket,
     run: StationRecord,
     status: RunStatus,
-    result: Record<string, unknown> | null,
+    result?: Record<string, unknown>,
   ): RunResource {
     const resource: RunResource = {
       ...run,
       ticket_id: ticket.id,
       status,
-      error: null,
-      result,
+      ...(result && { result }),
       created: expect.any(String),
       modified: expect.any(String),
     };
@@ -712,10 +710,12 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       }),
     });
 
+    // NOTE: a cancelled ticket waits at no gate, so the ticket has none
+    const { gate: _gate, ...withoutGate }: Ticket = waiting;
+
     await expectTicket(waiting.id, {
-      ...waiting,
+      ...withoutGate,
       status: 'cancelled',
-      gate: null,
       modified: expect.any(String),
     });
 
@@ -838,8 +838,6 @@ describe('When a run route is called without a request id', function () {
         ...run,
         ticket_id: ticket.id,
         status: 'running',
-        error: null,
-        result: null,
         created: expect.any(String),
         modified: expect.any(String),
       },

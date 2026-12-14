@@ -55,9 +55,6 @@ describe('GET /v1/gates/:id', function () {
           ticket_id: ticket.id,
           kind: 'plan_approval',
           status: 'open',
-          decided_by: null,
-          decided: null,
-          comment: null,
           created: gate.created,
           modified: gate.created,
         },
@@ -196,10 +193,8 @@ describe('PATCH /v1/gates/:id', function () {
 
       const after: Ticket = await getTicket(waiting.id);
 
-      expect({ status: after.status, station: after.station, gate: after.gate }).toEqual({
-        ...moved,
-        gate: null,
-      });
+      expect(after).not.toHaveProperty('gate');
+      expect({ status: after.status, station: after.station }).toEqual(moved);
 
       expect(
         after.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
@@ -243,13 +238,12 @@ describe('PATCH /v1/gates/:id', function () {
           status: 'approved',
           decided_by: userId,
           decided: expect.any(String),
-          comment: null,
           modified: expect.any(String),
         },
       });
     });
 
-    it('should show the open gate on the ticket and in the list while it waits, and null after', async function () {
+    it('should show the open gate on the ticket and in the list while it waits, and leave it out after', async function () {
       const waiting: Ticket = await atPlanApproval();
       const gate: OpenGate = openGateOf(waiting);
       // NOTE: checks the list answers the ticket as GET does, and gives back its gate
@@ -285,8 +279,8 @@ describe('PATCH /v1/gates/:id', function () {
 
       await API.decideGate(gate.id, { status: 'approved' }, headers);
 
-      expect((await getTicket(waiting.id)).gate).toBeNull();
-      expect(await listed()).toBeNull();
+      expect(await getTicket(waiting.id)).not.toHaveProperty('gate');
+      expect(await listed()).toBeUndefined();
     });
 
     it('should take one of two decisions sent at the same time: one 200, one 409', async function () {

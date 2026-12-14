@@ -59,10 +59,10 @@ describe('Merging a ticket', function () {
     const { title }: FakePullRequest = githubFake.getPullState(pull.repo, pull.number);
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
-    expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy', gate: null });
+    expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy' });
     expect(githubFake.mergesOf(pull)).toEqual([{ merge_method: 'squash', commit_title: title }]);
     expect(reviewed.pull_requests).toEqual([
-      shownPullRequestOf(pull, { merged: expect.any(String), merge_error: null }),
+      shownPullRequestOf(pull, { merged: expect.any(String) }),
     ]);
   });
 
@@ -71,7 +71,7 @@ describe('Merging a ticket', function () {
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
-    expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate: null });
+    expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review' });
     expect([githubFake.mergesOf(pull), githubFake.mergesOf(other)]).toEqual([[], []]);
   });
 
@@ -96,7 +96,6 @@ describe('Merging a ticket', function () {
     expect(stateOf(await getTicket(waiting.id))).toEqual({
       status: 'done',
       station: 'deploy',
-      gate: null,
     });
 
     expect(githubFake.mergesOf(pull)).toHaveLength(1);
@@ -116,8 +115,8 @@ describe('Merging a ticket', function () {
     expect(stateOf(failed)).toEqual({ status: 'waiting', station: 'review', gate });
     expect(gate.kind).toBe('code_review');
     expect(failed.pull_requests).toEqual([
-      shownPullRequestOf(other, { merged: null, merge_error: 'Required status check' }),
-      shownPullRequestOf(pull, { merged: expect.any(String), merge_error: null }),
+      shownPullRequestOf(other, { merge_error: 'Required status check' }),
+      shownPullRequestOf(pull, { merged: expect.any(String) }),
     ]);
 
     githubFake.setPull(other.repo, other.number, { failMerge: undefined });
@@ -127,7 +126,6 @@ describe('Merging a ticket', function () {
     expect(stateOf(await getTicket(created.id))).toEqual({
       status: 'done',
       station: 'deploy',
-      gate: null,
     });
 
     expect(githubFake.mergesOf(pull)).toHaveLength(1);
@@ -151,7 +149,7 @@ describe('Merging a ticket', function () {
     expect(gate.kind).toBe('code_review');
     expect(githubFake.mergesOf(pull)).toEqual([]);
     expect(refused.pull_requests).toEqual([
-      shownPullRequestOf(pull, { merged: null, merge_error: 'not opened by the forge App' }),
+      shownPullRequestOf(pull, { merge_error: 'not opened by the forge App' }),
     ]);
   });
 
@@ -180,7 +178,6 @@ describe('Merging a ticket', function () {
     expect(stateOf(await getTicket(waiting.id))).toEqual({
       status: 'cancelled',
       station: 'review',
-      gate: null,
     });
 
     expect(closes).toEqual([[], [{ state: 'closed' }]]);
@@ -200,9 +197,7 @@ describe('Merging a ticket', function () {
     const next: Ticket = await createTicket('R0');
     const taken: Ticket = await succeed(next, 'code', codeResultOf([pull]));
 
-    expect(taken.pull_requests).toEqual([
-      shownPullRequestOf(pull, { merged: null, merge_error: null }),
-    ]);
+    expect(taken.pull_requests).toEqual([shownPullRequestOf(pull)]);
   });
 
   it("should drop forge's own merge result when the hook finished the ticket first", async function () {
@@ -236,7 +231,7 @@ describe('Merging a ticket', function () {
       },
     ]);
 
-    expect(stateOf(finished)).toEqual({ status: 'done', station: 'deploy', gate: null });
+    expect(stateOf(finished)).toEqual({ status: 'done', station: 'deploy' });
     expect(await getTicket(waiting.id)).toEqual(finished);
   });
 
@@ -257,7 +252,6 @@ describe('Merging a ticket', function () {
     expect(stateOf(await getTicket(created.id))).toEqual({
       status: 'done',
       station: 'deploy',
-      gate: null,
     });
 
     expect([githubFake.mergesOf(pull), githubFake.mergesOf(other)]).toEqual([

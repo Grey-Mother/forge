@@ -1572,7 +1572,7 @@ export class TicketsService {
     return applied;
   }
 
-  private isCodeReview(gate: Types.OpenGate | null): gate is Types.OpenGate {
+  private isCodeReview(gate?: Types.OpenGate): gate is Types.OpenGate {
     const codeReview: boolean = gate?.kind === 'code_review';
 
     return codeReview;
@@ -1964,8 +1964,8 @@ export class TicketsService {
       name,
       attempt,
       status,
-      error: reason ?? null,
-      result: isDocument(result) ? result : null,
+      ...(reason && { error: reason }),
+      ...(isDocument(result) && { result }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     };

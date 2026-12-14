@@ -275,8 +275,8 @@ describe('TicketsOrchestrator', function () {
     function resourceOf(
       ticket: PipelineTicket,
       run: Run,
-      error: string | null = null,
-      result: Record<string, unknown> | null = null,
+      error?: string,
+      result?: Record<string, unknown>,
     ): RunResource {
       const resource: RunResource = {
         id: run.id,
@@ -284,8 +284,8 @@ describe('TicketsOrchestrator', function () {
         name: run.name,
         attempt: run.attempt,
         status: run.status,
-        error,
-        result,
+        ...(error && { error }),
+        ...(result && { result }),
         created: new Date(run.created).toISOString(),
         modified: new Date(run.modified).toISOString(),
       };
@@ -402,8 +402,8 @@ describe('TicketsOrchestrator', function () {
       {
         name: 'a running report',
         body: { status: 'running' },
-        error: null,
-        result: null,
+        error: undefined,
+        result: undefined,
       },
       {
         name: 'a failed report',
@@ -414,14 +414,14 @@ describe('TicketsOrchestrator', function () {
       {
         name: 'a report whose result is not an object',
         body: { status: 'incomplete', result: 'Plan' },
-        error: null,
-        result: null,
+        error: undefined,
+        result: undefined,
       },
       {
         name: 'a report whose result is a list',
         body: { status: 'incomplete', result: ['Plan'] },
-        error: null,
-        result: null,
+        error: undefined,
+        result: undefined,
       },
     ] as const)(
       'should answer $name with the run, its reason as error and its result',
@@ -538,7 +538,7 @@ describe('TicketsOrchestrator', function () {
         });
         expect(saveOrder).toBeLessThan(updateOrder);
         expect(reported.run).toEqual(
-          resourceOf(ticket, { ...run, status: 'succeeded' }, null, result),
+          resourceOf(ticket, { ...run, status: 'succeeded' }, undefined, result),
         );
       });
 
@@ -667,7 +667,7 @@ describe('TicketsOrchestrator', function () {
         });
 
         expect(reported).toEqual({
-          run: resourceOf(ticket, { ...run, status: 'succeeded' }, null, { artifacts: saved }),
+          run: resourceOf(ticket, { ...run, status: 'succeeded' }, undefined, { artifacts: saved }),
           changed: true,
         });
         expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
@@ -694,7 +694,7 @@ describe('TicketsOrchestrator', function () {
         const reported: Recorded = await report(ticket, run, { ...output, status });
 
         expect(reported).toEqual({
-          run: resourceOf(ticket, { ...run, status }, null, { reviews: [approve] }),
+          run: resourceOf(ticket, { ...run, status }, undefined, { reviews: [approve] }),
           changed: true,
         });
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
@@ -1337,7 +1337,7 @@ describe('TicketsOrchestrator', function () {
       model.decideGate.mockImplementation(async (_id: string, { status, comment }) => ({
         ...gate,
         status,
-        comment: comment ?? null,
+        ...(comment && { comment }),
         decided_by: userId,
       }));
 
@@ -1417,7 +1417,7 @@ describe('TicketsOrchestrator', function () {
       model.getByIdForUpdate.mockResolvedValueOnce(ticket).mockResolvedValueOnce({
         ...ticket,
         status: 'in_progress',
-        gate: null,
+        gate: undefined,
         stations: reviewed,
       });
 
@@ -1447,7 +1447,7 @@ describe('TicketsOrchestrator', function () {
     it('should answer conflict for a gate that is no longer the open one, and change nothing', async function () {
       const { gate, ticket } = waitingAt('plan_approval');
 
-      model.getByIdForUpdate.mockResolvedValue({ ...ticket, gate: null });
+      model.getByIdForUpdate.mockResolvedValue({ ...ticket, gate: undefined });
 
       await expect(
         orchestrator.decideGate(decisionFor(gate), { status: 'approved' }),
