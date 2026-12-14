@@ -20,14 +20,12 @@ import {
 } from '../../src/servers/tickets/tickets.types';
 import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
-import { TicketsPullRequests } from '../../src/servers/tickets/tickets.pull-requests';
-import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
-import { TicketsGitHubHook } from '../../src/servers/tickets/tickets.github-hook';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { TicketsMerges } from '../../src/servers/tickets/tickets.merges';
-import { TicketsGates } from '../../src/servers/tickets/tickets.gates';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
@@ -96,7 +94,10 @@ describe('TicketsOrchestrator', function () {
     verdict: 'approve',
   };
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
-  let orchestrator: TicketsOrchestrator;
+  let orchestrator: TicketsService;
+
+  // NOTE: the orchestrator's code now lives in TicketsService; the name keeps the cases unchanged
+  type TicketsOrchestrator = TicketsService;
 
   // NOTE: the request of a run's pod, or of the person who creates a ticket
   function requestFor(ticketId: string = randomUUID(), runId: string = randomUUID()): Context {
@@ -125,24 +126,20 @@ describe('TicketsOrchestrator', function () {
     }));
   }
 
-  // NOTE: an orchestrator wired as index.ts wires it, on the mocked model, service and pull requests
-  function wire(): TicketsOrchestrator {
+  // NOTE: a TicketsService on the mocked model, with its publish, artifact and GitHub calls mocked
+  function wire(): TicketsService {
     const ticketsModel: TicketsModel = model as unknown as TicketsModel;
-    const service: TicketsService = {
-      publishStationRequested,
-      saveRunArtifacts,
-    } as unknown as TicketsService;
-    const pulls: TicketsPullRequests = pullRequests as unknown as TicketsPullRequests;
-    const merges: TicketsMerges = new TicketsMerges(ticketsModel, service, pulls);
-    const gates: TicketsGates = new TicketsGates(ticketsModel, merges);
-    const hook: TicketsGitHubHook = new TicketsGitHubHook(ticketsModel, merges);
-    const wired: TicketsOrchestrator = new TicketsOrchestrator(
+    const wired: TicketsService = new TicketsService(
       ticketsModel,
-      service,
-      merges,
-      gates,
-      hook,
+      {} as ArtifactsModel,
+      {} as KafkaProducer,
+      {} as GitHubClient,
     );
+
+    wired.publishStationRequested = publishStationRequested;
+    wired.saveRunArtifacts = saveRunArtifacts;
+    wired['pullRequestsMerge'] = pullRequests.merge;
+    wired['pullRequestsClose'] = pullRequests.close;
 
     return wired;
   }

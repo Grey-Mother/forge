@@ -5,6 +5,7 @@ import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artif
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { GitHubClient } from '../../src/integrations/github/github.client';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
@@ -44,6 +45,7 @@ describe('When publishing station.requested', function () {
     {} as TicketsModel,
     {} as ArtifactsModel,
     producer,
+    {} as GitHubClient,
   );
 
   let requestId: string;
@@ -139,6 +141,7 @@ describe('When getting the input of a run', function () {
     model as unknown as TicketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
+    {} as GitHubClient,
   );
 
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
@@ -301,6 +304,7 @@ describe('When listing tickets', function () {
     ticketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
+    {} as GitHubClient,
   );
 
   let pagination: Pagination;
@@ -354,6 +358,7 @@ describe('When deleting a ticket', function () {
     ticketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
+    {} as GitHubClient,
   );
 
   let ticketId: string;
@@ -406,6 +411,7 @@ describe('When attaching an artifact to a ticket', function () {
     ticketsModel,
     artifactsModel,
     {} as KafkaProducer,
+    {} as GitHubClient,
   );
 
   let ticket: PipelineTicket;
@@ -514,6 +520,7 @@ describe('When removing an artifact from a ticket', function () {
     ticketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
+    {} as GitHubClient,
   );
 
   let artifactId: string;
@@ -568,6 +575,7 @@ describe('When saving the artifacts of a run report', function () {
     {} as TicketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
+    {} as GitHubClient,
   );
 
   let item: CreateArtifactInput;
