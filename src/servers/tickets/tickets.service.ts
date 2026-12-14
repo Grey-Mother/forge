@@ -66,18 +66,29 @@ import {
   Risk,
   Run,
 } from './tickets.types';
-import { CodeOutputProblems, RunReasons, Artifacts, Headers, Runs } from '../../helpers/constants';
+import {
+  MISSING_REVIEW_VERDICT,
+  REVIEW_VERDICT_RANKS,
+  CodeOutputProblems,
+  ShutdownPriorities,
+  PIPELINE_DEFAULTS,
+  INPUT_STATIONS,
+  MergeRefusals,
+  RunReasons,
+  Artifacts,
+  Headers,
+  Tickets,
+  Common,
+  GitHub,
+  Runs,
+} from '../../helpers/constants';
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
-import { MISSING_REVIEW_VERDICT, REVIEW_VERDICT_RANKS } from '../../helpers/constants';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
-import { ShutdownPriorities, PIPELINE_DEFAULTS } from '../../helpers/constants';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
-import { INPUT_STATIONS, Common } from '../../helpers/constants';
-import { MergeRefusals, GitHub } from '../../helpers/constants';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
@@ -211,8 +222,15 @@ export class TicketsService {
     input: StationRequested,
   ): Promise<StationRequested> {
     const requestId: string | undefined = context[Headers.X_REQUEST_ID];
-    const { run_id, ticket_id, ticket_key, station, attempt } = input;
-    const log = { context, run_id, ticket_id, ticket_key, station, attempt };
+    const { run_id, ticket_id, ticket_key, station, attempt }: StationRequested = input;
+    const log: Record<string, unknown> = {
+      context,
+      run_id,
+      ticket_id,
+      ticket_key,
+      station,
+      attempt,
+    };
 
     try {
       const event: StationRequested = stationRequestedSchema.parse(input);
@@ -263,7 +281,9 @@ export class TicketsService {
   }
 
   private isFull(count: number): boolean {
-    return count >= Artifacts.MAX_PER_TICKET;
+    const isFull: boolean = count >= Artifacts.MAX_PER_TICKET;
+
+    return isFull;
   }
 
   // NOTE: sorted by url, first of each url kept, so every report takes the unique-index locks in one order and cannot deadlock
@@ -278,21 +298,27 @@ export class TicketsService {
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan
   private async getPlanRunInput(ticket: Ticket): Promise<PlanRunInput> {
-    const { id, title, description, dod } = ticket;
+    const { id, title, description, dod }: Ticket = ticket;
     const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
       id,
       'plan_approval',
       'changes_requested',
     );
 
+    const items: string = dod
+      .map((item) => `${Tickets.LIST_ITEM_PREFIX}${item}`)
+      .join(GitHub.NEWLINE);
+
     const sections: string[] = [
-      `# ${title}`,
+      `${Tickets.TITLE_PREFIX}${title}`,
       description,
-      `## Done when\n\n${dod.map((item) => `- ${item}`).join('\n')}`,
-      ...(changes?.comment ? [`## Changes requested on the last plan\n\n${changes.comment}`] : []),
+      `${Tickets.DOD_HEADING}${Tickets.SECTION_SEPARATOR}${items}`,
+      ...(changes?.comment
+        ? [`${Tickets.CHANGES_HEADING}${Tickets.SECTION_SEPARATOR}${changes.comment}`]
+        : []),
     ];
 
-    const input: PlanRunInput = { task: sections.join('\n\n') };
+    const input: PlanRunInput = { task: sections.join(Tickets.SECTION_SEPARATOR) };
 
     return input;
   }
@@ -454,7 +480,7 @@ export class TicketsService {
   }
 
   private onRunEnded(state: PipelineState, input: RunEndedInput): Transition | undefined {
-    const { station } = input;
+    const { station }: RunEndedInput = input;
     const isCurrentRun: boolean = this.isInProgress(state.status) && state.station === station;
 
     if (!isCurrentRun || !this.isAgentStation(station)) return undefined;
@@ -555,7 +581,7 @@ export class TicketsService {
   }
 
   private onGateDecided(state: PipelineState, input: GateDecidedInput): Transition | undefined {
-    const { kind, decision } = input;
+    const { kind, decision }: GateDecidedInput = input;
     const isWaitingAtGate: boolean =
       this.isWaiting(state.status) && state.station === GATE_STATIONS[kind];
 
@@ -665,7 +691,7 @@ export class TicketsService {
   ): Promise<Applied> {
     const state: PipelineState = this.toState(ticket);
     const next: Transition | undefined = this.transition(state, input);
-    const log = {
+    const log: Record<string, unknown> = {
       ...this.logFields(context, ticket),
       reason: reason?.slice(0, Runs.LOGGED_REASON_LENGTH),
     };
@@ -734,7 +760,7 @@ export class TicketsService {
   ): Promise<RequestedRun | undefined> {
     switch (action.type) {
       case 'request_run': {
-        const { station } = action;
+        const station: AgentStation = action.station;
         const attempt: number = this.nextAttempt(ticket.stations, station);
         const run: Run = await model.createRun(ticket.id, station, attempt);
         const requested: RequestedRun = { ...run, name: station };
@@ -765,8 +791,8 @@ export class TicketsService {
   }
 
   private logMove(log: object, ticket: PipelineTicket, next: Transition): void {
-    const { status, station } = next.state;
-    const moved = {
+    const { status, station }: PipelineState = next.state;
+    const moved: Record<string, unknown> = {
       ...log,
       from: { status: ticket.status, station: ticket.station },
       to: { status, station },
@@ -1178,7 +1204,7 @@ export class TicketsService {
 
   // NOTE: what a move calls out to, once its transaction has committed
   private async afterCommit(context: RequestContext, applied: Applied): Promise<void> {
-    const { ticket, actions } = applied;
+    const { ticket, actions }: Applied = applied;
 
     await this.publish(context, applied);
 
@@ -1293,14 +1319,14 @@ export class TicketsService {
   }
 
   // NOTE: the backstop for a merge cut short between the commit and GitHub, e.g. by a crash
-  private async sweepMerges(cutoff: number, isClosing: () => boolean): Promise<void> {
-    if (isClosing()) return;
+  private async sweepMerges(cutoff: number): Promise<void> {
+    if (this.closing) return;
 
     const pending: string[] = await this.ticketsModel.listMergePending(cutoff);
 
     // NOTE: sequential on purpose: each ticket takes its lock, and its merge calls GitHub
     for (const ticketId of pending) {
-      if (isClosing()) return;
+      if (this.closing) return;
 
       const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID(), ticket_id: ticketId };
 
@@ -1430,7 +1456,7 @@ export class TicketsService {
       return undefined;
     }
 
-    const { ticket, pull } = held;
+    const { ticket, pull }: HeldPullRequest = held;
     const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
 
     if (!this.isOfRun(pull, pulls)) {
@@ -1588,7 +1614,7 @@ export class TicketsService {
   // NOTE: under the ticket's lock; only requested -> running -> ended and requested -> ended change anything
   async reportRun(ctx: Context, body: RunReportBody): Promise<Recorded> {
     const context: RequestContext = ctx.context;
-    const { id: ticketId, run_id: runId } = ctx.params;
+    const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
     const report: RunReport = this.toReport(body);
     const artifacts: CreateArtifactInput[] = this.readArtifacts(body);
 
@@ -1617,7 +1643,7 @@ export class TicketsService {
     const mergeCutoff: number = now - env.RUN_MERGE_TIMEOUT;
 
     await this.sweepRuns(now);
-    await this.sweepMerges(mergeCutoff, (): boolean => this.closing);
+    await this.sweepMerges(mergeCutoff);
   }
 
   private async sweepRuns(now: number): Promise<void> {
@@ -1714,7 +1740,9 @@ export class TicketsService {
 
     if (recorded?.applied) await this.afterCommit(context, recorded.applied);
 
-    return recorded?.changed ?? false;
+    const changed: boolean = recorded?.changed ?? false;
+
+    return changed;
   }
 
   // NOTE: countsAs overrides the ended status the retry rules see, for a timeout
@@ -1727,7 +1755,7 @@ export class TicketsService {
     artifacts: CreateArtifactInput[],
     countsAs?: EndedRunStatus,
   ): Promise<Recorded> {
-    const log = {
+    const log: Record<string, unknown> = {
       ...this.logFields(context, ticket),
       run_id: run.id,
       stored: run.status,
@@ -1745,7 +1773,7 @@ export class TicketsService {
     const updated: Run = await model.updateRun(run.id, checked.report);
     const resource: RunResource = this.toResource(ticket.id, updated, checked.report);
     const recorded: Recorded = { run: resource, changed: true };
-    const { status } = checked.report;
+    const { status }: RunReport = checked.report;
 
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
     if (!this.isEnded(status) || this.isDone(ticket)) return recorded;
@@ -1825,7 +1853,7 @@ export class TicketsService {
 
   // NOTE: an ended report is the output document and its error the reason; a succeeded run has none
   private toReport(body: RunReportBody): RunReport {
-    const { status, error } = body;
+    const { status, error }: RunReportBody = body;
     const reason: string = stripNul(error ?? Common.EMPTY_STRING).slice(0, Runs.MAX_REASON_LENGTH);
     const hasEnded: boolean = this.isEnded(status);
     const keepsReason: boolean = hasEnded && !this.isSucceeded(body) && Boolean(reason);
@@ -1880,7 +1908,9 @@ export class TicketsService {
     const isRequestedOverdue: boolean = this.isRequested(run) && run.created < cutoffs.requested;
     const isRunningOverdue: boolean = this.isRunning(run) && run.modified < cutoffs.running;
 
-    return isRequestedOverdue || isRunningOverdue;
+    const isOverdue: boolean = isRequestedOverdue || isRunningOverdue;
+
+    return isOverdue;
   }
 
   private findRun(ticket: PipelineTicket, runId: string): Run | undefined {

@@ -141,6 +141,12 @@ export const Kafka = {
 export const Tickets = {
   // NOTE: config_version of every ticket until config_versions exists
   CONFIG_VERSION: 1,
+  // NOTE: the markdown of a plan run's task
+  TITLE_PREFIX: '# ',
+  DOD_HEADING: '## Done when',
+  CHANGES_HEADING: '## Changes requested on the last plan',
+  LIST_ITEM_PREFIX: '- ',
+  SECTION_SEPARATOR: '\n\n',
 };
 
 export const Artifacts = {
