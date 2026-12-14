@@ -1290,6 +1290,7 @@ components:
           example: approved
         comment:
           type: string
+          minLength: 1
           maxLength: 10000
           description: >-
             Why. On a plan_approval with changes_requested, the next plan run's task carries it.

@@ -801,6 +801,7 @@ export class TicketsModel {
       created,
       ...rest
     }: TicketRow = ticket;
+
     const openGate: Types.OpenGate | undefined = this.toOpenGate(gate);
 
     const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({

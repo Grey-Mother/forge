@@ -101,7 +101,9 @@
                   "pm.collectionVariables.set('ticket_id', '');",
                   "pm.collectionVariables.set('run_id', '');",
                   "pm.collectionVariables.set('gate_id', '');",
-                  "pm.collectionVariables.set('task_json', '\"\"');"
+                  "pm.collectionVariables.set('task_json', '\"\"');",
+                  "pm.collectionVariables.set('plan_artifact_id', '');",
+                  "pm.collectionVariables.set('plan_artifact_json', '{}');"
                 ]
               }
             },
@@ -299,10 +301,11 @@
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
                   "const run = pm.response.json();",
-                  "const saved = run.result.artifacts[0];",
+                  "const artifacts = (run.result && run.result.artifacts) || [];",
+                  "const saved = artifacts[0] || {};",
                   "",
                   "pm.test('the plan is saved as a Claude artifact', () => {",
-                  "  pm.expect(run.result.artifacts).to.have.lengthOf(1);",
+                  "  pm.expect(artifacts).to.have.lengthOf(1);",
                   "  pm.expect(saved).to.include({ type: 'plan', url: 'https://claude.ai/artifact/' + run.id });",
                   "  pm.expect(saved.id).to.be.a('string');",
                   "});",
@@ -1031,7 +1034,9 @@
                   "pm.collectionVariables.set('ticket_id', '');",
                   "pm.collectionVariables.set('run_id', '');",
                   "pm.collectionVariables.set('gate_id', '');",
-                  "pm.collectionVariables.set('task_json', '\"\"');"
+                  "pm.collectionVariables.set('task_json', '\"\"');",
+                  "pm.collectionVariables.set('plan_artifact_id', '');",
+                  "pm.collectionVariables.set('plan_artifact_json', '{}');"
                 ]
               }
             },
@@ -1218,10 +1223,11 @@
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
                   "const run = pm.response.json();",
-                  "const saved = run.result.artifacts[0];",
+                  "const artifacts = (run.result && run.result.artifacts) || [];",
+                  "const saved = artifacts[0] || {};",
                   "",
                   "pm.test('the plan is saved as a Claude artifact', () => {",
-                  "  pm.expect(run.result.artifacts).to.have.lengthOf(1);",
+                  "  pm.expect(artifacts).to.have.lengthOf(1);",
                   "  pm.expect(saved).to.include({ type: 'plan', url: 'https://claude.ai/artifact/' + run.id });",
                   "  pm.expect(saved.id).to.be.a('string');",
                   "});",
@@ -2260,7 +2266,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "if (pm.info.requestName === 'Pull request merged') pm.collectionVariables.set('delivery_id', pm.variables.replaceIn('{{$guid}}'));",
+              "if (pm.info.requestName === 'Pull request merged' || !pm.collectionVariables.get('delivery_id')) pm.collectionVariables.set('delivery_id', pm.variables.replaceIn('{{$guid}}'));",
               "",
               "const body = pm.variables.replaceIn(pm.request.body.raw);",
               "const hmac = CryptoJS.HmacSHA256(body, pm.variables.get('github_webhook_secret')).toString(CryptoJS.enc.Hex);",

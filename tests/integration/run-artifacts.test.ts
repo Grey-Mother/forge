@@ -710,8 +710,11 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       }),
     });
 
+    // NOTE: a cancelled ticket waits at no gate, so the ticket has none
+    const { gate: _gate, ...withoutGate }: Ticket = waiting;
+
     await expectTicket(waiting.id, {
-      ...waiting,
+      ...withoutGate,
       status: 'cancelled',
       modified: expect.any(String),
     });

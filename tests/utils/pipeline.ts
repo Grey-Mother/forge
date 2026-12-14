@@ -138,7 +138,10 @@ export async function fail(ticket: Ticket, agentType: AgentType): Promise<Ticket
   return next;
 }
 
-const errors: Partial<Record<EndedStatus, string>> = { failed: 'The agent stopped' };
+const errors: Record<EndedStatus, string | undefined> = {
+  succeeded: undefined,
+  failed: 'The agent stopped',
+};
 
 async function end(
   ticket: Ticket,

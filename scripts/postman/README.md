@@ -42,7 +42,7 @@ The run folders send what the agent pod sends ([Grey-Mother/agent](https://githu
 3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
 4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it. A succeeded plan also reports its plan as a Claude artifact in `result.artifacts` (`type: plan`, a `https://claude.ai/artifact/...` url); forge saves it and attaches it to the ticket.
 
-Every request sends a new `X-Request-Id` (`{{$guid}}`), and no body carries a `null`: a field with no value is left out.
+Every request sends a new `X-Request-Id` (`{{$guid}}`), except the GitHub hook requests, whose request id is `X-GitHub-Delivery` as on GitHub. No body carries a `null`: a field with no value is left out.
 
 ## Ticket to done in one click
 
@@ -54,11 +54,11 @@ The other folders are the same steps one by one, plus the moves off the happy pa
 
 ## Paths
 
-| Risk    | Path                                                          |
-| ------- | ------------------------------------------------------------- |
-| R0      | build → review → forge merges; no plan, no gates              |
-| R1      | plan → build → review → code_review gate                      |
-| R2 / R3 | plan → plan_approval gate → build → review → code_review gate |
+| Risk    | Path                                                                                                                                                                              |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R0      | build → review → forge merges; no plan, no gates. Locally the pull request is fake, so the merge fails and a code_review gate opens; the GitHub merge request finishes the ticket |
+| R1      | plan → build → review → code_review gate                                                                                                                                          |
+| R2 / R3 | plan → plan_approval gate → build → review → code_review gate                                                                                                                     |
 
 Happy path for R2: **1. Submit** → **2. Plan run** (prepare, input, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, input, running, succeeded) → **5. Review run** (prepare, input, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
 

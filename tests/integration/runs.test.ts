@@ -608,6 +608,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         report: {},
         description: `["body should have required property 'status'"]`,
       },
+      {
+        name: 'a null error',
+        report: { status: 'succeeded', error: null },
+        description: '["body/error should be string"]',
+      },
+      {
+        name: 'an empty error',
+        report: { status: 'failed', error: '' },
+        description: '["body/error should NOT be shorter than 1 characters"]',
+      },
     ])('should reject $name with 400', async function ({ report, description }) {
       const { status, data: body } = await API.reportRun(ticket.id, planRun.id, report);
 
