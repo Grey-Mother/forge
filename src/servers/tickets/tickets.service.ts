@@ -7,7 +7,10 @@ import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { Artifacts, Headers, Runs } from '../../helpers/constants';
+import { Artifacts, CodeOutputProblems, Headers, RunReasons, Runs } from '../../helpers/constants';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { isEmpty } from '../../helpers/utils';
+import { ZodSafeParseResult } from 'zod';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
 import { GATE_STATIONS, STATION_AGENT_TYPES, GateDecision, ReviewVerdict } from './tickets.types';
@@ -16,6 +19,10 @@ import { GateDecidedInput, PipelineAction, Station } from './tickets.types';
 import { PipelineDefaults, RiskLevel, TicketStatus, Transition } from './tickets.types';
 import { RequestedRun, Run, DecideGateInput, Gate, Applied } from './tickets.types';
 import { LogFields, LoggedTicket } from './tickets.types';
+import { REVIEW_VERDICT_RANKS, MISSING_REVIEW_VERDICT, ReportedPullRequest } from './tickets.types';
+import { reviewOutputSchema, PullRequestReview, codeOutputSchema } from './tickets.types';
+import { riskOutputSchema, CheckedReport, ReviewOutput, CodeOutput } from './tickets.types';
+import { RiskOutput, RunReport, Risk } from './tickets.types';
 import { GateKind } from './tickets.types';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
@@ -690,5 +697,203 @@ export class TicketsService {
     const fields: LogFields = { context, ticket_id: ticket.id, ticket_key: ticket.key };
 
     return fields;
+  }
+
+  // NOTE: what forge reads from the run's output, and the risk it may report
+  private async checkReport(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    run: Run,
+    reported: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
+    const checked: CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
+    const risk: Risk | undefined = this.readRisk(run, checked.report);
+    const withRisk: CheckedReport = { ...checked, ...(risk && { risk }) };
+
+    return withRisk;
+  }
+
+  // NOTE: a bad output fails the run, its output kept, so the retry rules apply and show why
+  private async checkOutput(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    run: Run,
+    report: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
+    if (!this.isSucceeded(report)) return { report };
+
+    switch (run.name) {
+      case 'build': {
+        const checked: CheckedReport = await this.checkCode(model, ticket, report, log);
+
+        return checked;
+      }
+      case 'review': {
+        const checked: CheckedReport = await this.checkReview(model, ticket, report, log);
+
+        return checked;
+      }
+      case 'intake':
+      case 'plan':
+      case 'deploy':
+        return { report };
+      default: {
+        const unhandled: never = run.name;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private async checkCode(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    report: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
+    const parsed: ZodSafeParseResult<CodeOutput> = codeOutputSchema.safeParse(report.output);
+    const pullRequests: ReportedPullRequest[] = parsed.success
+      ? parsed.data.result.pull_requests
+      : [];
+
+    const problem: string | undefined = await this.findCodeProblem(model, ticket, pullRequests);
+
+    if (!problem) return { report, pullRequests };
+
+    logger.warn({ ...log, problem }, 'A succeeded code run reported pull requests it cannot take');
+
+    const failed: CheckedReport = { report: this.toFailed(report, RunReasons.INVALID_CODE_OUTPUT) };
+
+    return failed;
+  }
+
+  // NOTE: one verdict per pull request of the run: one the review left out counts as changes requested
+  private async checkReview(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    report: RunReport,
+    log: object,
+  ): Promise<CheckedReport> {
+    const parsed: ZodSafeParseResult<ReviewOutput> = reviewOutputSchema.safeParse(report.output);
+    const reviews: PullRequestReview[] = parsed.success ? parsed.data.result.reviews : [];
+
+    if (isEmpty(reviews)) {
+      logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
+
+      const failed: CheckedReport = {
+        report: this.toFailed(report, RunReasons.INVALID_REVIEW_OUTPUT),
+      };
+
+      return failed;
+    }
+
+    const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
+    const verdicts: ReviewVerdict[] = pulls.map((pull) => this.verdictOf(reviews, pull, log));
+    const checked: CheckedReport = { report, verdicts };
+
+    return checked;
+  }
+
+  private verdictOf(
+    reviews: PullRequestReview[],
+    pull: PullRequestRow,
+    log: object,
+  ): ReviewVerdict {
+    const given: ReviewVerdict[] = reviews
+      .filter((review) => this.isOf(review, pull))
+      .map(({ verdict }) => verdict);
+
+    if (isEmpty(given)) {
+      logger.info(
+        { ...log, repo: pull.repo, number: pull.number },
+        'The review left out a pull request of the run; counted as changes requested',
+      );
+
+      return MISSING_REVIEW_VERDICT;
+    }
+
+    const worst: ReviewVerdict = given.reduce((kept, verdict) =>
+      this.isWorse(verdict, kept) ? verdict : kept,
+    );
+
+    return worst;
+  }
+
+  private isWorse(verdict: ReviewVerdict, than: ReviewVerdict): boolean {
+    const worse: boolean = REVIEW_VERDICT_RANKS[verdict] > REVIEW_VERDICT_RANKS[than];
+
+    return worse;
+  }
+
+  private isOf({ repo, number }: PullRequestReview, pull: PullRequestRow): boolean {
+    const same: boolean = repo.toLowerCase() === pull.repo && number === pull.number;
+
+    return same;
+  }
+
+  // NOTE: why a code run's pull requests cannot be taken, or undefined when they can
+  private async findCodeProblem(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    pulls: ReportedPullRequest[],
+  ): Promise<string | undefined> {
+    const listed: string | undefined = this.findListProblem(ticket, pulls);
+
+    if (listed) return listed;
+
+    const held: PullRequestRow[] = await model.listHeldByLiveTickets(ticket.id, pulls);
+
+    if (!isEmpty(held)) return CodeOutputProblems.HELD_BY_LIVE_TICKET;
+
+    return undefined;
+  }
+
+  // NOTE: at least one, each in one of the ticket's repositories, none twice; repos case-insensitive
+  private findListProblem(
+    ticket: PipelineTicket,
+    pulls: ReportedPullRequest[],
+  ): string | undefined {
+    const repositories: Set<string> = new Set(ticket.repositories.map((r) => r.toLowerCase()));
+    const keys: Set<string> = new Set(
+      pulls.map(({ repo, number }) => `${repo.toLowerCase()}#${number}`),
+    );
+
+    if (isEmpty(pulls)) return CodeOutputProblems.NO_PULL_REQUESTS;
+
+    if (!pulls.every(({ repo }) => repositories.has(repo.toLowerCase())))
+      return CodeOutputProblems.OUTSIDE_REPOSITORIES;
+
+    if (keys.size < pulls.length) return CodeOutputProblems.DUPLICATE;
+
+    return undefined;
+  }
+
+  // NOTE: optional: a missing risk is ignored and never fails the run
+  private readRisk(run: Run, report: RunReport): Risk | undefined {
+    if (!this.isSucceeded(report) || !this.isAgentStation(run.name)) return undefined;
+
+    const parsed: ZodSafeParseResult<RiskOutput> = riskOutputSchema.safeParse(report.output);
+
+    if (!parsed.success) return undefined;
+
+    const reported: RiskOutput['result']['risk'] = parsed.data.result.risk;
+    const reason: string = `raised by the ${STATION_AGENT_TYPES[run.name]} agent: ${reported.reason}`;
+    const risk: Risk = { level: reported.level, reason: reason.slice(0, Runs.MAX_REASON_LENGTH) };
+
+    return risk;
+  }
+
+  private toFailed(report: RunReport, reason: string): RunReport {
+    const failed: RunReport = { ...report, status: 'failed', reason };
+
+    return failed;
+  }
+
+  private isSucceeded(report: RunReport): boolean {
+    const succeeded: boolean = report.status === 'succeeded';
+
+    return succeeded;
   }
 }
