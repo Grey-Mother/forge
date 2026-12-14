@@ -277,7 +277,7 @@ export class TicketsService {
     ticket: Types.Ticket,
     run: Types.StationRecord,
   ): Promise<Record<string, unknown> | undefined> {
-    const from: Types.AgentStation | undefined = Constants.PROMPT_STATIONS[run.name];
+    const from: Types.AgentStation | undefined = Constants.PREVIOUS_STATIONS[run.name];
 
     if (!from) return undefined;
 

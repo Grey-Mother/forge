@@ -39,6 +39,7 @@ export const Common = {
   UNLOGGED_BODY_ROUTES: [
     '/v1/tickets/:id/runs/:run_id',
     '/v1/tickets/:id/runs/:run_id/prompt',
+    '/v1/tickets/:id/runs/:run_id/input',
     '/v1/hooks/github',
   ],
   JSON_TYPE: 'application/json',
@@ -200,7 +201,7 @@ export const PIPELINE_DEFAULTS: PipelineDefaults = {
 };
 
 // NOTE: the station whose latest succeeded output a run of this station starts from
-export const PROMPT_STATIONS: Partial<Record<Station, AgentStation>> = {
+export const PREVIOUS_STATIONS: Partial<Record<Station, AgentStation>> = {
   build: 'plan',
   review: 'build',
 };

@@ -54,6 +54,15 @@ export function ticketsRouter(
     (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
   );
 
+  // NOTE: the old path of /prompt, so forge and the agent deploy in any order; goes once the agent ships /prompt
+  router.get(
+    '/:id/runs/:run_id/input',
+    context,
+    validate,
+    ticketById,
+    (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
+  );
+
   router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
     ticketsController.reportRun(ctx),
   );

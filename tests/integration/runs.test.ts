@@ -173,14 +173,14 @@ describe('When a ticket goes through its pipeline', function () {
     expect(created).toMatchObject({ status: 'in_progress', station: 'plan' });
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
-    const planInput = await API.getRunPrompt(created.id, planRun.id);
+    const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
 
-    expect({ status: planInput.status, body: planInput.data }).toEqual({
+    expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: { task },
     });
 
-    // NOTE: plan started and finished: build requested, and its input is the plan
+    // NOTE: plan started and finished: build requested, and its prompt is the plan
     const running = await API.reportRun(created.id, planRun.id, { status: 'running' });
 
     expect({ status: running.status, body: running.data }).toEqual({
@@ -206,14 +206,14 @@ describe('When a ticket goes through its pipeline', function () {
     ]);
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
-    const codeInput = await API.getRunPrompt(created.id, buildRun.id);
+    const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
 
-    expect({ status: codeInput.status, body: codeInput.data }).toEqual({
+    expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: planOutput,
     });
 
-    // NOTE: code finished: review requested, and its input is the code run's output
+    // NOTE: code finished: review requested, and its prompt is the code run's output
     const codeOutput: Record<string, unknown> = outputOf(
       created,
       buildRun,
@@ -235,9 +235,9 @@ describe('When a ticket goes through its pipeline', function () {
     });
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
-    const reviewInput = await API.getRunPrompt(created.id, reviewRun.id);
+    const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
 
-    expect({ status: reviewInput.status, body: reviewInput.data }).toEqual({
+    expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: codeOutput,
     });
@@ -743,6 +743,30 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
         status: HttpStatusCodes.BAD_REQUEST,
         body: { description: '["path/run_id should match format \\"uuid\\""]' },
       });
+    });
+  });
+});
+
+describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
+  let ticket: Ticket;
+  let buildRun: StationRecord;
+
+  beforeEach(async function () {
+    ticket = await createTicket('R0');
+    [buildRun] = ticket.stations;
+  });
+
+  describe('2xx', function () {
+    it('should answer as /prompt does, whose old path it is', async function () {
+      const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, buildRun.id);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPromptDeprecated(
+        ticket.id,
+        buildRun.id,
+      );
+
+      expect({ status, body }).toEqual({ status: prompt.status, body: prompt.data });
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: { task } });
     });
   });
 });

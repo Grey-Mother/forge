@@ -330,7 +330,7 @@ tickets, and a ticket has at most 20 artifacts.
 - **Delete an artifact:** `DELETE /v1/artifacts/:id` is a `409` while one or more tickets have the
   artifact. Remove it from those tickets first.
 - **Delete a ticket:** its links go with it; its artifacts stay and can then be deleted.
-- The ticket's status is not checked, no Kafka event is sent, and a run's input does not carry
+- The ticket's status is not checked, no Kafka event is sent, and a run's prompt does not carry
   artifacts: an agent reads them with `GET /v1/tickets/:id`.
 - **Not handled:** an artifact deleted in the middle of an attach, or attached in the middle of its
   delete, hits the foreign key and answers `500`; a retry gives the right answer.

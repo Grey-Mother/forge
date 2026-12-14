@@ -819,7 +819,7 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
-    const input: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
+    const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
     const reported: AxiosResponse<RunResource> = await API.reportRun(
       ticket.id,
       run.id,
@@ -827,7 +827,7 @@ describe('When a run route is called without a request id', function () {
       sent,
     );
 
-    expect({ status: input.status, body: input.data }).toEqual({
+    expect({ status: prompt.status, body: prompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: { task: expect.any(String) },
     });
