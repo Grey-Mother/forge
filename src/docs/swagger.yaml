@@ -358,8 +358,8 @@ paths:
 
         The response is the run: the fields the report sends under the same names (`status`,
         `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, null
-        when it has none. `result` is the stored `result`, as sent, null while the run has no output
-        or when the result is not an object; each item of `result.artifacts` carries the `id` of the
+        when it has none. `result` is the stored `result`: as sent, plus forge's `id` on each artifact item; null while the run has no output
+        or when the result is not an object. Each item of `result.artifacts` carries the `id` of the
         artifact it was saved as, and the output document the next run reads carries it too. The
         full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
         nothing answers the run as it is stored.
@@ -1517,7 +1517,8 @@ components:
           type: object
           nullable: true
           description: >-
-            The `result` of the run's output document, as sent; null while the run has no output or
+            The `result` of the run's output document: as sent, plus forge's `id` on each item of
+            `result.artifacts`; null while the run has no output or
             when the result is not an object.
           properties:
             artifacts:
@@ -1587,7 +1588,8 @@ components:
         result.reviews and result.risk itself, and records a run with a bad one as failed (and retries
         it) instead of answering 400. The exception is result.artifacts of a report that ends the
         run, which is checked here (400) and saved as artifacts of the ticket. The whole document is
-        stored as it is, so the agent can add fields. The body is status, error and result; the run
+        stored, so the agent can add fields; forge only adds the `id` of each artifact to its
+        `result.artifacts` item. The body is status, error and result; the run
         and ticket come from the route. Up to 10 MB.
       required:
         - status
@@ -1631,7 +1633,8 @@ components:
     RunInput:
       description: >-
         A task built from the ticket (plan runs, and code runs of a ticket that skipped plan), or the
-        output document of the run this run continues from, as that run reported it.
+        output document of the run this run continues from, as that run reported it, with the `id` of
+        each artifact on its `result.artifacts` item.
       anyOf:
         - $ref: '#/components/schemas/PlanRunInput'
         - type: object

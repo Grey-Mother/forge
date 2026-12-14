@@ -1,6 +1,6 @@
 import {
-  CreateArtifactInput,
   createArtifactSchema,
+  CreateArtifactInput,
   artifactSchema,
   Artifact,
 } from '../artifacts/artifacts.types';

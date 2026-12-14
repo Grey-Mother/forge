@@ -207,7 +207,8 @@ plan, build and review stations). The pod only reports on that run:
   documents, and a failed query is logged without its params.
 - **Response:** the `200` of a report is the run (`Run` in the contract): `id`, `ticket_id`,
   `name`, `attempt`, `status`, `error` (its stored reason, or `null`), `result` (the `result` of
-  its output document as sent, or `null` while it has none) and `created`/`modified`. A report that
+  its output document as sent, with the `id` of each artifact on its `result.artifacts` item, or
+  `null` while it has none) and `created`/`modified`. A report that
   changes nothing answers the run as it is stored.
 - **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
   carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules
