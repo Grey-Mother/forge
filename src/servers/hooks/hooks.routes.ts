@@ -1,10 +1,10 @@
 import { TicketsService } from '../tickets/tickets.service';
-import { json } from '../../middlewares/github-body';
-import { Common, Headers } from '../../helpers/constants';
+import { Headers, Common } from '../../helpers/constants';
 import { signature } from '../../middlewares/signature';
+import { json } from '../../middlewares/github-body';
 import { validate } from '../../middlewares/swagger';
 import { HooksController } from './hooks.controller';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 import { HooksService } from './hooks.service';
 import Router from '@koa/router';
 
@@ -36,6 +36,8 @@ export function hooksRouter(ticketsService: TicketsService): Middleware {
     hooksController.receiveGitHub(ctx),
   );
 
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const routes: Middleware = router.routes() as Middleware;
 
   return routes;

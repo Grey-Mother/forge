@@ -3,7 +3,7 @@ import { TicketsModel } from '../tickets/tickets.model';
 import { validate } from '../../middlewares/swagger';
 import { GatesController } from './gates.controller';
 import GateById from '../../middlewares/gate-by-id';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 import Router from '@koa/router';
 
 // NOTE: puts the gate on the request context first, so even a rejected request's log has it
@@ -29,6 +29,8 @@ export function gatesRouter(
     gatesController.decideGate(ctx),
   );
 
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const routes: Middleware = router.routes() as Middleware;
 
   return routes;

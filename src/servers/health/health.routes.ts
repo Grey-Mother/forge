@@ -1,5 +1,5 @@
 import { HealthController } from './health.controller';
-import { Context, Middleware } from 'koa';
+import { Middleware, Context } from 'koa';
 import Router from '@koa/router';
 
 export function healthRouter(): Middleware {
@@ -8,5 +8,9 @@ export function healthRouter(): Middleware {
 
   router.get('/health', (ctx: Context): Promise<void> => healthController.getHealth(ctx));
 
-  return router.routes() as Middleware;
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const routes: Middleware = router.routes() as Middleware;
+
+  return routes;
 }

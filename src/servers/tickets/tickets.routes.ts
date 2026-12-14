@@ -3,7 +3,7 @@ import TicketById from '../../middlewares/ticket-by-id';
 import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { TicketsService } from './tickets.service';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 import { TicketsModel } from './tickets.model';
 import Router from '@koa/router';
 
@@ -58,5 +58,9 @@ export function ticketsRouter(
     ticketsController.reportRun(ctx),
   );
 
-  return router.routes() as Middleware;
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const routes: Middleware = router.routes() as Middleware;
+
+  return routes;
 }
