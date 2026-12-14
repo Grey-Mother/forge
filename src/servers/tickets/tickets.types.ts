@@ -1,11 +1,7 @@
-import {
-  createArtifactSchema,
-  CreateArtifactInput,
-  artifactSchema,
-  Artifact,
-} from '../artifacts/artifacts.types';
 import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 

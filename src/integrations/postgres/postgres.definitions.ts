@@ -1,18 +1,5 @@
-import {
-  uniqueIndex,
-  primaryKey,
-  pgSequence,
-  pgTable,
-  boolean,
-  integer,
-  varchar,
-  bigint,
-  unique,
-  index,
-  jsonb,
-  text,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
+import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id, pipeline_id, config_version until those tables exist
