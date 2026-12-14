@@ -26,15 +26,16 @@ export class ArtifactsModel {
     return artifact;
   }
 
-  // NOTE: one statement that never fails on a taken url, so it is safe inside a transaction; the no-op update returns the saved row unchanged
+  // NOTE: one statement, safe in a transaction; DO NOTHING returns no row, a no-op update returns and locks it
   async createOrGet(input: CreateArtifactInput, user_id: string): Promise<Artifact> {
     const id: string = randomUUID();
     const created: number = Date.now();
+    const set: { url: SQL } = { url: sql`excluded.url` };
 
     const [row]: ArtifactRow[] = await this.db
       .insert(artifacts)
       .values({ id, ...input, user_id, created, modified: created })
-      .onConflictDoUpdate({ target: artifacts.url, set: { url: sql`excluded.url` } })
+      .onConflictDoUpdate({ target: artifacts.url, set })
       .returning();
 
     const artifact: Artifact = toArtifact(row);
