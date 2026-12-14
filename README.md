@@ -89,7 +89,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
-## Orchestrator
+## TicketsService
 
 `TicketsService` (`src/servers/tickets/tickets.service.ts`) is the only code that moves a ticket past `ready`. It has
 two parts:
@@ -243,7 +243,7 @@ rest. A tick is skipped while the last sweep still runs, and shutdown waits for 
 between runs. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
 cannot hold a request or the sweep for minutes. The bounds below are checked at startup.
 
-Every orchestrator transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
+Every TicketsService transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
 `info`, or at `warn` when the ticket fails or waits for a person without a gate.
 

@@ -1110,8 +1110,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/Risk'
           description: >-
-            Absent until assessed, which counts as R3. An agent run may raise it, never lower it; a
-            person lowers it with a reason.
+            Absent until assessed, which counts as R3. An agent run may raise it, never lower it.
         repositories:
           type: array
           items:
