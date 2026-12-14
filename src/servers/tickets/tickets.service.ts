@@ -67,15 +67,15 @@ import {
   Risk,
   Run,
 } from './tickets.types';
-import { Artifacts, CodeOutputProblems, Headers, RunReasons, Runs } from '../../helpers/constants';
+import { CodeOutputProblems, RunReasons, Artifacts, Headers, Runs } from '../../helpers/constants';
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
-import { isDocument, isEmpty, stripNul, stripNulFromDocument } from '../../helpers/utils';
+import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
-import { GateRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { Artifact, CreateArtifactInput } from '../artifacts/artifacts.types';
+import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
-import { GitHub, MergeRefusals } from '../../helpers/constants';
+import { MergeRefusals, GitHub } from '../../helpers/constants';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
@@ -136,7 +136,11 @@ export class TicketsService {
     const isPlanRun: boolean = run.name === 'plan';
     const isCodeRun: boolean = run.name === 'build';
 
-    if (isPlanRun) return this.getPlanRunInput(ticket);
+    if (isPlanRun) {
+      const input: PlanRunInput = await this.getPlanRunInput(ticket);
+
+      return input;
+    }
 
     const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
 
@@ -144,7 +148,9 @@ export class TicketsService {
 
     if (!isCodeRun) throw new NotFoundError(`Run '${run.id}' has no input`);
 
-    return this.getPlanlessCodeRunInput(ctx.context, ticket, run);
+    const input: PlanRunInput = await this.getPlanlessCodeRunInput(ctx.context, ticket, run);
+
+    return input;
   }
 
   async listTickets(ctx: Context, filters: TicketFilters): Promise<TicketList> {
@@ -375,7 +381,9 @@ export class TicketsService {
       );
     }
 
-    return this.getPlanRunInput(ticket);
+    const input: Promise<PlanRunInput> = this.getPlanRunInput(ticket);
+
+    return input;
   }
 
   /** The steps the pipeline takes for a risk level; no risk counts as UNSET_RISK. */
@@ -392,16 +400,31 @@ export class TicketsService {
    */
   private transition(state: PipelineState, input: PipelineInput): Transition | undefined {
     switch (input.type) {
-      case 'created':
-        return this.onCreated(state);
-      case 'run_ended':
-        return this.onRunEnded(state, input);
-      case 'gate_decided':
-        return this.onGateDecided(state, input);
-      case 'merged':
-        return this.onMerged(state);
-      case 'merge_failed':
-        return this.onMergeFailed(state);
+      case 'created': {
+        const next: Transition | undefined = this.onCreated(state);
+
+        return next;
+      }
+      case 'run_ended': {
+        const next: Transition | undefined = this.onRunEnded(state, input);
+
+        return next;
+      }
+      case 'gate_decided': {
+        const next: Transition | undefined = this.onGateDecided(state, input);
+
+        return next;
+      }
+      case 'merged': {
+        const next: Transition | undefined = this.onMerged(state);
+
+        return next;
+      }
+      case 'merge_failed': {
+        const next: Transition | undefined = this.onMergeFailed(state);
+
+        return next;
+      }
       default: {
         const unhandled: never = input;
 
@@ -472,7 +495,9 @@ export class TicketsService {
     const { skipPlan }: RiskPipeline = this.pipelineOf(state.risk);
     const first: AgentStation = skipPlan ? 'build' : 'plan';
 
-    return this.requestRun(state, first);
+    const next: Transition = this.requestRun(state, first);
+
+    return next;
   }
 
   private onRunEnded(state: PipelineState, input: RunEndedInput): Transition | undefined {
@@ -483,15 +508,28 @@ export class TicketsService {
 
     const succeeded: boolean = input.status === 'succeeded';
 
-    if (!succeeded) return this.onRunNotSucceeded(state, station, input);
+    if (!succeeded) {
+      const next: Transition = this.onRunNotSucceeded(state, station, input);
+
+      return next;
+    }
 
     switch (station) {
-      case 'plan':
-        return this.onPlanned(state);
-      case 'build':
-        return this.requestRun(state, 'review');
-      case 'review':
-        return this.onReviewed(state, input.verdicts ?? []);
+      case 'plan': {
+        const next: Transition = this.onPlanned(state);
+
+        return next;
+      }
+      case 'build': {
+        const next: Transition = this.requestRun(state, 'review');
+
+        return next;
+      }
+      case 'review': {
+        const next: Transition = this.onReviewed(state, input.verdicts ?? []);
+
+        return next;
+      }
       default: {
         const unhandled: never = station;
 
@@ -503,9 +541,15 @@ export class TicketsService {
   private onPlanned(state: PipelineState): Transition {
     const { planApproval }: RiskPipeline = this.pipelineOf(state.risk);
 
-    if (planApproval) return this.wait(state, 'plan_approval');
+    if (planApproval) {
+      const next: Transition = this.wait(state, 'plan_approval');
 
-    return this.requestRun(state, 'build');
+      return next;
+    }
+
+    const next: Transition = this.requestRun(state, 'build');
+
+    return next;
   }
 
   /**
@@ -518,13 +562,23 @@ export class TicketsService {
   ): Transition {
     const canRetry: boolean = failures < PIPELINE_DEFAULTS.MAX_ATTEMPTS;
 
-    if (canRetry) return this.requestRun(state, station);
+    if (canRetry) {
+      const next: Transition = this.requestRun(state, station);
+
+      return next;
+    }
 
     const planFailed: boolean = station === 'plan' && status === 'failed';
 
-    if (planFailed) return this.end(state, 'failed');
+    if (planFailed) {
+      const next: Transition = this.end(state, 'failed');
 
-    return this.wait(state);
+      return next;
+    }
+
+    const next: Transition = this.wait(state);
+
+    return next;
   }
 
   /**
@@ -534,13 +588,23 @@ export class TicketsService {
   private onReviewed(state: PipelineState, verdicts: readonly ReviewVerdict[]): Transition {
     const approved: boolean = verdicts.length > 0 && verdicts.every((v) => v === 'approve');
 
-    if (!approved) return this.wait(state);
+    if (!approved) {
+      const next: Transition = this.wait(state);
+
+      return next;
+    }
 
     const { codeReview }: RiskPipeline = this.pipelineOf(state.risk);
 
-    if (codeReview) return this.wait(state, 'code_review');
+    if (codeReview) {
+      const next: Transition = this.wait(state, 'code_review');
 
-    return this.transitionMerge(state);
+      return next;
+    }
+
+    const next: Transition = this.transitionMerge(state);
+
+    return next;
   }
 
   private onGateDecided(state: PipelineState, input: GateDecidedInput): Transition | undefined {
@@ -551,10 +615,16 @@ export class TicketsService {
     if (!isWaitingAtGate) return undefined;
 
     switch (kind) {
-      case 'plan_approval':
-        return this.onPlanDecided(state, decision);
-      case 'code_review':
-        return this.onCodeReviewDecided(state, decision);
+      case 'plan_approval': {
+        const next: Transition | undefined = this.onPlanDecided(state, decision);
+
+        return next;
+      }
+      case 'code_review': {
+        const next: Transition | undefined = this.onCodeReviewDecided(state, decision);
+
+        return next;
+      }
       default: {
         const unhandled: never = kind;
 
@@ -565,12 +635,21 @@ export class TicketsService {
 
   private onPlanDecided(state: PipelineState, decision: GateDecision): Transition {
     switch (decision) {
-      case 'approved':
-        return this.requestRun(state, 'build');
-      case 'changes_requested':
-        return this.requestRun(state, 'plan');
-      case 'rejected':
-        return this.end(state, 'cancelled');
+      case 'approved': {
+        const next: Transition = this.requestRun(state, 'build');
+
+        return next;
+      }
+      case 'changes_requested': {
+        const next: Transition = this.requestRun(state, 'plan');
+
+        return next;
+      }
+      case 'rejected': {
+        const next: Transition = this.end(state, 'cancelled');
+
+        return next;
+      }
       default: {
         const unhandled: never = decision;
 
@@ -582,12 +661,21 @@ export class TicketsService {
   // NOTE: changes requested on code review keeps waiting until fix rounds exist
   private onCodeReviewDecided(state: PipelineState, decision: GateDecision): Transition {
     switch (decision) {
-      case 'approved':
-        return this.transitionMerge(state);
-      case 'changes_requested':
-        return this.wait(state);
-      case 'rejected':
-        return this.cancelAndClosePullRequests(state);
+      case 'approved': {
+        const next: Transition = this.transitionMerge(state);
+
+        return next;
+      }
+      case 'changes_requested': {
+        const next: Transition = this.wait(state);
+
+        return next;
+      }
+      case 'rejected': {
+        const next: Transition = this.cancelAndClosePullRequests(state);
+
+        return next;
+      }
       default: {
         const unhandled: never = decision;
 
@@ -607,7 +695,9 @@ export class TicketsService {
 
     if (!isAtReview) return undefined;
 
-    return this.done(state);
+    const next: Transition = this.done(state);
+
+    return next;
   }
 
   // NOTE: a code_review gate, on R0 too, lets a person retry the merge, reject it or merge by hand
@@ -616,7 +706,9 @@ export class TicketsService {
 
     if (!isMerging) return undefined;
 
-    return this.wait(state, 'code_review');
+    const next: Transition = this.wait(state, 'code_review');
+
+    return next;
   }
 
   // NOTE: one move of a locked ticket: asks `transition` for the next step and writes its rows
@@ -634,7 +726,11 @@ export class TicketsService {
       reason: reason?.slice(0, Runs.LOGGED_REASON_LENGTH),
     };
 
-    if (!next) return this.refuse(log, ticket, state, input);
+    if (!next) {
+      const refused: never = this.refuse(log, ticket, state, input);
+
+      return refused;
+    }
 
     const requested: RequestedRun[] = await this.performAll(model, ticket, next.actions);
     const runs: Run[] = [...ticket.stations, ...requested];
@@ -1536,7 +1632,9 @@ export class TicketsService {
     const applied: Applied = await this.ticketsModel.transaction(async (model) => {
       const created: PipelineTicket = await model.create(input, userId);
 
-      return this.apply(model, context, created, { type: 'created' });
+      const outcome: Applied = await this.apply(model, context, created, { type: 'created' });
+
+      return outcome;
     });
 
     await this.afterCommit(context, applied);
@@ -1565,7 +1663,9 @@ export class TicketsService {
 
       if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
-      return this.record(model, context, ticket, run, report, artifacts);
+      const result: Recorded = await this.record(model, context, ticket, run, report, artifacts);
+
+      return result;
     });
 
     if (recorded.applied) await this.afterCommit(context, recorded.applied);
@@ -1670,7 +1770,17 @@ export class TicketsService {
 
       if (!this.isOverdue(cutoffs, run)) return undefined;
 
-      return this.record(model, context, ticket, run, report, [], 'incomplete');
+      const result: Recorded = await this.record(
+        model,
+        context,
+        ticket,
+        run,
+        report,
+        [],
+        'incomplete',
+      );
+
+      return result;
     });
 
     if (recorded?.applied) await this.afterCommit(context, recorded.applied);

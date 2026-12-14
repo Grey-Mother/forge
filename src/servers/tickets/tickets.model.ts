@@ -1,14 +1,4 @@
 import {
-  webhookDeliveries,
-  ticketArtifacts,
-  ticketsKeySeq,
-  pullRequests,
-  artifacts,
-  stations,
-  tickets,
-  gates,
-} from '../../integrations/postgres/postgres.definitions';
-import {
   ticketPullRequestSchema,
   LIVE_TICKET_STATUSES,
   stationRecordSchema,
@@ -39,17 +29,27 @@ import {
   Gate,
   Run,
 } from './tickets.types';
-import { and, arrayContains, asc, desc, eq, inArray, lt, ne, notExists, or } from 'drizzle-orm';
+import {
+  webhookDeliveries,
+  ticketArtifacts,
+  ticketsKeySeq,
+  pullRequests,
+  artifacts,
+  stations,
+  tickets,
+  gates,
+} from '../../integrations/postgres/postgres.definitions';
+import { arrayContains, notExists, inArray, desc, and, asc, eq, lt, ne, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/postgres.types';
-import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
-import { Artifact, toArtifact } from '../artifacts/artifacts.types';
+import { TicketArtifactRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { toArtifact, Artifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
-import { sql, SQL, SQLWrapper } from 'drizzle-orm';
+import { SQLWrapper, sql, SQL } from 'drizzle-orm';
 import { isEmpty } from '../../helpers/utils';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
@@ -90,7 +90,9 @@ export class TicketsModel {
     const result: T = await this.db.transaction(async (tx) => {
       await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${Database.LOCK_TIMEOUT_MS}`));
 
-      return work(new TicketsModel(tx));
+      const output: T = await work(new TicketsModel(tx));
+
+      return output;
     });
 
     return result;
