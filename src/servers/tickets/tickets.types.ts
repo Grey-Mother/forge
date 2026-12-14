@@ -1,6 +1,6 @@
 import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
-import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
@@ -481,6 +481,21 @@ export interface TicketWithGate {
 
 export interface CountedTicket extends TicketWithGate {
   total: number;
+}
+
+// NOTE: an artifact row of a join with ticket_artifacts
+export interface JoinedArtifact {
+  artifact: ArtifactRow;
+}
+
+// NOTE: a pull request row of a join with tickets
+export interface JoinedPullRequest {
+  pull_requests: PullRequestRow;
+}
+
+// NOTE: the id of a webhook delivery an insert saved
+export interface SavedDelivery {
+  id: string;
 }
 
 export type LatestRun = Pick<StationRow, 'id' | 'output'>;
