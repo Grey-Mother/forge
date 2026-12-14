@@ -238,6 +238,15 @@ export const GitHub = {
   MERGE_METHOD: 'squash',
   STATE: { OPEN: 'open', CLOSED: 'closed' },
   APP_PATH: '/app',
+  // NOTE: the parts of the REST paths forge calls, joined with an owner, a repo or a number
+  REPOS_PATH: '/repos/',
+  PULLS_PATH: '/pulls/',
+  MERGE_PATH: '/merge',
+  INSTALLATIONS_PATH: '/installations/',
+  ACCESS_TOKENS_PATH: '/access_tokens',
+  ORGS_PATH: '/orgs/',
+  USERS_PATH: '/users/',
+  INSTALLATION_PATH: '/installation',
   // NOTE: the App's bot user is its slug and this suffix, e.g. forge[bot]
   BOT_SUFFIX: '[bot]',
   // NOTE: X-Hub-Signature-256 is this prefix and the hex HMAC-SHA256 of the raw body
