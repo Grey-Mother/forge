@@ -5,8 +5,8 @@ import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artif
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
-import { GitHubClient } from '../../src/integrations/github/github.client';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';

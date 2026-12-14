@@ -56,12 +56,6 @@ export const STATION_AGENT_TYPES = {
 
 export type AgentStation = keyof typeof STATION_AGENT_TYPES;
 
-// NOTE: the station a ticket waits at while a gate of this kind is open
-export const GATE_STATIONS: Record<GateKind, Station> = {
-  plan_approval: 'plan',
-  code_review: 'review',
-};
-
 // NOTE: one record per run, that is one attempt of a station on the ticket; its id is the run_id
 export const stationRecordSchema = z
   .object({

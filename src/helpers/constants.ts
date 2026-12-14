@@ -1,5 +1,5 @@
 import type { PipelineDefaults, ReviewVerdict } from '../servers/tickets/tickets.types';
-import type { AgentStation, Station } from '../servers/tickets/tickets.types';
+import type { AgentStation, GateKind, Station } from '../servers/tickets/tickets.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 
 export const Headers = {
@@ -56,7 +56,6 @@ export const Common = {
 
 // NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
 export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
-
 // NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
 const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
 
@@ -120,7 +119,6 @@ export const Database = {
 };
 
 export const RETRYABLE_DATABASE_ERRORS: string[] = Object.values(Database.ERROR_CODES);
-
 export const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNAL_SERVER_ERROR);
 
 // NOTE: 1 closes first
@@ -147,6 +145,7 @@ export const Tickets = {
   CHANGES_HEADING: '## Changes requested on the last plan',
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
+  NEWLINE: '\n',
 };
 
 export const Artifacts = {
@@ -206,6 +205,12 @@ export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
   review: 'build',
 };
 
+// NOTE: the station a ticket waits at while a gate of this kind is open
+export const GATE_STATIONS: Record<GateKind, Station> = {
+  plan_approval: 'plan',
+  code_review: 'review',
+};
+
 // NOTE: the verdict of a pull request of the run the review left out: not approved
 export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
 
@@ -232,6 +237,8 @@ export const GitHub = {
   PEM_PREFIX: '-----BEGIN',
   KEY_ENCODING: 'base64',
   REPO_SEPARATOR: '/',
+  // NOTE: joins a repo and a number into a pull request's key, e.g. owner/repo#12
+  PULL_KEY_SEPARATOR: '#',
   TRAILING_SLASHES: /\/+$/,
   GRAPHQL_ERROR_SEPARATOR: '; ',
   AUTH_SCHEME: 'Bearer',

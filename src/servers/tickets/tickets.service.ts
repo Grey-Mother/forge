@@ -21,7 +21,6 @@ import {
   PipelineAction,
   PipelineTicket,
   CheckedReport,
-  GATE_STATIONS,
   PipelineInput,
   PipelineState,
   ReviewVerdict,
@@ -73,6 +72,7 @@ import {
   ShutdownPriorities,
   PIPELINE_DEFAULTS,
   INPUT_STATIONS,
+  GATE_STATIONS,
   MergeRefusals,
   RunReasons,
   Artifacts,
@@ -307,7 +307,7 @@ export class TicketsService {
 
     const items: string = dod
       .map((item) => `${Tickets.LIST_ITEM_PREFIX}${item}`)
-      .join(GitHub.NEWLINE);
+      .join(Tickets.NEWLINE);
 
     const sections: string[] = [
       `${Tickets.TITLE_PREFIX}${title}`,
@@ -351,7 +351,7 @@ export class TicketsService {
   }
 
   // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
-  private getPlanlessCodeRunInput(
+  private async getPlanlessCodeRunInput(
     context: RequestContext,
     ticket: Ticket,
     run: StationRecord,
@@ -365,7 +365,7 @@ export class TicketsService {
       );
     }
 
-    const input: Promise<PlanRunInput> = this.getPlanRunInput(ticket);
+    const input: PlanRunInput = await this.getPlanRunInput(ticket);
 
     return input;
   }
@@ -481,7 +481,8 @@ export class TicketsService {
 
   private onRunEnded(state: PipelineState, input: RunEndedInput): Transition | undefined {
     const { station }: RunEndedInput = input;
-    const isCurrentRun: boolean = this.isInProgress(state.status) && state.station === station;
+    const isCurrentRun: boolean =
+      this.isInProgress(state.status) && this.isAtStation(state, station);
 
     if (!isCurrentRun || !this.isAgentStation(station)) return undefined;
 
@@ -503,7 +504,8 @@ export class TicketsService {
         return next;
       }
       case 'review': {
-        const next: Transition = this.onReviewed(state, input.verdicts ?? []);
+        const verdicts: readonly ReviewVerdict[] = input.verdicts ?? [];
+        const next: Transition = this.onReviewed(state, verdicts);
 
         return next;
       }
@@ -535,9 +537,7 @@ export class TicketsService {
     station: AgentStation,
     { status, failures }: RunEndedInput,
   ): Transition {
-    const canRetry: boolean = failures < PIPELINE_DEFAULTS.MAX_ATTEMPTS;
-
-    if (canRetry) {
+    if (this.canRetry(failures)) {
       const next: Transition = this.requestRun(state, station);
 
       return next;
@@ -583,7 +583,7 @@ export class TicketsService {
   private onGateDecided(state: PipelineState, input: GateDecidedInput): Transition | undefined {
     const { kind, decision }: GateDecidedInput = input;
     const isWaitingAtGate: boolean =
-      this.isWaiting(state.status) && state.station === GATE_STATIONS[kind];
+      this.isWaiting(state.status) && this.isAtStation(state, GATE_STATIONS[kind]);
 
     if (!isWaitingAtGate) return undefined;
 
@@ -996,7 +996,7 @@ export class TicketsService {
   ): string | undefined {
     const repositories: Set<string> = new Set(ticket.repositories.map((r) => r.toLowerCase()));
     const keys: Set<string> = new Set(
-      pulls.map(({ repo, number }) => `${repo.toLowerCase()}#${number}`),
+      pulls.map(({ repo, number }) => `${repo.toLowerCase()}${GitHub.PULL_KEY_SEPARATOR}${number}`),
     );
 
     if (isEmpty(pulls)) return CodeOutputProblems.NO_PULL_REQUESTS;
@@ -1521,7 +1521,6 @@ export class TicketsService {
     if (!pull) return undefined;
 
     const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(pull.ticket_id, false);
-
     // NOTE: read again under the lock: a run of another ticket may have taken it meanwhile
     const moved: boolean = await this.hasMoved(model, pull);
 
@@ -1854,7 +1853,8 @@ export class TicketsService {
   // NOTE: an ended report is the output document and its error the reason; a succeeded run has none
   private toReport(body: RunReportBody): RunReport {
     const { status, error }: RunReportBody = body;
-    const reason: string = stripNul(error ?? Common.EMPTY_STRING).slice(0, Runs.MAX_REASON_LENGTH);
+    const errorText: string = error ?? Common.EMPTY_STRING;
+    const reason: string = stripNul(errorText).slice(0, Runs.MAX_REASON_LENGTH);
     const hasEnded: boolean = this.isEnded(status);
     const keepsReason: boolean = hasEnded && !this.isSucceeded(body) && Boolean(reason);
 
@@ -1890,10 +1890,9 @@ export class TicketsService {
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one
   private isIgnored(ticket: PipelineTicket, run: Run, reported: RunReport, log: object): boolean {
-    const isRepeat: boolean = run.status === reported.status;
     const isTooLate: boolean = this.isCancelled(ticket) || this.isEnded(run.status);
 
-    if (isRepeat) return true;
+    if (this.isSameStatus(run, reported)) return true;
 
     if (isTooLate)
       logger.warn(log, 'Ignored a report on a run that ended or a ticket that was cancelled');
@@ -1905,9 +1904,10 @@ export class TicketsService {
   private isOverdue(cutoffs: Cutoffs, run?: Run): run is Run {
     if (!run) return false;
 
-    const isRequestedOverdue: boolean = this.isRequested(run) && run.created < cutoffs.requested;
-    const isRunningOverdue: boolean = this.isRunning(run) && run.modified < cutoffs.running;
-
+    const isRequestedOverdue: boolean =
+      this.isRequested(run) && this.isCreatedBefore(run, cutoffs.requested);
+    const isRunningOverdue: boolean =
+      this.isRunning(run) && this.isRunModifiedBefore(run, cutoffs.running);
     const isOverdue: boolean = isRequestedOverdue || isRunningOverdue;
 
     return isOverdue;
@@ -2079,5 +2079,36 @@ export class TicketsService {
     const missing: boolean = index === -1;
 
     return missing;
+  }
+
+  private isAtStation(state: PipelineState, station: Station): boolean {
+    const atStation: boolean = state.station === station;
+
+    return atStation;
+  }
+
+  private canRetry(failures: number): boolean {
+    const retries: boolean = failures < PIPELINE_DEFAULTS.MAX_ATTEMPTS;
+
+    return retries;
+  }
+
+  // NOTE: the report repeats the status the run already has
+  private isSameStatus(run: Run, reported: RunReport): boolean {
+    const same: boolean = run.status === reported.status;
+
+    return same;
+  }
+
+  private isCreatedBefore(run: Run, cutoff: number): boolean {
+    const before: boolean = run.created < cutoff;
+
+    return before;
+  }
+
+  private isRunModifiedBefore(run: Run, cutoff: number): boolean {
+    const before: boolean = run.modified < cutoff;
+
+    return before;
   }
 }

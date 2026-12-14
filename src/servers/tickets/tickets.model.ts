@@ -236,7 +236,6 @@ export class TicketsModel {
     const ids: string[] = rows.map(({ ticket }) => ticket.id);
     const pulls: PullRequestRow[] = await this.listLatestPullRequests(ids);
     const data: TicketSummary[] = rows.map((row) => this.toSummary(row, pulls));
-
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
 
@@ -657,7 +656,7 @@ export class TicketsModel {
     return row;
   }
 
-  // NOTE: runs of a cancelled or waiting ticket, or of a station it has left, can no longer move it
+  // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in
   async listOverdueRuns(requestedBefore: number, runningBefore: number): Promise<OverdueRun[]> {
     const runs: OverdueRun[] = await this.db
       .select({ id: stations.id, ticket_id: stations.ticket_id })

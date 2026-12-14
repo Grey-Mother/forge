@@ -4,7 +4,6 @@ import {
   MergedPullRequest,
   DecideGateInput,
   PipelineTicket,
-  GATE_STATIONS,
   StationRecord,
   RunReportBody,
   RunResource,
@@ -21,13 +20,13 @@ import {
 import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
 import { buildArtifactInput } from '../utils/builders';
 import { buildPullRequest } from '../utils/builders';
