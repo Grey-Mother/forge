@@ -85,6 +85,13 @@ export function isServerError(status: number): boolean {
   return isServer;
 }
 
+// NOTE: ctx.get returns '' for a header the caller did not send
+export function isSent(header: string): boolean {
+  const isPresent: boolean = header !== Common.EMPTY_STRING;
+
+  return isPresent;
+}
+
 export function isEmpty(items: readonly unknown[]): boolean {
   const empty: boolean = items.length === 0;
 

@@ -1,5 +1,6 @@
 import { ExtendableContext, Middleware, Next } from 'koa';
-import { Headers, Common } from '../helpers/constants';
+import { Headers } from '../helpers/constants';
+import { isSent } from '../helpers/utils';
 import { randomUUID } from 'crypto';
 
 export interface RequestContext {
@@ -16,13 +17,6 @@ declare module 'koa' {
   interface ExtendableContext {
     context: RequestContext;
   }
-}
-
-// NOTE: ctx.get returns '' for a header the caller did not send
-function isSent(header: string): boolean {
-  const isPresent: boolean = header !== Common.EMPTY_STRING;
-
-  return isPresent;
 }
 
 export function contextMiddleware(): Middleware {

@@ -37,6 +37,10 @@ export const Common = {
     '/v1/hooks/github',
   ],
   JSON_TYPE: 'application/json',
+  PROCESS_ERROR_EVENTS: ['unhandledRejection', 'uncaughtException'],
+  SHUTDOWN_SIGNALS: ['SIGINT', 'SIGTERM'],
+  // NOTE: the name of the database in the health response
+  POSTGRES: 'postgres',
   RETRY_DELAY_MS: 100,
   HTTPS_PROTOCOL: 'https:',
   // NOTE: Postgres text and jsonb cannot hold U+0000

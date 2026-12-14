@@ -10,14 +10,14 @@ import { gatesRouter } from './servers/gates/gates.routes';
 import { hooksRouter } from './servers/hooks/hooks.routes';
 import { errorHandler } from './middlewares/error-handler';
 import { contextMiddleware } from './middlewares/context';
-import { Runs } from './helpers/constants';
+import { Common, Runs } from './helpers/constants';
 import { logger } from './helpers/logger';
 import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import Koa from 'koa';
 
-['unhandledRejection', 'uncaughtException'].forEach((event: string): void => {
+Common.PROCESS_ERROR_EVENTS.forEach((event: string): void => {
   process.on(event, (err: unknown): void => {
     if (!env.EXIT_ON_PROCESS_ERROR) {
       logger.fatal({ err }, `${event} detected; staying alive...`);
@@ -38,7 +38,7 @@ async function createApplication(
 ): Promise<Koa> {
   logger.info('Starting application...');
 
-  const app = new Koa();
+  const app: Koa = new Koa();
 
   app.use(koaPinoLogger());
   app.use(errorHandler());

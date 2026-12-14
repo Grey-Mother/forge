@@ -1,11 +1,12 @@
 import { TicketsService } from '../tickets/tickets.service';
-import { Headers, Common } from '../../helpers/constants';
 import { signature } from '../../middlewares/signature';
 import { json } from '../../middlewares/github-body';
 import { validate } from '../../middlewares/swagger';
 import { HooksController } from './hooks.controller';
+import { Headers } from '../../helpers/constants';
 import { Middleware, Context, Next } from 'koa';
 import { HooksService } from './hooks.service';
+import { isSent } from '../../helpers/utils';
 import Router from '@koa/router';
 
 // NOTE: GitHub sends no X-Request-Id: its delivery id is the request id, set first for every log
@@ -18,12 +19,6 @@ async function context(ctx: Context, next: Next): Promise<void> {
   }
 
   await next();
-}
-
-function isSent(header: string): boolean {
-  const sent: boolean = header !== Common.EMPTY_STRING;
-
-  return sent;
 }
 
 export function hooksRouter(ticketsService: TicketsService): Middleware {

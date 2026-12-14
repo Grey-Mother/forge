@@ -6,10 +6,12 @@ import { TicketsService } from './servers/tickets/tickets.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { Postgres, Pg } from './integrations/postgres';
 import { Callback, exit } from './helpers/utils';
+import { Common } from './helpers/constants';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
+import Koa from 'koa';
 
 // NOTE: the models and services the app serves, built once from the clients
 interface Wired {
@@ -20,10 +22,11 @@ interface Wired {
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
   const pg: Postgres = await Pg.init();
+
   await producer.connect();
 
   const { ticketsModel, artifactsModel, ticketsService }: Wired = wire(pg, producer);
-  const app = await createApplication(ticketsModel, ticketsService, artifactsModel);
+  const app: Koa = await createApplication(ticketsModel, ticketsService, artifactsModel);
   const server: Server = serve(app.callback());
 
   ticketsService.startSweep();
@@ -31,7 +34,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   register({
     server,
     clients: [...clients, ticketsService],
-    events: ['SIGINT', 'SIGTERM'],
+    events: Common.SHUTDOWN_SIGNALS,
     shutdownDelay: env.SERVER_SHUTDOWN_DELAY,
     forceShutdownTimeout: env.SERVER_SHUTDOWN_TIMEOUT,
   });
@@ -62,7 +65,7 @@ function serve(callback: Callback): Server {
 
   server.keepAliveTimeout = env.SERVER_KEEP_ALIVE_TIMEOUT;
 
-  // Koa's callback resolves a promise per request; the 'request' listener is void, so fire-and-forget.
+  // NOTE: Koa's callback returns a promise, and the 'request' listener is void, so it is not awaited
   server.on('request', (req, res): void => {
     void callback(req, res);
   });
@@ -71,7 +74,7 @@ function serve(callback: Callback): Server {
 }
 
 void (async function run(): Promise<void> {
-  // Add clients here. Each must implement close() for graceful-shutdown.
+  // NOTE: every client implements close(), which graceful-shutdown calls
   const producer: KafkaProducer = new KafkaProducer();
   const clients: Client[] = [Pg, producer];
 
