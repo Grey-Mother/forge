@@ -14,11 +14,7 @@ const logger: Logger = pino({
   formatters: { level: levelFields },
 });
 
-/*
-  Runs as the Helm chart's pre-install/pre-upgrade Job before each rollout, and locally via
-  `pnpm migrate`. Migrations are generated with `pnpm db:generate` and committed; the
-  Dockerfile copies the folder next to this file in dist/.
- */
+// NOTE: the Helm pre-install/pre-upgrade Job runs this; the Dockerfile copies migrations beside it
 async function run(pool = new Pool({ connectionString: migrateEnv.DATABASE_URL })): Promise<void> {
   try {
     const migrationsFolder: string = join(__dirname, 'migrations');

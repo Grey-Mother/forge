@@ -1,4 +1,4 @@
-import { Kafka } from '../../helpers/constants';
+import { ShutdownPriorities, Kafka } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
 import * as KafkaJS from 'kafkajs';
@@ -7,7 +7,7 @@ import os from 'os';
 export class KafkaProducer {
   private readonly producer: KafkaJS.Producer;
   private readonly admin: KafkaJS.Admin;
-  readonly shutdownPriority: number = 4;
+  readonly shutdownPriority: number = ShutdownPriorities.KAFKA;
 
   constructor() {
     const { producer, admin } = this.getProducerAndAdmin();
@@ -19,9 +19,10 @@ export class KafkaProducer {
   async connect(): Promise<void> {
     try {
       await this.admin.connect();
+      // NOTE: throws when the topic does not exist
       await this.admin.fetchTopicMetadata({
         topics: [env.KAFKA_STATION_REQUESTED_TOPIC],
-      }); // Throws an error if the topic does not exist
+      });
 
       await this.producer.connect();
 
@@ -63,18 +64,17 @@ export class KafkaProducer {
   }
 
   private getProducerAndAdmin(): { producer: KafkaJS.Producer; admin: KafkaJS.Admin } {
-    // Extracts the unique pod hash suffix from the hostname (e.g. "82w52")
-    // NOTE: split always returns at least one part, so the fallback never applies
-    const podSuffix: string = os.hostname().split('-').at(-1) ?? '';
-    const clientId = `${env.APP_NAME}-${podSuffix}`;
-    const kafka = new KafkaJS.Kafka({
+    // NOTE: the pod's hash suffix (e.g. "82w52"); split always returns a part, so ?? never applies
+    const podSuffix: string = os.hostname().split(Kafka.HOSTNAME_SEPARATOR).at(-1) ?? '';
+    const clientId: string = `${env.APP_NAME}${Kafka.HOSTNAME_SEPARATOR}${podSuffix}`;
+    const kafka: KafkaJS.Kafka = new KafkaJS.Kafka({
       clientId,
-      brokers: env.KAFKA_HOST.split(','),
+      brokers: env.KAFKA_HOST.split(Kafka.BROKER_SEPARATOR),
       logLevel: KafkaJS.logLevel.INFO,
     });
 
     return {
-      // The boot check guards the topic; a send must not recreate it.
+      // NOTE: the boot check guards the topic; a send must not recreate it
       producer: kafka.producer({ allowAutoTopicCreation: false, retry: Kafka.PRODUCER_RETRY }),
       admin: kafka.admin(),
     };

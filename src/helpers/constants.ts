@@ -109,7 +109,16 @@ export const Database = {
   },
 };
 
+// NOTE: 1 closes first
+export const ShutdownPriorities = {
+  TICKETS: 1,
+  POSTGRES: 2,
+  KAFKA: 4,
+};
+
 export const Kafka = {
+  HOSTNAME_SEPARATOR: '-',
+  BROKER_SEPARATOR: ',',
   // NOTE: bounds a send that fails, so a broker outage cannot hold a request or the sweep for minutes
   PRODUCER_RETRY: { retries: 3, maxRetryTime: 1_000 },
 };
