@@ -1,3 +1,5 @@
+import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
+import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
@@ -97,4 +99,17 @@ export function isEmpty(items: readonly unknown[]): boolean {
   const empty: boolean = items.length === 0;
 
   return empty;
+}
+
+// NOTE: a saved row as the API returns it: its times as ISO date-times
+export function toArtifact(row: ArtifactRow): Artifact {
+  const { created, modified, ...rest }: ArtifactRow = row;
+
+  const artifact: Artifact = artifactSchema.parse({
+    ...rest,
+    created: new Date(created).toISOString(),
+    modified: new Date(modified).toISOString(),
+  });
+
+  return artifact;
 }

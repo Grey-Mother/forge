@@ -48,13 +48,14 @@ import { arrayContains, notExists, inArray, desc, and, asc, eq, lt, ne, or } fro
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { TicketArtifactRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
-import { toArtifact, Artifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { Database, Tickets, Runs } from '../../helpers/constants';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
+import { Artifact } from '../artifacts/artifacts.types';
 import { Postgres } from '../../integrations/postgres';
 import { SQLWrapper, sql, SQL } from 'drizzle-orm';
+import { toArtifact } from '../../helpers/utils';
 import { isEmpty } from '../../helpers/utils';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
