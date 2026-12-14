@@ -1,11 +1,12 @@
 import { ArtifactFilters, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
-import { Artifact, CreatedArtifact } from '../../src/servers/artifacts/artifacts.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Database } from '../../src/helpers/constants';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { DatabaseError } from 'pg';
 import { Mock, vi } from 'vitest';
@@ -13,8 +14,7 @@ import { Context } from 'koa';
 
 describe('When creating an artifact', function () {
   const create: Mock = vi.fn();
-  const getByUrl: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { create, getByUrl } as unknown as ArtifactsModel;
+  const artifactsModel: ArtifactsModel = { create } as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let input: CreateArtifactInput;
   let artifact: Artifact;
@@ -30,34 +30,39 @@ describe('When creating an artifact', function () {
     ctx = { get: () => userId } as unknown as Context;
   });
 
-  it('should save a new url for the user in X-User-Id and say it was created', async function () {
-    const expected: CreatedArtifact = { artifact, created: true };
+  it('should save a new url for the user in X-User-Id', async function () {
     create.mockResolvedValue(artifact);
 
-    const result: CreatedArtifact = await artifactsService.createArtifact(ctx, input);
+    const result: Artifact = await artifactsService.createArtifact(ctx, input);
 
-    expect(result).toEqual(expected);
+    expect(result).toEqual(artifact);
     expect(create).toHaveBeenCalledWith(input, userId);
-    expect(getByUrl).not.toHaveBeenCalled();
   });
 
-  it('should return the saved artifact of a taken url and say it was not created', async function () {
-    const expected: CreatedArtifact = { artifact, created: false };
-    create.mockResolvedValue(undefined);
-    getByUrl.mockResolvedValue(artifact);
+  it('should answer 409 when Postgres refuses a taken url', async function () {
+    const expected: ConflictError = new ConflictError('An artifact with this url already exists');
+    const refused: DatabaseError = Object.assign(new DatabaseError('unique', 0, 'error'), {
+      code: Database.UNIQUE_VIOLATION,
+    });
 
-    const result: CreatedArtifact = await artifactsService.createArtifact(ctx, input);
+    create.mockRejectedValue(refused);
 
-    expect(result).toEqual(expected);
-    expect(getByUrl).toHaveBeenCalledWith(input.url);
+    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
+
+    await expect(result).rejects.toEqual(expected);
   });
 
-  it('should fail when the artifact of a taken url is gone before it is read', async function () {
-    const expected: Error = new Error(`Artifact with url '${input.url}' was deleted during create`);
-    create.mockResolvedValue(undefined);
-    getByUrl.mockResolvedValue(undefined);
+  it('should answer 409 when the taken url arrives wrapped in a DrizzleQueryError', async function () {
+    const expected: ConflictError = new ConflictError('An artifact with this url already exists');
+    const cause: DatabaseError = Object.assign(new DatabaseError('unique', 0, 'error'), {
+      code: Database.UNIQUE_VIOLATION,
+    });
 
-    const result: Promise<CreatedArtifact> = artifactsService.createArtifact(ctx, input);
+    const refused: DrizzleQueryError = new DrizzleQueryError('insert', [], cause);
+
+    create.mockRejectedValue(refused);
+
+    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
 
     await expect(result).rejects.toEqual(expected);
   });
@@ -66,7 +71,7 @@ describe('When creating an artifact', function () {
     const err: Error = new Error('connection terminated');
     create.mockRejectedValue(err);
 
-    const result: Promise<CreatedArtifact> = artifactsService.createArtifact(ctx, input);
+    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
 
     await expect(result).rejects.toBe(err);
   });

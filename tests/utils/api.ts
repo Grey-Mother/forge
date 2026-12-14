@@ -1,6 +1,7 @@
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import { Common } from '../../src/helpers/constants';
 import { buildArtifactInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
@@ -71,12 +72,29 @@ class API {
     return this.client.delete(`v1/tickets/${id}`, { headers });
   }
 
-  async getRunInput(id: string, runId: string): Promise<AxiosResponse<any>> {
-    return this.client.get(`v1/tickets/${id}/runs/${runId}/input`);
+  // NOTE: sends a new X-Request-Id, as the agent pod does, unless the test sets its own headers
+  async getRunInput(
+    id: string,
+    runId: string,
+    headers: any = { 'x-request-id': randomUUID() },
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/runs/${runId}/input`;
+    const response: AxiosResponse<any> = await this.client.get(url, { headers });
+
+    return response;
   }
 
-  async reportRun(id: string, runId: string, body: any): Promise<AxiosResponse<any>> {
-    return this.client.patch(`v1/tickets/${id}/runs/${runId}`, body);
+  // NOTE: sends a new X-Request-Id, as the agent pod does, unless the test sets its own headers
+  async reportRun(
+    id: string,
+    runId: string,
+    body: any,
+    headers: any = { 'x-request-id': randomUUID() },
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/runs/${runId}`;
+    const response: AxiosResponse<any> = await this.client.patch(url, body, { headers });
+
+    return response;
   }
 
   async getGateById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
@@ -113,8 +131,28 @@ class API {
 
   // NOTE: tickets go first: an artifact cannot be deleted while a ticket has it
   async deleteCreated(): Promise<void> {
+    await this.addTicketArtifacts();
     await this.deleteCreatedTickets();
     await this.deleteCreatedArtifacts();
+  }
+
+  // NOTE: a run report can create artifacts, so the artifacts of every created ticket are deleted too
+  private async addTicketArtifacts(): Promise<void> {
+    const headers: Record<string, string> = {
+      'x-request-id': randomUUID(),
+      'x-user-id': randomUUID(),
+    };
+
+    const responses: AxiosResponse<any>[] = await Promise.all(
+      this.created.map((id: string) => this.getTicketById(id, headers)),
+    );
+
+    const ids: string[] = responses.flatMap(({ data }: AxiosResponse<any>) =>
+      (data.artifacts ?? []).map(({ id }: Artifact) => id),
+    );
+    const unique: Set<string> = new Set([...this.createdArtifacts, ...ids]);
+
+    this.createdArtifacts.splice(0, this.createdArtifacts.length, ...unique);
   }
 
   // NOTE: one after the other, so their `created` times and ids follow the order of the list
@@ -172,6 +210,21 @@ class API {
 
   async listArtifacts(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get('v1/artifacts', { params, headers });
+  }
+
+  // NOTE: the list has no url filter, so this reads every page and keeps the artifacts with the url
+  async listArtifactsByUrl(url: string, headers: any = {}): Promise<Artifact[]> {
+    const limit: number = Common.MAX_PAGE_SIZE;
+    const found: Artifact[] = [];
+
+    for (let page: number = 1; ; page++) {
+      const { data: list }: AxiosResponse<any> = await this.listArtifacts({ page, limit }, headers);
+      const matching: Artifact[] = list.data.filter((artifact: Artifact) => artifact.url === url);
+
+      found.push(...matching);
+
+      if (list.data.length < limit) return found;
+    }
   }
 
   async getArtifactById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {

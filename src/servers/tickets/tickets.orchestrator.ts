@@ -1,14 +1,19 @@
 import {
+  reportedArtifactsSchema,
   ReportedPullRequest,
   CreateTicketInput,
   MergedPullRequest,
+  ReportedArtifacts,
   DecideGateInput,
   PipelineTicket,
   EndedRunStatus,
   CheckedReport,
   RunEndedInput,
-  StationRecord,
+  RunReportBody,
+  RunResource,
+  RunArtifact,
   RISK_LEVELS,
+  RunOutcome,
   OverdueRun,
   RunReport,
   RiskLevel,
@@ -23,17 +28,21 @@ import {
   Risk,
   Run,
 } from './tickets.types';
+import { isDocument, isEmpty, stripNul, stripNulFromDocument } from '../../helpers/utils';
+import { BadRequestError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { NotFoundError, toLoggable } from '../../helpers/errors';
-import { Headers, RunReasons } from '../../helpers/constants';
+import { Headers, RunReasons, Runs } from '../../helpers/constants';
+import { CreateArtifactInput } from '../artifacts/artifacts.types';
 import { apply, isDone, logFields } from './tickets.pipeline';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsGitHubHook } from './tickets.github-hook';
 import { checkReport } from './tickets.run-output';
+import { TicketsService } from './tickets.service';
 import { TicketsMerges } from './tickets.merges';
 import { TicketsModel } from './tickets.model';
 import { TicketsGates } from './tickets.gates';
 import { logger } from '../../helpers/logger';
+import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -56,6 +65,7 @@ export class TicketsOrchestrator {
 
   constructor(
     private readonly ticketsModel: TicketsModel,
+    private readonly ticketsService: TicketsService,
     private readonly merges: TicketsMerges,
     private readonly gates: TicketsGates,
     private readonly hook: TicketsGitHubHook,
@@ -79,12 +89,14 @@ export class TicketsOrchestrator {
   /**
    * Records a run's report from its pod, under the ticket's lock. Only requested -> running -> ended
    * and requested -> ended change anything: a repeat is a quiet no-op, a report on an ended run or a
-   * cancelled ticket a logged no-op. Otherwise the run is updated, and a run that ended moves the
-   * ticket on, unless the ticket is done.
+   * cancelled ticket a logged no-op. Otherwise the report's artifacts are saved and attached to the
+   * ticket, the run is updated, and a run that ended moves the ticket on, unless the ticket is done.
    */
-  async reportRun(ctx: Context, report: RunReport): Promise<Recorded> {
+  async reportRun(ctx: Context, body: RunReportBody): Promise<Recorded> {
     const context: RequestContext = ctx.context;
     const { id: ticketId, run_id: runId } = ctx.params;
+    const report: RunReport = this.toReport(body);
+    const artifacts: CreateArtifactInput[] = this.readArtifacts(body);
 
     const recorded: Recorded = await this.ticketsModel.transaction(async (model) => {
       const ticket: PipelineTicket | undefined = await model.getByIdForUpdate(ticketId, false);
@@ -95,7 +107,7 @@ export class TicketsOrchestrator {
 
       if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
-      return this.record(model, context, ticket, run, report);
+      return this.record(model, context, ticket, run, report, artifacts);
     });
 
     if (recorded.applied) await this.merges.afterCommit(context, recorded.applied);
@@ -211,7 +223,7 @@ export class TicketsOrchestrator {
 
       if (!this.isOverdue(cutoffs, run)) return undefined;
 
-      return this.record(model, context, ticket, run, report, 'incomplete');
+      return this.record(model, context, ticket, run, report, [], 'incomplete');
     });
 
     if (recorded?.applied) await this.merges.afterCommit(context, recorded.applied);
@@ -220,8 +232,8 @@ export class TicketsOrchestrator {
   }
 
   /**
-   * Records a report on a run of a ticket that is locked. `countsAs` overrides the ended status the
-   * retry rules see, for a timeout.
+   * Records a report on a run of a ticket that is locked, with the artifacts it made. `countsAs`
+   * overrides the ended status the retry rules see, for a timeout.
    */
   private async record(
     model: TicketsModel,
@@ -229,6 +241,7 @@ export class TicketsOrchestrator {
     ticket: PipelineTicket,
     run: Run,
     reported: RunReport,
+    artifacts: CreateArtifactInput[],
     countsAs?: EndedRunStatus,
   ): Promise<Recorded> {
     const log = {
@@ -239,14 +252,16 @@ export class TicketsOrchestrator {
     };
 
     if (this.isIgnored(ticket, run, reported, log)) {
-      const ignored: Recorded = { run: this.toRecord(run), changed: false };
+      const ignored: Recorded = await this.ignore(model, ticket, run);
 
       return ignored;
     }
 
-    const checked: CheckedReport = await checkReport(model, ticket, run, reported, log);
+    const withIds: RunReport = await this.saveArtifacts(model, ticket, reported, artifacts);
+    const checked: CheckedReport = await checkReport(model, ticket, run, withIds, log);
     const updated: Run = await model.updateRun(run.id, checked.report);
-    const recorded: Recorded = { run: this.toRecord(updated), changed: true };
+    const resource: RunResource = this.toResource(ticket.id, updated, checked.report);
+    const recorded: Recorded = { run: resource, changed: true };
     const { status } = checked.report;
 
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
@@ -257,6 +272,48 @@ export class TicketsOrchestrator {
     const moved: Recorded = { ...recorded, applied };
 
     return moved;
+  }
+
+  // NOTE: an ignored report answers the run as it is stored
+  private async ignore(model: TicketsModel, ticket: PipelineTicket, run: Run): Promise<Recorded> {
+    const outcome: RunOutcome = await model.getRunOutcome(run.id);
+    const resource: RunResource = this.toResource(ticket.id, run, outcome);
+    const ignored: Recorded = { run: resource, changed: false };
+
+    return ignored;
+  }
+
+  // NOTE: saved before the run is updated, so its stored output document carries the artifacts' ids
+  private async saveArtifacts(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    reported: RunReport,
+    artifacts: CreateArtifactInput[],
+  ): Promise<RunReport> {
+    const saved: RunArtifact[] = await this.ticketsService.saveRunArtifacts(
+      model,
+      ticket.id,
+      artifacts,
+    );
+
+    const withIds: RunReport = this.withArtifactIds(reported, saved);
+
+    return withIds;
+  }
+
+  // NOTE: the output document with each item of result.artifacts as saved: the artifact's id, then the item
+  private withArtifactIds(reported: RunReport, saved: RunArtifact[]): RunReport {
+    const { output = {} }: RunReport = reported;
+    const { result }: Record<string, unknown> = output;
+
+    if (isEmpty(saved) || !isDocument(result)) return reported;
+
+    const withIds: RunReport = {
+      ...reported,
+      output: { ...output, result: { ...result, artifacts: saved } },
+    };
+
+    return withIds;
   }
 
   // NOTE: a run that ended moves its ticket on, once what its output carries is saved
@@ -280,6 +337,51 @@ export class TicketsOrchestrator {
     const applied: Applied = await apply(model, context, current, input, checked.report.reason);
 
     return applied;
+  }
+
+  /**
+   * A running report carries nothing else. An ended one is the run's output document, and its error
+   * the run's reason, cut to Runs.MAX_REASON_LENGTH; a succeeded run has no reason. U+0000 is
+   * dropped from both, since Postgres cannot store it.
+   */
+  private toReport(body: RunReportBody): RunReport {
+    const { status, error } = body;
+    const reason: string = stripNul(error ?? '').slice(0, Runs.MAX_REASON_LENGTH);
+    const hasEnded: boolean = isEnded(status);
+    const keepsReason: boolean = hasEnded && status !== 'succeeded' && reason.length > 0;
+
+    const report: RunReport = {
+      status,
+      ...(hasEnded && { output: stripNulFromDocument(body) }),
+      ...(keepsReason && { reason }),
+    };
+
+    return report;
+  }
+
+  /**
+   * The `result.artifacts` of a report, without U+0000, to save; the list also stays in the output
+   * document. Swagger validated the items but cannot state a rule between `status` and `result`:
+   * a running report with the field is a 400.
+   */
+  private readArtifacts({ status, result }: RunReportBody): CreateArtifactInput[] {
+    const { data }: ZodSafeParseResult<ReportedArtifacts> =
+      reportedArtifactsSchema.safeParse(result);
+
+    const isRunningWithArtifacts: boolean = !isEnded(status) && Boolean(data?.artifacts);
+
+    if (isRunningWithArtifacts) {
+      throw new BadRequestError('A running report cannot have result.artifacts');
+    }
+
+    const { artifacts = [] }: ReportedArtifacts = data ?? {};
+    const items: CreateArtifactInput[] = artifacts.map(({ type, name, url }) => ({
+      type,
+      name: stripNul(name),
+      url: stripNul(url),
+    }));
+
+    return items;
   }
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one
@@ -320,10 +422,24 @@ export class TicketsOrchestrator {
     return current;
   }
 
-  private toRecord({ id, name, status, attempt }: Run): StationRecord {
-    const record: StationRecord = { id, name, status, attempt };
+  // NOTE: the run with what its reports left: `error` is its reason, `result` that of its output document
+  private toResource(ticketId: string, run: Run, { output, reason }: RunOutcome): RunResource {
+    const { id, name, status, attempt, created, modified }: Run = run;
+    const result: unknown = output?.result;
 
-    return record;
+    const resource: RunResource = {
+      id,
+      ticket_id: ticketId,
+      name,
+      attempt,
+      status,
+      error: reason ?? null,
+      result: isDocument(result) ? result : null,
+      created: new Date(created).toISOString(),
+      modified: new Date(modified).toISOString(),
+    };
+
+    return resource;
   }
 
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended

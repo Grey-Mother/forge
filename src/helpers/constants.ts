@@ -80,6 +80,7 @@ export const Database = {
   LOCK_TIMEOUT_MS: 5_000,
   // NOTE: not in ERROR_CODES, which lists the codes a caller may retry
   FOREIGN_KEY_VIOLATION: '23503',
+  UNIQUE_VIOLATION: '23505',
   ERROR_CODES: {
     LOCK_NOT_AVAILABLE: '55P03',
     QUERY_CANCELED: '57014',
@@ -93,6 +94,8 @@ export const Kafka = {
 
 export const Artifacts = {
   MAX_PER_TICKET: 20,
+  // NOTE: marks an artifact or link saved from an agent's run report
+  AGENT_USER_ID: '*',
 };
 
 // NOTE: why forge, not the agent, ended a run
@@ -104,7 +107,7 @@ export const RunReasons = {
 
 // NOTE: why a code run's pull requests are refused; logged, and the run fails as invalid code output
 export const CodeOutputProblems = {
-  NO_PULL_REQUESTS: 'no valid pull requests',
+  NO_PULL_REQUESTS: 'no pull requests',
   OUTSIDE_REPOSITORIES: "a pull request outside the ticket's repositories",
   DUPLICATE: 'a pull request listed twice',
   HELD_BY_LIVE_TICKET: 'a pull request another live ticket holds',

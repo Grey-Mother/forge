@@ -1,5 +1,10 @@
+import {
+  createArtifactSchema,
+  CreateArtifactInput,
+  artifactSchema,
+  Artifact,
+} from '../artifacts/artifacts.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { Artifact, artifactSchema } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
@@ -262,6 +267,13 @@ export const runReportSchema = z
 
 export type RunReportBody = z.infer<typeof runReportSchema>;
 
+// NOTE: the part of a report's `result` forge saves; a result that is not an object carries none
+export const reportedArtifactsSchema = z
+  .object({ artifacts: z.array(createArtifactSchema).optional() })
+  .loose();
+
+export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
+
 // NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not succeed
 export interface RunReport {
   status: Exclude<RunStatus, 'requested'>;
@@ -269,16 +281,15 @@ export interface RunReport {
   reason?: string;
 }
 
-// NOTE: agent results are free-form: a bad one fails the run, to be retried, rather than a 400
+// NOTE: mirrors ReportedReview, ReportedPullRequest and ReportedRisk in swagger.yaml, which already
+// validated them; parsing only narrows the type, and fails only when the result does not have them
 
 // NOTE: a review run's verdict on one pull request of the run
-export const pullRequestReviewSchema = z
-  .object({
-    repo: z.string(),
-    number: z.number().int().positive(),
-    verdict: z.enum(REVIEW_VERDICTS),
-  })
-  .loose();
+export const pullRequestReviewSchema = z.object({
+  repo: z.string(),
+  number: z.number(),
+  verdict: z.enum(REVIEW_VERDICTS),
+});
 
 export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
 
@@ -297,13 +308,11 @@ export const reviewOutputSchema = z
   .loose();
 
 // NOTE: a pull request a code run opened, as its output lists it
-export const reportedPullRequestSchema = z
-  .object({
-    repo: z.string(),
-    number: z.number().int().positive(),
-    url: z.url({ protocol: /^https$/ }),
-  })
-  .loose();
+export const reportedPullRequestSchema = z.object({
+  repo: z.string(),
+  number: z.number(),
+  url: z.string(),
+});
 
 export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;
 
@@ -320,17 +329,12 @@ export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
 export const riskOutputSchema = z
   .object({
     result: z
-      .object({ risk: z.object({ level: z.enum(RISK_LEVELS), reason: z.string() }).loose() })
+      .object({ risk: z.object({ level: z.enum(RISK_LEVELS), reason: z.string() }) })
       .loose(),
   })
   .loose();
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
-
-// NOTE: whether a run sent result.risk at all, valid or not
-export const riskSentSchema = z.object({ result: z.object({ risk: z.unknown() }).loose() }).loose();
-
-export type RiskSent = z.infer<typeof riskSentSchema>;
 
 // NOTE: the input of a plan run: what to do, built from the ticket
 export interface PlanRunInput {
@@ -451,8 +455,28 @@ export interface DecidedGate {
   applied: Applied;
 }
 
+// NOTE: an item of a stored `result.artifacts`: the artifact as saved (for a reused url, the saved values)
+export interface RunArtifact extends CreateArtifactInput {
+  id: string;
+}
+
+// NOTE: what a run's row keeps of its reports; null or absent when it has none
+export interface RunOutcome {
+  output?: Record<string, unknown> | null;
+  reason?: string | null;
+}
+
+// NOTE: a run as PATCH /v1/tickets/{id}/runs/{run_id} answers it (Run in swagger.yaml)
+export interface RunResource extends StationRecord {
+  ticket_id: string;
+  error: string | null;
+  result: Record<string, unknown> | null;
+  created: string;
+  modified: string;
+}
+
 export interface Recorded {
-  run: StationRecord;
+  run: RunResource;
   // NOTE: false when the report was a no-op: a repeat, an ended run or a cancelled ticket
   changed: boolean;
   applied?: Applied;

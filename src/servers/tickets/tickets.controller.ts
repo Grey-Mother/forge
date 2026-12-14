@@ -1,13 +1,11 @@
-import { CreateTicketInput, Recorded, RunReport, RunReportBody } from './tickets.types';
-import { createTicketSchema, isEnded, runReportSchema } from './tickets.types';
+import { CreateTicketInput, Recorded, RunReportBody } from './tickets.types';
 import { AttachArtifactInput, attachArtifactSchema } from './tickets.types';
-import { stripNul, stripNulFromDocument } from '../../helpers/utils';
+import { createTicketSchema, runReportSchema } from './tickets.types';
 import { TicketFilters, ticketFiltersSchema } from './tickets.types';
 import { TicketsOrchestrator } from './tickets.orchestrator';
 import { TicketsService } from './tickets.service';
 import { AttachedArtifact } from './tickets.types';
 import HttpStatusCodes from 'http-status-codes';
-import { Runs } from '../../helpers/constants';
 import { Context } from 'koa';
 
 export class TicketsController {
@@ -74,31 +72,9 @@ export class TicketsController {
 
   async reportRun(ctx: Context): Promise<void> {
     const body: RunReportBody = runReportSchema.parse(ctx.request.body);
-    const report: RunReport = this.toReport(body);
-
-    const { run }: Recorded = await this.orchestrator.reportRun(ctx, report);
+    const { run }: Recorded = await this.orchestrator.reportRun(ctx, body);
 
     ctx.body = run;
     ctx.status = HttpStatusCodes.OK;
-  }
-
-  /**
-   * A running report carries nothing else. An ended one is the run's output document, and its error
-   * the run's reason, cut to Runs.MAX_REASON_LENGTH; a succeeded run has no reason. U+0000 is
-   * dropped from both, since Postgres cannot store it.
-   */
-  private toReport(body: RunReportBody): RunReport {
-    const { status, error } = body;
-    const reason: string = stripNul(error ?? '').slice(0, Runs.MAX_REASON_LENGTH);
-    const hasEnded: boolean = isEnded(status);
-    const keepsReason: boolean = hasEnded && status !== 'succeeded' && reason.length > 0;
-
-    const report: RunReport = {
-      status,
-      ...(hasEnded && { output: stripNulFromDocument(body) }),
-      ...(keepsReason && { reason }),
-    };
-
-    return report;
   }
 }

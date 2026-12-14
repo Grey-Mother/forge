@@ -13,9 +13,9 @@ info:
     Every ticket, gate and artifact request needs an `X-Request-Id` header, which is used to follow
     the request in the logs. Ticket and artifact requests and a gate decision also need `X-User-Id`,
     the user who makes the request: any non-empty string; an agent sends `*`. Reading a gate needs no
-    `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) are exempt: they take no
-    `X-User-Id`, they take `X-Request-Id` when it is sent, and forge makes one up when it is not. The
-    GitHub hook uses `X-GitHub-Delivery` as its request id and is checked by its signature.
+    `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too,
+    and take no `X-User-Id`. The GitHub hook uses `X-GitHub-Delivery` as its request id and is
+    checked by its signature.
 servers:
   - url: http://localhost:3000
 
@@ -302,11 +302,11 @@ paths:
         A code run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
         succeeded code run, and 404 when there is none. A run that has ended, or a run of a cancelled
-        ticket, has no input: 404, so a stale pod does not start work. `X-Request-Id` is optional
-        here.
+        ticket, has no input: 404, so a stale pod does not start work.
       tags:
-        - Runs
+        - Tickets
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/TicketId'
         - $ref: '#/components/parameters/RunId'
       responses:
@@ -344,12 +344,30 @@ paths:
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
-        `X-Request-Id` is optional here. A review that approves an R0 ticket makes forge merge before
-        it answers, so the response waits for GitHub; a report sent again after a timeout changes
-        nothing.
+        A review that approves an R0 ticket makes forge merge before it answers, so the response
+        waits for GitHub; a report sent again after a timeout changes nothing.
+
+        A report that ends the run can carry `result.artifacts`, up to 20 resources the run made.
+        Each one is saved as an artifact with `user_id` `*`, or the artifact that already has its
+        `url` is used unchanged, and it is attached to the ticket unless the ticket has it. This
+        happens in the transaction that records the report; `GET /v1/tickets/{id}` lists the
+        ticket's artifacts. 400 for an item that is not valid, and for a running report that has
+        `result.artifacts`, an empty list included. 409 when the report would leave the ticket with
+        more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
+        A run of a done ticket is recorded, so its artifacts are saved too.
+
+        The response is the run: the fields the report sends under the same names (`status`,
+        `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, null
+        when it has none. `result` is the stored `result`: as sent, except that each item of
+        `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); null while the run
+        has no output or when the result is not an object. For a url forge already had, the item is
+        the saved artifact's values, not the report's. The output document the next run reads
+        carries the same items. The full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
+        nothing answers the run as it is stored.
       tags:
-        - Runs
+        - Tickets
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/TicketId'
         - $ref: '#/components/parameters/RunId'
       requestBody:
@@ -360,17 +378,13 @@ paths:
               $ref: '#/components/schemas/RunReport'
       responses:
         '200':
-          description: The run after the report
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StationRecord'
+          $ref: '#/components/responses/Run'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/RunConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '500':
@@ -548,9 +562,10 @@ paths:
       description: |
         Saves a reference to a resource. Forge does not open the URL and does not store the content.
 
-        Idempotent on `url`: when an artifact with the same `url` exists, it is returned unchanged
-        with `200` and nothing is saved. The whole string is compared as sent, so a different case or
-        a trailing `/` is a different `url`.
+        `url` is unique: when an artifact with the same `url` exists, the answer is `409` and nothing
+        is saved. The whole string is compared as sent, so a
+        different case or a trailing `/` is a different `url`. (A run report that names a saved `url`
+        reuses its artifact instead: see `reportRun`.)
       tags:
         - Artifacts
       parameters:
@@ -563,12 +578,12 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateArtifact'
       responses:
-        '200':
-          $ref: '#/components/responses/ExistingArtifact'
         '201':
           $ref: '#/components/responses/CreatedArtifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/ArtifactUrlTaken'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -751,6 +766,15 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
+    RunConflict:
+      description: >-
+        The ticket's state cannot take this report, or the report would leave the ticket with more
+        than 20 artifacts
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
     GateDecided:
       description: The gate was already decided
       content:
@@ -764,6 +788,13 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Gate'
+
+    Run:
+      description: The run after the report
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Run'
 
     DecidedGate:
       description: The gate with its decision; its ticket has moved on
@@ -820,12 +851,12 @@ components:
           schema:
             $ref: '#/components/schemas/Artifact'
 
-    ExistingArtifact:
-      description: An artifact with this `url` already exists; it is returned unchanged
+    ArtifactUrlTaken:
+      description: An artifact with this `url` already exists
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Artifact'
+            $ref: '#/components/schemas/ErrorResponse'
 
     AttachedArtifact:
       description: The artifact, now attached to the ticket
@@ -1445,6 +1476,108 @@ components:
           example: 1
       additionalProperties: false
 
+    Run:
+      type: object
+      description: >-
+        One run as its report changed it: the fields of RunReport forge keeps (`status`, `error`,
+        `result`) and the fields forge sets.
+      required:
+        - id
+        - ticket_id
+        - name
+        - attempt
+        - status
+        - error
+        - result
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The run_id
+          example: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        ticket_id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        name:
+          $ref: '#/components/schemas/Station'
+        attempt:
+          type: integer
+          minimum: 1
+          description: Counts up each time the ticket loops back to this station
+          example: 1
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        error:
+          type: string
+          nullable: true
+          description: Why the run did not succeed, cut to 2,000 characters; null when it has no reason
+          example: null
+        result:
+          type: object
+          nullable: true
+          description: >-
+            The `result` of the run's output document: as sent, except that each item of
+            `result.artifacts` is the artifact as saved; null while the run has no output or
+            when the result is not an object.
+          properties:
+            artifacts:
+              type: array
+              description: The report's artifacts, each as saved (for a reused url, the saved values)
+              items:
+                $ref: '#/components/schemas/RunArtifact'
+            reviews:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportedReview'
+            pull_requests:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportedPullRequest'
+            risk:
+              $ref: '#/components/schemas/ReportedRisk'
+          additionalProperties: true
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          description: When the run's status last moved
+          example: '2026-12-08T10:25:00.000Z'
+      additionalProperties: false
+
+    RunArtifact:
+      type: object
+      description: An item of a report's `result.artifacts`, as saved; for a reused url, the saved artifact's values
+      required:
+        - id
+        - type
+        - name
+        - url
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: ID of the artifact, at `GET /v1/artifacts/{id}`
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        url:
+          type: string
+          maxLength: 512
+          pattern: '^(https|http|s3)://'
+          example: https://docs.example.com/plans/checkout-flag
+      additionalProperties: false
+
     RunStatus:
       type: string
       enum: [requested, running, succeeded, incomplete, failed]
@@ -1455,18 +1588,19 @@ components:
       type: object
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
-        which forge reads status, error (why the run did not succeed) and, for a succeeded run:
-        result.reviews[] of a review run (at least one, each with repo, number and a verdict of
-        approve, request_changes or comment; a pull request of the run without one counts as
-        request_changes), result.pull_requests[] of a code run (at least one, each with repo, number
-        (a positive integer) and url (a URL); each repo one of the ticket's repositories, none listed
-        twice, none held by another ticket still in the pipeline; one of an ended ticket moves to this
-        run), and otherwise the run is recorded as failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
-        ticket's raises it, with reason "raised by the <agent_type> agent: <reason>", and a lower,
-        equal or invalid one is ignored. Only status is checked here: forge checks result.pull_requests,
-        result.reviews and result.risk itself, and records a run with a bad one as failed (and retries
-        it) instead of answering 400. The whole document is stored as it is, so the agent can add
-        fields. Up to 10 MB.
+        which forge reads status, error (why the run did not succeed) and result. The shapes of
+        result.artifacts, result.reviews, result.pull_requests and result.risk are checked here
+        (400 when one is malformed). What the contract cannot check, forge checks for a succeeded
+        run, and records the run as failed (and retries it) when it does not hold: a review run needs
+        at least one review (a pull request of the run without one counts as request_changes); a code
+        run needs at least one pull request, each repo one of the ticket's repositories, none listed
+        twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
+        run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
+        with reason "raised by the <plan, code or review> agent: <reason>", and a lower or equal one
+        is ignored. result.artifacts only in a report that ends the run; each is saved as an artifact
+        of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
+        `id` of each artifact to its `result.artifacts` item. The body is status, error and result;
+        the run and ticket come from the route. Up to 10 MB.
       required:
         - status
       properties:
@@ -1478,13 +1612,36 @@ components:
           type: string
           nullable: true
           example: null
+        # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
+        result:
+          description: >-
+            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests` and `risk`; the
+            rest belongs to the agent.
+          properties:
+            artifacts:
+              type: array
+              maxItems: 20
+              description: >-
+                Resources the run made, such as the plan. Forge saves each one as an artifact and
+                attaches it to the ticket. Only in a report that ends the run.
+              items:
+                $ref: '#/components/schemas/CreateArtifact'
+            reviews:
+              type: array
+              description: A review run's verdicts, one per pull request of the run
+              items:
+                $ref: '#/components/schemas/ReportedReview'
+            pull_requests:
+              type: array
+              description: The pull requests a code run opened
+              items:
+                $ref: '#/components/schemas/ReportedPullRequest'
+            risk:
+              $ref: '#/components/schemas/ReportedRisk'
+          additionalProperties: true
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
-        version: 1
-        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
-        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
-        agent_type: review
         status: succeeded
         error: null
         result:
@@ -1492,21 +1649,81 @@ components:
             - repo: Grey-Mother/forge
               number: 87
               verdict: approve
+          artifacts:
+            - type: link
+              name: Review of pull request 87
+              url: https://github.com/Grey-Mother/forge/pull/87
+
+    ReportedReview:
+      type: object
+      description: A review run's verdict on one pull request of the run
+      required:
+        - repo
+        - number
+        - verdict
+      properties:
+        repo:
+          type: string
+          description: owner/name, in any case
+          example: Grey-Mother/forge
+        number:
+          type: integer
+          minimum: 1
+          example: 87
+        verdict:
+          type: string
+          enum: [approve, request_changes, comment]
+          example: approve
+      additionalProperties: false
+
+    ReportedPullRequest:
+      type: object
+      description: A pull request a code run opened; the fields of PullRequest the run sets
+      required:
+        - repo
+        - number
+        - url
+      properties:
+        repo:
+          type: string
+          description: owner/name, in any case; saved lower-cased
+          example: Grey-Mother/forge
+        number:
+          type: integer
+          minimum: 1
+          example: 87
+        url:
+          type: string
+          format: uri
+          pattern: '^https://'
+          example: https://github.com/Grey-Mother/forge/pull/87
+      additionalProperties: false
+
+    ReportedRisk:
+      type: object
+      description: The risk an agent run reports; the fields of Risk, with the reason required
+      required:
+        - level
+        - reason
+      properties:
+        level:
+          $ref: '#/components/schemas/RiskLevel'
+        reason:
+          type: string
+          example: Touches billing
+      additionalProperties: false
 
     RunInput:
       description: >-
         A task built from the ticket (plan runs, and code runs of a ticket that skipped plan), or the
-        output document of the run this run continues from, as that run reported it.
+        output document of the run this run continues from, as that run reported it, with the `id` of
+        each artifact on its `result.artifacts` item.
       anyOf:
         - $ref: '#/components/schemas/PlanRunInput'
         - type: object
           description: An output document
           additionalProperties: true
       example:
-        version: 1
-        run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
-        ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
-        agent_type: plan
         status: succeeded
         error: null
         result:

@@ -28,6 +28,7 @@ import {
   ticketSchema,
   TicketState,
   GateStatus,
+  RunOutcome,
   OverdueRun,
   gateSchema,
   RunReport,
@@ -44,6 +45,7 @@ import { ArtifactRow, TicketArtifactRow } from '../../integrations/postgres/post
 import { GateRow, StationRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { Artifact, toArtifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
@@ -92,6 +94,13 @@ export class TicketsModel {
     });
 
     return result;
+  }
+
+  // NOTE: on this model's connection, so inside `transaction` it reads and writes in the transaction
+  artifacts(): ArtifactsModel {
+    const model: ArtifactsModel = new ArtifactsModel(this.db);
+
+    return model;
   }
 
   /**
@@ -392,6 +401,16 @@ export class TicketsModel {
     const run: Run = this.toRun(row);
 
     return run;
+  }
+
+  // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
+  async getRunOutcome(runId: string): Promise<RunOutcome> {
+    const [outcome]: RunOutcome[] = await this.db
+      .select({ output: stations.output, reason: stations.reason })
+      .from(stations)
+      .where(eq(stations.id, runId));
+
+    return outcome;
   }
 
   /** The output document of the station's latest succeeded run. */

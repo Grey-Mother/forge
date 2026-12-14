@@ -58,6 +58,7 @@ function wire(pg: Postgres, producer: KafkaProducer): Wired {
   const hook: TicketsGitHubHook = new TicketsGitHubHook(ticketsModel, merges);
   const orchestrator: TicketsOrchestrator = new TicketsOrchestrator(
     ticketsModel,
+    ticketsService,
     merges,
     gates,
     hook,

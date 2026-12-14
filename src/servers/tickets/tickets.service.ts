@@ -1,7 +1,8 @@
+import { isEnded, RunArtifact, stationRequestedSchema, TicketList } from './tickets.types';
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
 import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
-import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
+import { Artifact, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -9,7 +10,6 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Artifacts, Headers } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
 import { Pagination } from '../../middlewares/paginate';
-import { Artifact } from '../artifacts/artifacts.types';
 import { pipelineOf } from './tickets.transition';
 import { RiskPipeline } from './tickets.types';
 import { TicketsModel } from './tickets.model';
@@ -106,6 +106,39 @@ export class TicketsService {
   }
 
   /**
+   * Saves the artifacts of a run report and attaches them to the ticket, inside the transaction
+   * that records the report: going over Artifacts.MAX_PER_TICKET throws and rolls it all back.
+   * Returns the report's items in their order, each with the id of the artifact it was saved as.
+   */
+  async saveRunArtifacts(
+    model: TicketsModel,
+    ticketId: string,
+    items: CreateArtifactInput[],
+  ): Promise<RunArtifact[]> {
+    const artifactsModel: ArtifactsModel = model.artifacts();
+    const inUrlOrder: CreateArtifactInput[] = this.uniqueByUrl(items);
+    const saved: Artifact[] = [];
+
+    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
+    for (const item of inUrlOrder) {
+      // NOTE: calls the model directly because it must use the transaction's model
+      const artifact: Artifact = await artifactsModel.createOrGet(item, Artifacts.AGENT_USER_ID);
+
+      await this.attachOnce(model, ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+
+      saved.push(artifact);
+    }
+
+    const asSaved: RunArtifact[] = items.flatMap((item) =>
+      saved
+        .filter(({ url }) => url === item.url)
+        .map(({ id, type, name, url }) => ({ id, type, name, url })),
+    );
+
+    return asSaved;
+  }
+
+  /**
    * Asks forge-controller to deploy an agent for a run that forge has already saved. Keyed by
    * ticket_key, so the events of one ticket go to the same partition.
    */
@@ -167,6 +200,16 @@ export class TicketsService {
 
   private isFull(count: number): boolean {
     return count >= Artifacts.MAX_PER_TICKET;
+  }
+
+  // NOTE: sorted by url, first of each url kept, so every report takes the unique-index locks in one order and cannot deadlock
+  private uniqueByUrl(items: CreateArtifactInput[]): CreateArtifactInput[] {
+    const urls: string[] = [...new Set(items.map(({ url }) => url))].toSorted();
+    const sorted: CreateArtifactInput[] = urls.flatMap(
+      (url) => items.find((item) => item.url === url) ?? [],
+    );
+
+    return sorted;
   }
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan

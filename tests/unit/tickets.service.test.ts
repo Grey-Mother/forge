@@ -1,14 +1,15 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
-import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
@@ -546,5 +547,124 @@ describe('When removing an artifact from a ticket', function () {
     const result: Promise<void> = ticketsService.detachArtifact(ctx);
 
     await expect(result).rejects.toEqual(expected);
+  });
+});
+
+describe('When saving the artifacts of a run report', function () {
+  const createOrGet: Mock = vi.fn();
+  const artifacts: Mock = vi.fn();
+  const hasArtifact: Mock = vi.fn();
+  const attachArtifact: Mock = vi.fn();
+  const countArtifacts: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { createOrGet } as unknown as ArtifactsModel;
+  const model: TicketsModel = {
+    artifacts,
+    hasArtifact,
+    attachArtifact,
+    countArtifacts,
+  } as unknown as TicketsModel;
+
+  const ticketsService: TicketsService = new TicketsService(
+    {} as TicketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+  );
+
+  let item: CreateArtifactInput;
+  let artifact: Artifact;
+  let ticketId: string;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    ticketId = randomUUID();
+    item = buildArtifactInput();
+    artifact = buildArtifact(item);
+
+    artifacts.mockReturnValue(artifactsModel);
+    hasArtifact.mockResolvedValue(false);
+    countArtifacts.mockResolvedValue(0);
+  });
+
+  it('should save a new artifact and attach it, both as the agent', async function () {
+    createOrGet.mockResolvedValue(artifact);
+
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    expect(saved).toEqual([{ id: artifact.id, ...item }]);
+    expect(createOrGet).toHaveBeenCalledWith(item, Artifacts.AGENT_USER_ID);
+    expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+  });
+
+  it('should attach the artifact that already has the url and answer it as saved', async function () {
+    const sent: CreateArtifactInput = { ...item, name: 'Another name' };
+
+    createOrGet.mockResolvedValue(artifact);
+
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [sent]);
+
+    const { id, type, name, url }: Artifact = artifact;
+
+    expect(saved).toEqual([{ id, type, name, url }]);
+    expect(attachArtifact).toHaveBeenCalledWith(ticketId, id, Artifacts.AGENT_USER_ID);
+  });
+
+  it('should save no new link for an artifact the ticket already has', async function () {
+    createOrGet.mockResolvedValue(artifact);
+    hasArtifact.mockResolvedValue(true);
+
+    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    expect(hasArtifact).toHaveBeenCalledWith(ticketId, artifact.id);
+    expect(attachArtifact).not.toHaveBeenCalled();
+  });
+
+  it('should save the items sorted by url, keeping the first of a repeated url, and answer each as saved', async function () {
+    const later: CreateArtifactInput = { ...item, url: `https://b.example.com/${randomUUID()}` };
+    const earlier: CreateArtifactInput = { ...item, url: `https://a.example.com/${randomUUID()}` };
+    const repeat: CreateArtifactInput = { ...later, name: 'Repeat' };
+
+    const earlierArtifact: Artifact = buildArtifact(earlier);
+    const laterArtifact: Artifact = buildArtifact(later);
+
+    createOrGet.mockResolvedValueOnce(earlierArtifact).mockResolvedValueOnce(laterArtifact);
+
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [
+      later,
+      earlier,
+      repeat,
+    ]);
+
+    expect(createOrGet.mock.calls).toEqual([
+      [earlier, Artifacts.AGENT_USER_ID],
+      [later, Artifacts.AGENT_USER_ID],
+    ]);
+    expect(saved).toEqual([
+      { id: laterArtifact.id, ...later },
+      { id: earlierArtifact.id, ...earlier },
+      { id: laterArtifact.id, ...later },
+    ]);
+  });
+
+  it('should reject with ConflictError when the ticket is full', async function () {
+    const expected: ConflictError = new ConflictError(
+      `Ticket '${ticketId}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
+    );
+
+    createOrGet.mockResolvedValue(artifact);
+    countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
+
+    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
+
+    await expect(saved).rejects.toEqual(expected);
+    expect(attachArtifact).not.toHaveBeenCalled();
+  });
+
+  it('should write nothing for an empty list', async function () {
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, []);
+
+    expect(saved).toEqual([]);
+    expect(createOrGet).not.toHaveBeenCalled();
+    expect(attachArtifact).not.toHaveBeenCalled();
   });
 });

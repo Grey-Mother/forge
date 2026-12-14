@@ -27,11 +27,11 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
-- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output (agent pod)
+- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
-- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `200` with the existing one when its `url` is already saved
+- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `409` when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
 - `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
@@ -188,24 +188,48 @@ plan, build and review stations). The pod only reports on that run:
   without running. The
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
   nothing; the last two are logged at `warn`. A run of a done ticket (merged while it was still
-  going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`. A
-  succeeded review without a known verdict (`result.reviews`, each with `repo`, `number` and
-  `verdict`) is recorded as `failed` with reason `invalid review output`; a pull request of the run
-  the review leaves out counts as `request_changes`, so the ticket is not merged. A succeeded code
-  run is recorded as `failed` with reason `invalid code output` when its pull requests
-  (`result.pull_requests`, each with `repo`, a positive `number` and a `url`) are missing, name a
-  repo outside the ticket's `repositories` (case-insensitive), list one twice, or include one
-  another ticket still in the pipeline holds. Either keeps its output and is retried like any
-  failed run. A code run's pull requests are saved, repo lower-cased; one an ended ticket held, or
-  an older run of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk before
-  it moves, so the gates follow the new level; a lower, equal, missing or invalid one is ignored,
-  and an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the
+  going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
+  The shapes of `result.reviews` (each `repo`, a positive `number` and a `verdict` of `approve`,
+  `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
+  `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
+  artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
+  as `failed` with reason `invalid review output`; a pull request of the run the review leaves out
+  counts as `request_changes`, so the ticket is not merged. A succeeded code run is recorded as
+  `failed` with reason `invalid code output` when its pull requests are missing, name a repo
+  outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
+  ticket still in the pipeline holds. Either keeps its output and is retried like any failed run.
+  A code run's pull requests are saved, repo lower-cased; one an ended ticket held, or an older run
+  of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk
+  before it moves, so the gates follow the new level; a lower, equal or missing one is ignored, and
+  an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
-  documents, and a failed query is logged without its params. These routes do not need
-  `X-Request-Id`; forge makes one up when it is missing.
+  documents, and a failed query is logged without its params.
+- **Response:** the `200` of a report is the run (`Run` in the contract): `id`, `ticket_id`,
+  `name`, `attempt`, `status`, `error` (its stored reason, or `null`), `result` (the `result` of
+  its output document as sent, except that each `result.artifacts` item is the artifact as saved:
+  `id`, `type`, `name`, `url`; for a reused url, the saved artifact's values, not the report's; or
+  `null` while it has none) and `created`/`modified`. A report that
+  changes nothing answers the run as it is stored.
+- **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
+  carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules
+  of `POST /v1/artifacts`. Example:
+  `{ "status": "succeeded", "result": { "artifacts": [{ "type": "plan", "name": "Plan", "url": "https://..." }] } }`.
+  In the transaction that records the report, each item is saved as an artifact with `user_id`
+  `*` (the agent), or the artifact that already has its `url` is used and not changed, and it is
+  attached to the ticket unless the ticket has it; the link's `user_id` is `*` too. The list
+  stays in the run's output document, each item with the `id` of the artifact it was saved as;
+  the full artifacts are at `GET /v1/artifacts/:id` and on the ticket. An item that is not valid is a `400`, and so is a `running`
+  report that has `result.artifacts`, an empty list included. A report that would leave the ticket
+  with more than 20 artifacts is a `409`: nothing is saved, the report is not recorded and the run stays open, so
+  the pod can send it again after a person removes artifacts from the ticket. A run that ends
+  after its ticket is done is recorded, so its artifacts are saved too. The rest of `result`, beyond
+  `reviews`, `pull_requests` and `risk` (as above), never answers `400`, and a `result` that is
+  not an object carries no artifacts. No Kafka event is sent for an artifact.
+- **Headers:** both run routes need a non-empty `X-Request-Id`, like the ticket, gate and artifact
+  routes; a call without it is a `400`. They take no `X-User-Id`.
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
@@ -284,9 +308,8 @@ in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the
 - **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and `url`
   (at most 512 characters, starting with `https://`, `http://` or `s3://`) are required; a miss is a
   `400` and nothing is saved. Do not use a presigned S3 link. It expires.
-- **Idempotent on `url`:** `url` is unique and compared as sent, so a different case or a trailing
-  `/` is another `url`. Creating a `url` that is already saved answers `200` with the saved artifact
-  and changes nothing.
+- **Unique `url`:** `url` is unique and compared as sent, so a different case or a trailing `/` is
+  another `url`. Creating a `url` that is already saved answers `409` and changes nothing. A run report that names a saved `url` reuses its artifact instead.
 - **Owner:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.

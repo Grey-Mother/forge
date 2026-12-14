@@ -41,8 +41,9 @@ function stripNulDeep(value: unknown): unknown {
   return value;
 }
 
-function isDocument(value: unknown): value is Record<string, unknown> {
-  const isObject: boolean = typeof value === 'object' && value !== null;
+// NOTE: a JSON object: not null and not a list
+export function isDocument(value: unknown): value is Record<string, unknown> {
+  const isObject: boolean = typeof value === 'object' && value !== null && !Array.isArray(value);
 
   return isObject;
 }
