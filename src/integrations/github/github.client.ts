@@ -1,8 +1,8 @@
-import { AccessToken, GitHubPullRequest, GraphqlResponse, Installation } from './github.types';
+import { GitHubPullRequest, GraphqlResponse, Installation, AccessToken } from './github.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
-import { Common, GitHub, Headers } from '../../helpers/constants';
+import { Headers, Common, GitHub } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
-import { GitHubApp, InstallationToken } from './github.types';
+import { InstallationToken, GitHubApp } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
 import { env } from '../../helpers/env';
@@ -36,7 +36,7 @@ export class GitHubClient {
 
   async getPullRequest(repo: string, number: number): Promise<GitHubPullRequest> {
     const headers: Record<string, string> = await this.authorize();
-    const path: string = `${toRepoPath(repo)}/pulls/${number}`;
+    const path: string = `${toRepoPath(repo)}${GitHub.PULLS_PATH}${number}`;
 
     const { data }: AxiosResponse<GitHubPullRequest> = await this.http.get<GitHubPullRequest>(
       path,
@@ -74,7 +74,7 @@ export class GitHubClient {
   async squashMerge(repo: string, number: number, title: string): Promise<void> {
     const headers: Record<string, string> = await this.authorize();
     const body: Record<string, string> = { merge_method: GitHub.MERGE_METHOD, commit_title: title };
-    const path: string = `${toRepoPath(repo)}/pulls/${number}/merge`;
+    const path: string = `${toRepoPath(repo)}${GitHub.PULLS_PATH}${number}${GitHub.MERGE_PATH}`;
 
     await this.http.put(path, body, { headers });
   }
@@ -82,7 +82,7 @@ export class GitHubClient {
   async closePullRequest(repo: string, number: number): Promise<void> {
     const headers: Record<string, string> = await this.authorize();
     const body: Record<string, string> = { state: GitHub.STATE.CLOSED };
-    const path: string = `${toRepoPath(repo)}/pulls/${number}`;
+    const path: string = `${toRepoPath(repo)}${GitHub.PULLS_PATH}${number}`;
 
     await this.http.patch(path, body, { headers });
   }
@@ -122,9 +122,10 @@ export class GitHubClient {
     const jwt: string = this.signJwt();
     const headers: Record<string, string> = bearer(jwt);
     const installation: number = await this.getInstallationId(headers);
+    const path: string = `${GitHub.APP_PATH}${GitHub.INSTALLATIONS_PATH}${installation}${GitHub.ACCESS_TOKENS_PATH}`;
 
     const { data }: AxiosResponse<AccessToken> = await this.http.post<AccessToken>(
-      `/app/installations/${installation}/access_tokens`,
+      path,
       undefined,
       { headers },
     );
@@ -139,9 +140,12 @@ export class GitHubClient {
 
   // NOTE: GITHUB_ORG is an organization, or a personal account when the org lookup is 404
   private async getInstallationId(headers: Record<string, string>): Promise<number> {
+    const orgPath: string = `${GitHub.ORGS_PATH}${env.GITHUB_ORG}${GitHub.INSTALLATION_PATH}`;
+    const userPath: string = `${GitHub.USERS_PATH}${env.GITHUB_ORG}${GitHub.INSTALLATION_PATH}`;
+
     try {
       const { data: org }: AxiosResponse<Installation> = await this.http.get<Installation>(
-        `/orgs/${env.GITHUB_ORG}/installation`,
+        orgPath,
         { headers },
       );
 
@@ -151,7 +155,7 @@ export class GitHubClient {
     }
 
     const { data: user }: AxiosResponse<Installation> = await this.http.get<Installation>(
-      `/users/${env.GITHUB_ORG}/installation`,
+      userPath,
       { headers },
     );
 
@@ -160,7 +164,8 @@ export class GitHubClient {
 
   private signJwt(): string {
     const nowMs: number = Date.now();
-    const now: number = Math.floor(nowMs / GitHub.MS_PER_S);
+    const nowS: number = nowMs / GitHub.MS_PER_S;
+    const now: number = Math.floor(nowS);
     const header: string = toBase64Url(GitHub.JWT_HEADER);
     const payload: string = toBase64Url({
       iat: now - GitHub.JWT_BACKDATE_S,
@@ -208,10 +213,11 @@ export function toPem(key: string): string {
 function toRepoPath(repo: string): string {
   const separator: number = repo.indexOf(GitHub.REPO_SEPARATOR);
   const rawOwner: string = repo.slice(0, separator);
-  const rawName: string = repo.slice(separator + 1);
+  const nameStart: number = separator + 1;
+  const rawName: string = repo.slice(nameStart);
   const owner: string = encodeURIComponent(rawOwner);
   const name: string = encodeURIComponent(rawName);
-  const path: string = `/repos/${owner}/${name}`;
+  const path: string = `${GitHub.REPOS_PATH}${owner}${GitHub.REPO_SEPARATOR}${name}`;
 
   return path;
 }

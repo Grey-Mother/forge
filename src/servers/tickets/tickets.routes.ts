@@ -1,10 +1,9 @@
-import { TicketsOrchestrator } from './tickets.orchestrator';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
 import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { TicketsService } from './tickets.service';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 import { TicketsModel } from './tickets.model';
 import Router from '@koa/router';
 
@@ -19,10 +18,9 @@ async function context(ctx: Context, next: Next): Promise<void> {
 export function ticketsRouter(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
-  orchestrator: TicketsOrchestrator,
 ): Middleware {
-  const router = new Router({ prefix: '/v1/tickets' });
-  const ticketsController: TicketsController = new TicketsController(ticketsService, orchestrator);
+  const router: Router = new Router({ prefix: '/v1/tickets' });
+  const ticketsController: TicketsController = new TicketsController(ticketsService);
   const ticketById: Middleware = TicketById(ticketsModel);
 
   router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));
@@ -60,5 +58,9 @@ export function ticketsRouter(
     ticketsController.reportRun(ctx),
   );
 
-  return router.routes() as Middleware;
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const routes: Middleware = router.routes() as Middleware;
+
+  return routes;
 }

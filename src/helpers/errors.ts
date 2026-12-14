@@ -1,14 +1,8 @@
 import HttpStatusCodes from 'http-status-codes';
 import { DrizzleQueryError } from 'drizzle-orm';
+import { isObject, isString } from './utils';
 
-/**
- * An error already classified to an HTTP status. Throw these (or the subclasses below)
- * from controllers/services/middleware; the central error handler reads `.statusCode` +
- * `.message` straight onto the response.
- *
- * `message` is client-safe and goes in the response body. `detail` is internal-only (upstream
- * errors, IDs, stack context) — it reaches the logs via pino's `err` serializer, never the client.
- */
+// NOTE: message goes in the response body; detail only reaches the logs, never the client
 export class AppError extends Error {
   constructor(
     readonly statusCode: number,
@@ -55,23 +49,20 @@ export class ConflictError extends AppError {
 export function databaseErrorCode(err: unknown): string | undefined {
   const cause: unknown = err instanceof DrizzleQueryError ? err.cause : err;
 
-  if (typeof cause !== 'object' || cause === null || !('code' in cause)) return undefined;
+  if (!isObject(cause) || !('code' in cause)) return undefined;
 
-  const { code } = cause;
+  const { code }: { code: unknown } = cause;
 
-  if (typeof code !== 'string') return undefined;
+  if (!isString(code)) return undefined;
 
   return code;
 }
 
-/**
- * A failed query's message and params carry the values it wrote, such as a run's whole output
- * document. Log its query text and the database's own error instead, without the params.
- */
+// NOTE: a failed query's params carry the values it wrote, so only its text and cause are logged
 export function toLoggable(err: unknown): unknown {
   if (!(err instanceof DrizzleQueryError)) return err;
 
-  const { query, cause } = err;
+  const { query, cause }: DrizzleQueryError = err;
   const loggable: object = {
     type: DrizzleQueryError.name,
     query,

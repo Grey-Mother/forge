@@ -1,11 +1,13 @@
-import { ArtifactFilters, ArtifactPage, CreateArtifactInput } from './artifacts.types';
+import { CreateArtifactInput, CountedArtifact, ArtifactFilters } from './artifacts.types';
+import { DeletedArtifact, ArtifactUrlSet, ArtifactPage } from './artifacts.types';
 import { artifacts } from '../../integrations/postgres/postgres.definitions';
-import { Artifact, DeletedArtifact, toArtifact } from './artifacts.types';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { and, asc, desc, eq, SQL, sql } from 'drizzle-orm';
+import { desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
+import { toArtifact } from '../../helpers/utils';
 import { PgColumn } from 'drizzle-orm/pg-core';
+import { Artifact } from './artifacts.types';
 import { randomUUID } from 'crypto';
 
 export class ArtifactsModel {
@@ -30,7 +32,7 @@ export class ArtifactsModel {
   async createOrGet(input: CreateArtifactInput, user_id: string): Promise<Artifact> {
     const id: string = randomUUID();
     const created: number = Date.now();
-    const set: { url: SQL } = { url: sql`excluded.url` };
+    const set: ArtifactUrlSet = { url: sql`excluded.url` };
 
     const [row]: ArtifactRow[] = await this.db
       .insert(artifacts)
@@ -61,7 +63,7 @@ export class ArtifactsModel {
     const byColumn: SQL = order(column);
     const byId: SQL = order(artifacts.id);
 
-    const rows: { artifact: ArtifactRow; total: number }[] = await this.db
+    const rows: CountedArtifact[] = await this.db
       .select({ artifact: artifacts, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(artifacts)
       .where(where)
@@ -98,11 +100,15 @@ export class ArtifactsModel {
   }
 
   private isModified(sortBy: string): boolean {
-    return sortBy === 'modified';
+    const isModified: boolean = sortBy === 'modified';
+
+    return isModified;
   }
 
   private isAsc(sort: SortOrder): boolean {
-    return sort === 'asc';
+    const isAsc: boolean = sort === 'asc';
+
+    return isAsc;
   }
 
   private toWhere(filters: ArtifactFilters): SQL | undefined {

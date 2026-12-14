@@ -1,10 +1,7 @@
-import {
-  createArtifactSchema,
-  CreateArtifactInput,
-  artifactSchema,
-  Artifact,
-} from '../artifacts/artifacts.types';
-import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
+import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
@@ -50,15 +47,6 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
-/*
-  NOTE: glossary
-  - A run is one attempt of a station on a ticket. It is a row of the `stations` table, a
-    `StationRecord` on the ticket, and its id is the run_id the agent pod reports on.
-  - A station is where a ticket is (`Station`); an agent station is one an agent runs
-    (`AgentStation`: plan, build, review). The agent type is the kind of agent the pod deploys for
-    it (`AgentType`: plan, code, review), so the build station runs the code agent.
- */
-
 // NOTE: the stations an agent runs, and the agent type that runs each; forge owns this mapping
 export const STATION_AGENT_TYPES = {
   plan: 'plan',
@@ -67,25 +55,6 @@ export const STATION_AGENT_TYPES = {
 } as const satisfies Partial<Record<Station, AgentType>>;
 
 export type AgentStation = keyof typeof STATION_AGENT_TYPES;
-
-// NOTE: the station whose latest succeeded output a run of this station starts from
-export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
-  build: 'plan',
-  review: 'build',
-};
-
-// NOTE: the station a ticket waits at while a gate of this kind is open
-export const GATE_STATIONS: Record<GateKind, Station> = {
-  plan_approval: 'plan',
-  code_review: 'review',
-};
-
-export function isEnded(status: RunStatus): status is EndedRunStatus {
-  const endedStatuses: readonly RunStatus[] = ENDED_RUN_STATUSES;
-  const ended: boolean = endedStatuses.includes(status);
-
-  return ended;
-}
 
 // NOTE: one record per run, that is one attempt of a station on the ticket; its id is the run_id
 export const stationRecordSchema = z
@@ -144,7 +113,7 @@ export const ticketPullRequestSchema = z
 
 export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
 
-// Do not use ZodObject as a type here, so ticketSchema keeps its full inferred type
+// NOTE: not typed as ZodObject, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
     id: z.uuid(),
@@ -202,6 +171,11 @@ export const ticketFiltersSchema = z.object({
 
 export type TicketFilters = z.infer<typeof ticketFiltersSchema>;
 
+export interface TicketPage {
+  data: TicketSummary[];
+  total: number;
+}
+
 export interface TicketList {
   metadata: {
     limit: number;
@@ -256,8 +230,7 @@ export const stationRequestedSchema = z
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
 
-// NOTE: mirrors RunReport in swagger.yaml, which already validated the body. The output document is
-// stored whole, so the agent can add fields without a change here.
+// NOTE: mirrors RunReport in swagger.yaml; stored whole, so the agent can add fields without a change here
 export const runReportSchema = z
   .object({
     status: z.enum(RUN_STATUSES).exclude(['requested']),
@@ -281,10 +254,7 @@ export interface RunReport {
   reason?: string;
 }
 
-// NOTE: mirrors ReportedReview, ReportedPullRequest and ReportedRisk in swagger.yaml, which already
-// validated them; parsing only narrows the type, and fails only when the result does not have them
-
-// NOTE: a review run's verdict on one pull request of the run
+// NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
 export const pullRequestReviewSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -292,15 +262,6 @@ export const pullRequestReviewSchema = z.object({
 });
 
 export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
-
-// NOTE: the verdict of a pull request of the run the review left out: not approved
-export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
-// NOTE: how bad a verdict is; a pull request reviewed twice takes its worst
-export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
-  approve: 0,
-  comment: 1,
-  request_changes: 2,
-};
 
 // NOTE: the part of a review run's output forge reads: one verdict per pull request
 export const reviewOutputSchema = z
@@ -346,14 +307,13 @@ export type RunInput = PlanRunInput | Record<string, unknown>;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
-// NOTE: a run with its times, as the orchestrator reads it: it starts at `created`, and `modified` is
-// when its status last moved
+// NOTE: a run starts at created, and modified is when its status last moved
 export interface Run extends StationRecord {
   created: number;
   modified: number;
 }
 
-// NOTE: a ticket inside an orchestrator transaction, locked or just created, with its runs' times
+// NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
   stations: Run[];
 }
@@ -502,3 +462,34 @@ export interface Cutoffs {
   requested: number;
   running: number;
 }
+
+export type RunColumns = Pick<
+  StationRow,
+  'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
+>;
+
+export interface TicketWithGate {
+  ticket: TicketRow;
+  gate: GateRow | null;
+}
+
+export interface CountedTicket extends TicketWithGate {
+  total: number;
+}
+
+// NOTE: an artifact row of a join with ticket_artifacts
+export interface JoinedArtifact {
+  artifact: ArtifactRow;
+}
+
+// NOTE: a pull request row of a join with tickets
+export interface JoinedPullRequest {
+  pull_requests: PullRequestRow;
+}
+
+// NOTE: the id of a webhook delivery an insert saved
+export interface SavedDelivery {
+  id: string;
+}
+
+export type LatestRun = Pick<StationRow, 'id' | 'output'>;

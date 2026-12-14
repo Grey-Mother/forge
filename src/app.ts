@@ -1,4 +1,3 @@
-import { TicketsOrchestrator } from './servers/tickets/tickets.orchestrator';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { TicketsService } from './servers/tickets/tickets.service';
@@ -10,15 +9,15 @@ import { healthRouter } from './servers/health/health.routes';
 import { gatesRouter } from './servers/gates/gates.routes';
 import { hooksRouter } from './servers/hooks/hooks.routes';
 import { errorHandler } from './middlewares/error-handler';
-import { contextMiddleware } from './middlewares/context';
-import { Runs } from './helpers/constants';
+import { Common, Runs } from './helpers/constants';
+import { context } from './middlewares/context';
 import { logger } from './helpers/logger';
 import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
 import { env } from './helpers/env';
 import Koa from 'koa';
 
-['unhandledRejection', 'uncaughtException'].forEach((event: string): void => {
+Common.PROCESS_ERROR_EVENTS.forEach((event: string): void => {
   process.on(event, (err: unknown): void => {
     if (!env.EXIT_ON_PROCESS_ERROR) {
       logger.fatal({ err }, `${event} detected; staying alive...`);
@@ -35,24 +34,23 @@ import Koa from 'koa';
 async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
-  orchestrator: TicketsOrchestrator,
   artifactsModel: ArtifactsModel,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
-  const app = new Koa();
+  const app: Koa = new Koa();
 
   app.use(koaPinoLogger());
   app.use(errorHandler());
   app.use(metrics());
-  app.use(contextMiddleware());
+  app.use(context());
   // NOTE: the limit is the run report's, the largest body forge accepts
   app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
 
   app.use(healthRouter());
-  app.use(ticketsRouter(ticketsModel, ticketsService, orchestrator));
-  app.use(gatesRouter(ticketsModel, orchestrator));
-  app.use(hooksRouter(orchestrator));
+  app.use(ticketsRouter(ticketsModel, ticketsService));
+  app.use(gatesRouter(ticketsModel, ticketsService));
+  app.use(hooksRouter(ticketsService));
   app.use(artifactsRouter(artifactsModel));
 
   return app;

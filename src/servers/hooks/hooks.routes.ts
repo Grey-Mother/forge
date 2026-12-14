@@ -1,11 +1,12 @@
-import { TicketsOrchestrator } from '../tickets/tickets.orchestrator';
-import { json } from '../../middlewares/github-body';
-import { Common, Headers } from '../../helpers/constants';
+import { TicketsService } from '../tickets/tickets.service';
 import { signature } from '../../middlewares/signature';
+import { json } from '../../middlewares/github-body';
 import { validate } from '../../middlewares/swagger';
 import { HooksController } from './hooks.controller';
-import { Context, Middleware, Next } from 'koa';
+import { Headers } from '../../helpers/constants';
+import { Middleware, Context, Next } from 'koa';
 import { HooksService } from './hooks.service';
+import { isSent } from '../../helpers/utils';
 import Router from '@koa/router';
 
 // NOTE: GitHub sends no X-Request-Id: its delivery id is the request id, set first for every log
@@ -20,15 +21,9 @@ async function context(ctx: Context, next: Next): Promise<void> {
   await next();
 }
 
-function isSent(header: string): boolean {
-  const sent: boolean = header !== Common.EMPTY_STRING;
-
-  return sent;
-}
-
-export function hooksRouter(orchestrator: TicketsOrchestrator): Middleware {
+export function hooksRouter(ticketsService: TicketsService): Middleware {
   const router: Router = new Router({ prefix: '/v1/hooks' });
-  const hooksService: HooksService = new HooksService(orchestrator);
+  const hooksService: HooksService = new HooksService(ticketsService);
   const hooksController: HooksController = new HooksController(hooksService);
 
   // NOTE: signature, then JSON, then validate: unsigned junk is 401, not 400
@@ -36,6 +31,8 @@ export function hooksRouter(orchestrator: TicketsOrchestrator): Middleware {
     hooksController.receiveGitHub(ctx),
   );
 
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const routes: Middleware = router.routes() as Middleware;
 
   return routes;

@@ -18,15 +18,15 @@ interface Options {
 
 let inProgress: boolean = false;
 
-/**
- * Last-resort handler for the two fire-and-forget entry points below. Both own an `exit()` call,
- * so a rejection that escapes them would leave the process alive holding open connections until
- * the orchestrator SIGKILLs it — the exact failure graceful shutdown exists to prevent.
- */
-function exitOnShutdownFailure(err: unknown): void {
-  logger.error({ err }, 'Graceful shutdown failed; forcing exit...');
+// NOTE: a rejection escaping a fire-and-forget shutdown would keep the process alive until SIGKILL
+async function exitOnShutdownFailure(shutdownTask: Promise<void>): Promise<void> {
+  try {
+    await shutdownTask;
+  } catch (err) {
+    logger.error({ err }, 'Graceful shutdown failed; forcing exit...');
 
-  exit(1);
+    exit(1);
+  }
 }
 
 export function register(opts: Options): void {
@@ -36,7 +36,7 @@ export function register(opts: Options): void {
     process.on(event.toUpperCase(), (): void => {
       logger.info(`Server received an '${event}' event...`);
 
-      shutdown(opts).catch(exitOnShutdownFailure);
+      void exitOnShutdownFailure(shutdown(opts));
     });
   });
 }
@@ -50,7 +50,7 @@ export async function shutdown(opts: Options): Promise<void> {
 
   inProgress = true;
 
-  const { server, forceShutdownTimeout, shutdownDelay, clients } = opts;
+  const { server, forceShutdownTimeout, shutdownDelay, clients }: Options = opts;
 
   logger.info(`Starting graceful shutdown...`);
   logger.info(`Waiting ${shutdownDelay}ms before shutdown...`);
@@ -59,24 +59,20 @@ export async function shutdown(opts: Options): Promise<void> {
 
   logger.info('Closing the HTTP server...');
 
-  // Cancels the force-shutdown backstop, so clients aren't closed by both paths.
+  // NOTE: cancels the force-shutdown backstop, so clients are not closed by both paths
   const forceShutdown: AbortController = new AbortController();
 
-  /*
-    Stops the server from accepting new connections and keeps existing connections.
-    This function is asynchronous, the server is finally closed when all connections are ended and
-    the server emits a 'close' event. The callback runs once the 'close' event occurs.
-   */
+  // NOTE: the callback runs on 'close', once every existing connection has ended
   server.close((err: Error | undefined): void => {
     forceShutdown.abort();
 
-    onServerClosed(err, clients).catch(exitOnShutdownFailure);
+    void exitOnShutdownFailure(onServerClosed(err, clients));
   });
 
   await forceCloseAfterTimeout(forceShutdownTimeout, clients, forceShutdown.signal);
 }
 
-// Backstop: if the server hasn't closed within the timeout, close clients and force-exit.
+// NOTE: the backstop when the server does not close within the timeout
 async function forceCloseAfterTimeout(
   forceShutdownTimeout: number | undefined,
   clients: Client[],
@@ -89,7 +85,7 @@ async function forceCloseAfterTimeout(
   try {
     await setTimeout(forceShutdownTimeout, undefined, { signal });
   } catch {
-    // Aborted: the HTTP server closed in time and owns the shutdown from here.
+    // NOTE: aborted: the HTTP server closed in time and owns the shutdown from here
     return;
   }
 
@@ -101,7 +97,7 @@ async function forceCloseAfterTimeout(
 }
 
 async function onServerClosed(err: Error | undefined, clients: Client[]): Promise<void> {
-  if (err !== undefined) {
+  if (err) {
     logger.error({ err }, 'Failed to close HTTP server...');
     await closeClients(clients);
 
@@ -121,12 +117,11 @@ export async function closeClients(clients: Client[] = []): Promise<void> {
 
   logger.info(`Closing clients...`);
 
-  // Sort clients by shutdownPriority ascending (1 = highest priority)
-  const sortedClients: Client[] = sortClientsByShutdownPriority(clients);
+  const sortedClients: Client[] = sortByPriority(clients);
 
   for (const client of sortedClients) {
     try {
-      // Sequential on purpose: clients must close in priority order, not in parallel.
+      // NOTE: sequential on purpose: clients close in priority order, not in parallel
       await client.close();
     } catch (err) {
       logger.error({ err }, `Failed to close client...`);
@@ -134,8 +129,10 @@ export async function closeClients(clients: Client[] = []): Promise<void> {
   }
 }
 
-export function sortClientsByShutdownPriority(clients: Client[]): Client[] {
-  return [...clients].toSorted(
+export function sortByPriority(clients: Client[]): Client[] {
+  const sorted: Client[] = clients.toSorted(
     (clientA: Client, clientB: Client) => clientA.shutdownPriority - clientB.shutdownPriority,
   );
+
+  return sorted;
 }

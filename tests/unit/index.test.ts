@@ -16,13 +16,9 @@ vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
 vi.mock('../../src/integrations/postgres', () => ({ Pg }));
 vi.mock('../../src/servers/artifacts/artifacts.model', () => ({ ArtifactsModel: vi.fn() }));
 vi.mock('../../src/servers/tickets/tickets.model', () => ({ TicketsModel: vi.fn() }));
-vi.mock('../../src/servers/tickets/tickets.service', () => ({ TicketsService: vi.fn() }));
 vi.mock('../../src/integrations/github/github.client', () => ({ GitHubClient: vi.fn() }));
-vi.mock('../../src/servers/tickets/tickets.pull-requests', () => ({
-  TicketsPullRequests: vi.fn(),
-}));
-vi.mock('../../src/servers/tickets/tickets.orchestrator', () => ({
-  TicketsOrchestrator: vi.fn(function () {
+vi.mock('../../src/servers/tickets/tickets.service', () => ({
+  TicketsService: vi.fn(function () {
     return orchestrator;
   }),
 }));

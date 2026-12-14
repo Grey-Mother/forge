@@ -1,4 +1,4 @@
-import { Kafka } from '../../helpers/constants';
+import { ShutdownPriorities, Kafka } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { env } from '../../helpers/env';
 import * as KafkaJS from 'kafkajs';
@@ -7,10 +7,11 @@ import os from 'os';
 export class KafkaProducer {
   private readonly producer: KafkaJS.Producer;
   private readonly admin: KafkaJS.Admin;
-  readonly shutdownPriority: number = 4;
+  readonly shutdownPriority: number = ShutdownPriorities.KAFKA;
 
   constructor() {
-    const { producer, admin } = this.getProducerAndAdmin();
+    const { producer, admin }: { producer: KafkaJS.Producer; admin: KafkaJS.Admin } =
+      this.getProducerAndAdmin();
 
     this.producer = producer;
     this.admin = admin;
@@ -19,9 +20,10 @@ export class KafkaProducer {
   async connect(): Promise<void> {
     try {
       await this.admin.connect();
+      // NOTE: throws when the topic does not exist
       await this.admin.fetchTopicMetadata({
         topics: [env.KAFKA_STATION_REQUESTED_TOPIC],
-      }); // Throws an error if the topic does not exist
+      });
 
       await this.producer.connect();
 
@@ -51,27 +53,37 @@ export class KafkaProducer {
   }
 
   async send(record: KafkaJS.ProducerRecord): Promise<KafkaJS.RecordMetadata[]> {
-    return this.producer.send(record);
+    const metadata: KafkaJS.RecordMetadata[] = await this.producer.send(record);
+
+    return metadata;
   }
 
   async sendBatch(batch: KafkaJS.ProducerBatch): Promise<KafkaJS.RecordMetadata[]> {
-    return this.producer.sendBatch(batch);
+    const metadata: KafkaJS.RecordMetadata[] = await this.producer.sendBatch(batch);
+
+    return metadata;
   }
 
   private getProducerAndAdmin(): { producer: KafkaJS.Producer; admin: KafkaJS.Admin } {
-    // Extracts the unique pod hash suffix from the hostname (e.g. "82w52")
-    const podSuffix = os.hostname().split('-').pop() as string;
-    const clientId = `${env.APP_NAME}-${podSuffix}`;
-    const kafka = new KafkaJS.Kafka({
+    const hostname: string = os.hostname();
+    const suffixStart: number = hostname.lastIndexOf(Kafka.HOSTNAME_SEPARATOR) + 1;
+    const podSuffix: string = hostname.slice(suffixStart);
+    const clientId: string = `${env.APP_NAME}${Kafka.HOSTNAME_SEPARATOR}${podSuffix}`;
+    const brokers: string[] = env.KAFKA_HOST.split(Kafka.BROKER_SEPARATOR);
+    const kafka: KafkaJS.Kafka = new KafkaJS.Kafka({
       clientId,
-      brokers: env.KAFKA_HOST.split(','),
+      brokers,
       logLevel: KafkaJS.logLevel.INFO,
     });
 
-    return {
-      // The boot check guards the topic; a send must not recreate it.
-      producer: kafka.producer({ allowAutoTopicCreation: false, retry: Kafka.PRODUCER_RETRY }),
-      admin: kafka.admin(),
-    };
+    // NOTE: the boot check guards the topic; a send must not recreate it
+    const producer: KafkaJS.Producer = kafka.producer({
+      allowAutoTopicCreation: false,
+      retry: Kafka.PRODUCER_RETRY,
+    });
+
+    const admin: KafkaJS.Admin = kafka.admin();
+
+    return { producer, admin };
   }
 }

@@ -1,5 +1,5 @@
-import { CreateArtifactInput, createArtifactSchema } from './artifacts.types';
-import { ArtifactFilters, artifactFiltersSchema } from './artifacts.types';
+import { createArtifactSchema, CreateArtifactInput } from './artifacts.types';
+import { artifactFiltersSchema, ArtifactFilters } from './artifacts.types';
 import { ArtifactsService } from './artifacts.service';
 import HttpStatusCodes from 'http-status-codes';
 import { Artifact } from './artifacts.types';

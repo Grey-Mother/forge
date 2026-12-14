@@ -1,22 +1,8 @@
-import {
-  uniqueIndex,
-  primaryKey,
-  pgSequence,
-  pgTable,
-  boolean,
-  integer,
-  varchar,
-  bigint,
-  unique,
-  index,
-  jsonb,
-  text,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
+import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
-// NOTE: project_id, pipeline_id and config_version carry no foreign keys until those tables exist.
-// Enum-like columns are text; the allowed values are enforced by the OpenAPI contract.
+// NOTE: no foreign keys on project_id, pipeline_id, config_version until those tables exist
 export const tickets = pgTable('tickets', {
   id: uuid('id').primaryKey(),
   key: text('key').notNull().unique(),
@@ -41,15 +27,10 @@ export const tickets = pgTable('tickets', {
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
 
-// The number in a ticket key. A failed insert still uses its number, so keys can have gaps.
+// NOTE: a failed insert still uses its number, so ticket keys can have gaps
 export const ticketsKeySeq = pgSequence('tickets_key_seq');
 
-// One row per run: an attempt of a station on a ticket, and its id is the run_id. One agent pod covers
-// all the ticket's repositories. `output` is the agent's output document and `reason` why the run did
-// not succeed. Status moves requested -> running -> succeeded | incomplete | failed.
-// NOTE: a run starts at `created` and ends at `modified` once its status is terminal, so nothing may
-// update a finished row; that is also what makes a repeated report a no-op. Add an `ended` column if
-// that stops holding.
+// NOTE: a run ends at modified once terminal, so nothing updates a finished row (a repeated report no-ops)
 export const stations = pgTable(
   'stations',
   {
@@ -67,16 +48,14 @@ export const stations = pgTable(
   },
   (table) => [
     unique().on(table.ticket_id, table.name, table.attempt),
-    // NOTE: one open run per ticket; also the sweep's lookup of open runs. The planner uses a partial
-    // index only with a custom plan, so a named prepared statement (.prepare) would not use it.
+    // NOTE: one open run per ticket; a prepared statement (.prepare) would not use this partial index
     uniqueIndex('stations_open_run_idx')
       .on(table.ticket_id)
       .where(sql`${table.status} in ('requested', 'running')`),
   ],
 );
 
-// A human decision point on a ticket: kind plan_approval | code_review, status open | approved |
-// rejected | changes_requested. decided_by, decided and comment are set once it is decided.
+// NOTE: decided_by, decided and comment stay null until the gate is decided
 export const gates = pgTable(
   'gates',
   {
@@ -106,8 +85,7 @@ export const gates = pgTable(
   ],
 );
 
-// A pull request a code run opened, one per repository. repo is stored lower-case, since GitHub names
-// are case-insensitive. A pull request a later run reports again moves to that run.
+// NOTE: repo is stored lower-case, since GitHub names are case-insensitive
 export const pullRequests = pgTable(
   'pull_requests',
   {
@@ -157,8 +135,6 @@ export const artifacts = pgTable('artifacts', {
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
 
-// One row per link between a ticket and an artifact; `created` is when it was attached and orders a
-// ticket's artifacts. `user_id` is the user who attached it.
 // NOTE: artifact_id has no cascade on purpose, so Postgres refuses to delete an attached artifact
 export const ticketArtifacts = pgTable(
   'ticket_artifacts',

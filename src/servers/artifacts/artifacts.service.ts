@@ -1,6 +1,6 @@
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
 import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
-import { Artifact, ArtifactPage, CreateArtifactInput } from './artifacts.types';
+import { CreateArtifactInput, ArtifactPage, Artifact } from './artifacts.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { ArtifactFilters, ArtifactList } from './artifacts.types';
 import { Pagination } from '../../middlewares/paginate';
