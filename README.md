@@ -620,6 +620,10 @@ pnpm start # in another terminal
 pnpm integration-tests
 ```
 
+### Postman
+
+`scripts/postman/` holds a Postman collection that walks a ticket through the state machine by hand, at any risk level: you play the agent pod and the person at the gates. See [its README](scripts/postman/README.md).
+
 ### Linting & formatting:
 
 ```bash
