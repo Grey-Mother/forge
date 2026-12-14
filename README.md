@@ -91,7 +91,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 
 ## Orchestrator
 
-`src/servers/tickets/tickets.orchestrator.ts` is the only code that moves a ticket past `ready`. It has
+`TicketsService` (`src/servers/tickets/tickets.service.ts`) is the only code that moves a ticket past `ready`. It has
 two parts:
 
 - **`transition(state, input)`**: a pure state machine over built-in defaults (`PIPELINE_DEFAULTS`,
@@ -843,7 +843,7 @@ src/
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, list, getById, deleteById, run input and reports): routes, controller, service, model, types, orchestrator
+    tickets/             # /v1/tickets (create, list, getById, deleteById, run input and reports): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
