@@ -1,4 +1,9 @@
-import { Artifact, artifactSchema, createArtifactSchema } from '../artifacts/artifacts.types';
+import {
+  CreateArtifactInput,
+  createArtifactSchema,
+  artifactSchema,
+  Artifact,
+} from '../artifacts/artifacts.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
@@ -458,8 +463,28 @@ export interface DecidedGate {
   applied: Applied;
 }
 
+// NOTE: an item of a stored `result.artifacts`: the report's item, with the id of the artifact it was saved as
+export interface RunArtifact extends CreateArtifactInput {
+  id: string;
+}
+
+// NOTE: what a run's row keeps of its reports; null or absent when it has none
+export interface RunOutcome {
+  output?: Record<string, unknown> | null;
+  reason?: string | null;
+}
+
+// NOTE: a run as PATCH /v1/tickets/{id}/runs/{run_id} answers it (Run in swagger.yaml)
+export interface RunResource extends StationRecord {
+  ticket_id: string;
+  error: string | null;
+  result: Record<string, unknown> | null;
+  created: string;
+  modified: string;
+}
+
 export interface Recorded {
-  run: StationRecord;
+  run: RunResource;
   // NOTE: false when the report was a no-op: a repeat, an ended run or a cancelled ticket
   changed: boolean;
   applied?: Applied;

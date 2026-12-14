@@ -1,9 +1,9 @@
-import { Recorded, Run, RunReportBody } from '../../src/servers/tickets/tickets.types';
+import { Recorded, RunReportBody, RunResource } from '../../src/servers/tickets/tickets.types';
 import { TicketsOrchestrator } from '../../src/servers/tickets/tickets.orchestrator';
 import { TicketsController } from '../../src/servers/tickets/tickets.controller';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import HttpStatusCodes from 'http-status-codes';
-import { buildRun } from '../utils/builders';
+import { randomUUID } from 'crypto';
 import { Context } from 'koa';
 import { vi } from 'vitest';
 
@@ -25,9 +25,20 @@ describe('When a run reports', function () {
   });
 
   it('should pass the parsed body on and answer the run only', async function () {
-    const { id, name, status, attempt }: Run = buildRun({ status: 'succeeded' });
-    const recorded: Recorded = { run: { id, name, status, attempt }, changed: true };
+    const now: string = new Date().toISOString();
     const body: RunReportBody = { status: 'succeeded', result: { artifacts: [] } };
+    const run: RunResource = {
+      id: randomUUID(),
+      ticket_id: randomUUID(),
+      name: 'plan',
+      attempt: 1,
+      status: 'succeeded',
+      error: null,
+      result: { artifacts: [] },
+      created: now,
+      modified: now,
+    };
+    const recorded: Recorded = { run, changed: true };
     const ctx = { request: { body } } as unknown as Context;
 
     reportRun.mockResolvedValue(recorded);

@@ -1,8 +1,8 @@
 import { Artifact, CreateArtifactInput, CreatedArtifact } from '../artifacts/artifacts.types';
+import { isEnded, RunArtifact, stationRequestedSchema, TicketList } from './tickets.types';
 import { StationRecord, StationRequested, Ticket, TicketFilters } from './tickets.types';
 import { AttachArtifactInput, AttachedArtifact, PipelineTicket } from './tickets.types';
 import { AgentStation, INPUT_STATIONS, PlanRunInput, RunInput } from './tickets.types';
-import { isEnded, stationRequestedSchema, TicketList } from './tickets.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { GateRow } from '../../integrations/postgres/postgres.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -110,14 +110,16 @@ export class TicketsService {
   /**
    * Saves the artifacts of a run report and attaches them to the ticket, inside the transaction
    * that records the report: going over Artifacts.MAX_PER_TICKET throws and rolls it all back.
+   * Returns the report's items in their order, each with the id of the artifact it was saved as.
    */
   async saveRunArtifacts(
     model: TicketsModel,
     ticketId: string,
     items: CreateArtifactInput[],
-  ): Promise<void> {
+  ): Promise<RunArtifact[]> {
     const artifactsModel: ArtifactsModel = model.artifacts();
     const inUrlOrder: CreateArtifactInput[] = this.uniqueByUrl(items);
+    const saved: Artifact[] = [];
 
     // NOTE: sequential on purpose: the rows are written on the transaction's one connection
     for (const item of inUrlOrder) {
@@ -128,7 +130,15 @@ export class TicketsService {
       );
 
       await this.attachOnce(model, ticketId, artifact.id, Artifacts.AGENT_USER_ID);
+
+      saved.push(artifact);
     }
+
+    const withIds: RunArtifact[] = items.flatMap((item) =>
+      saved.filter(({ url }) => url === item.url).map(({ id }) => ({ id, ...item })),
+    );
+
+    return withIds;
   }
 
   /**

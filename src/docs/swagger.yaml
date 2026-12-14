@@ -355,6 +355,14 @@ paths:
         `result.artifacts`, an empty list included. 409 when the report would leave the ticket with
         more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
         A run of a done ticket is recorded, so its artifacts are saved too.
+
+        The response is the run: the fields the report sends under the same names (`status`,
+        `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, null
+        when it has none. `result` is the stored `result`, as sent, null while the run has no output
+        or when the result is not an object; each item of `result.artifacts` carries the `id` of the
+        artifact it was saved as, and the output document the next run reads carries it too. The
+        full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
+        nothing answers the run as it is stored.
       tags:
         - Tickets
       parameters:
@@ -369,11 +377,7 @@ paths:
               $ref: '#/components/schemas/RunReport'
       responses:
         '200':
-          description: The run after the report
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StationRecord'
+          $ref: '#/components/responses/Run'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -782,6 +786,13 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Gate'
+
+    Run:
+      description: The run after the report
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Run'
 
     DecidedGate:
       description: The gate with its decision; its ticket has moved on
@@ -1461,6 +1472,97 @@ components:
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+      additionalProperties: false
+
+    Run:
+      type: object
+      description: >-
+        One run as its report changed it: the fields of RunReport forge keeps (`status`, `error`,
+        `result`) and the fields forge sets.
+      required:
+        - id
+        - ticket_id
+        - name
+        - attempt
+        - status
+        - error
+        - result
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The run_id
+          example: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+        ticket_id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        name:
+          $ref: '#/components/schemas/Station'
+        attempt:
+          type: integer
+          minimum: 1
+          description: Counts up each time the ticket loops back to this station
+          example: 1
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        error:
+          type: string
+          nullable: true
+          description: Why the run did not succeed, cut to 2,000 characters; null when it has no reason
+          example: null
+        result:
+          type: object
+          nullable: true
+          description: >-
+            The `result` of the run's output document, as sent; null while the run has no output or
+            when the result is not an object.
+          properties:
+            artifacts:
+              type: array
+              description: The report's artifacts, each with the id of the artifact it was saved as
+              items:
+                $ref: '#/components/schemas/RunArtifact'
+          additionalProperties: true
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          description: When the run's status last moved
+          example: '2026-12-08T10:25:00.000Z'
+      additionalProperties: false
+
+    RunArtifact:
+      type: object
+      description: An item of a report's `result.artifacts`, with the id of the artifact it was saved as
+      required:
+        - id
+        - type
+        - name
+        - url
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: ID of the artifact, at `GET /v1/artifacts/{id}`
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        url:
+          type: string
+          maxLength: 512
+          pattern: '^(https|http|s3)://'
+          example: https://docs.example.com/plans/checkout-flag
       additionalProperties: false
 
     RunStatus:

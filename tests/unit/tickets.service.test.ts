@@ -1,8 +1,8 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
-import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -599,19 +599,23 @@ describe('When saving the artifacts of a run report', function () {
   it('should save a new artifact and attach it, both as the agent', async function () {
     create.mockResolvedValue(artifact);
 
-    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [item]);
 
+    expect(saved).toEqual([{ id: artifact.id, ...item }]);
     expect(create).toHaveBeenCalledWith(item, Artifacts.AGENT_USER_ID);
     expect(getByUrl).not.toHaveBeenCalled();
     expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
   });
 
   it('should attach the artifact that already has the url', async function () {
+    const sent: CreateArtifactInput = { ...item, name: 'Another name' };
+
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(artifact);
 
-    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [sent]);
 
+    expect(saved).toEqual([{ id: artifact.id, ...sent }]);
     expect(getByUrl).toHaveBeenCalledWith(item.url);
     expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
   });
@@ -626,18 +630,30 @@ describe('When saving the artifacts of a run report', function () {
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
-  it('should save the items sorted by url, keeping the first of a repeated url', async function () {
+  it('should save the items sorted by url, keeping the first of a repeated url, and answer each with its id', async function () {
     const later: CreateArtifactInput = { ...item, url: `https://b.example.com/${randomUUID()}` };
     const earlier: CreateArtifactInput = { ...item, url: `https://a.example.com/${randomUUID()}` };
     const repeat: CreateArtifactInput = { ...later, name: 'Repeat' };
 
-    create.mockImplementation(async (input: CreateArtifactInput) => buildArtifact(input));
+    const earlierArtifact: Artifact = buildArtifact(earlier);
+    const laterArtifact: Artifact = buildArtifact(later);
 
-    await ticketsService.saveRunArtifacts(model, ticketId, [later, earlier, repeat]);
+    create.mockResolvedValueOnce(earlierArtifact).mockResolvedValueOnce(laterArtifact);
+
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [
+      later,
+      earlier,
+      repeat,
+    ]);
 
     expect(create.mock.calls).toEqual([
       [earlier, Artifacts.AGENT_USER_ID],
       [later, Artifacts.AGENT_USER_ID],
+    ]);
+    expect(saved).toEqual([
+      { id: laterArtifact.id, ...later },
+      { id: earlierArtifact.id, ...earlier },
+      { id: laterArtifact.id, ...repeat },
     ]);
   });
 
@@ -649,7 +665,7 @@ describe('When saving the artifacts of a run report', function () {
     create.mockResolvedValue(artifact);
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
 
-    const saved: Promise<void> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
+    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
 
     await expect(saved).rejects.toEqual(expected);
     expect(attachArtifact).not.toHaveBeenCalled();
@@ -660,15 +676,16 @@ describe('When saving the artifacts of a run report', function () {
     create.mockResolvedValue(undefined);
     getByUrl.mockResolvedValue(undefined);
 
-    const saved: Promise<void> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
+    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
 
     await expect(saved).rejects.toEqual(expected);
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
   it('should write nothing for an empty list', async function () {
-    await ticketsService.saveRunArtifacts(model, ticketId, []);
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, []);
 
+    expect(saved).toEqual([]);
     expect(create).not.toHaveBeenCalled();
     expect(attachArtifact).not.toHaveBeenCalled();
   });

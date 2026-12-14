@@ -7,6 +7,8 @@ import {
   GATE_STATIONS,
   StationRecord,
   RunReportBody,
+  RunResource,
+  RunArtifact,
   TicketState,
   RunReport,
   OpenGate,
@@ -78,6 +80,7 @@ describe('TicketsOrchestrator', function () {
     listPullRequests: vi.fn(),
     setMerged: vi.fn(),
     listHeldByLiveTickets: vi.fn(),
+    getRunOutcome: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -157,6 +160,8 @@ describe('TicketsOrchestrator', function () {
     model.listMergePending.mockResolvedValue([]);
     model.upsertPullRequests.mockResolvedValue([]);
     model.listHeldByLiveTickets.mockResolvedValue([]);
+    model.getRunOutcome.mockResolvedValue({ output: null, reason: null });
+    saveRunArtifacts.mockResolvedValue([]);
     // NOTE: the run's pull request, merged by the time a merge reads it
     model.listPullRequests.mockResolvedValue([buildPullRequest({ merged: Date.now() })]);
     pullRequests.merge.mockResolvedValue(true);
@@ -270,6 +275,28 @@ describe('TicketsOrchestrator', function () {
   });
 
   describe('When a run reports', function () {
+    // NOTE: the run as a report answers it, with the reason and result its reports left
+    function resourceOf(
+      ticket: PipelineTicket,
+      run: Run,
+      error: string | null = null,
+      result: Record<string, unknown> | null = null,
+    ): RunResource {
+      const resource: RunResource = {
+        id: run.id,
+        ticket_id: ticket.id,
+        name: run.name,
+        attempt: run.attempt,
+        status: run.status,
+        error,
+        result,
+        created: new Date(run.created).toISOString(),
+        modified: new Date(run.modified).toISOString(),
+      };
+
+      return resource;
+    }
+
     it('should move a requested run to running and nothing else', async function () {
       const run: Run = buildRun({ status: 'requested' });
       const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
@@ -278,7 +305,10 @@ describe('TicketsOrchestrator', function () {
 
       const reported: Recorded = await report(ticket, run, { status: 'running' });
 
-      expect(reported).toEqual({ run: { ...toRecord(run), status: 'running' }, changed: true });
+      expect(reported).toEqual({
+        run: resourceOf(ticket, { ...run, status: 'running' }),
+        changed: true,
+      });
       expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, false);
       expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'running' });
       expect(model.updateState).not.toHaveBeenCalled();
@@ -294,12 +324,18 @@ describe('TicketsOrchestrator', function () {
       async function ({ stored }) {
         const run: Run = buildRun({ status: stored });
         const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const output: Record<string, unknown> = { status: stored, result: { title: 'Plan' } };
 
         reads(ticket);
+        model.getRunOutcome.mockResolvedValue({ output, reason: 'stored reason' });
 
         const reported: Recorded = await report(ticket, run, { status: stored });
 
-        expect(reported).toEqual({ run: toRecord(run), changed: false });
+        expect(reported).toEqual({
+          run: resourceOf(ticket, run, 'stored reason', { title: 'Plan' }),
+          changed: false,
+        });
+        expect(model.getRunOutcome).toHaveBeenCalledExactlyOnceWith(run.id);
         expect(model.updateRun).not.toHaveBeenCalled();
         expect(logger.warn).not.toHaveBeenCalled();
       },
@@ -337,7 +373,7 @@ describe('TicketsOrchestrator', function () {
 
         const reported: Recorded = await report(ticket, run, { status: reportedStatus });
 
-        expect(reported).toEqual({ run: toRecord(run), changed: false });
+        expect(reported).toEqual({ run: resourceOf(ticket, run), changed: false });
         expect(model.updateRun).not.toHaveBeenCalled();
         expect(model.updateState).not.toHaveBeenCalled();
         expect(publishStationRequested).not.toHaveBeenCalled();
@@ -365,6 +401,47 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, { status: 'running' });
     });
+
+    it.each([
+      {
+        name: 'a running report',
+        body: { status: 'running' },
+        error: null,
+        result: null,
+      },
+      {
+        name: 'a failed report',
+        body: { status: 'failed', error: 'clone failed', result: { log: 'x' } },
+        error: 'clone failed',
+        result: { log: 'x' },
+      },
+      {
+        name: 'a report whose result is not an object',
+        body: { status: 'incomplete', result: 'Plan' },
+        error: null,
+        result: null,
+      },
+      {
+        name: 'a report whose result is a list',
+        body: { status: 'incomplete', result: ['Plan'] },
+        error: null,
+        result: null,
+      },
+    ] as const)(
+      'should answer $name with the run, its reason as error and its result',
+      async function ({ body, error, result }) {
+        const run: Run = buildRun({ name: 'plan', status: 'requested' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+
+        reads(ticket);
+
+        const reported: Recorded = await report(ticket, run, body);
+
+        expect(reported.run).toEqual(
+          resourceOf(ticket, { ...run, status: body.status }, error, result),
+        );
+      },
+    );
 
     it('should keep the error of a failed run as its reason, cut to 2,000 characters', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
@@ -430,23 +507,57 @@ describe('TicketsOrchestrator', function () {
         run = buildRun({ name: 'plan', status: 'running' });
       });
 
-      it('should save them before it updates the run, and keep them in the output', async function () {
+      it('should save them before it updates the run, and store and answer each with its id', async function () {
         const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
-        const body: RunReportBody = { status: 'succeeded', result: { artifacts: [item] } };
+        const other: CreateArtifactInput = buildArtifactInput();
+        const body: RunReportBody = {
+          status: 'succeeded',
+          result: { title: 'Plan', artifacts: [item, other, item] },
+        };
+        const itemId: string = randomUUID();
+        const otherId: string = randomUUID();
+        const saved: RunArtifact[] = [
+          { id: itemId, ...item },
+          { id: otherId, ...other },
+          { id: itemId, ...item },
+        ];
+        const result: Record<string, unknown> = { title: 'Plan', artifacts: saved };
+
+        reads(ticket);
+        saveRunArtifacts.mockResolvedValue(saved);
+
+        const reported: Recorded = await report(ticket, run, body);
+
+        const [saveOrder]: number[] = saveRunArtifacts.mock.invocationCallOrder;
+        const [updateOrder]: number[] = model.updateRun.mock.invocationCallOrder;
+
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [
+          item,
+          other,
+          item,
+        ]);
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+          status: 'succeeded',
+          output: { ...body, result },
+        });
+        expect(saveOrder).toBeLessThan(updateOrder);
+        expect(reported.run).toEqual(
+          resourceOf(ticket, { ...run, status: 'succeeded' }, null, result),
+        );
+      });
+
+      it('should store an empty list of artifacts as it was sent', async function () {
+        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const body: RunReportBody = { status: 'succeeded', result: { artifacts: [] } };
 
         reads(ticket);
 
         await report(ticket, run, body);
 
-        const [saveOrder]: number[] = saveRunArtifacts.mock.invocationCallOrder;
-        const [updateOrder]: number[] = model.updateRun.mock.invocationCallOrder;
-
-        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
           status: 'succeeded',
           output: body,
         });
-        expect(saveOrder).toBeLessThan(updateOrder);
       });
 
       it('should drop U+0000 from the name and url of each', async function () {
@@ -549,14 +660,20 @@ describe('TicketsOrchestrator', function () {
           stations: [run],
         });
 
+        const saved: RunArtifact[] = [{ id: randomUUID(), ...item }];
+
         reads(ticket);
+        saveRunArtifacts.mockResolvedValue(saved);
 
         const reported: Recorded = await report(ticket, run, {
           status: 'succeeded',
           result: { artifacts: [item] },
         });
 
-        expect(reported).toEqual({ run: { ...toRecord(run), status: 'succeeded' }, changed: true });
+        expect(reported).toEqual({
+          run: resourceOf(ticket, { ...run, status: 'succeeded' }, null, { artifacts: saved }),
+          changed: true,
+        });
         expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
         expect(model.updateState).not.toHaveBeenCalled();
       });
@@ -580,7 +697,10 @@ describe('TicketsOrchestrator', function () {
 
         const reported: Recorded = await report(ticket, run, { ...output, status });
 
-        expect(reported).toEqual({ run: { ...toRecord(run), status }, changed: true });
+        expect(reported).toEqual({
+          run: resourceOf(ticket, { ...run, status }, null, { reviews: [approve] }),
+          changed: true,
+        });
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
           status,
           output: { ...output, status },

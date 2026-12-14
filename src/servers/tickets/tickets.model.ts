@@ -28,6 +28,7 @@ import {
   ticketSchema,
   TicketState,
   GateStatus,
+  RunOutcome,
   OverdueRun,
   gateSchema,
   RunReport,
@@ -400,6 +401,16 @@ export class TicketsModel {
     const run: Run = this.toRun(row);
 
     return run;
+  }
+
+  // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
+  async getRunOutcome(runId: string): Promise<RunOutcome> {
+    const [outcome]: RunOutcome[] = await this.db
+      .select({ output: stations.output, reason: stations.reason })
+      .from(stations)
+      .where(eq(stations.id, runId));
+
+    return outcome;
   }
 
   /** The output document of the station's latest succeeded run. */

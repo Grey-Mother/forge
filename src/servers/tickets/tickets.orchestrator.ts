@@ -9,8 +9,10 @@ import {
   EndedRunStatus,
   CheckedReport,
   RunEndedInput,
-  StationRecord,
   RunReportBody,
+  RunResource,
+  RunArtifact,
+  RunOutcome,
   RISK_LEVELS,
   OverdueRun,
   RunReport,
@@ -26,9 +28,9 @@ import {
   Risk,
   Run,
 } from './tickets.types';
+import { isDocument, isEmpty, stripNul, stripNulFromDocument } from '../../helpers/utils';
 import { BadRequestError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { stripNul, stripNulFromDocument } from '../../helpers/utils';
 import { Headers, RunReasons, Runs } from '../../helpers/constants';
 import { CreateArtifactInput } from '../artifacts/artifacts.types';
 import { apply, isDone, logFields } from './tickets.pipeline';
@@ -250,16 +252,16 @@ export class TicketsOrchestrator {
     };
 
     if (this.isIgnored(ticket, run, reported, log)) {
-      const ignored: Recorded = { run: this.toRecord(run), changed: false };
+      const ignored: Recorded = await this.ignore(model, ticket, run);
 
       return ignored;
     }
 
-    await this.ticketsService.saveRunArtifacts(model, ticket.id, artifacts);
-
-    const checked: CheckedReport = await checkReport(model, ticket, run, reported, log);
+    const withIds: RunReport = await this.saveArtifacts(model, ticket, reported, artifacts);
+    const checked: CheckedReport = await checkReport(model, ticket, run, withIds, log);
     const updated: Run = await model.updateRun(run.id, checked.report);
-    const recorded: Recorded = { run: this.toRecord(updated), changed: true };
+    const resource: RunResource = this.toResource(ticket.id, updated, checked.report);
+    const recorded: Recorded = { run: resource, changed: true };
     const { status } = checked.report;
 
     // NOTE: a run still going when its ticket was merged ends on the run row; the ticket stays done
@@ -270,6 +272,48 @@ export class TicketsOrchestrator {
     const moved: Recorded = { ...recorded, applied };
 
     return moved;
+  }
+
+  // NOTE: an ignored report answers the run as it is stored
+  private async ignore(model: TicketsModel, ticket: PipelineTicket, run: Run): Promise<Recorded> {
+    const outcome: RunOutcome = await model.getRunOutcome(run.id);
+    const resource: RunResource = this.toResource(ticket.id, run, outcome);
+    const ignored: Recorded = { run: resource, changed: false };
+
+    return ignored;
+  }
+
+  // NOTE: saved before the run is updated, so its stored output document carries the artifacts' ids
+  private async saveArtifacts(
+    model: TicketsModel,
+    ticket: PipelineTicket,
+    reported: RunReport,
+    artifacts: CreateArtifactInput[],
+  ): Promise<RunReport> {
+    const saved: RunArtifact[] = await this.ticketsService.saveRunArtifacts(
+      model,
+      ticket.id,
+      artifacts,
+    );
+
+    const withIds: RunReport = this.withArtifactIds(reported, saved);
+
+    return withIds;
+  }
+
+  // NOTE: the output document with each item of result.artifacts as saved: the artifact's id, then the item
+  private withArtifactIds(reported: RunReport, saved: RunArtifact[]): RunReport {
+    const { output = {} }: RunReport = reported;
+    const { result }: Record<string, unknown> = output;
+
+    if (isEmpty(saved) || !isDocument(result)) return reported;
+
+    const withIds: RunReport = {
+      ...reported,
+      output: { ...output, result: { ...result, artifacts: saved } },
+    };
+
+    return withIds;
   }
 
   // NOTE: a run that ended moves its ticket on, once what its output carries is saved
@@ -378,10 +422,24 @@ export class TicketsOrchestrator {
     return current;
   }
 
-  private toRecord({ id, name, status, attempt }: Run): StationRecord {
-    const record: StationRecord = { id, name, status, attempt };
+  // NOTE: the run with what its reports left: `error` is its reason, `result` that of its output document
+  private toResource(ticketId: string, run: Run, { output, reason }: RunOutcome): RunResource {
+    const { id, name, status, attempt, created, modified }: Run = run;
+    const result: unknown = output?.result;
 
-    return record;
+    const resource: RunResource = {
+      id,
+      ticket_id: ticketId,
+      name,
+      attempt,
+      status,
+      error: reason ?? null,
+      result: isDocument(result) ? result : null,
+      created: new Date(created).toISOString(),
+      modified: new Date(modified).toISOString(),
+    };
+
+    return resource;
   }
 
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended
