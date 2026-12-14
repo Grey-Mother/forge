@@ -1,10 +1,10 @@
-import { register, closeClients, Client } from './helpers/graceful-shutdown';
+import { closeClients, register, Client } from './helpers/graceful-shutdown';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
-import { Pg, Postgres } from './integrations/postgres';
+import { Postgres, Pg } from './integrations/postgres';
 import { Callback, exit } from './helpers/utils';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';

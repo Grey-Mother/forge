@@ -1,7 +1,7 @@
 import { TicketsModel } from '../servers/tickets/tickets.model';
 import { Ticket } from '../servers/tickets/tickets.types';
 import { NotFoundError } from '../helpers/errors';
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 
 declare module 'koa' {
   interface DefaultState {

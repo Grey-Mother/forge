@@ -1,4 +1,4 @@
-import { Context, Middleware, Next } from 'koa';
+import { Middleware, Context, Next } from 'koa';
 import { Common } from '../helpers/constants';
 import { logger } from '../helpers/logger';
 

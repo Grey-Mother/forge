@@ -1,5 +1,5 @@
-import { cleanEnv, str, num, bool, makeValidator, RequiredValidatorSpec } from 'envalid';
-import { Common, EnvBounds, EnvDefaults, LogLevels } from './constants';
+import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
+import { EnvDefaults, EnvBounds, LogLevels, Common } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });

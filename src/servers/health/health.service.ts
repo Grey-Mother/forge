@@ -1,4 +1,4 @@
-import { DependencyHealth, HealthCheck, HealthResponse } from './health.types';
+import { DependencyHealth, HealthResponse, HealthCheck } from './health.types';
 import { Pg } from '../../integrations/postgres';
 import { Common } from '../../helpers/constants';
 

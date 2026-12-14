@@ -1,9 +1,9 @@
-import { ArtifactFilters, ArtifactPage, CreateArtifactInput } from './artifacts.types';
+import { CreateArtifactInput, ArtifactFilters, ArtifactPage } from './artifacts.types';
 import { artifacts } from '../../integrations/postgres/postgres.definitions';
-import { Artifact, DeletedArtifact, toArtifact } from './artifacts.types';
+import { DeletedArtifact, toArtifact, Artifact } from './artifacts.types';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { and, asc, desc, eq, SQL, sql } from 'drizzle-orm';
+import { desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
 import { PgColumn } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'crypto';

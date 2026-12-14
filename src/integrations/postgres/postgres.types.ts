@@ -1,4 +1,4 @@
-import { artifacts, gates, pullRequests, stations, tickets } from './postgres.definitions';
+import { pullRequests, artifacts, stations, tickets, gates } from './postgres.definitions';
 import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import { ticketArtifacts } from './postgres.definitions';
 import { PgDatabase } from 'drizzle-orm/pg-core';

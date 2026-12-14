@@ -1,8 +1,8 @@
 import { pullRequestEventSchema, PullRequestEvent } from './hooks.types';
-import { TicketsService } from '../tickets/tickets.service';
 import { MergedPullRequest } from '../tickets/tickets.types';
+import { TicketsService } from '../tickets/tickets.service';
 import { RequestContext } from '../../middlewares/context';
-import { GitHub, Headers } from '../../helpers/constants';
+import { Headers, GitHub } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { ZodSafeParseResult } from 'zod';
 import { Context } from 'koa';

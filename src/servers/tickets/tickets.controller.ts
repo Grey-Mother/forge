@@ -1,7 +1,7 @@
-import { CreateTicketInput, Recorded, RunReportBody } from './tickets.types';
-import { AttachArtifactInput, attachArtifactSchema } from './tickets.types';
+import { CreateTicketInput, RunReportBody, Recorded } from './tickets.types';
+import { attachArtifactSchema, AttachArtifactInput } from './tickets.types';
 import { createTicketSchema, runReportSchema } from './tickets.types';
-import { TicketFilters, ticketFiltersSchema } from './tickets.types';
+import { ticketFiltersSchema, TicketFilters } from './tickets.types';
 import { TicketsService } from './tickets.service';
 import { AttachedArtifact } from './tickets.types';
 import HttpStatusCodes from 'http-status-codes';

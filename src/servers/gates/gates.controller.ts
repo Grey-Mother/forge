@@ -1,4 +1,4 @@
-import { DecideGateInput, decideGateSchema } from '../tickets/tickets.types';
+import { decideGateSchema, DecideGateInput } from '../tickets/tickets.types';
 import { TicketsService } from '../tickets/tickets.service';
 import HttpStatusCodes from 'http-status-codes';
 import { Context } from 'koa';
