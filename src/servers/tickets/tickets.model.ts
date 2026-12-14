@@ -715,11 +715,13 @@ export class TicketsModel {
   }
 
   private toGate(row: GateRow): Types.Gate {
-    const { decided, created, modified, ...rest }: GateRow = row;
+    const { decided_by, decided, comment, created, modified, ...rest }: GateRow = row;
 
     const gate: Types.Gate = Types.gateSchema.parse({
       ...rest,
-      decided: decided ? new Date(decided).toISOString() : null,
+      ...(decided_by && { decided_by }),
+      ...(decided && { decided: new Date(decided).toISOString() }),
+      ...(comment && { comment }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     });
@@ -727,8 +729,8 @@ export class TicketsModel {
     return gate;
   }
 
-  private toOpenGate(row: GateRow | null): Types.OpenGate | null {
-    if (!row) return null;
+  private toOpenGate(row: GateRow | null): Types.OpenGate | undefined {
+    if (!row) return undefined;
 
     const { id, kind, created }: GateRow = row;
     const gate: Types.OpenGate = Types.openGateSchema.parse({
@@ -781,20 +783,30 @@ export class TicketsModel {
       repo,
       number,
       url,
-      merged: merged ? new Date(merged).toISOString() : null,
-      merge_error,
+      ...(merged && { merged: new Date(merged).toISOString() }),
+      ...(merge_error && { merge_error }),
     });
 
     return pull;
   }
 
   private toFields({ ticket, gate }: Types.TicketWithGate): Types.TicketFields {
-    const { risk_level, risk_reason, priority, project_id, created, modified, ...rest }: TicketRow =
-      ticket;
+    const {
+      config_version,
+      risk_reason,
+      project_id,
+      risk_level,
+      priority,
+      modified,
+      created,
+      ...rest
+    }: TicketRow = ticket;
+    const openGate: Types.OpenGate | undefined = this.toOpenGate(gate);
 
     const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({
       ...rest,
-      gate: this.toOpenGate(gate),
+      ...(openGate && { gate: openGate }),
+      ...(config_version && { config_version }),
       ...(risk_level && {
         risk: { level: risk_level, ...(risk_reason && { reason: risk_reason }) },
       }),

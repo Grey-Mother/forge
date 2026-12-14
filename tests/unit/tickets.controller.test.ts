@@ -31,7 +31,6 @@ describe('When a run reports', function () {
       name: 'plan',
       attempt: 1,
       status: 'succeeded',
-      error: null,
       result: { artifacts: [] },
       created: now,
       modified: now,

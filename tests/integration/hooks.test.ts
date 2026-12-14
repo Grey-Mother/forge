@@ -66,7 +66,6 @@ describe('POST /v1/hooks/github', function () {
       expect(stateOf(await getTicket(waiting.id))).toEqual({
         status: 'done',
         station: 'deploy',
-        gate: null,
       });
 
       const closed: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
@@ -79,7 +78,6 @@ describe('POST /v1/hooks/github', function () {
           status: 'approved',
           decided_by: `github:${login}`,
           decided: expect.any(String),
-          comment: null,
           modified: expect.any(String),
         },
       });
@@ -142,7 +140,7 @@ describe('POST /v1/hooks/github', function () {
       });
 
       expect(githubFake.requests).toEqual([]);
-      expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy', gate: null });
+      expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
     });
 
     it('should finish a ticket whose code_review asked for changes, and keep that decision', async function () {
@@ -155,7 +153,6 @@ describe('POST /v1/hooks/github', function () {
       expect(stateOf(await getTicket(waiting.id))).toEqual({
         status: 'done',
         station: 'deploy',
-        gate: null,
       });
 
       const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
@@ -173,11 +170,10 @@ describe('POST /v1/hooks/github', function () {
 
       await deliver(pullRequestEvent(pull, login));
 
-      expect(stateOf(waiting)).toEqual({ status: 'waiting', station: 'review', gate: null });
+      expect(stateOf(waiting)).toEqual({ status: 'waiting', station: 'review' });
       expect(stateOf(await getTicket(waiting.id))).toEqual({
         status: 'done',
         station: 'deploy',
-        gate: null,
       });
     });
 
@@ -198,7 +194,6 @@ describe('POST /v1/hooks/github', function () {
       expect(stateOf(await getTicket(waiting.id))).toEqual({
         status: 'done',
         station: 'deploy',
-        gate: null,
       });
     });
 
@@ -219,7 +214,6 @@ describe('POST /v1/hooks/github', function () {
       expect(stateOf(await getTicket(waiting.id))).toEqual({
         status: 'done',
         station: 'deploy',
-        gate: null,
       });
 
       const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
@@ -480,7 +474,6 @@ describe('POST /v1/hooks/github', function () {
       expect(stateOf(await getTicket(waiting.id))).toEqual({
         status: 'done',
         station: 'deploy',
-        gate: null,
       });
     });
   });

@@ -20,9 +20,7 @@ const valid: Ticket = {
   stations: [],
   pull_requests: [],
   artifacts: [],
-  gate: null,
   auto_approve: false,
-  config_version: null,
   created: now,
   modified: now,
 };
