@@ -1031,10 +1031,6 @@ describe('TicketsOrchestrator', function () {
       { name: 'no result', output: {} },
       { name: 'no reviews', output: { result: {} } },
       { name: 'an empty reviews list', output: { result: { reviews: [] } } },
-      {
-        name: 'an unknown verdict',
-        output: { result: { reviews: [approve, { verdict: 'lgtm' }] } },
-      },
     ])(
       'should record a succeeded review with $name as failed and retry it',
       async function ({ output }) {
@@ -1060,23 +1056,8 @@ describe('TicketsOrchestrator', function () {
     );
 
     it.each([
-      { name: 'no result', pulls: undefined, problem: 'no valid pull requests' },
-      { name: 'an empty pull_requests list', pulls: [], problem: 'no valid pull requests' },
-      {
-        name: 'a pull request without a number',
-        pulls: [{ repo: 'Grey-Mother/forge', url: 'https://x.test/1' }],
-        problem: 'no valid pull requests',
-      },
-      {
-        name: 'a pull request number that is not positive',
-        pulls: [{ ...reportedPull, number: 0 }],
-        problem: 'no valid pull requests',
-      },
-      {
-        name: 'a pull request url that is not a URL',
-        pulls: [{ ...reportedPull, url: 'pull 87' }],
-        problem: 'no valid pull requests',
-      },
+      { name: 'no result', pulls: undefined, problem: 'no pull requests' },
+      { name: 'an empty pull_requests list', pulls: [], problem: 'no pull requests' },
       {
         name: "a pull request outside the ticket's repositories",
         pulls: [{ ...reportedPull, repo: 'Grey-Mother/billing' }],
@@ -1273,39 +1254,26 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
-      { name: 'a lower level', risk: { level: 'R1', reason: 'Small' }, invalid: false },
-      { name: 'the same level', risk: { level: 'R2', reason: 'Same' }, invalid: false },
-      { name: 'no risk', risk: undefined, invalid: false },
-      { name: 'an unknown level', risk: { level: 'R9', reason: 'Huge' }, invalid: true },
-      { name: 'a risk without a reason', risk: { level: 'R3' }, invalid: true },
-      { name: 'a risk that is not an object', risk: 'R3', invalid: true },
-    ])(
-      'should change nothing for $name, and the run still succeeds',
-      async function ({ risk, invalid }) {
-        const run: Run = buildRun({ name: 'plan', status: 'running' });
-        const ticket: PipelineTicket = buildPipelineTicket({
-          station: 'plan',
-          risk: { level: 'R2' },
-          stations: [run],
-        });
-        const output: Record<string, unknown> = outputWith({}, risk);
+      { name: 'a lower level', risk: { level: 'R1', reason: 'Small' } },
+      { name: 'the same level', risk: { level: 'R2', reason: 'Same' } },
+      { name: 'no risk', risk: undefined },
+    ])('should change nothing for $name, and the run still succeeds', async function ({ risk }) {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R2' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = outputWith({}, risk);
 
-        reads(ticket);
+      reads(ticket);
 
-        await report(ticket, run, { ...output, status: 'succeeded' });
+      await report(ticket, run, { ...output, status: 'succeeded' });
 
-        expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
-        expect(model.updateRisk).not.toHaveBeenCalled();
-        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
-        // NOTE: only a risk that was sent and does not parse is logged
-        expect(
-          vi
-            .mocked(logger.warn)
-            .mock.calls.map(([, message]) => message)
-            .includes('Ignored a risk the run reported that is not valid'),
-        ).toBe(invalid);
-      },
-    );
+      expect(model.updateRun).toHaveBeenCalledWith(run.id, { status: 'succeeded', output });
+      expect(model.updateRisk).not.toHaveBeenCalled();
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+    });
 
     it('should leave an unset risk unset', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });

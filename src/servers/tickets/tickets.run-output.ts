@@ -8,24 +8,22 @@ import {
   codeOutputSchema,
   riskOutputSchema,
   PipelineTicket,
-  riskSentSchema,
   ReviewVerdict,
   CheckedReport,
   ReviewOutput,
   CodeOutput,
   RiskOutput,
   RunReport,
-  RiskSent,
   Risk,
   Run,
 } from './tickets.types';
 import { CodeOutputProblems, RunReasons, Runs } from '../../helpers/constants';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { isAgentStation } from './tickets.transition';
-import { ZodError, ZodSafeParseResult } from 'zod';
 import { TicketsModel } from './tickets.model';
 import { logger } from '../../helpers/logger';
 import { isEmpty } from '../../helpers/utils';
+import { ZodSafeParseResult } from 'zod';
 
 // NOTE: what forge reads from the run's output, and the risk it may report
 export async function checkReport(
@@ -36,7 +34,7 @@ export async function checkReport(
   log: object,
 ): Promise<CheckedReport> {
   const checked: CheckedReport = await checkOutput(model, ticket, run, reported, log);
-  const risk: Risk | undefined = readRisk(run, checked.report, log);
+  const risk: Risk | undefined = readRisk(run, checked.report);
   const withRisk: CheckedReport = { ...checked, ...(risk && { risk }) };
 
   return withRisk;
@@ -191,41 +189,19 @@ function findListProblem(ticket: PipelineTicket, pulls: ReportedPullRequest[]): 
   return undefined;
 }
 
-// NOTE: optional: a missing or invalid risk is ignored and never fails the run
-function readRisk(run: Run, report: RunReport, log: object): Risk | undefined {
+// NOTE: optional: a missing risk is ignored and never fails the run
+function readRisk(run: Run, report: RunReport): Risk | undefined {
   if (!isSucceeded(report) || !isAgentStation(run.name)) return undefined;
 
   const parsed: ZodSafeParseResult<RiskOutput> = riskOutputSchema.safeParse(report.output);
 
-  if (!parsed.success) {
-    warnInvalidRisk(report, parsed.error, log);
-
-    return undefined;
-  }
+  if (!parsed.success) return undefined;
 
   const reported: RiskOutput['result']['risk'] = parsed.data.result.risk;
   const reason: string = `raised by the ${STATION_AGENT_TYPES[run.name]} agent: ${reported.reason}`;
   const risk: Risk = { level: reported.level, reason: reason.slice(0, Runs.MAX_REASON_LENGTH) };
 
   return risk;
-}
-
-// NOTE: logged only when result.risk was sent, so the agent's output can be fixed
-function warnInvalidRisk(report: RunReport, error: ZodError, log: object): void {
-  const sent: ZodSafeParseResult<RiskSent> = riskSentSchema.safeParse(report.output);
-
-  if (!sent.success || isMissing(sent.data.result.risk)) return;
-
-  logger.warn(
-    { ...log, issues: error.issues },
-    'Ignored a risk the run reported that is not valid',
-  );
-}
-
-function isMissing(value: unknown): boolean {
-  const missing: boolean = value === undefined;
-
-  return missing;
 }
 
 function toFailed(report: RunReport, reason: string): RunReport {

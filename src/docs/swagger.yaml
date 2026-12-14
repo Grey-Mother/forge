@@ -1526,6 +1526,16 @@ components:
               description: The report's artifacts, each with the id of the artifact it was saved as
               items:
                 $ref: '#/components/schemas/RunArtifact'
+            reviews:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportedReview'
+            pull_requests:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportedPullRequest'
+            risk:
+              $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
         created:
           type: string
@@ -1576,21 +1586,19 @@ components:
       type: object
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
-        which forge reads status, error (why the run did not succeed) and, for a succeeded run:
-        result.reviews[] of a review run (at least one, each with repo, number and a verdict of
-        approve, request_changes or comment; a pull request of the run without one counts as
-        request_changes), result.pull_requests[] of a code run (at least one, each with repo, number
-        (a positive integer) and url (a URL); each repo one of the ticket's repositories, none listed
-        twice, none held by another ticket still in the pipeline; one of an ended ticket moves to this
-        run), and otherwise the run is recorded as failed; and result.risk ({level, reason}) of any agent run, optional: a level higher than the
-        ticket's raises it, with reason "raised by the <plan, code or review> agent: <reason>" (the run's agent), and a lower,
-        equal or invalid one is ignored. Only status is checked here: forge checks result.pull_requests,
-        result.reviews and result.risk itself, and records a run with a bad one as failed (and retries
-        it) instead of answering 400. The exception is result.artifacts of a report that ends the
-        run, which is checked here (400) and saved as artifacts of the ticket. The whole document is
-        stored, so the agent can add fields; forge only adds the `id` of each artifact to its
-        `result.artifacts` item. The body is status, error and result; the run
-        and ticket come from the route. Up to 10 MB.
+        which forge reads status, error (why the run did not succeed) and result. The shapes of
+        result.artifacts, result.reviews, result.pull_requests and result.risk are checked here
+        (400 when one is malformed). What the contract cannot check, forge checks for a succeeded
+        run, and records the run as failed (and retries it) when it does not hold: a review run needs
+        at least one review (a pull request of the run without one counts as request_changes); a code
+        run needs at least one pull request, each repo one of the ticket's repositories, none listed
+        twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
+        run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
+        with reason "raised by the <plan, code or review> agent: <reason>", and a lower or equal one
+        is ignored. result.artifacts only in a report that ends the run; each is saved as an artifact
+        of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
+        `id` of each artifact to its `result.artifacts` item. The body is status, error and result;
+        the run and ticket come from the route. Up to 10 MB.
       required:
         - status
       properties:
@@ -1604,7 +1612,9 @@ components:
           example: null
         # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
-          description: What the run made. Forge checks only `artifacts`; the rest belongs to the agent.
+          description: >-
+            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests` and `risk`; the
+            rest belongs to the agent.
           properties:
             artifacts:
               type: array
@@ -1614,6 +1624,18 @@ components:
                 attaches it to the ticket. Only in a report that ends the run.
               items:
                 $ref: '#/components/schemas/CreateArtifact'
+            reviews:
+              type: array
+              description: A review run's verdicts, one per pull request of the run
+              items:
+                $ref: '#/components/schemas/ReportedReview'
+            pull_requests:
+              type: array
+              description: The pull requests a code run opened
+              items:
+                $ref: '#/components/schemas/ReportedPullRequest'
+            risk:
+              $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
@@ -1629,6 +1651,64 @@ components:
             - type: link
               name: Review of pull request 87
               url: https://github.com/Grey-Mother/forge/pull/87
+
+    ReportedReview:
+      type: object
+      description: A review run's verdict on one pull request of the run
+      required:
+        - repo
+        - number
+        - verdict
+      properties:
+        repo:
+          type: string
+          description: owner/name, in any case
+          example: Grey-Mother/forge
+        number:
+          type: integer
+          minimum: 1
+          example: 87
+        verdict:
+          type: string
+          enum: [approve, request_changes, comment]
+          example: approve
+      additionalProperties: false
+
+    ReportedPullRequest:
+      type: object
+      description: A pull request a code run opened; the fields of PullRequest the run sets
+      required:
+        - repo
+        - number
+        - url
+      properties:
+        repo:
+          type: string
+          description: owner/name, in any case; saved lower-cased
+          example: Grey-Mother/forge
+        number:
+          type: integer
+          minimum: 1
+          example: 87
+        url:
+          type: string
+          format: uri
+          example: https://github.com/Grey-Mother/forge/pull/87
+      additionalProperties: false
+
+    ReportedRisk:
+      type: object
+      description: The risk an agent run reports; the fields of Risk, with the reason required
+      required:
+        - level
+        - reason
+      properties:
+        level:
+          $ref: '#/components/schemas/RiskLevel'
+        reason:
+          type: string
+          example: Touches billing
+      additionalProperties: false
 
     RunInput:
       description: >-

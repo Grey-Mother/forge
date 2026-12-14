@@ -106,7 +106,7 @@ export const RunReasons = {
 
 // NOTE: why a code run's pull requests are refused; logged, and the run fails as invalid code output
 export const CodeOutputProblems = {
-  NO_PULL_REQUESTS: 'no valid pull requests',
+  NO_PULL_REQUESTS: 'no pull requests',
   OUTSIDE_REPOSITORIES: "a pull request outside the ticket's repositories",
   DUPLICATE: 'a pull request listed twice',
   HELD_BY_LIVE_TICKET: 'a pull request another live ticket holds',

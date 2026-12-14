@@ -281,16 +281,15 @@ export interface RunReport {
   reason?: string;
 }
 
-// NOTE: agent results are free-form: a bad one fails the run, to be retried, rather than a 400
+// NOTE: mirrors ReportedReview, ReportedPullRequest and ReportedRisk in swagger.yaml, which already
+// validated them; parsing only narrows the type, and fails only when the result does not have them
 
 // NOTE: a review run's verdict on one pull request of the run
-export const pullRequestReviewSchema = z
-  .object({
-    repo: z.string(),
-    number: z.number().int().positive(),
-    verdict: z.enum(REVIEW_VERDICTS),
-  })
-  .loose();
+export const pullRequestReviewSchema = z.object({
+  repo: z.string(),
+  number: z.number(),
+  verdict: z.enum(REVIEW_VERDICTS),
+});
 
 export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
 
@@ -309,13 +308,11 @@ export const reviewOutputSchema = z
   .loose();
 
 // NOTE: a pull request a code run opened, as its output lists it
-export const reportedPullRequestSchema = z
-  .object({
-    repo: z.string(),
-    number: z.number().int().positive(),
-    url: z.url({ protocol: /^https$/ }),
-  })
-  .loose();
+export const reportedPullRequestSchema = z.object({
+  repo: z.string(),
+  number: z.number(),
+  url: z.string(),
+});
 
 export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;
 
@@ -332,17 +329,12 @@ export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
 export const riskOutputSchema = z
   .object({
     result: z
-      .object({ risk: z.object({ level: z.enum(RISK_LEVELS), reason: z.string() }).loose() })
+      .object({ risk: z.object({ level: z.enum(RISK_LEVELS), reason: z.string() }) })
       .loose(),
   })
   .loose();
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
-
-// NOTE: whether a run sent result.risk at all, valid or not
-export const riskSentSchema = z.object({ result: z.object({ risk: z.unknown() }).loose() }).loose();
-
-export type RiskSent = z.infer<typeof riskSentSchema>;
 
 // NOTE: the input of a plan run: what to do, built from the ticket
 export interface PlanRunInput {
