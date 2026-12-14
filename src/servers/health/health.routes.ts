@@ -3,7 +3,7 @@ import { Middleware, Context } from 'koa';
 import Router from '@koa/router';
 
 export function healthRouter(): Middleware {
-  const router = new Router();
+  const router: Router = new Router();
   const healthController: HealthController = new HealthController();
 
   router.get('/health', (ctx: Context): Promise<void> => healthController.getHealth(ctx));
