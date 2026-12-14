@@ -47,16 +47,8 @@ export function ticketsRouter(
 
   // NOTE: the agent pod's State API
   router.get(
-    '/:id/runs/:run_id/prompt',
-    context,
-    validate,
-    ticketById,
-    (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
-  );
-
-  // NOTE: the old path of /prompt, so forge and the agent deploy in any order; goes once the agent ships /prompt
-  router.get(
-    '/:id/runs/:run_id/input',
+    // NOTE: /input is /prompt's old path, for deploys in any order; GM-033 removes it once the agent ships /prompt
+    ['/:id/runs/:run_id/prompt', '/:id/runs/:run_id/input'],
     context,
     validate,
     ticketById,

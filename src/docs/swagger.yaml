@@ -327,8 +327,9 @@ paths:
       operationId: getRunPromptDeprecated
       summary: Get what a run starts from, by its old path
       description: >-
-        The old name of `/v1/tickets/{id}/runs/{run_id}/prompt`, and the same answer. Kept until the
-        agent pod ships with `/prompt`, so forge and the agent can deploy in any order.
+        The old name of `/v1/tickets/{id}/runs/{run_id}/prompt`, and the same answer. Kept so forge
+        and the agent can deploy in any order; GM-033 removes it once the agent pod ships with
+        `/prompt`.
       deprecated: true
       tags:
         - Tickets

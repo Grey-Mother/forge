@@ -56,6 +56,11 @@ describe('When logging an inbound request', function () {
       route: '/v1/tickets/:id/runs/:run_id/prompt',
     },
     {
+      name: 'a run prompt by its old path',
+      path: '/v1/tickets/1/runs/2/input',
+      route: '/v1/tickets/:id/runs/:run_id/input',
+    },
+    {
       name: 'a run report in other letters',
       path: '/V1/TICKETS/1/RUNS/2',
       route: '/v1/tickets/:id/runs/:run_id',

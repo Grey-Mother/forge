@@ -757,15 +757,12 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
   });
 
   describe('2xx', function () {
-    it('should answer as /prompt does, whose old path it is', async function () {
-      const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, buildRun.id);
-
+    it("should give the code run of an R0 ticket the ticket's task, as /prompt does", async function () {
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPromptDeprecated(
         ticket.id,
         buildRun.id,
       );
 
-      expect({ status, body }).toEqual({ status: prompt.status, body: prompt.data });
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: { task } });
     });
   });

@@ -88,10 +88,10 @@ class API {
   async getRunPromptDeprecated(
     id: string,
     runId: string,
-    headers: any = { 'x-request-id': randomUUID() },
-  ): Promise<AxiosResponse<any>> {
+    headers: Record<string, string> = { 'x-request-id': randomUUID() },
+  ): Promise<AxiosResponse<unknown>> {
     const url: string = `v1/tickets/${id}/runs/${runId}/input`;
-    const response: AxiosResponse<any> = await this.client.get(url, { headers });
+    const response: AxiosResponse<unknown> = await this.client.get(url, { headers });
 
     return response;
   }
