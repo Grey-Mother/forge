@@ -40,9 +40,17 @@ The run folders send what the agent pod sends ([Grey-Mother/agent](https://githu
 1. **prepare:** `GET /v1/tickets/{id}` as user `*`, for the ticket's artifacts.
 2. **get input:** `GET .../runs/{run_id}/input`. The collection keeps its `task` for the report.
 3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
-4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it.
+4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it. A succeeded plan also reports its plan as a Claude artifact in `result.artifacts` (`type: plan`, a `https://claude.ai/artifact/...` url); forge saves it and attaches it to the ticket.
 
-Every pod request carries the run's ID as `X-Request-Id`, as the pod does.
+Every request sends a new `X-Request-Id` (`{{$guid}}`), and no body carries a `null`: a field with no value is left out.
+
+## Ticket to done in one click
+
+The first folder, **Ticket to done (run this folder)**, takes a new ticket all the way to done. Right-click it, choose **Run folder** and keep the order. It follows the environment's `risk` and skips the steps that risk does not take, so the same folder works for R0 to R3.
+
+After each move a **Ticket: get** step reads the ticket by id, so you can open it at every stage, and checks where it is (`waiting at plan, gate plan_approval`, `in_progress at review`, …), so the run report reads as the ticket's journey. After the plan, **Plan artifact: get by id** reads the plan's Claude artifact, and the next ticket read checks the ticket shows that same artifact. After build, the ticket read checks it shows the pull request. The last step checks the ticket is done at deploy, with no gate, its pull request merged, every run succeeded and, except at R0, its plan attached as a Claude artifact.
+
+The other folders are the same steps one by one, plus the moves off the happy path.
 
 ## Paths
 
@@ -63,6 +71,7 @@ Other moves to try:
 - **6. Code gate: approve** makes forge merge on GitHub. The pull request is fake, so the merge fails and a new code_review gate opens. Use **7. GitHub** to finish the ticket instead. **Reject** cancels it and closes the pull requests.
 - **7. GitHub** also sends the events the agents' work causes: pull request opened, review submitted, synchronize (a fix pushed) and closed without merge. Forge answers 200 and changes nothing. **Pull request merged, redelivered** sends the merge's delivery again, which changes nothing either.
 - **8. Failures** work on whatever run is open. The first failure retries the station. The second fails the ticket at plan, and leaves it waiting with no gate at build or review. A succeeded build or review run without output is recorded as failed (`invalid code output` / `invalid review output`). A result forge refuses is a 400; the pod then reports the run as failed without it.
-- **9. Artifacts** creates an artifact and attaches it to the ticket, then detaches and deletes it. **10. Tickets** lists your tickets and deletes the current one.
+- **9. Artifacts** creates an artifact, attaches it to the ticket and detaches it, reads it by id, lists artifacts and deletes it. **10. Tickets** lists tickets and deletes the current one.
+- **List artifacts** and **List tickets** send the swagger's defaults, `page=1&limit=25&sort=-created`. List tickets also filters on your `user_id`. The other filters (`type`; `status`, `station`, `risk`, `tag`, `project_id`) are in the Params tab, unticked: tick one to use it.
 
 Each run of **1. Submit** starts a new ticket with a new random `pr_number`, so tickets do not hold each other's pull requests.

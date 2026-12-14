@@ -30,8 +30,10 @@
           "",
           "const path = pm.request.url.getPath();",
           "const movesTicket = (pm.request.method === 'PATCH' && /\\/(runs|gates)\\//.test(path)) || /\\/hooks\\/github/.test(path);",
+          "// NOTE: the Ticket to done steps (named \"01 ...\") read the ticket in a step of their own",
+          "const inFlow = /^\\d{2} /.test(pm.info.requestName);",
           "",
-          "if (movesTicket && pm.response.code < 300 && pm.collectionVariables.get('ticket_id')) {",
+          "if (movesTicket && !inFlow && pm.response.code < 300 && pm.collectionVariables.get('ticket_id')) {",
           "  pm.sendRequest({",
           "    url: pm.variables.get('base_url') + '/v1/tickets/' + pm.collectionVariables.get('ticket_id'),",
           "    method: 'GET',",
@@ -62,6 +64,14 @@
       "value": ""
     },
     {
+      "key": "plan_artifact_id",
+      "value": ""
+    },
+    {
+      "key": "plan_artifact_json",
+      "value": ""
+    },
+    {
       "key": "pr_number",
       "value": ""
     },
@@ -75,6 +85,907 @@
     }
   ],
   "item": [
+    {
+      "name": "Ticket to done (run this folder)",
+      "description": "One click from a new ticket to done. Right-click this folder, **Run folder**, and keep the order. It uses the environment's `risk` and skips what that risk does not take:\n\n- R0: build, review, then forge merges. The pull request is fake, so the merge fails and a code_review gate opens; the GitHub merge finishes it.\n- R1: plan, build, review, code_review gate, GitHub merge.\n- R2 / R3: plan, plan_approval gate, build, review, code_review gate, GitHub merge.\n\nAfter each move a check says where the ticket is, so the run reads as the ticket's journey. The last step checks it is done at deploy, its pull request merged, every run succeeded and its plan attached as a Claude artifact. Forge must run with `./loadEnv.sh local` (the hook's secret) and no controller listening.",
+      "item": [
+        {
+          "name": "01 Submit ticket",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pr_number', Math.floor(Math.random() * 900000) + 100000);",
+                  "pm.collectionVariables.set('ticket_id', '');",
+                  "pm.collectionVariables.set('run_id', '');",
+                  "pm.collectionVariables.set('gate_id', '');",
+                  "pm.collectionVariables.set('task_json', '\"\"');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 201', () => pm.response.to.have.status(201));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const expected = {\"R0\":\"in_progress at build\",\"R1\":\"in_progress at plan\",\"R2\":\"in_progress at plan\",\"R3\":\"in_progress at plan\"}[pm.variables.get('risk')];",
+                  "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
+                  "",
+                  "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman state machine check\",\n  \"description\": \"A ticket made from the Postman collection.\",\n  \"type\": \"chore\",\n  \"origin\": \"api\",\n  \"risk\": {\n    \"level\": \"{{risk}}\",\n    \"reason\": \"Set from Postman\"\n  },\n  \"repositories\": [\n    \"{{repository}}\"\n  ],\n  \"tags\": [\n    \"postman\"\n  ],\n  \"priority\": \"low\",\n  \"dod\": [\n    \"The ticket reaches done\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "02 Plan: prepare, read the ticket's artifacts",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const open = (t.stations || []).filter((s) => s.name === 'plan' && (s.status === 'requested' || s.status === 'running'));",
+                  "const where = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind + ' open' : '');",
+                  "",
+                  "pm.test('the ticket has an open plan run', () => {",
+                  "  pm.expect(open.length, 'No plan run to work on: the ticket is ' + where).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "*"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent. Fails when the ticket has no open run of this station, and says where the ticket is."
+          }
+        },
+        {
+          "name": "03 Plan: get input",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const input = pm.response.json();",
+                  "",
+                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "description": ""
+          }
+        },
+        {
+          "name": "04 Plan: report running",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"running\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "05 Plan: report succeeded",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const run = pm.response.json();",
+                  "const saved = run.result.artifacts[0];",
+                  "",
+                  "pm.test('the plan is saved as a Claude artifact', () => {",
+                  "  pm.expect(run.result.artifacts).to.have.lengthOf(1);",
+                  "  pm.expect(saved).to.include({ type: 'plan', url: 'https://claude.ai/artifact/' + run.id });",
+                  "  pm.expect(saved.id).to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('plan_artifact_id', saved.id);",
+                  "pm.collectionVariables.set('plan_artifact_json', JSON.stringify(saved));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"write\",\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\",\n    \"artifacts\": [\n      {\n        \"type\": \"plan\",\n        \"name\": \"Plan: Postman state machine check\",\n        \"url\": \"https://claude.ai/artifact/{{run_id}}\"\n      }\n    ]\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "06 Plan artifact: get by id",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const artifact = pm.response.json();",
+                  "const reported = JSON.parse(pm.collectionVariables.get('plan_artifact_json'));",
+                  "",
+                  "pm.test('the plan artifact is the Claude artifact the plan run reported, created by the agent (*)', () => {",
+                  "  pm.expect(artifact).to.include({ ...reported, user_id: '*' });",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('plan_artifact_json', JSON.stringify(artifact));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/artifacts/{{plan_artifact_id}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "07 Ticket: get (after plan, with the plan artifact)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const expected = {\"R1\":\"in_progress at build\",\"R2\":\"waiting at plan, gate plan_approval\",\"R3\":\"waiting at plan, gate plan_approval\"}[pm.variables.get('risk')];",
+                  "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
+                  "",
+                  "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));",
+                  "",
+                  "",
+                  "const artifact = JSON.parse(pm.collectionVariables.get('plan_artifact_json'));",
+                  "",
+                  "pm.test('the ticket shows the plan artifact, as GET /v1/artifacts/{id} answers it', () => {",
+                  "  pm.expect(t.artifacts).to.deep.include(artifact);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "08 Plan gate: approve",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/gates/{{gate_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"approved\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "09 Ticket: get (after the plan gate)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (![\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const expected = {\"R0\":\"in_progress at build\",\"R1\":\"in_progress at build\",\"R2\":\"in_progress at build\",\"R3\":\"in_progress at build\"}[pm.variables.get('risk')];",
+                  "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
+                  "",
+                  "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "10 Build: prepare, read the ticket's artifacts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const open = (t.stations || []).filter((s) => s.name === 'build' && (s.status === 'requested' || s.status === 'running'));",
+                  "const where = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind + ' open' : '');",
+                  "",
+                  "pm.test('the ticket has an open build run', () => {",
+                  "  pm.expect(open.length, 'No build run to work on: the ticket is ' + where).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "*"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent. Fails when the ticket has no open run of this station, and says where the ticket is."
+          }
+        },
+        {
+          "name": "11 Build: get input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const input = pm.response.json();",
+                  "",
+                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "description": ""
+          }
+        },
+        {
+          "name": "12 Build: report running",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"running\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "13 Build: report succeeded",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"code\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The code agent's final message, from Postman.\",\n  \"result\": {\n    \"branch\": \"agent/{{run_id}}\",\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ],\n    \"unpublished\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "14 Ticket: get (after build, with its pull request)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const expected = {\"R0\":\"in_progress at review\",\"R1\":\"in_progress at review\",\"R2\":\"in_progress at review\",\"R3\":\"in_progress at review\"}[pm.variables.get('risk')];",
+                  "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
+                  "",
+                  "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));",
+                  "",
+                  "",
+                  "pm.test('the ticket shows the pull request the code run opened', () => {",
+                  "  pm.expect(t.pull_requests).to.have.lengthOf(1);",
+                  "  pm.expect(t.pull_requests[0]).to.include({ number: Number(pm.collectionVariables.get('pr_number')) });",
+                  "  pm.expect(t.pull_requests[0]).to.not.have.property('merged');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "15 Review: prepare, read the ticket's artifacts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const open = (t.stations || []).filter((s) => s.name === 'review' && (s.status === 'requested' || s.status === 'running'));",
+                  "const where = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind + ' open' : '');",
+                  "",
+                  "pm.test('the ticket has an open review run', () => {",
+                  "  pm.expect(open.length, 'No review run to work on: the ticket is ' + where).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "*"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent. Fails when the ticket has no open run of this station, and says where the ticket is."
+          }
+        },
+        {
+          "name": "16 Review: get input",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const input = pm.response.json();",
+                  "",
+                  "if (typeof input.task === 'string') pm.collectionVariables.set('task_json', JSON.stringify(input.task));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
+            "description": ""
+          }
+        },
+        {
+          "name": "17 Review: report running",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"running\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "18 Review: report approve",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"approve\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "19 Ticket: get (after review)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const expected = {\"R0\":\"waiting at review, gate code_review\",\"R1\":\"waiting at review, gate code_review\",\"R2\":\"waiting at review, gate code_review\",\"R3\":\"waiting at review, gate code_review\"}[pm.variables.get('risk')];",
+                  "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
+                  "",
+                  "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "20 GitHub: pull request merged",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.variables.replaceIn(pm.request.body.raw);",
+                  "const hmac = CryptoJS.HmacSHA256(body, pm.variables.get('github_webhook_secret')).toString(CryptoJS.enc.Hex);",
+                  "",
+                  "if (!pm.request.headers.has('X-GitHub-Delivery')) pm.request.headers.add({ key: 'X-GitHub-Delivery', value: pm.variables.replaceIn('{{$guid}}') });",
+                  "pm.request.body.update(body);",
+                  "pm.request.headers.upsert({ key: 'X-Hub-Signature-256', value: 'sha256=' + hmac });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-GitHub-Event",
+                "value": "pull_request"
+              }
+            ],
+            "url": "{{base_url}}/v1/hooks/github",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"closed\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": true,\n    \"merged_by\": {\n      \"login\": \"postman\"\n    }\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "21 Ticket: get (done)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const expected = {\"R0\":\"done at deploy\",\"R1\":\"done at deploy\",\"R2\":\"done at deploy\",\"R3\":\"done at deploy\"}[pm.variables.get('risk')];",
+                  "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
+                  "",
+                  "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));",
+                  "",
+                  "",
+                  "pm.test('the ticket has no gate', () => pm.expect(t).to.not.have.property('gate'));",
+                  "pm.test('its pull request is merged', () => {",
+                  "  pm.expect(t.pull_requests).to.have.lengthOf(1);",
+                  "  pm.expect(t.pull_requests[0]).to.have.property('merged');",
+                  "});",
+                  "pm.test('every run succeeded', () => {",
+                  "  pm.expect(t.stations.filter((s) => s.status !== 'succeeded')).to.eql([]);",
+                  "});",
+                  "// NOTE: R0 skips plan, so it has no plan artifact",
+                  "(pm.variables.get('risk') === 'R0' ? pm.test.skip : pm.test)('the plan is on the ticket as a Claude artifact', () => {",
+                  "  const plans = t.artifacts.filter((a) => a.type === 'plan');",
+                  "",
+                  "  pm.expect(plans).to.have.lengthOf(1);",
+                  "  pm.expect(plans[0].url.startsWith('https://claude.ai/artifact/')).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": ""
+          }
+        }
+      ]
+    },
     {
       "name": "0. Setup",
       "description": "",
@@ -201,7 +1112,17 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const open = (t.stations || []).filter((s) => s.name === 'plan' && (s.status === 'requested' || s.status === 'running'));",
+                  "const where = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind + ' open' : '');",
+                  "",
+                  "pm.test('the ticket has an open plan run', () => {",
+                  "  pm.expect(open.length, 'No plan run to work on: the ticket is ' + where).to.be.above(0);",
+                  "});"
+                ]
               }
             }
           ],
@@ -210,7 +1131,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "X-User-Id",
@@ -218,7 +1139,7 @@
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
-            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent."
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent. Fails when the ticket has no open run of this station, and says where the ticket is."
           }
         },
         {
@@ -243,7 +1164,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
@@ -266,7 +1187,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -293,7 +1214,21 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const run = pm.response.json();",
+                  "const saved = run.result.artifacts[0];",
+                  "",
+                  "pm.test('the plan is saved as a Claude artifact', () => {",
+                  "  pm.expect(run.result.artifacts).to.have.lengthOf(1);",
+                  "  pm.expect(saved).to.include({ type: 'plan', url: 'https://claude.ai/artifact/' + run.id });",
+                  "  pm.expect(saved.id).to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('plan_artifact_id', saved.id);",
+                  "pm.collectionVariables.set('plan_artifact_json', JSON.stringify(saved));"
+                ]
               }
             }
           ],
@@ -302,7 +1237,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -310,10 +1245,10 @@
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
-            "description": "",
+            "description": "The plan as a Claude artifact in result.artifacts: forge saves it and attaches it to the ticket.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"write\",\n        \"base\": null,\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\"\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"write\",\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\",\n    \"artifacts\": [\n      {\n        \"type\": \"plan\",\n        \"name\": \"Plan: Postman state machine check\",\n        \"url\": \"https://claude.ai/artifact/{{run_id}}\"\n      }\n    ]\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -338,7 +1273,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -349,43 +1284,7 @@
             "description": "What the plan agent sends when the task needs no code change. Forge retries the station once, then the ticket waits with no gate.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"incomplete\",\n  \"error\": \"The plan changes no repository\",\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"read\",\n        \"base\": null,\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\"\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Plan: report succeeded with an artifact",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
-              }
-            }
-          ],
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "X-Request-Id",
-                "value": "{{run_id}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
-            "description": "Forge saves result.artifacts and attaches them to the ticket. No agent type sends artifacts today.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"write\",\n        \"base\": null,\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\",\n    \"artifacts\": [\n      {\n        \"type\": \"plan\",\n        \"name\": \"Plan from Postman\",\n        \"url\": \"https://example.com/postman/plans/{{run_id}}\"\n      }\n    ]\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"plan\",\n  \"status\": \"incomplete\",\n  \"error\": \"The plan changes no repository\",\n  \"task\": {{task_json}},\n  \"summary\": \"The plan agent's final message, from Postman.\",\n  \"result\": {\n    \"title\": \"Postman state machine check\",\n    \"repos\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"access\": \"read\",\n        \"changes\": \"Change what the ticket asks for.\"\n      }\n    ],\n    \"plan_md\": \"## Goal\\n\\nCheck the state machine from Postman.\"\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -556,7 +1455,17 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const open = (t.stations || []).filter((s) => s.name === 'build' && (s.status === 'requested' || s.status === 'running'));",
+                  "const where = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind + ' open' : '');",
+                  "",
+                  "pm.test('the ticket has an open build run', () => {",
+                  "  pm.expect(open.length, 'No build run to work on: the ticket is ' + where).to.be.above(0);",
+                  "});"
+                ]
               }
             }
           ],
@@ -565,7 +1474,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "X-User-Id",
@@ -573,7 +1482,7 @@
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
-            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent."
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent. Fails when the ticket has no open run of this station, and says where the ticket is."
           }
         },
         {
@@ -598,7 +1507,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
@@ -621,7 +1530,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -657,7 +1566,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -668,7 +1577,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"code\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The code agent's final message, from Postman.\",\n  \"result\": {\n    \"branch\": \"agent/{{run_id}}\",\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ],\n    \"unpublished\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"code\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The code agent's final message, from Postman.\",\n  \"result\": {\n    \"branch\": \"agent/{{run_id}}\",\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\"\n      }\n    ],\n    \"unpublished\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -693,7 +1602,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -729,7 +1638,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -762,7 +1671,17 @@
               "listen": "test",
               "script": {
                 "type": "text/javascript",
-                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const t = pm.response.json();",
+                  "const open = (t.stations || []).filter((s) => s.name === 'review' && (s.status === 'requested' || s.status === 'running'));",
+                  "const where = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind + ' open' : '');",
+                  "",
+                  "pm.test('the ticket has an open review run', () => {",
+                  "  pm.expect(open.length, 'No review run to work on: the ticket is ' + where).to.be.above(0);",
+                  "});"
+                ]
               }
             }
           ],
@@ -771,7 +1690,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "X-User-Id",
@@ -779,7 +1698,7 @@
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
-            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent."
+            "description": "What the pod reads before the agent starts, as user `*`, for the ticket artifacts it gives the agent. Fails when the ticket has no open run of this station, and says where the ticket is."
           }
         },
         {
@@ -804,7 +1723,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/input",
@@ -827,7 +1746,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -863,7 +1782,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -874,7 +1793,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"approve\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"approve\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -899,7 +1818,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -910,7 +1829,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"request_changes\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
+              "raw": "{\n  \"version\": 1,\n  \"run_id\": \"{{run_id}}\",\n  \"ticket_id\": \"{{ticket_id}}\",\n  \"agent_type\": \"review\",\n  \"status\": \"succeeded\",\n  \"task\": {{task_json}},\n  \"summary\": \"The review agent's final message, from Postman.\",\n  \"result\": {\n    \"reviews\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"verdict\": \"request_changes\"\n      }\n    ],\n    \"details\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"summary\": \"Review from Postman.\",\n        \"review_url\": \"https://github.com/{{repository}}/pull/{{pr_number}}#pullrequestreview-1\"\n      }\n    ],\n    \"missing\": []\n  },\n  \"usage\": {\n    \"model\": \"claude-opus-5-5\",\n    \"steps\": 12,\n    \"input_tokens\": 120000,\n    \"output_tokens\": 4000,\n    \"reasoning_tokens\": 0,\n    \"cache_read_tokens\": 0,\n    \"cache_write_tokens\": 0,\n    \"cost\": 0.85,\n    \"errors\": 0\n  },\n  \"started_at\": \"{{$isoTimestamp}}\",\n  \"finished_at\": \"{{$isoTimestamp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -935,7 +1854,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -1137,7 +2056,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"action\": \"opened\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false,\n    \"merged_by\": null\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "raw": "{\n  \"action\": \"opened\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1209,7 +2128,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"action\": \"synchronize\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false,\n    \"merged_by\": null\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "raw": "{\n  \"action\": \"synchronize\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1245,7 +2164,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"action\": \"closed\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false,\n    \"merged_by\": null\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
+              "raw": "{\n  \"action\": \"closed\",\n  \"pull_request\": {\n    \"number\": {{pr_number}},\n    \"merged\": false\n  },\n  \"repository\": {\n    \"full_name\": \"{{repository}}\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1374,7 +2293,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -1385,7 +2304,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"failed\",\n  \"error\": \"Failed from Postman\",\n  \"result\": null\n}",
+              "raw": "{\n  \"status\": \"failed\",\n  \"error\": \"Failed from Postman\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1410,7 +2329,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -1421,7 +2340,7 @@
             "description": "At build or review forge records it as failed (`invalid code output` / `invalid review output`). At plan it succeeds.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {}\n}",
+              "raw": "{\n  \"status\": \"succeeded\",\n  \"result\": {}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1446,7 +2365,7 @@
             "header": [
               {
                 "key": "X-Request-Id",
-                "value": "{{run_id}}"
+                "value": "{{$guid}}"
               },
               {
                 "key": "Content-Type",
@@ -1457,7 +2376,7 @@
             "description": "The agent then reports the run as failed, without its result: send Run: report failed.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"succeeded\",\n  \"error\": null,\n  \"result\": {\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"title\": \"Not in the contract\"\n      }\n    ]\n  }\n}",
+              "raw": "{\n  \"status\": \"succeeded\",\n  \"result\": {\n    \"pull_requests\": [\n      {\n        \"repo\": \"{{repository}}\",\n        \"number\": {{pr_number}},\n        \"url\": \"https://github.com/{{repository}}/pull/{{pr_number}}\",\n        \"title\": \"Not in the contract\"\n      }\n    ]\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1583,6 +2502,93 @@
           }
         },
         {
+          "name": "Get artifact",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/artifacts/{{artifact_id}}",
+            "description": ""
+          }
+        },
+        {
+          "name": "List artifacts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/artifacts?page=1&limit=25&sort=-created",
+              "host": ["{{base_url}}"],
+              "path": ["v1", "artifacts"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "1-based, at most 10000"
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "description": "1 to 50"
+                },
+                {
+                  "key": "sort",
+                  "value": "-created",
+                  "description": "-created, created, -modified or modified"
+                },
+                {
+                  "key": "type",
+                  "value": "link",
+                  "description": "plan, design, data or link",
+                  "disabled": true
+                },
+                {
+                  "key": "user_id",
+                  "value": "{{user_id}}",
+                  "description": "Who created it; `*` for a run report",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
           "name": "Delete artifact",
           "event": [
             {
@@ -1616,7 +2622,7 @@
       "description": "",
       "item": [
         {
-          "name": "List my tickets",
+          "name": "List tickets",
           "event": [
             {
               "listen": "test",
@@ -1638,7 +2644,63 @@
                 "value": "{{user_id}}"
               }
             ],
-            "url": "{{base_url}}/v1/tickets?user_id={{user_id}}&sort=-modified",
+            "url": {
+              "raw": "{{base_url}}/v1/tickets?page=1&limit=25&sort=-created&user_id={{user_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["v1", "tickets"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "1-based, at most 10000"
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "description": "1 to 50"
+                },
+                {
+                  "key": "sort",
+                  "value": "-created",
+                  "description": "-created, created, -modified or modified"
+                },
+                {
+                  "key": "user_id",
+                  "value": "{{user_id}}",
+                  "description": "The ticket owner"
+                },
+                {
+                  "key": "status",
+                  "value": "in_progress",
+                  "description": "ready, in_progress, waiting, done, cancelled, failed or rolled_back",
+                  "disabled": true
+                },
+                {
+                  "key": "station",
+                  "value": "plan",
+                  "description": "intake, plan, build, review or deploy",
+                  "disabled": true
+                },
+                {
+                  "key": "risk",
+                  "value": "{{risk}}",
+                  "description": "R0 to R3",
+                  "disabled": true
+                },
+                {
+                  "key": "tag",
+                  "value": "postman",
+                  "description": "An exact tag",
+                  "disabled": true
+                },
+                {
+                  "key": "project_id",
+                  "value": "",
+                  "description": "A project UUID",
+                  "disabled": true
+                }
+              ]
+            },
             "description": ""
           }
         },
