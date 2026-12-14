@@ -190,9 +190,9 @@ plan, build and review stations). The pod only reports on that run:
   nothing; the last two are logged at `warn`. A run of a done ticket (merged while it was still
   going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
   The shapes of `result.reviews` (each `repo`, a positive `number` and a `verdict` of `approve`,
-  `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and a
-  `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like artifacts: a
-  malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
+  `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
+  `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
+  artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
   as `failed` with reason `invalid review output`; a pull request of the run the review leaves out
   counts as `request_changes`, so the ticket is not merged. A succeeded code run is recorded as
   `failed` with reason `invalid code output` when its pull requests are missing, name a repo

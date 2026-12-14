@@ -626,6 +626,22 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         description: '["body/result.pull_requests[0].number should be >= 1"]',
       },
       {
+        name: 'a pull request url that starts with http://',
+        result: {
+          pull_requests: [
+            { repo: 'Grey-Mother/forge', number: 87, url: 'http://github.com/Grey-Mother/forge' },
+          ],
+        },
+        description: '["body/result.pull_requests[0].url should match pattern \\"^https://\\""]',
+      },
+      {
+        name: 'a javascript: pull request url',
+        result: {
+          pull_requests: [{ repo: 'Grey-Mother/forge', number: 87, url: 'javascript:alert(1)' }],
+        },
+        description: '["body/result.pull_requests[0].url should match pattern \\"^https://\\""]',
+      },
+      {
         name: 'a risk with an unknown level',
         result: { risk: { level: 'R9', reason: 'touches billing' } },
         description:

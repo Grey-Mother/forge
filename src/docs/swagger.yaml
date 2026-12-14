@@ -1695,6 +1695,7 @@ components:
         url:
           type: string
           format: uri
+          pattern: '^https://'
           example: https://github.com/Grey-Mother/forge/pull/87
       additionalProperties: false
 
