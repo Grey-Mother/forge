@@ -19,7 +19,7 @@ declare module 'koa' {
   }
 }
 
-export function contextMiddleware(): Middleware {
+export function context(): Middleware {
   return async (ctx: ExtendableContext, next: Next): Promise<void> => {
     // NOTE: minted when the caller sent none, and echoed back, so every request can be traced
     const requestId: string = ctx.get(Headers.X_REQUEST_ID) || randomUUID();

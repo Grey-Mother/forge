@@ -14,7 +14,6 @@ export function koaPinoLogger(): Middleware {
     if (dontLog) return;
 
     const log: Record<string, unknown> = toLog(ctx, start);
-
     const logLevel: 'error' | 'info' = isServerError(ctx.response.status) ? 'error' : 'info';
 
     logger[logLevel](log, Common.INBOUND_REQUEST);

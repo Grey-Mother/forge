@@ -26,6 +26,7 @@ export function stripNulFromDocument(document: Record<string, unknown>): Record<
     stripNul(key),
     stripNulDeep(value),
   ]);
+
   const stripped: Record<string, unknown> = Object.fromEntries(entries);
 
   return stripped;

@@ -10,6 +10,7 @@ export class HealthService {
     const results: PromiseSettledResult<boolean>[] = await Promise.allSettled(
       this.checks.map(({ check }) => check()),
     );
+
     const dependencies: DependencyHealth[] = this.checks.map(({ name }, i) =>
       this.mapHealthState(name, this.isFulfilled(results[i])),
     );

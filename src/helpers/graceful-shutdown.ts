@@ -117,7 +117,7 @@ export async function closeClients(clients: Client[] = []): Promise<void> {
 
   logger.info(`Closing clients...`);
 
-  const sortedClients: Client[] = sortClientsByShutdownPriority(clients);
+  const sortedClients: Client[] = sortByPriority(clients);
 
   for (const client of sortedClients) {
     try {
@@ -129,7 +129,7 @@ export async function closeClients(clients: Client[] = []): Promise<void> {
   }
 }
 
-export function sortClientsByShutdownPriority(clients: Client[]): Client[] {
+export function sortByPriority(clients: Client[]): Client[] {
   const sorted: Client[] = [...clients].toSorted(
     (clientA: Client, clientB: Client) => clientA.shutdownPriority - clientB.shutdownPriority,
   );
