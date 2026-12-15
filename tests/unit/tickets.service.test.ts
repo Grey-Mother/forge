@@ -533,6 +533,19 @@ describe('When getting the prompt of a run', function () {
       expect(prompt).toEqual(expected);
     });
 
+    it('should answer not found, and log no error, for a fix run whose ticket was merged on GitHub', async function () {
+      const merged: Ticket['pull_requests'] = [
+        { repo, number: 7, url, merged: '2026-12-15T00:00:00Z' },
+      ];
+
+      await expect(
+        fixPromptOf({ status: 'done', station: 'deploy', pull_requests: merged }),
+      ).rejects.toEqual(new NotFoundError(`Ticket '${ticket.id}' is done`));
+
+      expect(model.getLatestSucceededOutput).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
     it('should keep the task when the code review has no comment', async function () {
       const expected: RunPrompt = {
         ...planOutput,

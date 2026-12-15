@@ -433,19 +433,20 @@ export class TicketsService {
     ticket: Types.Ticket,
     run: Types.StationRecord,
   ): Promise<Types.FixInput> {
-    const output: Record<string, unknown> | undefined =
-      await this.ticketsModel.getLatestSucceededOutput(ticket.id, 'build');
-
-    const parsed: ZodSafeParseResult<Types.FixSource> = Types.fixSourceSchema.safeParse(output);
     const pullRequests: Types.FixPullRequest[] = ticket.pull_requests
       .filter(({ merged }) => !merged)
       .map(({ repo, url }) => ({ repo, url }));
 
+    if (isEmpty(pullRequests)) throw this.toNoFix(context, ticket, run, 'no unmerged pull request');
+
+    const output: Record<string, unknown> | undefined =
+      await this.ticketsModel.getLatestSucceededOutput(ticket.id, 'build');
+
     if (!output) throw this.toNoFix(context, ticket, run, 'no build output');
 
-    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no branch');
+    const parsed: ZodSafeParseResult<Types.FixSource> = Types.fixSourceSchema.safeParse(output);
 
-    if (isEmpty(pullRequests)) throw this.toNoFix(context, ticket, run, 'no unmerged pull request');
+    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no branch');
 
     const fix: Types.FixInput = { branch: parsed.data.result.branch, pull_requests: pullRequests };
 
@@ -508,7 +509,7 @@ export class TicketsService {
     return error;
   }
 
-  // NOTE: a run can get its prompt until it ends or its ticket is cancelled
+  // NOTE: a run can get its prompt until it ends or its ticket is done or cancelled
   private getOpenRun(ticket: Types.Ticket, runId: string): Types.StationRecord {
     const run: Types.StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
@@ -516,6 +517,8 @@ export class TicketsService {
     if (this.isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
 
     if (this.isCancelled(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
+
+    if (this.isDone(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' is done`);
 
     return run;
   }
