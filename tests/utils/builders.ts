@@ -21,7 +21,7 @@ export function buildPipelineAgent(
     name,
     title: `The ${name}`,
     description: `What the ${name} does`,
-    prompt: `You are the ${name}.`,
+    system_prompt: `You are the ${name}.`,
     skills: [],
     ...overrides,
   };

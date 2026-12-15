@@ -35,18 +35,26 @@ describe('When loading the pipeline file', function () {
       version: 1,
       defaults: { max_attempts: 2, max_rounds: 2 },
       agents: {
-        planner: { title: 'Plan agent', description: 'Plans', prompt: 'Plan it.' },
+        planner: { title: 'Plan agent', description: 'Plans', system_prompt: 'Plan it.' },
         builder: {
           title: 'Build agent',
           description: 'Builds',
           skills: ['team_standards'],
-          prompt: '# Build\n\nBuild it.',
+          system_prompt: '# Build\n\nBuild it.',
         },
-        standards: { title: 'Standards checker', description: 'Checks', prompt: 'Check it.' },
-        simplifier: { title: 'Simplifier', description: 'Simplifies', prompt: 'Cut it.' },
-        cost_estimator: { title: 'Cost estimator', description: 'Prices', prompt: 'Price it.' },
-        reviewer: { title: 'Review agent', description: 'Reviews', prompt: 'Review it.' },
-        promoter: { title: 'Deploy agent', description: 'Deploys', prompt: 'Deploy it.' },
+        standards: {
+          title: 'Standards checker',
+          description: 'Checks',
+          system_prompt: 'Check it.',
+        },
+        simplifier: { title: 'Simplifier', description: 'Simplifies', system_prompt: 'Cut it.' },
+        cost_estimator: {
+          title: 'Cost estimator',
+          description: 'Prices',
+          system_prompt: 'Price it.',
+        },
+        reviewer: { title: 'Review agent', description: 'Reviews', system_prompt: 'Review it.' },
+        promoter: { title: 'Deploy agent', description: 'Deploys', system_prompt: 'Deploy it.' },
       },
       skills: {
         team_standards: {
@@ -197,7 +205,7 @@ describe('When loading the pipeline file', function () {
               name: 'planner',
               title: 'Plan agent',
               description: 'Plans',
-              prompt: 'Plan it.',
+              system_prompt: 'Plan it.',
               skills: [],
             },
             advisors: [
@@ -205,7 +213,7 @@ describe('When loading the pipeline file', function () {
                 name: 'cost_estimator',
                 title: 'Cost estimator',
                 description: 'Prices',
-                prompt: 'Price it.',
+                system_prompt: 'Price it.',
                 skills: [],
                 enabled: true,
               },
@@ -218,7 +226,7 @@ describe('When loading the pipeline file', function () {
               name: 'builder',
               title: 'Build agent',
               description: 'Builds',
-              prompt: '# Build\n\nBuild it.',
+              system_prompt: '# Build\n\nBuild it.',
               skills: [teamStandards],
             },
             checks: [
@@ -226,7 +234,7 @@ describe('When loading the pipeline file', function () {
                 name: 'simplifier',
                 title: 'Simplifier',
                 description: 'Simplifies',
-                prompt: 'Cut it.',
+                system_prompt: 'Cut it.',
                 skills: [],
                 enabled: true,
               },
@@ -234,7 +242,7 @@ describe('When loading the pipeline file', function () {
                 name: 'standards',
                 title: 'Standards checker',
                 description: 'Checks',
-                prompt: 'Check it.',
+                system_prompt: 'Check it.',
                 skills: [],
                 enabled: true,
               },
@@ -247,7 +255,7 @@ describe('When loading the pipeline file', function () {
               name: 'reviewer',
               title: 'Review agent',
               description: 'Reviews',
-              prompt: 'Review it.',
+              system_prompt: 'Review it.',
               skills: [],
             },
           },
@@ -258,7 +266,7 @@ describe('When loading the pipeline file', function () {
               name: 'promoter',
               title: 'Deploy agent',
               description: 'Deploys',
-              prompt: 'Deploy it.',
+              system_prompt: 'Deploy it.',
               skills: [],
             },
           },
@@ -284,7 +292,7 @@ describe('When loading the pipeline file', function () {
 
     it('should give the same source for the same file, and another for a changed one', async function () {
       const path: string = await write(valid);
-      const changedFile: unknown = withAgent(valid, 'planner', { prompt: 'Plan it well.' });
+      const changedFile: unknown = withAgent(valid, 'planner', { system_prompt: 'Plan it well.' });
       const changed: string = await write(changedFile);
 
       const first: Pipeline = await pipelineService.load(path);
@@ -506,18 +514,18 @@ describe('When loading the pipeline file', function () {
       },
       {
         name: 'an agent with an empty prompt',
-        file: (valid) => withAgent(valid, 'planner', { prompt: '' }),
-        problem: 'agents.planner.prompt: is empty',
+        file: (valid) => withAgent(valid, 'planner', { system_prompt: '' }),
+        problem: 'agents.planner.system_prompt: is empty',
       },
       {
         name: 'an agent whose prompt is only blank lines',
-        file: (valid) => withAgent(valid, 'planner', { prompt: '\n  \n' }),
-        problem: 'agents.planner.prompt: is empty',
+        file: (valid) => withAgent(valid, 'planner', { system_prompt: '\n  \n' }),
+        problem: 'agents.planner.system_prompt: is empty',
       },
       {
         name: 'a prompt that is a list of lines, not one text',
-        file: (valid) => withAgent(valid, 'planner', { prompt: ['Plan it.'] }),
-        problem: 'agents.planner.prompt: Invalid input: expected string, received array',
+        file: (valid) => withAgent(valid, 'planner', { system_prompt: ['Plan it.'] }),
+        problem: 'agents.planner.system_prompt: Invalid input: expected string, received array',
       },
       {
         name: 'a skill with empty content',
@@ -639,7 +647,7 @@ describe('When loading the pipeline file', function () {
         ...valid,
         agents: {
           ...valid.agents,
-          planner: { ...valid.agents.planner, prompt: '' },
+          planner: { ...valid.agents.planner, system_prompt: '' },
           reviewer: { ...valid.agents.reviewer, skills: ['review_threads'] },
         },
         skills: { team_standards: { description: 'The rules', content: ' ' } },
@@ -653,7 +661,7 @@ describe('When loading the pipeline file', function () {
 
       const path: string = await write(file);
       const expected: Error = invalid(path, [
-        'agents.planner.prompt: is empty',
+        'agents.planner.system_prompt: is empty',
         'skills.team_standards.content: is empty',
         "stations.plan: agent 'architect' is not defined",
         "stations.build.off: 'planner' is not one of its checks or advisors",
@@ -811,9 +819,9 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(agents().filter((agent) => 'model' in agent)).toEqual([]);
   });
 
-  it('should leave the verdict to the system: no prompt names a VERDICT line', function () {
+  it('should leave the verdict to the system: no system prompt names a VERDICT line', function () {
     const withVerdict: string[] = agents()
-      .filter(({ prompt }) => prompt.includes('VERDICT:'))
+      .filter(({ system_prompt }) => system_prompt.includes('VERDICT:'))
       .map(({ name }) => name);
 
     expect(withVerdict).toEqual([]);
@@ -836,8 +844,10 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(
       users.map(({ name, skills }) => ({ name, skills: skills.map((skill) => skill.name) })),
     ).toEqual(standardsUsers.map((name) => ({ name, skills: ['team_standards'] })));
-    expect(users.filter(({ prompt }) => prompt.includes('## Team standards'))).toEqual([]);
-    expect(users.filter(({ prompt }) => /^1\. Imports:/m.test(prompt))).toEqual([]);
+    expect(
+      users.filter(({ system_prompt }) => system_prompt.includes('## Team standards')),
+    ).toEqual([]);
+    expect(users.filter(({ system_prompt }) => /^1\. Imports:/m.test(system_prompt))).toEqual([]);
     expect(others.filter(hasTeamStandards)).toEqual([]);
   });
 

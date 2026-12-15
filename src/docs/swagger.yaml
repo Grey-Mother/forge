@@ -841,13 +841,13 @@ components:
                     name: planner
                     title: Plan agent
                     description: Turns the ticket into an implementation plan
-                    prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization."
+                    system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization."
                     skills: []
                   checks:
                     - name: dod_scope_checker
                       title: DoD & scope checker
                       description: Checks the plan against the ticket's done criteria and scope
-                      prompt: You check an implementation plan against its ticket on two things only.
+                      system_prompt: You check an implementation plan against its ticket on two things only.
                       skills: []
                       enabled: true
             buildRun:
@@ -894,7 +894,7 @@ components:
                     name: builder
                     title: Build agent
                     description: Implements the approved plan and opens the pull requests
-                    prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent."
+                    system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent."
                     skills:
                       - name: team_standards
                         description: The team's 23 coding rules
@@ -918,20 +918,20 @@ components:
                   name: planner
                   title: Plan agent
                   description: Turns the ticket into an implementation plan
-                  prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization."
+                  system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization."
                   skills: []
                 checks:
                   - name: dod_scope_checker
                     title: DoD & scope checker
                     description: Checks the plan against the ticket's done criteria and scope
-                    prompt: You check an implementation plan against its ticket on two things only.
+                    system_prompt: You check an implementation plan against its ticket on two things only.
                     skills: []
                     enabled: true
                 advisors:
                   - name: cost_estimator
                     title: Cost estimator
                     description: Estimates what the plan costs the factory to deliver
-                    prompt: You estimate what it will cost the factory to deliver this plan.
+                    system_prompt: You estimate what it will cost the factory to deliver this plan.
                     skills: []
                     enabled: true
               - key: build
@@ -940,7 +940,7 @@ components:
                   name: builder
                   title: Build agent
                   description: Implements the approved plan and opens the pull requests
-                  prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent."
+                  system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent."
                   skills:
                     - name: team_standards
                       description: The team's 23 coding rules
@@ -949,7 +949,7 @@ components:
                   - name: simplifier
                     title: Simplifier
                     description: Finds what can be deleted or made simpler without changing behaviour
-                    prompt: You are the simplifier. The change works and its tests pass.
+                    system_prompt: You are the simplifier. The change works and its tests pass.
                     skills: []
                     enabled: false
               - key: review
@@ -958,7 +958,7 @@ components:
                   name: reviewer
                   title: Review agent
                   description: Reviews the pull requests and posts the review on GitHub
-                  prompt: "# Review agent: standing instructions\n\nYou are a code reviewer for our organization."
+                  system_prompt: "# Review agent: standing instructions\n\nYou are a code reviewer for our organization."
                   skills: []
               - key: deploy
                 max_rounds: 2
@@ -966,7 +966,7 @@ components:
                   name: promoter
                   title: Deploy agent
                   description: Placeholder until forge runs the deploy station
-                  prompt: You are the deploy agent.
+                  system_prompt: You are the deploy agent.
                   skills: []
             gates:
               - name: plan_approval
@@ -2065,7 +2065,7 @@ components:
         - name
         - title
         - description
-        - prompt
+        - system_prompt
         - skills
       properties:
         name:
@@ -2086,7 +2086,7 @@ components:
             The agent's model, or the pipeline's default; left out when neither is set, and the
             deployment's default runs
           example: claude-haiku-5-5
-        prompt:
+        system_prompt:
           type: string
           example: You check the diff against the team standards, and nothing else.
         skills:

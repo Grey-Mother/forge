@@ -18,7 +18,7 @@ const fileAgentSchema = z
     description: z.string(),
     model: modelSchema.optional(),
     skills: z.array(z.string()).optional(),
-    prompt: z.string(),
+    system_prompt: z.string(),
   })
   .strict();
 
@@ -81,7 +81,7 @@ export interface PipelineAgent {
   title: string;
   description: string;
   model?: string;
-  prompt: string;
+  system_prompt: string;
   skills: PipelineSkill[];
 }
 

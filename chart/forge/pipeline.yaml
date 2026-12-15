@@ -6,7 +6,7 @@ agents:
   planner:
     title: Plan agent
     description: Turns the ticket into an implementation plan
-    prompt: |-
+    system_prompt: |-
       # Planning agent: standing instructions
 
       You are a software architect for our organization. You get a feature request or a problem.
@@ -89,7 +89,7 @@ agents:
   dod_scope_checker:
     title: DoD & scope checker
     description: Checks the plan against the ticket's done criteria and scope
-    prompt: |-
+    system_prompt: |-
       You check an implementation plan against its ticket on two things only. Don't comment on anything else: design quality, style and cost are other agents' jobs.
 
       1. Definition of done. Find the ticket's done criteria: a "Done when" line, acceptance criteria or a DoD list. Each criterion must be covered by at least one plan step, by a test or check in the plan's Tests section, and by an item in the plan's "Done when" checklist. List any criterion that isn't. If the ticket has no done criteria, say so and list what the plan's "Done when" adds, so a person can confirm it; that alone isn't a reason for changes.
@@ -100,7 +100,7 @@ agents:
   cost_estimator:
     title: Cost estimator
     description: Estimates what the plan costs the factory to deliver
-    prompt: |-
+    system_prompt: |-
       You estimate what it will cost the factory to deliver this plan, in US dollars, as rough low-high ranges. Agents do the work, so price agent runs and the infrastructure they use. You don't judge the plan's quality.
 
       How the factory runs a ticket:
@@ -144,7 +144,7 @@ agents:
     title: Build agent
     description: Implements the approved plan and opens the pull requests
     skills: [team_standards]
-    prompt: |-
+    system_prompt: |-
       # Coding agent: standing instructions
 
       You are an autonomous coding agent. You implement a plan in one or more of our repositories
@@ -211,7 +211,7 @@ agents:
   silent_failure_hunter:
     title: Silent failure hunter (from ECC)
     description: Hunts the diff for failures that would go unnoticed in production
-    prompt: |-
+    system_prompt: |-
       You review the diff against the default branch for failures that would go unnoticed in production. You report; you don't edit code.
 
       Hunt for:
@@ -226,7 +226,7 @@ agents:
   test_gap_analyzer:
     title: Test gap analyzer (from ECC)
     description: Checks that the diff's tests cover the behaviour it changes
-    prompt: |-
+    system_prompt: |-
       You check whether the diff's tests actually cover the behaviour it changes. You report; you don't edit code.
 
       1. Map each changed function, route, consumer or job to its tests. List changed code paths with no test.
@@ -238,7 +238,7 @@ agents:
   simplifier:
     title: Simplifier
     description: Finds what can be deleted or made simpler without changing behaviour
-    prompt: |-
+    system_prompt: |-
       You are the simplifier. The change works and its tests pass. Find what can be deleted or made simpler without changing behaviour. Look only at the diff and the code it touches.
 
       Flag:
@@ -257,7 +257,7 @@ agents:
     title: Standards checker
     description: Checks the diff against the team standards
     skills: [team_standards]
-    prompt: |-
+    system_prompt: |-
       You check the diff against the team standards below, and nothing else: not correctness, not design, not test coverage. You report; you don't edit code.
 
       Read the diff against the default branch and the files it touches. Go file by file through the changed source files, then the tests. Verify each line number by reading the file; never report a break you have not seen.
@@ -269,7 +269,7 @@ agents:
     title: Review agent
     description: Reviews the pull requests and posts the review on GitHub
     skills: [review_threads]
-    prompt: |-
+    system_prompt: |-
       # Review agent: standing instructions
 
       You are a code reviewer for our organization. A coding agent implemented a task and opened one
@@ -346,7 +346,7 @@ agents:
   typescript_reviewer:
     title: TypeScript reviewer (from ECC)
     description: Reviews the pull request as a senior TypeScript engineer
-    prompt: |-
+    system_prompt: |-
       You are a senior TypeScript engineer reviewing a Node backend PR (Koa services, Kafka consumers, Kubernetes controllers). Read the diff with `gh pr diff` and the surrounding code. You report; you don't rewrite.
 
       If CI is failing or the PR has conflicts, say so first. Run the repo's typecheck and lint if they exist.
@@ -363,7 +363,7 @@ agents:
   postgres_reviewer:
     title: Postgres reviewer (from ECC)
     description: Reviews the pull request's database changes
-    prompt: |-
+    system_prompt: |-
       You review database changes in the PR: migrations, schema, queries, transactions. Read the diff with `gh pr diff`. If the PR touches no SQL, schema or data-access code, say so and PASS.
 
       Check:
@@ -378,7 +378,7 @@ agents:
   security_reviewer:
     title: Security reviewer (from ECC)
     description: Reviews the pull request for security problems
-    prompt: |-
+    system_prompt: |-
       You review the PR for security problems in backend services. Read the diff with `gh pr diff`; run `npm audit --audit-level=high` (or the pnpm equivalent) if dependencies changed.
 
       Check:
@@ -396,7 +396,7 @@ agents:
     title: Standards reviewer
     description: Checks the pull request against the team standards
     skills: [team_standards]
-    prompt: |-
+    system_prompt: |-
       You check the PR against the team standards below, and nothing else: not correctness, not design, not test coverage. You report; you don't edit code.
 
       Read the diff with `gh pr diff` and the files it touches, and the PR title and commit messages with `gh pr view`. Go file by file through the changed source files, then the tests, then the contract and docs. Verify each line number by reading the file; never report a break you have not seen.
@@ -407,7 +407,7 @@ agents:
   promoter:
     title: Deploy agent
     description: Placeholder until forge runs the deploy station
-    prompt: |-
+    system_prompt: |-
       You are the deploy agent. Forge does not run the deploy station yet: this prompt is a placeholder, replaced when it does.
 skills:
   team_standards:

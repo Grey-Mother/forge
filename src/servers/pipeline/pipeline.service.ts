@@ -124,9 +124,9 @@ export class PipelineService {
     return problems;
   }
 
-  private checkPrompt(name: string, { prompt }: Types.FileAgent): string[] {
-    const filled: boolean = this.hasText(prompt);
-    const problems: string[] = filled ? [] : [`agents.${name}.prompt: is empty`];
+  private checkPrompt(name: string, { system_prompt }: Types.FileAgent): string[] {
+    const filled: boolean = this.hasText(system_prompt);
+    const problems: string[] = filled ? [] : [`agents.${name}.system_prompt: is empty`];
 
     return problems;
   }
@@ -248,14 +248,14 @@ export class PipelineService {
 
   // NOTE: an agent without a model takes the pipeline's default; with neither, the field is left out
   private resolveAgent(file: Types.PipelineFile, name: string): Types.PipelineAgent {
-    const { title, description, prompt, skills = [] }: Types.FileAgent = file.agents[name];
+    const { title, description, system_prompt, skills = [] }: Types.FileAgent = file.agents[name];
     const { model = file.defaults.model }: Types.FileAgent = file.agents[name];
     const agent: Types.PipelineAgent = {
       name,
       title,
       description,
       ...(model && { model }),
-      prompt,
+      system_prompt,
       skills: skills.map((skill) => this.resolveSkill(file, skill)),
     };
 

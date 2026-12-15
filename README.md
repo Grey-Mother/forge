@@ -253,10 +253,10 @@ hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket mov
 ## Pipeline config
 
 The pipeline is config as code: one YAML file, `chart/forge/pipeline.yaml`, says who does the work
-(`agents`: title, description, prompt, optional `model` and `skills`), what they can install
+(`agents`: title, description, `system_prompt`, optional `model` and `skills`), what they can install
 (`skills`), what runs at each station (`stations`: a `work` agent, its `checks` and its
 `advisors`, and `off` for the ones switched off), where a person decides (`gates`) and which path
-each risk level takes (`risks`). `prompt` and `content` are block scalars (`|-`), so a change to one
+each risk level takes (`risks`). `system_prompt` and `content` are block scalars (`|-`), so a change to one
 sentence is one changed line in a pull request. Every key and name is lowercase snake_case, apart
 from the risk levels `R0` to `R3` and the free-text `title`.
 
@@ -266,7 +266,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   it in memory. When the file is missing, is not YAML or breaks a rule, forge logs every problem
   and exits with code 1. The shape is checked first (unknown `version` or field, station keys,
   titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5), then the texts
-  and the names (an empty prompt or skill content, a skill over 64 KB, a station naming an agent
+  and the names (an empty system prompt or skill content, a skill over 64 KB, a station naming an agent
   that is not defined or naming one twice, `off` naming an agent that is not one of the station's
   checks or advisors, an agent listing a skill that is not defined, a risk listing a gate that is
   not defined), so a file with problems of both kinds reports them in two starts.
@@ -276,7 +276,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   [Deploying with Helm](#deploying-with-helm)). Locally, `./loadEnv.sh local` points
   `PIPELINE_CONFIG_PATH` at the file in the repo.
 - **Served resolved.** `GET /v1/pipeline` answers the loaded pipeline in its resolved form: the
-  four stations in order, each agent whole (its prompt, its skills, its model when
+  four stations in order, each agent whole (its system prompt, its skills, its model when
   one is set, and `enabled` on a check or an advisor), the gates as a list, `version`, `risks` and
   `defaults` as in the file, and `source`, the sha256 of the file.
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
