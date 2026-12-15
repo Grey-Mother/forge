@@ -21,6 +21,9 @@ export const ticketInput: Types.CreateTicketInput = {
   dod: ['The flag is removed from the code and the config'],
 };
 
+// NOTE: the task every reported run copies into its output, as the agent does with its prompt's
+export const runTask: string = '# Remove the legacy checkout flag';
+
 const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
@@ -275,6 +278,7 @@ async function end(
     agent_type: agentType,
     status,
     ...(error && { error }),
+    task: runTask,
     result,
   };
 

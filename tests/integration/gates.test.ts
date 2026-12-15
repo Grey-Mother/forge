@@ -1,5 +1,8 @@
+import { newPullRequest, PullRequestRef, runTask, stateOf, succeed, fail } from '../utils/pipeline';
+import { atCodeReview, codeResultOf, reviewResultOf, shownPullRequestOf } from '../utils/pipeline';
 import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
@@ -146,11 +149,11 @@ describe('PATCH /v1/gates/:id', function () {
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
       {
-        name: 'a code_review with changes requested keeps the ticket waiting, with no gate',
+        name: 'a code_review with changes requested requests a fix build',
         kind: 'code_review',
         decision: 'changes_requested',
-        moved: { status: 'waiting', station: 'review' },
-        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
+        moved: { status: 'in_progress', station: 'build' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1', 'build:requested:2'],
       },
       {
         name: 'a rejected code_review cancels the ticket',
@@ -222,6 +225,83 @@ describe('PATCH /v1/gates/:id', function () {
           task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
           instructions: planStation,
         },
+      });
+    });
+
+    describe('When a code_review asks for changes on an R1 ticket', function () {
+      let pull: PullRequestRef;
+      let waiting: Ticket;
+      let fixing: Ticket;
+
+      beforeEach(async function () {
+        pull = newPullRequest();
+        waiting = await atCodeReview([pull]);
+
+        await API.decideGate(
+          openGateOf(waiting).id,
+          { status: 'changes_requested', comment },
+          headers,
+        );
+
+        fixing = await getTicket(waiting.id);
+      });
+
+      it('should give the fix run the plan, the comment and result.fix, then review and gate it again', async function () {
+        const { repo, url }: TicketPullRequest = shownPullRequestOf(pull);
+        const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+          fixing.id,
+          fixing.stations[3].id,
+        );
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: {
+            version: 1,
+            run_id: fixing.stations[0].id,
+            ticket_id: fixing.id,
+            agent_type: 'plan',
+            status: 'succeeded',
+            task: `${runTask}\n\n## Changes requested at code review\n\n${comment}`,
+            result: {
+              title: 'Remove the flag',
+              repos: [],
+              plan_md: '## Goal',
+              fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
+            },
+          },
+        });
+
+        const fixed: Ticket = await succeed(fixing, 'code', codeResultOf([pull]));
+        const reviewed: Ticket = await succeed(fixed, 'review', reviewResultOf([pull]));
+        const gate: OpenGate = openGateOf(reviewed);
+
+        expect(gate.id).not.toBe(openGateOf(waiting).id);
+        expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate });
+
+        await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+        const done: Ticket = await getTicket(waiting.id);
+
+        expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
+        expect(done.pull_requests).toEqual([
+          shownPullRequestOf(pull, { merged: expect.any(String) }),
+        ]);
+      });
+
+      it('should leave the ticket waiting at build when the fix run fails twice', async function () {
+        const retried: Ticket = await fail(fixing, 'code');
+        const failed: Ticket = await fail(retried, 'code');
+
+        expect(stateOf(failed)).toEqual({ status: 'waiting', station: 'build' });
+        expect(
+          failed.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
+        ).toEqual([
+          'plan:succeeded:1',
+          'build:succeeded:1',
+          'review:succeeded:1',
+          'build:failed:2',
+          'build:failed:3',
+        ]);
       });
     });
 
