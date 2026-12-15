@@ -435,10 +435,13 @@ export class TicketsService {
   ): Promise<Types.FixInput> {
     const output: Record<string, unknown> | undefined =
       await this.ticketsModel.getLatestSucceededOutput(ticket.id, 'build');
+
     const parsed: ZodSafeParseResult<Types.FixSource> = Types.fixSourceSchema.safeParse(output);
     const pullRequests: Types.FixPullRequest[] = ticket.pull_requests
       .filter(({ merged }) => !merged)
       .map(({ repo, url }) => ({ repo, url }));
+
+    if (!output) throw this.toNoFix(context, ticket, run, 'no build output');
 
     if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no branch');
 

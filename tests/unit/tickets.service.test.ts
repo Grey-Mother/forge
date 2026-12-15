@@ -451,10 +451,12 @@ describe('When getting the prompt of a run', function () {
       task: 'The plan task',
       result: { repos: [{ repo, access: 'write' }], plan_md: '# Plan' },
     };
+
     const pullRequests: Ticket['pull_requests'] = [
       { repo, number: 7, url },
       { repo: 'Grey-Mother/agent', number: 3, url: 'https://x/3', merged: '2026-12-15T00:00:00Z' },
     ];
+
     let built: StationRecord;
     let run: StationRecord;
 
@@ -471,9 +473,10 @@ describe('When getting the prompt of a run', function () {
       const read: Ticket = {
         ...ticket,
         pull_requests: pullRequests,
-        ...changes,
         stations: [built, run],
+        ...changes,
       };
+
       const ctx: Context = requestFor(read, run.id);
       const prompt: Promise<RunPrompt> = ticketsService.getRunPrompt(ctx);
 
@@ -509,6 +512,27 @@ describe('When getting the prompt of a run', function () {
       );
     });
 
+    it('should give a retry of a fix run the same prompt and fix', async function () {
+      const failed: StationRecord = buildRun({ name: 'build', status: 'failed', attempt: 2 });
+      const expected: RunPrompt = {
+        ...planOutput,
+        task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
+        result: {
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+        },
+      };
+
+      run = buildRun({ name: 'build', status: 'requested', attempt: 3 });
+      outputs(planOutput, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockResolvedValue({ comment });
+
+      const prompt: RunPrompt = await fixPromptOf({ stations: [built, failed, run] });
+
+      expect(prompt).toEqual(expected);
+    });
+
     it('should keep the task when the code review has no comment', async function () {
       const expected: RunPrompt = {
         ...planOutput,
@@ -534,9 +558,8 @@ describe('When getting the prompt of a run', function () {
       };
 
       outputs(undefined, { status: 'succeeded', result: { branch } });
-      model.getLatestGate.mockImplementation((_id: string, kind: string) =>
-        Promise.resolve(kind === 'code_review' ? { comment } : undefined),
-      );
+      // NOTE: the plan_approval read of the planless task comes first, then the code_review one
+      model.getLatestGate.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ comment });
 
       const prompt: RunPrompt = await fixPromptOf({ risk: { level: 'R0' } });
 
@@ -545,29 +568,48 @@ describe('When getting the prompt of a run', function () {
 
     it.each([
       {
+        name: 'the build run has no output',
+        plan: planOutput,
+        build: undefined,
+        pulls: pullRequests,
+        problem: 'no build output',
+      },
+      {
         name: 'the build output has no branch',
+        plan: planOutput,
         build: { status: 'succeeded', result: {} },
         pulls: pullRequests,
         problem: 'no branch',
       },
       {
         name: 'every pull request is merged',
+        plan: planOutput,
         build: { status: 'succeeded', result: { branch } },
         pulls: [{ repo, number: 7, url, merged: '2026-12-15T00:00:00Z' }],
         problem: 'no unmerged pull request',
       },
-    ])('should answer not found and log when $name', async function ({ build, pulls, problem }) {
-      outputs(planOutput, build);
+      {
+        name: 'the plan output has no task',
+        plan: { status: 'succeeded', result: { plan_md: '# Plan' } },
+        build: { status: 'succeeded', result: { branch } },
+        pulls: pullRequests,
+        problem: 'no task',
+      },
+    ])(
+      'should answer not found and log when $name',
+      async function ({ plan, build, pulls, problem }) {
+        outputs(plan, build);
 
-      await expect(fixPromptOf({ pull_requests: pulls })).rejects.toEqual(
-        new NotFoundError(`Run '${run.id}' has no fix input: ${problem}`),
-      );
+        await expect(fixPromptOf({ pull_requests: pulls })).rejects.toEqual(
+          new NotFoundError(`Run '${run.id}' has no fix input: ${problem}`),
+        );
 
-      expect(logger.error).toHaveBeenCalledWith(
-        { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, problem },
-        'A fix run has no input',
-      );
-    });
+        expect(logger.error).toHaveBeenCalledWith(
+          { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, problem },
+          'A fix run has no input',
+        );
+      },
+    );
   });
 });
 
