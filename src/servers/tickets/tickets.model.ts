@@ -34,10 +34,10 @@ function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
 
 const { pipeline: _pipeline, ...ownColumns } = getTableColumns(tickets);
 
-// NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's source and version are read
+// NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's config and version are read
 const ticketColumns = {
   ...ownColumns,
-  pipeline_config: sql<string>`${tickets.pipeline}->>'source'`,
+  pipeline_config: sql<string>`${tickets.pipeline}->>'config'`,
   pipeline_version: sql<number>`(${tickets.pipeline}->>'version')::int`,
 };
 
@@ -782,7 +782,7 @@ export class TicketsModel {
     return gate;
   }
 
-  // NOTE: the ticket's pipeline id, with the source and version of its copy when it has one
+  // NOTE: the ticket's pipeline id, with the config and version of its copy
   private toPipelineRef({
     pipeline_id,
     pipeline_config,

@@ -26,13 +26,13 @@
           "",
           "// NOTE: a ticket answers pipeline { id, config, version }: config and version as GET /v1/pipeline answered them",
           "function checkPipeline(t) {",
-          "  const source = pm.collectionVariables.get('pipeline_source');",
+          "  const config = pm.collectionVariables.get('pipeline_config');",
           "  const version = pm.collectionVariables.get('pipeline_version');",
           "",
           "  pm.expect(t.pipeline).to.be.an('object');",
           "  pm.expect(Object.keys(t.pipeline)).to.have.members(['id', 'config', 'version']);",
           "  pm.expect(t.pipeline.id).to.be.a('string');",
-          "  if (source) pm.expect(t.pipeline.config).to.equal(source);",
+          "  if (config) pm.expect(t.pipeline.config).to.equal(config);",
           "  if (version) pm.expect(t.pipeline.version).to.equal(Number(version));",
           "  ['pipeline_id', 'config_version', 'pipeline_source'].forEach((key) => pm.expect(t).to.not.have.property(key));",
           "}",
@@ -205,7 +205,7 @@
       "value": ""
     },
     {
-      "key": "pipeline_source",
+      "key": "pipeline_config",
       "value": ""
     },
     {
@@ -236,14 +236,14 @@
                   "pm.test('the briefs are work, rework, check and advise', () => {",
                   "  pm.expect(Object.keys(p.briefs)).to.have.members(['work', 'rework', 'check', 'advise']);",
                   "});",
-                  "pm.test('version and source are set', () => {",
+                  "pm.test('version and config are set', () => {",
                   "  pm.expect(p.version).to.be.a('number');",
-                  "  pm.expect(p.source).to.match(/^[a-f0-9]{64}$/);",
+                  "  pm.expect(p.config).to.match(/^[a-f0-9]{64}$/);",
                   "});",
                   "",
-                  "pm.collectionVariables.set('pipeline_source', p.source);",
+                  "pm.collectionVariables.set('pipeline_config', p.config);",
                   "pm.collectionVariables.set('pipeline_version', p.version);",
-                  "console.log('pipeline ' + p.source.slice(0, 12) + ', version ' + p.version + ': '",
+                  "console.log('pipeline ' + p.config.slice(0, 12) + ', version ' + p.version + ': '",
                   "  + p.stations.map((s) => s.key + ' (' + (s.checks || []).length + ' checks, ' + (s.advisors || []).length + ' advisors)').join(', '));"
                 ]
               }
@@ -262,7 +262,7 @@
               }
             ],
             "url": "{{base_url}}/v1/pipeline",
-            "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `source` and `version`, which every ticket read then checks against the ticket's `pipeline`."
+            "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `config` and `version`, which every ticket read then checks against the ticket's `pipeline`."
           }
         },
         {
@@ -1210,14 +1210,14 @@
                   "pm.test('the briefs are work, rework, check and advise', () => {",
                   "  pm.expect(Object.keys(p.briefs)).to.have.members(['work', 'rework', 'check', 'advise']);",
                   "});",
-                  "pm.test('version and source are set', () => {",
+                  "pm.test('version and config are set', () => {",
                   "  pm.expect(p.version).to.be.a('number');",
-                  "  pm.expect(p.source).to.match(/^[a-f0-9]{64}$/);",
+                  "  pm.expect(p.config).to.match(/^[a-f0-9]{64}$/);",
                   "});",
                   "",
-                  "pm.collectionVariables.set('pipeline_source', p.source);",
+                  "pm.collectionVariables.set('pipeline_config', p.config);",
                   "pm.collectionVariables.set('pipeline_version', p.version);",
-                  "console.log('pipeline ' + p.source.slice(0, 12) + ', version ' + p.version + ': '",
+                  "console.log('pipeline ' + p.config.slice(0, 12) + ', version ' + p.version + ': '",
                   "  + p.stations.map((s) => s.key + ' (' + (s.checks || []).length + ' checks, ' + (s.advisors || []).length + ' advisors)').join(', '));"
                 ]
               }
@@ -1236,7 +1236,7 @@
               }
             ],
             "url": "{{base_url}}/v1/pipeline",
-            "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `source` and `version`, which every ticket read then checks against the ticket's `pipeline`."
+            "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `config` and `version`, which every ticket read then checks against the ticket's `pipeline`."
           }
         }
       ]

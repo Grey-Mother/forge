@@ -489,7 +489,7 @@ export type RunColumns = Pick<
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
 
-// NOTE: a ticket's row as the model reads it: the source and version of its pipeline copy, not the copy
+// NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
   pipeline_config: string;
   pipeline_version: number;

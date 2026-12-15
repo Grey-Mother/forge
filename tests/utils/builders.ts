@@ -6,11 +6,11 @@ import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 
-// NOTE: a pipeline's source as forge computes it: 64 hex characters
-export function buildPipelineSource(): string {
-  const source: string = randomBytes(32).toString('hex');
+// NOTE: a pipeline's config as forge computes it: the hex sha256 of its file
+export function buildPipelineConfig(): string {
+  const config: string = randomBytes(32).toString('hex');
 
-  return source;
+  return config;
 }
 
 export function buildPipelineAgent(
@@ -73,7 +73,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       R2: { gates: ['plan_approval', 'code_review'] },
       R3: { gates: ['plan_approval', 'code_review'] },
     },
-    source: buildPipelineSource(),
+    config: buildPipelineConfig(),
     ...overrides,
   };
 
@@ -94,7 +94,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     repositories: ['Grey-Mother/forge'],
     tags: [],
     dod: ['The flag is removed from the code and the config'],
-    pipeline: { id: randomUUID(), config: buildPipelineSource(), version: 1 },
+    pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
     user_id: randomUUID(),
     station: 'plan',
     stations: [],

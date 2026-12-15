@@ -279,7 +279,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 - **Served resolved.** `GET /v1/pipeline` answers the loaded pipeline in its resolved form: the
   four stations in order, each agent whole (its system prompt, its skills, its model when
   one is set, and `enabled` on a check or an advisor), the gates as a list, `version`, `briefs`,
-  `risks` and `defaults` as in the file, and `source`, the sha256 of the file.
+  `risks` and `defaults` as in the file, and `config`, the sha256 of the file.
 - **Briefs and placeholders.** A brief tells an agent its place in the run: `work` for the
   station's worker, `check` for each check, `advise` for each advisor. The worker also gets
   `rework` when a check can send work back: the station has a check on and more than one round
@@ -295,7 +295,7 @@ system_prompt }`, where `system_prompt` is the agent's own system prompt, a blan
   role's brief filled in. Agents that are off are left out, and so is an empty list.
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
-  sha256 (`source`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
+  sha256 (`config`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
   the `instructions` in its run prompts come from that copy: a later rollout does not change a ticket
   in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
@@ -880,11 +880,8 @@ user itself, `CREATE SCHEMA public;` makes it the owner already. Then run the mi
 Job, or `pnpm migrate` locally). Locally, `docker exec postgres psql -U postgres -d forge -c '…'`
 runs them on the devstack's `forge` database.
 
-**The history restarts at `0000_init`.** GM-025 replaced the earlier `0000_init` with a new baseline
-of the same name that holds the whole schema, `0001_ticket_artifacts` (GM-020) folded in; the next
-migration is `0001_...`. A database that ran
-the old migrations cannot take it: drop and recreate it (local devstack, any dev environment), then
-run the migrations again. The "never edit a deployed migration" rule applies from this baseline on.
+The "never edit a deployed migration" rule applies from this `0000_init` on; the next migration is
+`0001_...`.
 
 ## OpenAPI validation
 

@@ -203,9 +203,9 @@ export const Pipelines = {
   // NOTE: joins the problems of a refused file into one error message
   NEWLINE: '\n',
   ENCODING: 'utf8',
-  // NOTE: a pipeline's source is the hex sha256 of its file
-  SOURCE_ALGORITHM: 'sha256',
-  SOURCE_ENCODING: 'hex',
+  // NOTE: a pipeline's config is the hex sha256 of its file
+  CONFIG_ALGORITHM: 'sha256',
+  CONFIG_ENCODING: 'hex',
   PATH_SEPARATOR: '.',
   PROBLEM_PREFIX: '- ',
   // NOTE: between an agent's system prompt and its role's brief in a run's instructions

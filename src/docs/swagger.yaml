@@ -990,7 +990,7 @@ components:
                 gates: [plan_approval, code_review]
               R3:
                 gates: [plan_approval, code_review]
-            source: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
+            config: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
 
     DecidedGate:
       description: The gate with its decision; its ticket has moved on
@@ -1989,7 +1989,7 @@ components:
         - stations
         - gates
         - risks
-        - source
+        - config
       properties:
         version:
           type: integer
@@ -2026,7 +2026,7 @@ components:
             R3:
               $ref: '#/components/schemas/PipelineRisk'
           additionalProperties: false
-        source:
+        config:
           type: string
           pattern: '^[a-f0-9]{64}$'
           description: The sha256 of the pipeline file this was resolved from

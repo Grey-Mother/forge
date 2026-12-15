@@ -68,7 +68,7 @@ describe('POST /v1/tickets', function () {
         tags: [],
         pipeline: {
           id: expect.stringMatching(UUID_PATTERN),
-          config: pipeline.source,
+          config: pipeline.config,
           version: pipeline.version,
         },
         user_id: userId,

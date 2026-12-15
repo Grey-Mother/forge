@@ -283,7 +283,7 @@ describe('When loading the pipeline file', function () {
           R2: { gates: ['plan_approval', 'code_review'] },
           R3: { gates: ['plan_approval', 'code_review'] },
         },
-        source: createHash('sha256').update(text).digest('hex'),
+        config: createHash('sha256').update(text).digest('hex'),
       };
 
       const pipeline: Pipeline = await pipelineService.load(path);
@@ -292,7 +292,7 @@ describe('When loading the pipeline file', function () {
       expect(pipelineService.getPipeline()).toBe(pipeline);
     });
 
-    it('should give the same source for the same file, and another for a changed one', async function () {
+    it('should give the same config for the same file, and another for a changed one', async function () {
       const path: string = await write(valid);
       const changedFile: unknown = withAgent(valid, 'planner', { system_prompt: 'Plan it well.' });
       const changed: string = await write(changedFile);
@@ -301,8 +301,8 @@ describe('When loading the pipeline file', function () {
       const second: Pipeline = await new PipelineService().load(path);
       const other: Pipeline = await new PipelineService().load(changed);
 
-      expect(second.source).toEqual(first.source);
-      expect(other.source).not.toEqual(first.source);
+      expect(second.config).toEqual(first.config);
+      expect(other.config).not.toEqual(first.config);
     });
 
     it('should keep an agent that is off in its place, with enabled false', async function () {
@@ -379,7 +379,7 @@ describe('When loading the pipeline file', function () {
       const path: string = await write(file);
 
       await expect(pipelineService.load(path)).resolves.toMatchObject({
-        source: expect.any(String),
+        config: expect.any(String),
       });
     });
   });

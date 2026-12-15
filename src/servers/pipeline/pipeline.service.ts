@@ -19,11 +19,11 @@ export class PipelineService {
 
     if (!isEmpty(problems)) this.fail(path, problems);
 
-    const source: string = createHash(Pipelines.SOURCE_ALGORITHM)
+    const config: string = createHash(Pipelines.CONFIG_ALGORITHM)
       .update(text)
-      .digest(Pipelines.SOURCE_ENCODING);
+      .digest(Pipelines.CONFIG_ENCODING);
 
-    const pipeline: Types.Pipeline = this.resolve(file, source);
+    const pipeline: Types.Pipeline = this.resolve(file, config);
 
     this.pipeline = pipeline;
 
@@ -226,7 +226,7 @@ export class PipelineService {
     return unique;
   }
 
-  private resolve(file: Types.PipelineFile, source: string): Types.Pipeline {
+  private resolve(file: Types.PipelineFile, config: string): Types.Pipeline {
     const { version, defaults, briefs, risks }: Types.PipelineFile = file;
     const stations: Types.PipelineStation[] = Types.STATION_KEYS.map((key) =>
       this.resolveStation(file, key),
@@ -237,7 +237,7 @@ export class PipelineService {
       ...gate,
     }));
 
-    const pipeline: Types.Pipeline = { version, defaults, briefs, stations, gates, risks, source };
+    const pipeline: Types.Pipeline = { version, defaults, briefs, stations, gates, risks, config };
 
     return pipeline;
   }

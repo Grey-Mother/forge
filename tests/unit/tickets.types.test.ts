@@ -1,6 +1,6 @@
 import { StationRequested, stationRequestedSchema } from '../../src/servers/tickets/tickets.types';
 import { Ticket, createTicketSchema, ticketSchema } from '../../src/servers/tickets/tickets.types';
-import { buildPipelineSource } from '../utils/builders';
+import { buildPipelineConfig } from '../utils/builders';
 import { randomUUID } from 'crypto';
 
 const now: string = '2026-12-08T10:15:00.000Z';
@@ -15,7 +15,7 @@ const valid: Ticket = {
   repositories: [],
   tags: [],
   dod: [],
-  pipeline: { id: randomUUID(), config: buildPipelineSource(), version: 1 },
+  pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
   user_id: 'user-123',
   station: 'plan',
   stations: [],
@@ -56,7 +56,7 @@ describe('ticketSchema', function () {
           modified: now,
         },
       ],
-      pipeline: { id: randomUUID(), config: buildPipelineSource(), version: 1 },
+      pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
     };
 
     expect(ticketSchema.parse(full)).toEqual(full);

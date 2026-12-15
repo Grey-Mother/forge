@@ -123,5 +123,5 @@ export interface Pipeline {
   stations: PipelineStation[];
   gates: PipelineGate[];
   risks: Record<RiskLevel, PipelineRisk>;
-  source: string;
+  config: string;
 }

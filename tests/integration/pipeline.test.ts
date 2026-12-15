@@ -7,7 +7,7 @@ import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
-import { buildPipelineSource } from '../utils/builders';
+import { buildPipelineConfig } from '../utils/builders';
 import { instructionsOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
@@ -105,7 +105,7 @@ describe("A ticket's pipeline copy", function () {
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: listed(summary) });
       expect(summary.pipeline).toEqual({
         id: summary.pipeline.id,
-        config: loaded.source,
+        config: loaded.config,
         version: loaded.version,
       });
     });
@@ -133,7 +133,7 @@ describe("A ticket's pipeline copy", function () {
     let copy: Pipeline;
     let planWithoutOff: RunInstructions;
 
-    // NOTE: the loaded pipeline with another source, R2 with no gates and every plan check off
+    // NOTE: the loaded pipeline with another config, R2 with no gates and every plan check off
     function alter(pipeline: Pipeline): Pipeline {
       const [plan, ...rest]: PipelineStation[] = pipeline.stations;
       const { checks = [] }: PipelineStation = plan;
@@ -142,7 +142,7 @@ describe("A ticket's pipeline copy", function () {
         ...pipeline,
         stations: [{ ...plan, checks: checksOff }, ...rest],
         risks: { ...pipeline.risks, R2: { gates: [] } },
-        source: buildPipelineSource(),
+        config: buildPipelineConfig(),
       };
 
       return altered;
@@ -162,7 +162,7 @@ describe("A ticket's pipeline copy", function () {
     it("should answer the copy's config and version on the ticket, not the loaded pipeline's", async function () {
       const expected: Ticket = {
         ...ticket,
-        pipeline: { id: ticket.pipeline.id, config: copy.source, version: copy.version },
+        pipeline: { id: ticket.pipeline.id, config: copy.config, version: copy.version },
       };
 
       const { status, data: body }: AxiosResponse<Ticket> = await API.getTicketById(
@@ -171,7 +171,7 @@ describe("A ticket's pipeline copy", function () {
       );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
-      expect(body.pipeline.config).not.toEqual(loaded.source);
+      expect(body.pipeline.config).not.toEqual(loaded.config);
     });
 
     it("should give the plan run the copy's station, without the check the copy turns off", async function () {
