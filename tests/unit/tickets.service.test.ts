@@ -1,5 +1,5 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { PlanRunInput, RunInput, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { PlanRunPrompt, RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
@@ -135,7 +135,7 @@ describe('When publishing station.requested', function () {
   });
 });
 
-describe('When getting the input of a run', function () {
+describe('When getting the prompt of a run', function () {
   const model = { getLatestGate: vi.fn(), getLatestSucceededOutput: vi.fn() };
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
@@ -163,10 +163,12 @@ describe('When getting the input of a run', function () {
     return ctx as unknown as Context;
   }
 
-  function inputOf(run: StationRecord, changes: Partial<Ticket> = {}): Promise<RunInput> {
+  function promptOf(run: StationRecord, changes: Partial<Ticket> = {}): Promise<RunPrompt> {
     const read: Ticket = { ...ticket, ...changes, stations: [run] };
+    const ctx: Context = requestFor(read, run.id);
+    const prompt: Promise<RunPrompt> = ticketsService.getRunPrompt(ctx);
 
-    return ticketsService.getRunInput(requestFor(read, run.id));
+    return prompt;
   }
 
   beforeEach(function () {
@@ -175,11 +177,11 @@ describe('When getting the input of a run', function () {
 
   it('should build a plan run task from the ticket', async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
-    const expected: PlanRunInput = { task };
+    const expected: PlanRunPrompt = { task };
 
-    const input: RunInput = await inputOf(run);
+    const prompt: RunPrompt = await promptOf(run);
 
-    expect(input).toEqual(expected);
+    expect(prompt).toEqual(expected);
     expect(model.getLatestGate).toHaveBeenCalledWith(
       ticket.id,
       'plan_approval',
@@ -190,15 +192,15 @@ describe('When getting the input of a run', function () {
   it('should add the comment of a plan approval that asked for changes', async function () {
     const run: StationRecord = buildRun({ name: 'plan', attempt: 2 });
     const comment: string = 'Keep the flag in the admin panel.';
-    const expected: PlanRunInput = {
+    const expected: PlanRunPrompt = {
       task: `${task}\n\n## Changes requested on the last plan\n\n${comment}`,
     };
 
     model.getLatestGate.mockResolvedValue({ comment });
 
-    const input: RunInput = await inputOf(run);
+    const prompt: RunPrompt = await promptOf(run);
 
-    expect(input).toEqual(expected);
+    expect(prompt).toEqual(expected);
   });
 
   it.each([
@@ -212,22 +214,22 @@ describe('When getting the input of a run', function () {
 
       model.getLatestSucceededOutput.mockResolvedValue(output);
 
-      const input: RunInput = await inputOf(run);
+      const prompt: RunPrompt = await promptOf(run);
 
-      expect(input).toEqual(output);
+      expect(prompt).toEqual(output);
       expect(model.getLatestSucceededOutput).toHaveBeenCalledWith(ticket.id, from);
     },
   );
 
   it('should quietly give the code run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
-    const expected: PlanRunInput = { task };
+    const expected: PlanRunPrompt = { task };
 
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
-    const input: RunInput = await inputOf(run, { risk: { level: 'R0' } });
+    const prompt: RunPrompt = await promptOf(run, { risk: { level: 'R0' } });
 
-    expect(input).toEqual(expected);
+    expect(prompt).toEqual(expected);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -239,13 +241,13 @@ describe('When getting the input of a run', function () {
     'should give a code run on $name without a succeeded plan the task, and warn',
     async function ({ changes }) {
       const run: StationRecord = buildRun({ name: 'build' });
-      const expected: PlanRunInput = { task };
+      const expected: PlanRunPrompt = { task };
 
       model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
-      const input: RunInput = await inputOf(run, changes);
+      const prompt: RunPrompt = await promptOf(run, changes);
 
-      expect(input).toEqual(expected);
+      expect(prompt).toEqual(expected);
       expect(logger.warn).toHaveBeenCalledWith(
         { context, ticket_id: ticket.id, run_id: run.id },
         expect.any(String),
@@ -258,13 +260,13 @@ describe('When getting the input of a run', function () {
 
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
-    await expect(inputOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no input`));
+    await expect(promptOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no prompt`));
   });
 
   it('should answer not found for a station no agent runs', async function () {
     const run: StationRecord = buildRun({ name: 'deploy' });
 
-    await expect(inputOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no input`));
+    await expect(promptOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no prompt`));
   });
 
   it.each([
@@ -274,13 +276,13 @@ describe('When getting the input of a run', function () {
   ] as const)('should answer not found for a run that $name', async function ({ status }) {
     const run: StationRecord = buildRun({ name: 'plan', status });
 
-    await expect(inputOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has ended`));
+    await expect(promptOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has ended`));
   });
 
   it('should answer not found for a requested run of a cancelled ticket', async function () {
     const run: StationRecord = buildRun({ name: 'plan', status: 'requested' });
 
-    await expect(inputOf(run, { status: 'cancelled' })).rejects.toEqual(
+    await expect(promptOf(run, { status: 'cancelled' })).rejects.toEqual(
       new NotFoundError(`Ticket '${ticket.id}' was cancelled`),
     );
 
@@ -290,8 +292,9 @@ describe('When getting the input of a run', function () {
   it('should answer not found for a run of another ticket', async function () {
     const runId: string = randomUUID();
     const read: Ticket = { ...ticket, stations: [buildRun()] };
+    const ctx: Context = requestFor(read, runId);
 
-    await expect(ticketsService.getRunInput(requestFor(read, runId))).rejects.toEqual(
+    await expect(ticketsService.getRunPrompt(ctx)).rejects.toEqual(
       new NotFoundError(`Run '${runId}' does not exist`),
     );
   });

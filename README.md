@@ -26,7 +26,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/runs/:run_id/input`: What a run starts from (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
@@ -178,10 +178,10 @@ refused with `409` and changes nothing.
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run:
 
-- `GET .../runs/:run_id/input`: a plan run gets a task built from the ticket's title, description
-  and done criteria (plus the comment of a plan approval that asked for changes); a code run the
+- `GET .../runs/:run_id/prompt`: a plan run gets a task built from the ticket's title, description
+  and done criteria (plus the comment of a plan approval that asked for changes); a build run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a review run the latest succeeded code run's output document. A run that ended, or a run
+  (`R0`); a review run the latest succeeded build run's output document. A run that ended, or a run
   of a cancelled ticket, is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
@@ -330,7 +330,7 @@ tickets, and a ticket has at most 20 artifacts.
 - **Delete an artifact:** `DELETE /v1/artifacts/:id` is a `409` while one or more tickets have the
   artifact. Remove it from those tickets first.
 - **Delete a ticket:** its links go with it; its artifacts stay and can then be deleted.
-- The ticket's status is not checked, no Kafka event is sent, and a run's input does not carry
+- The ticket's status is not checked, no Kafka event is sent, and a run's prompt does not carry
   artifacts: an agent reads them with `GET /v1/tickets/:id`.
 - **Not handled:** an artifact deleted in the middle of an attach, or attached in the middle of its
   delete, hits the foreign key and answers `500`; a retry gives the right answer.
@@ -847,7 +847,7 @@ src/
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, list, getById, deleteById, run input and reports): routes, controller, service, model, types
+    tickets/             # /v1/tickets (create, list, getById, deleteById, run prompt and reports): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)

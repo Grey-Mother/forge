@@ -173,14 +173,14 @@ describe('When a ticket goes through its pipeline', function () {
     expect(created).toMatchObject({ status: 'in_progress', station: 'plan' });
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
-    const planInput = await API.getRunInput(created.id, planRun.id);
+    const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
 
-    expect({ status: planInput.status, body: planInput.data }).toEqual({
+    expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: { task },
     });
 
-    // NOTE: plan started and finished: build requested, and its input is the plan
+    // NOTE: plan started and finished: build requested, and its prompt is the plan
     const running = await API.reportRun(created.id, planRun.id, { status: 'running' });
 
     expect({ status: running.status, body: running.data }).toEqual({
@@ -206,14 +206,14 @@ describe('When a ticket goes through its pipeline', function () {
     ]);
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
-    const codeInput = await API.getRunInput(created.id, buildRun.id);
+    const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
 
-    expect({ status: codeInput.status, body: codeInput.data }).toEqual({
+    expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: planOutput,
     });
 
-    // NOTE: code finished: review requested, and its input is the code run's output
+    // NOTE: code finished: review requested, and its prompt is the code run's output
     const codeOutput: Record<string, unknown> = outputOf(
       created,
       buildRun,
@@ -235,9 +235,9 @@ describe('When a ticket goes through its pipeline', function () {
     });
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
-    const reviewInput = await API.getRunInput(created.id, reviewRun.id);
+    const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
 
-    expect({ status: reviewInput.status, body: reviewInput.data }).toEqual({
+    expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
       body: codeOutput,
     });
@@ -695,13 +695,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
   });
 });
 
-describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
+describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
   describe('2xx', function () {
     it("should give the code run of an R0 ticket, which skipped plan, the ticket's task", async function () {
       const ticket: Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
 
-      const { status, data: body } = await API.getRunInput(ticket.id, buildRun.id);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        buildRun.id,
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: { task } });
     });
@@ -712,7 +715,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
       const ticket: Ticket = await createTicket('R1');
       const runId: string = uuid();
 
-      const { status, data: body } = await API.getRunInput(ticket.id, runId);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        runId,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
@@ -726,7 +732,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
 
       await API.reportRun(ticket.id, planRun.id, { status: 'failed' });
 
-      const { status, data: body } = await API.getRunInput(ticket.id, planRun.id);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        planRun.id,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
@@ -737,7 +746,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/input', function () {
     it('should reject a run id that is not a uuid with 400', async function () {
       const ticket: Ticket = await createTicket('R1');
 
-      const { status, data: body } = await API.getRunInput(ticket.id, '__not_a_uuid__');
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        '__not_a_uuid__',
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,

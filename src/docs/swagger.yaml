@@ -294,16 +294,16 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
-  /v1/tickets/{id}/runs/{run_id}/input:
+  /v1/tickets/{id}/runs/{run_id}/prompt:
     get:
-      operationId: getRunInput
+      operationId: getRunPrompt
       summary: Get what a run starts from
       description: >-
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
-        A code run gets the output document of the ticket's latest succeeded plan run, or the same task
+        A build run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded code run, and 404 when there is none. A run that has ended, or a run of a cancelled
-        ticket, has no input: 404, so a stale pod does not start work.
+        succeeded build run, and 404 when there is none. A run that has ended, or a run of a cancelled
+        ticket, has no prompt: 404, so a stale pod does not start work.
       tags:
         - Tickets
       parameters:
@@ -312,11 +312,7 @@ paths:
         - $ref: '#/components/parameters/RunId'
       responses:
         '200':
-          description: The run's input
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RunInput'
+          $ref: '#/components/responses/RunPrompt'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -796,6 +792,55 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Run'
+
+    RunPrompt:
+      description: The run's prompt
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunPrompt'
+          examples:
+            planRun:
+              summary: A plan run, or the build run of an R0 ticket that skipped plan, gets a task built from the ticket
+              value:
+                task: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
+            buildRun:
+              summary: >-
+                The plan run's output document, given to the build run; each `result.artifacts` item
+                carries the `id` forge gave it
+              value:
+                version: 1
+                run_id: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+                ticket_id: 35c396a1-bff2-46c2-9354-3b5216996597
+                agent_type: plan
+                status: succeeded
+                task: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
+                summary: Planned the flag's removal from the checkout service.
+                result:
+                  title: Remove the legacy checkout flag
+                  repos:
+                    - repo: Grey-Mother/checkout
+                      access: write
+                      base: main
+                      changes: Delete the flag and its config
+                  plan_md: "## Goal\n\nRemove the flag and its config."
+                  artifacts:
+                    - id: 8b1f2c4e-3d5a-4f6b-9c7d-0e1a2b3c4d5e
+                      type: plan
+                      name: Plan
+                      url: https://claude.ai/artifact/0c6a1f3e-7b2d-4e9a-8f51-3d2c9b7e4a10
+                usage:
+                  model: claude-opus-5-5
+                  steps: 14
+                  input_tokens: 48210
+                  output_tokens: 3120
+                  reasoning_tokens: 1840
+                  cache_read_tokens: 36500
+                  cache_write_tokens: 9800
+                  cost: 0.42
+                  errors: 0
+                started_at: '2026-12-08T10:15:00Z'
+                finished_at: '2026-12-08T10:21:34Z'
 
     DecidedGate:
       description: The gate with its decision; its ticket has moved on
@@ -1697,23 +1742,18 @@ components:
           example: Touches billing
       additionalProperties: false
 
-    RunInput:
+    RunPrompt:
       description: >-
-        A task built from the ticket (plan runs, and code runs of a ticket that skipped plan), or the
+        A task built from the ticket (plan runs, and build runs of a ticket that skipped plan), or the
         output document of the run this run continues from, as that run reported it, with the `id` of
         each artifact on its `result.artifacts` item.
       anyOf:
-        - $ref: '#/components/schemas/PlanRunInput'
+        - $ref: '#/components/schemas/PlanRunPrompt'
         - type: object
           description: An output document
           additionalProperties: true
-      example:
-        status: succeeded
-        result:
-          title: Remove the legacy checkout flag
-          plan_md: "## Goal\n\nRemove the flag and its config."
 
-    PlanRunInput:
+    PlanRunPrompt:
       type: object
       required:
         - task

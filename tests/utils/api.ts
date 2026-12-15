@@ -73,12 +73,12 @@ class API {
   }
 
   // NOTE: sends a new X-Request-Id, as the agent pod does, unless the test sets its own headers
-  async getRunInput(
+  async getRunPrompt(
     id: string,
     runId: string,
     headers: any = { 'x-request-id': randomUUID() },
   ): Promise<AxiosResponse<any>> {
-    const url: string = `v1/tickets/${id}/runs/${runId}/input`;
+    const url: string = `v1/tickets/${id}/runs/${runId}/prompt`;
     const response: AxiosResponse<any> = await this.client.get(url, { headers });
 
     return response;

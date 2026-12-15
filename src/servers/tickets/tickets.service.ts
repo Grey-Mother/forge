@@ -33,25 +33,25 @@ export class TicketsService {
   ) {}
 
   // NOTE: a plan run gets the task; a code run the plan's output (the task on R0); a review the code's
-  async getRunInput(ctx: Context): Promise<Types.RunInput> {
+  async getRunPrompt(ctx: Context): Promise<Types.RunPrompt> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
 
     if (this.isPlan(run.name)) {
-      const input: Types.PlanRunInput = await this.getPlanRunInput(ticket);
+      const prompt: Types.PlanRunPrompt = await this.getPlanRunPrompt(ticket);
 
-      return input;
+      return prompt;
     }
 
     const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
 
     if (output) return output;
 
-    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no input`);
+    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
 
-    const input: Types.PlanRunInput = await this.getPlanlessCodeRunInput(ctx.context, ticket, run);
+    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(ctx.context, ticket, run);
 
-    return input;
+    return task;
   }
 
   async listTickets(ctx: Context, filters: Types.TicketFilters): Promise<Types.TicketList> {
@@ -226,7 +226,7 @@ export class TicketsService {
   }
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan
-  private async getPlanRunInput(ticket: Types.Ticket): Promise<Types.PlanRunInput> {
+  private async getPlanRunPrompt(ticket: Types.Ticket): Promise<Types.PlanRunPrompt> {
     const { id, title, description, dod }: Types.Ticket = ticket;
     const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
       id,
@@ -249,12 +249,14 @@ export class TicketsService {
         : []),
     ];
 
-    const input: Types.PlanRunInput = { task: sections.join(Constants.Tickets.SECTION_SEPARATOR) };
+    const prompt: Types.PlanRunPrompt = {
+      task: sections.join(Constants.Tickets.SECTION_SEPARATOR),
+    };
 
-    return input;
+    return prompt;
   }
 
-  // NOTE: a run can take input until it ends or its ticket is cancelled
+  // NOTE: a run can get its prompt until it ends or its ticket is cancelled
   private getOpenRun(ticket: Types.Ticket, runId: string): Types.StationRecord {
     const run: Types.StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
@@ -271,7 +273,7 @@ export class TicketsService {
     ticket: Types.Ticket,
     run: Types.StationRecord,
   ): Promise<Record<string, unknown> | undefined> {
-    const from: Types.AgentStation | undefined = Constants.INPUT_STATIONS[run.name];
+    const from: Types.AgentStation | undefined = Constants.PREVIOUS_STATIONS[run.name];
 
     if (!from) return undefined;
 
@@ -282,11 +284,11 @@ export class TicketsService {
   }
 
   // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
-  private async getPlanlessCodeRunInput(
+  private async getPlanlessCodeRunPrompt(
     context: RequestContext,
     ticket: Types.Ticket,
     run: Types.StationRecord,
-  ): Promise<Types.PlanRunInput> {
+  ): Promise<Types.PlanRunPrompt> {
     const { skipPlan }: Types.RiskPipeline = this.pipelineOf(ticket.risk?.level);
 
     if (!skipPlan) {
@@ -296,9 +298,9 @@ export class TicketsService {
       );
     }
 
-    const input: Types.PlanRunInput = await this.getPlanRunInput(ticket);
+    const prompt: Types.PlanRunPrompt = await this.getPlanRunPrompt(ticket);
 
-    return input;
+    return prompt;
   }
 
   // NOTE: no risk counts as UNSET_RISK

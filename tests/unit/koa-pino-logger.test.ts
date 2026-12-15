@@ -51,9 +51,9 @@ describe('When logging an inbound request', function () {
   it.each([
     { name: 'a run report', path: '/v1/tickets/1/runs/2', route: '/v1/tickets/:id/runs/:run_id' },
     {
-      name: 'a run input',
-      path: '/v1/tickets/1/runs/2/input',
-      route: '/v1/tickets/:id/runs/:run_id/input',
+      name: 'a run prompt',
+      path: '/v1/tickets/1/runs/2/prompt',
+      route: '/v1/tickets/:id/runs/:run_id/prompt',
     },
     {
       name: 'a run report in other letters',

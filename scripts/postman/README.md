@@ -38,7 +38,7 @@ The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (i
 The run folders send what the agent pod sends ([Grey-Mother/agent](https://github.com/Grey-Mother/agent), `src/engine/forge-api.ts`), in its order:
 
 1. **prepare:** `GET /v1/tickets/{id}` as user `*`, for the ticket's artifacts.
-2. **get input:** `GET .../runs/{run_id}/input`. The collection keeps its `task` for the report.
+2. **get prompt:** `GET .../runs/{run_id}/prompt`. The collection keeps its `task` for the report.
 3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
 4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it. A succeeded plan also reports its plan as a Claude artifact in `result.artifacts` (`type: plan`, a `https://claude.ai/artifact/...` url); forge saves it and attaches it to the ticket.
 
@@ -60,7 +60,7 @@ The other folders are the same steps one by one, plus the moves off the happy pa
 | R1      | plan → build → review → code_review gate                                                                                                                                          |
 | R2 / R3 | plan → plan_approval gate → build → review → code_review gate                                                                                                                     |
 
-Happy path for R2: **1. Submit** → **2. Plan run** (prepare, input, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, input, running, succeeded) → **5. Review run** (prepare, input, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
+Happy path for R2: **1. Submit** → **2. Plan run** (prepare, prompt, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, prompt, running, succeeded) → **5. Review run** (prepare, prompt, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
 
 Other moves to try:
 

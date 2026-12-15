@@ -59,8 +59,8 @@ export class TicketsController {
     ctx.status = HttpStatusCodes.NO_CONTENT;
   }
 
-  async getRunInput(ctx: Context): Promise<void> {
-    ctx.body = await this.ticketsService.getRunInput(ctx);
+  async getRunPrompt(ctx: Context): Promise<void> {
+    ctx.body = await this.ticketsService.getRunPrompt(ctx);
     ctx.status = HttpStatusCodes.OK;
   }
 

@@ -17,7 +17,7 @@ describe('The swagger contract of the run routes', function () {
     swagger = readFileSync(swaggerPath, 'utf8');
   });
 
-  it.each([{ operationId: 'getRunInput' }, { operationId: 'reportRun' }])(
+  it.each([{ operationId: 'getRunPrompt' }, { operationId: 'reportRun' }])(
     'should list $operationId under the tag Tickets, with the request id header',
     function ({ operationId }) {
       const operation: string = operationOf(operationId);

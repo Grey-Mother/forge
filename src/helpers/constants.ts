@@ -35,10 +35,10 @@ export const Common = {
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
-  // NOTE: bodies not logged: run reports, run inputs and GitHub hook payloads run to megabytes
+  // NOTE: bodies not logged: run reports, run prompts and GitHub hook payloads run to megabytes
   UNLOGGED_BODY_ROUTES: [
     '/v1/tickets/:id/runs/:run_id',
-    '/v1/tickets/:id/runs/:run_id/input',
+    '/v1/tickets/:id/runs/:run_id/prompt',
     '/v1/hooks/github',
   ],
   JSON_TYPE: 'application/json',
@@ -200,9 +200,12 @@ export const PIPELINE_DEFAULTS: PipelineDefaults = {
 };
 
 // NOTE: the station whose latest succeeded output a run of this station starts from
-export const INPUT_STATIONS: Partial<Record<Station, AgentStation>> = {
+export const PREVIOUS_STATIONS: Record<Station, AgentStation | undefined> = {
+  intake: undefined,
+  plan: undefined,
   build: 'plan',
   review: 'build',
+  deploy: undefined,
 };
 
 // NOTE: the station a ticket waits at while a gate of this kind is open
