@@ -217,7 +217,7 @@ plan, build and review stations). The pod only reports on that run:
   and done criteria (plus the comment of a plan approval that asked for changes); a build run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
   (`R0`); a review run the latest succeeded build run's output document. A run that ended, or a run
-  of a cancelled ticket, is `404`.
+  of a done or cancelled ticket, is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The

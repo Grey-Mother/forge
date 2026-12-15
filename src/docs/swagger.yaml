@@ -378,12 +378,12 @@ paths:
         when the ticket skipped plan (R0). A build run after a succeeded one is a fix run: it gets the
         same, with the comment of the last code_review changes_requested decision added to its `task`,
         and `result.fix` with the branch of the latest succeeded build run and its unmerged pull
-        requests; 404 when that run has no branch or every pull request is merged. A review run gets
-        the output document of the latest succeeded build run, and 404 when there is none. Every prompt
-        also carries `instructions`: the run's plan compiled from the ticket's pipeline, each agent's
-        system prompt followed by its role's brief, without the checks and advisors that are off. A run
-        that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not start
-        work.
+        requests; 404 when the fix input is missing: no build output, no branch, no task, or every
+        pull request merged. A review run gets the output document of the latest succeeded build run,
+        and 404 when there is none. Every prompt also carries `instructions`: the run's plan compiled
+        from the ticket's pipeline, each agent's system prompt followed by its role's brief, without
+        the checks and advisors that are off. A run that has ended, or a run of a done or cancelled
+        ticket, has no prompt: 404, so a stale pod does not start work.
       tags:
         - Tickets
       parameters:
@@ -2122,6 +2122,7 @@ components:
                         example: grey-mother/checkout
                       url:
                         type: string
+                        format: uri
                         example: https://github.com/Grey-Mother/checkout/pull/87
                     additionalProperties: false
               additionalProperties: false
