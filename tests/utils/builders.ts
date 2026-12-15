@@ -1,9 +1,77 @@
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
+import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { Artifacts } from '../../src/helpers/constants';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+
+// NOTE: a pipeline's source as forge computes it: 64 hex characters
+export function buildPipelineSource(): string {
+  const source: string = randomBytes(32).toString('hex');
+
+  return source;
+}
+
+export function buildPipelineAgent(
+  name: string,
+  overrides: Partial<PipelineAgent> = {},
+): PipelineAgent {
+  const agent: PipelineAgent = {
+    name,
+    title: `The ${name}`,
+    description: `What the ${name} does`,
+    prompt: `You are the ${name}.`,
+    skills: [],
+    ...overrides,
+  };
+
+  return agent;
+}
+
+export function buildPipelineCheck(name: string, enabled: boolean = true): PipelineCheck {
+  const check: PipelineCheck = { ...buildPipelineAgent(name), enabled };
+
+  return check;
+}
+
+// NOTE: a resolved pipeline with the paths forge ships: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3
+export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
+  const pipeline: Pipeline = {
+    defaults: { max_attempts: 2, max_rounds: 2 },
+    stations: [
+      {
+        key: 'plan',
+        max_rounds: 2,
+        work: buildPipelineAgent('planner'),
+        checks: [buildPipelineCheck('dod_scope_checker')],
+        advisors: [buildPipelineCheck('cost_estimator')],
+      },
+      {
+        key: 'build',
+        max_rounds: 2,
+        work: buildPipelineAgent('builder'),
+        checks: [buildPipelineCheck('simplifier')],
+      },
+      { key: 'review', max_rounds: 1, work: buildPipelineAgent('reviewer') },
+      { key: 'deploy', max_rounds: 2, work: buildPipelineAgent('promoter') },
+    ],
+    gates: [
+      { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
+      { name: 'code_review', title: 'Check and merge', after: 'review' },
+    ],
+    risks: {
+      R0: { skip: ['plan'], gates: [] },
+      R1: { gates: ['code_review'] },
+      R2: { gates: ['plan_approval', 'code_review'] },
+      R3: { gates: ['plan_approval', 'code_review'] },
+    },
+    source: buildPipelineSource(),
+    ...overrides,
+  };
+
+  return pipeline;
+}
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
   const now: string = new Date().toISOString();
@@ -26,7 +94,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     pull_requests: [],
     artifacts: [],
     auto_approve: false,
-    config_version: 1,
+    pipeline_source: buildPipelineSource(),
     created: now,
     modified: now,
     ...overrides,

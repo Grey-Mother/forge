@@ -84,6 +84,8 @@ const env = cleanEnv(process.env, {
   GITHUB_API_URL: githubApiUrl({ default: EnvDefaults.GITHUB_API_URL }),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
+  // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
+  PIPELINE_CONFIG_PATH: str({ default: EnvDefaults.PIPELINE_CONFIG_PATH }),
 });
 
 export { env };

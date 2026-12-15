@@ -5,7 +5,9 @@ import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ReviewVerdict } from '../../src/servers/tickets/tickets.types';
+import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { vi } from 'vitest';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
@@ -20,6 +22,7 @@ const service: TicketsService = new TicketsService(
   {} as ArtifactsModel,
   {} as KafkaProducer,
   {} as GitHubClient,
+  buildPipeline(),
 );
 const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>
   service['transition'](state, input);
@@ -32,12 +35,21 @@ const NOT_APPROVED: ReviewVerdict[][] = [
   [],
 ];
 
+// NOTE: the state as the service reads it from a ticket; without a copy, the ticket has none of its own
 function at(
   station: PipelineState['station'],
   risk?: RiskLevel,
   status: PipelineState['status'] = 'in_progress',
+  copy?: Pipeline,
 ): PipelineState {
-  return { status, station, ...(risk && { risk }) };
+  return service['toState'](
+    buildPipelineTicket({
+      station,
+      status,
+      ...(risk && { risk: { level: risk } }),
+      ...(copy && { pipeline: copy }),
+    }),
+  );
 }
 
 function requested(state: PipelineState, station: AgentStation): Transition {
@@ -362,6 +374,124 @@ describe('When moving a ticket through the pipeline', function () {
         state: at('deploy', 'R0', 'done'),
         input: { type: 'merge_failed' },
         expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
+  describe('When reading the state of a ticket', function () {
+    it.each([
+      { risk: 'R0', pipeline: { skipPlan: true, planApproval: false, codeReview: false } },
+      { risk: 'R1', pipeline: { skipPlan: false, planApproval: false, codeReview: true } },
+      { risk: 'R2', pipeline: { skipPlan: false, planApproval: true, codeReview: true } },
+      { risk: 'R3', pipeline: { skipPlan: false, planApproval: true, codeReview: true } },
+    ] as const)(
+      'should carry what the loaded pipeline turns on for $risk when the ticket has no copy',
+      function ({ risk, pipeline }) {
+        const expected: PipelineState = {
+          status: 'in_progress',
+          station: 'plan',
+          risk,
+          pipeline,
+          maxAttempts: 2,
+        };
+
+        expect(at('plan', risk)).toEqual(expected);
+      },
+    );
+
+    it('should count no risk as R3 of the loaded pipeline when the ticket has no copy', function () {
+      const expected: PipelineState = {
+        status: 'in_progress',
+        station: 'plan',
+        pipeline: { skipPlan: false, planApproval: true, codeReview: true },
+        maxAttempts: 2,
+      };
+
+      expect(at('plan')).toEqual(expected);
+    });
+
+    it("should carry the ticket's own copy, not the loaded pipeline", function () {
+      const copy: Pipeline = buildPipeline({
+        defaults: { max_attempts: 4, max_rounds: 2 },
+        risks: {
+          R0: { gates: [] },
+          R1: { skip: ['plan'], gates: ['plan_approval'] },
+          R2: { gates: [] },
+          R3: { gates: [] },
+        },
+      });
+      const expected: PipelineState = {
+        status: 'in_progress',
+        station: 'build',
+        risk: 'R1',
+        pipeline: { skipPlan: true, planApproval: true, codeReview: false },
+        maxAttempts: 4,
+      };
+
+      expect(at('build', 'R1', 'in_progress', copy)).toEqual(expected);
+    });
+  });
+
+  describe("When the ticket's copy differs from the loaded pipeline", function () {
+    const copy: Pipeline = buildPipeline({
+      defaults: { max_attempts: 1, max_rounds: 2 },
+      risks: {
+        R0: { skip: ['plan'], gates: [] },
+        R1: { gates: ['plan_approval', 'code_review'] },
+        R2: { gates: [] },
+        R3: { skip: ['plan'], gates: ['plan_approval', 'code_review'] },
+      },
+    });
+    const own = (
+      station: PipelineState['station'],
+      risk: RiskLevel,
+      status?: PipelineState['status'],
+    ): PipelineState => at(station, risk, status, copy);
+
+    it.each<Row>([
+      {
+        name: 'a succeeded plan on R1, which the copy gates, opens plan_approval and waits',
+        state: own('plan', 'R1'),
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
+        expected: waiting(own('plan', 'R1'), 'plan_approval'),
+      },
+      {
+        name: 'a succeeded plan on R2, which the copy does not gate, requests build',
+        state: own('plan', 'R2'),
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
+        expected: requested(own('plan', 'R2'), 'build'),
+      },
+      {
+        name: 'an approved review on R2, which the copy does not gate, merges',
+        state: own('review', 'R2'),
+        input: {
+          type: 'run_ended',
+          station: 'review',
+          status: 'succeeded',
+          failures: 0,
+          verdicts: ['approve'],
+        },
+        expected: merging(own('review', 'R2')),
+      },
+      {
+        name: 'a new R3 ticket, whose copy skips plan, goes to build',
+        state: own('intake', 'R3', 'ready'),
+        input: { type: 'created' },
+        expected: requested(own('intake', 'R3', 'ready'), 'build'),
+      },
+      {
+        name: 'a first failed plan is not retried when the copy allows one attempt, and fails the ticket',
+        state: own('plan', 'R1'),
+        input: { type: 'run_ended', station: 'plan', status: 'failed', failures: 1 },
+        expected: ended(own('plan', 'R1'), 'failed'),
+      },
+      {
+        name: 'a first incomplete build is not retried when the copy allows one attempt, and waits',
+        state: own('build', 'R1'),
+        input: { type: 'run_ended', station: 'build', status: 'incomplete', failures: 1 },
+        expected: waiting(own('build', 'R1')),
       },
     ])('$name', function ({ state, input, expected }) {
       expect(transition(state, input)).toEqual(expected);

@@ -5,7 +5,7 @@ import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
-import { buildPullRequest } from '../utils/builders';
+import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { BOT_LOGIN, GitHubFake } from '../utils/github';
 import { Mock, vi } from 'vitest';
@@ -64,6 +64,7 @@ describe('TicketsPullRequests', function () {
       {} as ArtifactsModel,
       {} as KafkaProducer,
       new GitHubClient(),
+      buildPipeline(),
     );
 
     pullRequests = {

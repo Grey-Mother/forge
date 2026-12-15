@@ -2,6 +2,7 @@ import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/post
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
+import { PipelineStation, Pipeline } from '../pipeline/pipeline.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
@@ -137,7 +138,7 @@ export const ticketSchema = z
     artifacts: z.array(artifactSchema),
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
-    config_version: z.number().int().optional(),
+    pipeline_source: z.string().optional(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -302,8 +303,13 @@ export interface PlanRunPrompt {
   task: string;
 }
 
+// NOTE: the run's station in the ticket's pipeline, without the checks and advisors that are off
+export interface RunStation {
+  station: PipelineStation;
+}
+
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
-export type RunPrompt = PlanRunPrompt | Record<string, unknown>;
+export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & RunStation;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
@@ -316,6 +322,8 @@ export interface Run extends StationRecord {
 // NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
   stations: Run[];
+  // NOTE: the copy stamped at submit; a ticket created before the copy existed has none
+  pipeline?: Pipeline;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
@@ -327,16 +335,13 @@ export interface RiskPipeline {
   codeReview: boolean;
 }
 
-export interface PipelineDefaults {
-  MAX_ATTEMPTS: number;
-  UNSET_RISK: RiskLevel;
-  RISKS: Record<RiskLevel, RiskPipeline>;
-}
-
+// NOTE: pipeline and maxAttempts are read from the ticket's own pipeline, for its risk
 export interface PipelineState {
   status: TicketStatus;
   station: Station;
   risk?: RiskLevel;
+  pipeline: RiskPipeline;
+  maxAttempts: number;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -468,8 +473,13 @@ export type RunColumns = Pick<
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
 
+// NOTE: a ticket's row as the model reads it: the source of its pipeline copy, not the copy
+export type TicketColumns = Omit<TicketRow, 'pipeline' | 'config_version'> & {
+  pipeline_source: string | null;
+};
+
 export interface TicketWithGate {
-  ticket: TicketRow;
+  ticket: TicketColumns;
   gate: GateRow | null;
 }
 
