@@ -2,6 +2,28 @@ version: 1
 defaults:
   max_attempts: 2
   max_rounds: 2
+briefs:
+  work: |-
+    ## Your place in this run
+    You are the worker of the {station} station. What to do is in {input_file}.
+    When you finish, write what you did, what you tested (commands and results) and anything you did not do to {report_file}.
+    If you cannot continue without a person, stop and say why in {report_file}.
+
+    ## When checks ask for changes (round {round} of {max_rounds})
+    The findings are in {findings_file}. Fix each one, or say in {report_file} why it is wrong.
+    Re-run the tests that cover your fixes. Change nothing else.
+  check: |-
+    ## Your place in this run
+    You are one of {check_count} checks of the {station} station. The others run at the same time on other concerns: stay on yours.
+    Read {input_file} (what was asked), {report_file} (what the worker says it did: verify it, don't trust it) and {output_file} (the work).
+    You are read-only: change no file and start no other agent.
+    On a re-check, {findings_file} holds your open findings: list again only those still not fixed, plus anything the fix broke.
+    Return only JSON: {"verdict": "pass" | "changes", "findings": [{"file": "…", "line": 1, "severity": "…", "problem": "…", "fix": "…"}]}.
+  advise: |-
+    ## Your place in this run
+    You advise the {station} station. Nothing waits on you and nobody fixes what you say: your notes go to the people who decide and to the next station.
+    Read {input_file}, {report_file} and {output_file}. You are read-only.
+    Return only JSON: {"verdict": "pass" | "changes", "findings": [{"file": "…", "line": 1, "severity": "…", "problem": "…", "fix": "…"}]}. Your verdict is not used.
 agents:
   planner:
     title: Plan agent

@@ -7,6 +7,11 @@ export const STATION_KEYS = ['plan', 'build', 'review', 'deploy'] as const;
 
 export type StationKey = (typeof STATION_KEYS)[number];
 
+// NOTE: the briefs that tell an agent its role in the run: the worker's, a check's and an advisor's
+export const BRIEF_KEYS = ['work', 'check', 'advise'] as const;
+
+export type BriefKey = (typeof BRIEF_KEYS)[number];
+
 // NOTE: no OpenAPI contract covers the file, so its rules are here; every object is strict
 const nameSchema = z.string().regex(Pipelines.NAME, 'is not snake_case');
 const modelSchema = z.string().regex(Pipelines.MODEL, 'is not a model name');
@@ -45,6 +50,8 @@ const riskSchema = z
   .object({ skip: z.array(z.enum(STATION_KEYS)).optional(), gates: z.array(z.string()) })
   .strict();
 
+const briefsSchema = z.object({ work: z.string(), check: z.string(), advise: z.string() }).strict();
+
 const defaultsSchema = z
   .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
   .strict();
@@ -54,6 +61,7 @@ export const pipelineFileSchema = z
   .object({
     version: z.literal(Pipelines.VERSION),
     defaults: defaultsSchema,
+    briefs: briefsSchema,
     agents: z.record(nameSchema, fileAgentSchema),
     skills: z.record(nameSchema, fileSkillSchema),
     stations: z.record(z.enum(STATION_KEYS), fileStationSchema),
@@ -68,6 +76,7 @@ export type FileSkill = z.infer<typeof fileSkillSchema>;
 export type FileStation = z.infer<typeof fileStationSchema>;
 export type PipelineRisk = z.infer<typeof riskSchema>;
 export type PipelineDefaults = z.infer<typeof defaultsSchema>;
+export type PipelineBriefs = z.infer<typeof briefsSchema>;
 
 export interface PipelineSkill {
   name: string;
@@ -108,6 +117,7 @@ export interface PipelineGate {
 export interface Pipeline {
   version: typeof Pipelines.VERSION;
   defaults: PipelineDefaults;
+  briefs: PipelineBriefs;
   stations: PipelineStation[];
   gates: PipelineGate[];
   risks: Record<RiskLevel, PipelineRisk>;

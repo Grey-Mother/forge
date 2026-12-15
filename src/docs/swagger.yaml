@@ -911,6 +911,10 @@ components:
             defaults:
               max_attempts: 2
               max_rounds: 2
+            briefs:
+              work: "## Your place in this run\nYou are the worker of the {station} station."
+              check: "## Your place in this run\nYou are one of {check_count} checks of the {station} station."
+              advise: "## Your place in this run\nYou advise the {station} station."
             stations:
               - key: plan
                 max_rounds: 2
@@ -1952,6 +1956,7 @@ components:
       required:
         - version
         - defaults
+        - briefs
         - stations
         - gates
         - risks
@@ -1964,6 +1969,8 @@ components:
           example: 1
         defaults:
           $ref: '#/components/schemas/PipelineDefaults'
+        briefs:
+          $ref: '#/components/schemas/PipelineBriefs'
         stations:
           type: array
           description: The stations in the order a ticket goes through them
@@ -2057,6 +2064,29 @@ components:
           description: In the order the file lists them; left out when the station has none
           items:
             $ref: '#/components/schemas/PipelineCheck'
+      additionalProperties: false
+
+    PipelineBriefs:
+      type: object
+      description: >-
+        What tells an agent its role in a run, added after its `system_prompt` in a run's
+        `instructions`: `work` for the worker, `check` for a check, `advise` for an advisor. Forge
+        fills `{station}`, `{max_rounds}` and `{check_count}`; `{input_file}`, `{report_file}`,
+        `{output_file}`, `{findings_file}` and `{round}` stay for the agent.
+      required:
+        - work
+        - check
+        - advise
+      properties:
+        work:
+          type: string
+          example: "## Your place in this run\nYou are the worker of the {station} station."
+        check:
+          type: string
+          example: "## Your place in this run\nYou are one of {check_count} checks of the {station} station."
+        advise:
+          type: string
+          example: "## Your place in this run\nYou advise the {station} station."
       additionalProperties: false
 
     PipelineAgent:

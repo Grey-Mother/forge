@@ -40,6 +40,11 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   const pipeline: Pipeline = {
     version: 1,
     defaults: { max_attempts: 2, max_rounds: 2 },
+    briefs: {
+      work: 'You work at {station}, up to {max_rounds} rounds.',
+      check: 'You are one of {check_count} checks at {station}.',
+      advise: 'You advise {station}.',
+    },
     stations: [
       {
         key: 'plan',

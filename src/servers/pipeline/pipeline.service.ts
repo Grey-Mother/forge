@@ -112,6 +112,7 @@ export class PipelineService {
   // NOTE: what the schema cannot see: texts that are empty or too long, and names that are not defined
   private check(file: Types.PipelineFile): string[] {
     const problems: string[] = [
+      ...Types.BRIEF_KEYS.flatMap((key) => this.checkBrief(file, key)),
       ...Object.entries(file.agents).flatMap(([name, agent]) => this.checkPrompt(name, agent)),
       ...Object.entries(file.skills).flatMap(([name, skill]) => this.checkContent(name, skill)),
       ...Types.STATION_KEYS.flatMap((key) => this.checkStation(file, key)),
@@ -120,6 +121,13 @@ export class PipelineService {
       ),
       ...RISK_LEVELS.flatMap((level) => this.checkGates(file, level)),
     ];
+
+    return problems;
+  }
+
+  private checkBrief(file: Types.PipelineFile, key: Types.BriefKey): string[] {
+    const filled: boolean = this.hasText(file.briefs[key]);
+    const problems: string[] = filled ? [] : [`briefs.${key}: is empty`];
 
     return problems;
   }
@@ -205,7 +213,7 @@ export class PipelineService {
   }
 
   private resolve(file: Types.PipelineFile, source: string): Types.Pipeline {
-    const { version, defaults, risks }: Types.PipelineFile = file;
+    const { version, defaults, briefs, risks }: Types.PipelineFile = file;
     const stations: Types.PipelineStation[] = Types.STATION_KEYS.map((key) =>
       this.resolveStation(file, key),
     );
@@ -215,7 +223,7 @@ export class PipelineService {
       ...gate,
     }));
 
-    const pipeline: Types.Pipeline = { version, defaults, stations, gates, risks, source };
+    const pipeline: Types.Pipeline = { version, defaults, briefs, stations, gates, risks, source };
 
     return pipeline;
   }

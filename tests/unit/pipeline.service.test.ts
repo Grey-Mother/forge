@@ -34,6 +34,7 @@ describe('When loading the pipeline file', function () {
     const file: PipelineFile = {
       version: 1,
       defaults: { max_attempts: 2, max_rounds: 2 },
+      briefs: { work: 'Work.', check: 'Check.', advise: 'Advise.' },
       agents: {
         planner: { title: 'Plan agent', description: 'Plans', system_prompt: 'Plan it.' },
         builder: {
@@ -197,6 +198,7 @@ describe('When loading the pipeline file', function () {
       const expected: Pipeline = {
         version: 1,
         defaults: { max_attempts: 2, max_rounds: 2 },
+        briefs: { work: 'Work.', check: 'Check.', advise: 'Advise.' },
         stations: [
           {
             key: 'plan',
@@ -511,6 +513,26 @@ describe('When loading the pipeline file', function () {
         name: 'an agent listing a skill that is not defined',
         file: (valid) => withAgent(valid, 'reviewer', { skills: ['review_threads'] }),
         problem: "agents.reviewer.skills: skill 'review_threads' is not defined",
+      },
+      {
+        name: 'a missing brief',
+        file: (valid) => ({ ...valid, briefs: { work: 'Work.', check: 'Check.' } }),
+        problem: 'briefs.advise: Invalid input: expected string, received undefined',
+      },
+      {
+        name: 'an unknown brief',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, review: 'Review.' } }),
+        problem: 'briefs: Unrecognized key: "review"',
+      },
+      {
+        name: 'an empty brief',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, check: '  ' } }),
+        problem: 'briefs.check: is empty',
+      },
+      {
+        name: 'no briefs',
+        file: (valid) => ({ ...valid, briefs: undefined }),
+        problem: 'briefs: Invalid input: expected object, received undefined',
       },
       {
         name: 'an agent with an empty prompt',
