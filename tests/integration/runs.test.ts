@@ -1,21 +1,9 @@
 import {
-  STATION_AGENT_TYPES,
-  TicketPullRequest,
-  StationRequested,
-  StationRecord,
-  AgentStation,
-  RunResource,
-  TicketList,
-  AgentType,
-  RunStatus,
-  Ticket,
-} from '../../src/servers/tickets/tickets.types';
-import {
+  getRunInstructions,
   shownPullRequestOf,
   newPullRequest,
   PullRequestRef,
   reviewResultOf,
-  getRunInstructions,
   codeResultOf,
   createTicket,
   ticketInput,
@@ -24,7 +12,7 @@ import {
 } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
-import { RunInstructions } from '../../src/servers/tickets/tickets.types';
+import * as Types from '../../src/servers/tickets/tickets.types';
 import { setTimeout as sleep } from 'timers/promises';
 import { Common } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -62,9 +50,9 @@ function isSucceeded(status: string): boolean {
 
 // NOTE: an output document as the agent sends it; a succeeded run has no error
 function outputOf(
-  ticket: Ticket,
-  run: StationRecord,
-  agent_type: AgentType,
+  ticket: Types.Ticket,
+  run: Types.StationRecord,
+  agent_type: Types.AgentType,
   result: Record<string, unknown>,
   status: string = 'succeeded',
 ): Record<string, unknown> {
@@ -89,13 +77,13 @@ function outputOf(
 
 // NOTE: a run as its report answers it; forge sets its times
 function runOf(
-  ticket: Ticket,
-  run: StationRecord,
-  status: RunStatus,
+  ticket: Types.Ticket,
+  run: Types.StationRecord,
+  status: Types.RunStatus,
   error?: string,
   result?: Record<string, unknown>,
-): RunResource {
-  const resource: RunResource = {
+): Types.RunResource {
+  const resource: Types.RunResource = {
     ...run,
     ticket_id: ticket.id,
     status,
@@ -108,13 +96,17 @@ function runOf(
   return resource;
 }
 
-function event(ticket: Ticket, run: StationRecord, station: AgentStation): StationRequested {
+function event(
+  ticket: Types.Ticket,
+  run: Types.StationRecord,
+  station: Types.AgentStation,
+): Types.StationRequested {
   return {
     run_id: run.id,
     ticket_id: ticket.id,
     ticket_key: ticket.key,
     station,
-    agent_type: STATION_AGENT_TYPES[station],
+    agent_type: Types.STATION_AGENT_TYPES[station],
     attempt: run.attempt,
     repositories: ticket.repositories,
   };
@@ -135,10 +127,10 @@ async function waitForRun(runId: string, status: string): Promise<StationRow> {
 }
 
 // NOTE: waits for the running app's sweep to give the ticket this many runs
-async function waitForRuns(ticketId: string, count: number): Promise<Ticket> {
+async function waitForRuns(ticketId: string, count: number): Promise<Types.Ticket> {
   return vi.waitFor(
-    async (): Promise<Ticket> => {
-      const ticket: Ticket = await getTicket(ticketId);
+    async (): Promise<Types.Ticket> => {
+      const ticket: Types.Ticket = await getTicket(ticketId);
 
       if (ticket.stations.length < count) throw new Error(`${ticket.stations.length} runs so far`);
 
@@ -169,14 +161,14 @@ describe('When a ticket goes through its pipeline', function () {
 
   it('should run plan, build and review, then wait at code review on R1', async function () {
     // NOTE: created: plan requested
-    const created: Ticket = await createTicket('R1');
+    const created: Types.Ticket = await createTicket('R1');
     const [planRun] = created.stations;
 
     expect(created).toMatchObject({ status: 'in_progress', station: 'plan' });
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
     const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
-    const planStation: RunInstructions = await getRunInstructions('plan');
+    const planStation: Types.RunInstructions = await getRunInstructions('plan');
 
     expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -199,8 +191,8 @@ describe('When a ticket goes through its pipeline', function () {
       body: runOf(created, planRun, 'succeeded', undefined, planResult),
     });
 
-    const atBuild: Ticket = await getTicket(created.id);
-    const buildRun: StationRecord = atBuild.stations[1];
+    const atBuild: Types.Ticket = await getTicket(created.id);
+    const buildRun: Types.StationRecord = atBuild.stations[1];
 
     expect(atBuild).toMatchObject({ status: 'in_progress', station: 'build' });
     expect(atBuild.stations).toEqual([
@@ -210,7 +202,7 @@ describe('When a ticket goes through its pipeline', function () {
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
     const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
-    const buildStation: RunInstructions = await getRunInstructions('build');
+    const buildStation: Types.RunInstructions = await getRunInstructions('build');
 
     expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -227,8 +219,8 @@ describe('When a ticket goes through its pipeline', function () {
 
     await API.reportRun(created.id, buildRun.id, codeOutput);
 
-    const atReview: Ticket = await getTicket(created.id);
-    const reviewRun: StationRecord = atReview.stations[2];
+    const atReview: Types.Ticket = await getTicket(created.id);
+    const reviewRun: Types.StationRecord = atReview.stations[2];
 
     expect(atReview).toMatchObject({ status: 'in_progress', station: 'review' });
     expect(reviewRun).toEqual({
@@ -240,7 +232,7 @@ describe('When a ticket goes through its pipeline', function () {
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
     const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
-    const reviewStation: RunInstructions = await getRunInstructions('review');
+    const reviewStation: Types.RunInstructions = await getRunInstructions('review');
 
     expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -254,7 +246,7 @@ describe('When a ticket goes through its pipeline', function () {
       outputOf(created, reviewRun, 'review', reviewResultOf([pull])),
     );
 
-    const waiting: Ticket = await getTicket(created.id);
+    const waiting: Types.Ticket = await getTicket(created.id);
 
     expect(waiting).toMatchObject({ status: 'waiting', station: 'review' });
     expect(await DB.listGates(created.id)).toEqual([
@@ -275,7 +267,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
   describe('2xx', function () {
     it('should change state once for a duplicate report, and answer the stored run to the others', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const output: Record<string, unknown> = outputOf(ticket, planRun, 'plan', planResult);
 
@@ -291,7 +283,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         Array.from({ length: 2 }, () => ({ status: HttpStatusCodes.OK, body: first.data })),
       );
 
-      const after: Ticket = await getTicket(ticket.id);
+      const after: Types.Ticket = await getTicket(ticket.id);
 
       expect(after.stations.map(({ name }) => name)).toEqual(['plan', 'build']);
       expect(await listener.settled(ticket.id)).toEqual([
@@ -301,7 +293,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     });
 
     it('should change state once for two reports at the same time', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const output: Record<string, unknown> = outputOf(ticket, planRun, 'plan', planResult);
 
@@ -318,7 +310,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       );
       expect(responses[1].data).toEqual(responses[0].data);
 
-      const after: Ticket = await getTicket(ticket.id);
+      const after: Types.Ticket = await getTicket(ticket.id);
 
       expect(after.stations.map(({ name, attempt }) => ({ name, attempt }))).toEqual([
         { name: 'plan', attempt: 1 },
@@ -331,7 +323,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     });
 
     it('should retry a run that failed without running first', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const failed: Record<string, unknown> = {
         ...outputOf(ticket, planRun, 'plan', {}, 'failed'),
@@ -345,7 +337,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         body: runOf(ticket, planRun, 'failed', 'clone failed', {}),
       });
 
-      const after: Ticket = await getTicket(ticket.id);
+      const after: Types.Ticket = await getTicket(ticket.id);
 
       expect(after.stations).toEqual([
         { ...planRun, status: 'failed' },
@@ -360,7 +352,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     it.each([{ name: 'without verdicts', result: {} }])(
       'should record a succeeded review $name as failed and retry it',
       async function ({ result }) {
-        const r0: Ticket = await createTicket('R0');
+        const r0: Types.Ticket = await createTicket('R0');
         const [buildRun] = r0.stations;
 
         await API.reportRun(
@@ -369,7 +361,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
           outputOf(r0, buildRun, 'code', codeResultOf([pull])),
         );
 
-        const reviewRun: StationRecord = (await getTicket(r0.id)).stations[1];
+        const reviewRun: Types.StationRecord = (await getTicket(r0.id)).stations[1];
         const output: Record<string, unknown> = outputOf(r0, reviewRun, 'review', result);
 
         const { status, data: body } = await API.reportRun(r0.id, reviewRun.id, output);
@@ -411,7 +403,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     ])(
       'should record a succeeded build run $name as failed and retry it',
       async function ({ result }) {
-        const r0: Ticket = await createTicket('R0');
+        const r0: Types.Ticket = await createTicket('R0');
         const [buildRun] = r0.stations;
         const output: Record<string, unknown> = outputOf(r0, buildRun, 'code', result);
 
@@ -441,8 +433,8 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const url: string = `https://github.com/${repo}/pull/${number}`;
       const result: Record<string, unknown> = codeResultOf([pull]);
 
-      const first: Ticket = await createTicket('R0');
-      const second: Ticket = await createTicket('R0');
+      const first: Types.Ticket = await createTicket('R0');
+      const second: Types.Ticket = await createTicket('R0');
       const [firstRun] = first.stations;
       const [secondRun] = second.stations;
 
@@ -476,7 +468,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
     it('should show the pull requests of a build run on the ticket and in the list, unmerged, by repo', async function () {
       const other: PullRequestRef = newPullRequest('Grey-Mother/agent');
-      const ticket: Ticket = await createTicket('R0');
+      const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
       const result: Record<string, unknown> = codeResultOf([pull, other]);
 
@@ -484,14 +476,17 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       await API.reportRun(ticket.id, buildRun.id, outputOf(ticket, buildRun, 'code', result));
 
-      const shown: TicketPullRequest[] = [shownPullRequestOf(other), shownPullRequestOf(pull)];
-      const read: Ticket = await getTicket(ticket.id);
-      const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
+      const shown: Types.TicketPullRequest[] = [
+        shownPullRequestOf(other),
+        shownPullRequestOf(pull),
+      ];
+      const read: Types.Ticket = await getTicket(ticket.id);
+      const { status, data: body }: AxiosResponse<Types.TicketList> = await API.listTickets(
         { user_id: ticket.user_id },
         headers(),
       );
 
-      const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = read;
+      const { stations: _stations, artifacts: _artifacts, ...summary }: Types.Ticket = read;
 
       expect(read.pull_requests).toEqual(shown);
       expect({ status, body }).toEqual({
@@ -501,7 +496,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     });
 
     it('should take a report over 1 MB, and store a long error cut to 2,000 characters', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const output: Record<string, unknown> = {
         ...outputOf(ticket, planRun, 'plan', { log: 'x'.repeat(2_000_000) }, 'failed'),
@@ -522,7 +517,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     });
 
     it('should store an output and an error that hold U+0000 without it', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const output: Record<string, unknown> = {
         ...outputOf(ticket, planRun, 'plan', { 'log\u0000': ['binary \u0000 output'] }, 'failed'),
@@ -549,8 +544,8 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
   });
 
   describe('4xx', function () {
-    let ticket: Ticket;
-    let planRun: StationRecord;
+    let ticket: Types.Ticket;
+    let planRun: Types.StationRecord;
 
     beforeEach(async function () {
       ticket = await createTicket('R1');
@@ -582,7 +577,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     });
 
     it("should return 404 for another ticket's run", async function () {
-      const other: Ticket = await createTicket('R1');
+      const other: Types.Ticket = await createTicket('R1');
 
       const { status, data: body } = await API.reportRun(ticket.id, other.stations[0].id, {
         status: 'running',
@@ -676,7 +671,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         const report: Record<string, unknown> = { status: 'succeeded', result };
 
         const { status, data: body } = await API.reportRun(ticket.id, planRun.id, report);
-        const after: Ticket = await getTicket(ticket.id);
+        const after: Types.Ticket = await getTicket(ticket.id);
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.BAD_REQUEST,
@@ -703,9 +698,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
   describe('2xx', function () {
     it("should give the build run of an R0 ticket, which skipped plan, the ticket's task", async function () {
-      const ticket: Ticket = await createTicket('R0');
+      const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
-      const station: RunInstructions = await getRunInstructions('build');
+      const station: Types.RunInstructions = await getRunInstructions('build');
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         ticket.id,
         buildRun.id,
@@ -720,7 +715,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
 
   describe('4xx', function () {
     it('should return 404 for a run that does not exist', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const runId: string = uuid();
 
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
@@ -735,7 +730,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
     });
 
     it('should return 404 for a run that has ended', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
 
       await API.reportRun(ticket.id, planRun.id, { status: 'failed' });
@@ -752,7 +747,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
     });
 
     it('should reject a run id that is not a uuid with 400', async function () {
-      const ticket: Ticket = await createTicket('R1');
+      const ticket: Types.Ticket = await createTicket('R1');
 
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         ticket.id,
@@ -777,12 +772,12 @@ describe('When runs time out', function () {
   });
 
   it('should fail an overdue requested run once and retry it', async function () {
-    const ticket: Ticket = await createTicket('R1');
+    const ticket: Types.Ticket = await createTicket('R1');
     const [planRun] = ticket.stations;
 
     await DB.backdateRun(planRun.id, REQUESTED_OVERDUE);
 
-    const after: Ticket = await waitForRuns(ticket.id, 2);
+    const after: Types.Ticket = await waitForRuns(ticket.id, 2);
 
     expect(after.stations).toEqual([
       { ...planRun, status: 'failed' },
@@ -800,19 +795,19 @@ describe('When runs time out', function () {
   });
 
   it('should time out the open review run of a ticket merged on GitHub, and keep the ticket done', async function () {
-    const r0: Ticket = await createTicket('R0');
+    const r0: Types.Ticket = await createTicket('R0');
     const [buildRun] = r0.stations;
 
     await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', codeResultOf([pull])));
     await deliver(pullRequestEvent(pull, `octocat-${uuid()}`));
 
-    const done: Ticket = await getTicket(r0.id);
-    const reviewRun: StationRecord = done.stations[1];
+    const done: Types.Ticket = await getTicket(r0.id);
+    const reviewRun: Types.StationRecord = done.stations[1];
 
     await DB.backdateRun(reviewRun.id, REQUESTED_OVERDUE);
     await waitForRun(reviewRun.id, 'failed');
 
-    const after: Ticket = await getTicket(r0.id);
+    const after: Types.Ticket = await getTicket(r0.id);
 
     // NOTE: backdating moved the review run first; no run is requested again
     expect({ status: after.status, station: after.station, runs: after.stations }).toEqual({
@@ -824,16 +819,16 @@ describe('When runs time out', function () {
   });
 
   it('should leave a ticket waiting, not failed, when its plan run times out twice', async function () {
-    const ticket: Ticket = await createTicket('R1');
+    const ticket: Types.Ticket = await createTicket('R1');
 
     await DB.backdateRun(ticket.stations[0].id, REQUESTED_OVERDUE);
 
-    const retried: Ticket = await waitForRuns(ticket.id, 2);
+    const retried: Types.Ticket = await waitForRuns(ticket.id, 2);
 
     await DB.backdateRun(retried.stations[1].id, REQUESTED_OVERDUE);
     await waitForRun(retried.stations[1].id, 'failed');
 
-    const after: Ticket = await getTicket(ticket.id);
+    const after: Types.Ticket = await getTicket(ticket.id);
 
     expect({ status: after.status, station: after.station }).toEqual({
       status: 'waiting',
@@ -843,7 +838,7 @@ describe('When runs time out', function () {
   });
 
   it('should time a running run from when it started, not from when it was created', async function () {
-    const ticket: Ticket = await createTicket('R1');
+    const ticket: Types.Ticket = await createTicket('R1');
     const [planRun] = ticket.stations;
 
     await API.reportRun(ticket.id, planRun.id, { status: 'running' });
@@ -858,13 +853,13 @@ describe('When runs time out', function () {
   });
 
   it('should leave alone a run that finished', async function () {
-    const ticket: Ticket = await createTicket('R1');
+    const ticket: Types.Ticket = await createTicket('R1');
     const [planRun] = ticket.stations;
 
     await API.reportRun(ticket.id, planRun.id, outputOf(ticket, planRun, 'plan', planResult));
     await DB.backdateRun(planRun.id, REQUESTED_OVERDUE);
 
-    const before: Ticket = await getTicket(ticket.id);
+    const before: Types.Ticket = await getTicket(ticket.id);
 
     await sleep(SWEEPS);
 
