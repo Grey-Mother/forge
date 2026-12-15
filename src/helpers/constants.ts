@@ -161,7 +161,7 @@ export const RunReasons = {
   INVALID_CODE_OUTPUT: 'invalid code output',
 } as const;
 
-// NOTE: why a code run's pull requests are refused; logged, and the run fails as invalid code output
+// NOTE: why a build run's pull requests are refused; logged, and the run fails as invalid code output
 export const CodeOutputProblems = {
   NO_PULL_REQUESTS: 'no pull requests',
   OUTSIDE_REPOSITORIES: "a pull request outside the ticket's repositories",

@@ -32,7 +32,7 @@ export class TicketsService {
     private readonly github: GitHubClient,
   ) {}
 
-  // NOTE: a plan run gets the task; a code run the plan's output (the task on R0); a review the code's
+  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0); a review the build's
   async getRunPrompt(ctx: Context): Promise<Types.RunPrompt> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
@@ -294,7 +294,7 @@ export class TicketsService {
     if (!skipPlan) {
       logger.warn(
         { context, ticket_id: ticket.id, run_id: run.id },
-        'Code run without a plan; giving it the task',
+        'Build run without a plan; giving it the task',
       );
     }
 
@@ -855,7 +855,7 @@ export class TicketsService {
 
     if (!problem) return { report, pullRequests };
 
-    logger.warn({ ...log, problem }, 'A succeeded code run reported pull requests it cannot take');
+    logger.warn({ ...log, problem }, 'A succeeded build run reported pull requests it cannot take');
 
     const failed: Types.CheckedReport = {
       report: this.toFailed(report, Constants.RunReasons.INVALID_CODE_OUTPUT),
@@ -931,7 +931,7 @@ export class TicketsService {
     return same;
   }
 
-  // NOTE: why a code run's pull requests cannot be taken, or undefined when they can
+  // NOTE: why a build run's pull requests cannot be taken, or undefined when they can
   private async findCodeProblem(
     model: TicketsModel,
     ticket: Types.PipelineTicket,

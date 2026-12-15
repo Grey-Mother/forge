@@ -81,7 +81,7 @@ export function buildArtifactUrl(): string {
   return url;
 }
 
-// NOTE: a pull request row of a code run, open and not merged yet
+// NOTE: a pull request row of a build run, open and not merged yet
 export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullRequestRow {
   const now: number = Date.now();
   const number: number = overrides.number ?? 87;

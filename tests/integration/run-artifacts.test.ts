@@ -570,7 +570,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
   let pull: PullRequestRef;
   let saved: Artifact;
 
-  // NOTE: a succeeded code run's report that opened the pull request and made the artifact
+  // NOTE: a succeeded build run's report that opened the pull request and made the artifact
   function codeReportOf(opened: PullRequestRef, made: CreateArtifactInput): object {
     const result: Record<string, unknown> = { ...codeResultOf([opened]), artifacts: [made] };
     const report: object = { status: 'succeeded', result };
@@ -623,7 +623,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     pull = newPullRequest();
   });
 
-  it('should save the artifacts and the pull requests of a code run, and move the ticket on', async function () {
+  it('should save the artifacts and the pull requests of a build run, and move the ticket on', async function () {
     const created: Ticket = await createTicket('R0');
     const [run]: StationRecord[] = created.stations;
     const report: object = codeReportOf(pull, input);

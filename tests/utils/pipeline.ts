@@ -66,7 +66,7 @@ export async function getTicket(id: string): Promise<Ticket> {
   return ticket;
 }
 
-// NOTE: a pull request a code run opened, as the hook and GitHub name it
+// NOTE: a pull request a build run opened, as the hook and GitHub name it
 export interface PullRequestRef {
   repo: string;
   number: number;
@@ -79,7 +79,7 @@ export function newPullRequest(repo: string = 'Grey-Mother/forge'): PullRequestR
   return pull;
 }
 
-// NOTE: a code run's result that opened these pull requests
+// NOTE: a build run's result that opened these pull requests
 export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   const pullRequests: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
     repo,

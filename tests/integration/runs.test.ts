@@ -213,7 +213,7 @@ describe('When a ticket goes through its pipeline', function () {
       body: planOutput,
     });
 
-    // NOTE: code finished: review requested, and its prompt is the code run's output
+    // NOTE: build finished: review requested, and its prompt is the build run's output
     const codeOutput: Record<string, unknown> = outputOf(
       created,
       buildRun,
@@ -404,7 +404,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         ]),
       },
     ])(
-      'should record a succeeded code run $name as failed and retry it',
+      'should record a succeeded build run $name as failed and retry it',
       async function ({ result }) {
         const r0: Ticket = await createTicket('R0');
         const [buildRun] = r0.stations;
@@ -431,7 +431,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       },
     );
 
-    it('should save the pull requests of a code run, and refuse them to another live ticket', async function () {
+    it('should save the pull requests of a build run, and refuse them to another live ticket', async function () {
       const { repo, number }: PullRequestRef = pull;
       const url: string = `https://github.com/${repo}/pull/${number}`;
       const result: Record<string, unknown> = codeResultOf([pull]);
@@ -469,7 +469,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       });
     });
 
-    it('should show the pull requests of a code run on the ticket and in the list, unmerged, by repo', async function () {
+    it('should show the pull requests of a build run on the ticket and in the list, unmerged, by repo', async function () {
       const other: PullRequestRef = newPullRequest('Grey-Mother/agent');
       const ticket: Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
@@ -697,7 +697,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
 describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
   describe('2xx', function () {
-    it("should give the code run of an R0 ticket, which skipped plan, the ticket's task", async function () {
+    it("should give the build run of an R0 ticket, which skipped plan, the ticket's task", async function () {
       const ticket: Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
 
