@@ -26,7 +26,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its `instructions`: its station in the ticket's pipeline (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its `instructions`: the run's plan compiled from the ticket's pipeline (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
@@ -254,9 +254,10 @@ hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket mov
 
 The pipeline is config as code: one YAML file, `chart/forge/pipeline.yaml`, says who does the work
 (`agents`: title, description, `system_prompt`, optional `model` and `skills`), what they can install
-(`skills`), what runs at each station (`stations`: a `work` agent, its `checks` and its
-`advisors`, and `off` for the ones switched off), where a person decides (`gates`) and which path
-each risk level takes (`risks`). `system_prompt` and `content` are block scalars (`|-`), so a change to one
+(`skills`), what tells an agent its role in a run (`briefs`: `work`, `check` and `advise`), what
+runs at each station (`stations`: a `work` agent, its `checks` and its `advisors`, and `off` for
+the ones switched off), where a person decides (`gates`) and which path
+each risk level takes (`risks`). `system_prompt`, `content` and the briefs are block scalars, so a change to one
 sentence is one changed line in a pull request. Every key and name is lowercase snake_case, apart
 from the risk levels `R0` to `R3` and the free-text `title`.
 
@@ -265,8 +266,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 - **Loaded at boot.** Forge reads the file at `PIPELINE_CONFIG_PATH` once, validates it and keeps
   it in memory. When the file is missing, is not YAML or breaks a rule, forge logs every problem
   and exits with code 1. The shape is checked first (unknown `version` or field, station keys,
-  titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5), then the texts
-  and the names (an empty system prompt or skill content, a skill over 64 KB, a station naming an agent
+  titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5, the three
+  briefs), then the texts and the names (an empty brief, system prompt or skill content, a skill over 64 KB, a station naming an agent
   that is not defined or naming one twice, `off` naming an agent that is not one of the station's
   checks or advisors, an agent listing a skill that is not defined, a risk listing a gate that is
   not defined), so a file with problems of both kinds reports them in two starts.
@@ -277,8 +278,17 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   `PIPELINE_CONFIG_PATH` at the file in the repo.
 - **Served resolved.** `GET /v1/pipeline` answers the loaded pipeline in its resolved form: the
   four stations in order, each agent whole (its system prompt, its skills, its model when
-  one is set, and `enabled` on a check or an advisor), the gates as a list, `version`, `risks` and
-  `defaults` as in the file, and `source`, the sha256 of the file.
+  one is set, and `enabled` on a check or an advisor), the gates as a list, `version`, `briefs`,
+  `risks` and `defaults` as in the file, and `source`, the sha256 of the file.
+- **Briefs and placeholders.** A brief tells an agent its place in the run: `work` for the
+  station's worker, `check` for each check, `advise` for each advisor. Forge fills `{station}`,
+  `{max_rounds}` and `{check_count}` (the checks that are on); `{input_file}`, `{report_file}`,
+  `{output_file}`, `{findings_file}` and `{round}` stay as written, for the agent engine to fill.
+- **A run's instructions.** `GET /v1/tickets/:id/runs/:run_id/prompt` carries `instructions`, the
+  run's plan compiled from the ticket's copy (or the loaded pipeline): `{ station, max_rounds,
+work, checks?, advisors? }`, each agent `{ name, title, description, model?, skills,
+system_prompt }`, where `system_prompt` is the agent's own system prompt, a blank line, and its
+  role's brief filled in. Agents that are off are left out, and so is an empty list.
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
   sha256 (`source`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
