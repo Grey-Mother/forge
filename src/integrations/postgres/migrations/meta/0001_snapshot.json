@@ -1,5 +1,5 @@
 {
-  "id": "adeaa951-adb3-4b27-8666-5f2912ced995",
+  "id": "44285859-09e4-4fc9-b615-1f19fa80d70d",
   "prevId": "6ef7ad1b-7098-4c8a-8a41-d2eb8657055c",
   "version": "7",
   "dialect": "postgresql",
@@ -358,6 +358,12 @@
           "name": "ticket_id",
           "type": "uuid",
           "primaryKey": false,
+          "notNull": false
+        },
+        "ticket_key": {
+          "name": "ticket_key",
+          "type": "text",
+          "primaryKey": false,
           "notNull": true
         },
         "name": {
@@ -378,6 +384,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "job_name": {
+          "name": "job_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "output": {
           "name": "output",
           "type": "jsonb",
@@ -387,6 +399,60 @@
         "reason": {
           "name": "reason",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reasoning_tokens": {
+          "name": "reasoning_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cache_read_tokens": {
+          "name": "cache_read_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cache_write_tokens": {
+          "name": "cache_write_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cost_usd": {
+          "name": "cost_usd",
+          "type": "numeric(12, 6)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started": {
+          "name": "started",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished": {
+          "name": "finished",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -419,6 +485,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "runs_finished_idx": {
+          "name": "runs_finished_idx",
+          "columns": [
+            {
+              "expression": "finished",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -432,7 +513,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

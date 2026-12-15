@@ -37,9 +37,14 @@ const runColumns = {
   name: runs.name,
   status: runs.status,
   attempt: runs.attempt,
+  cost_usd: runs.cost_usd,
   created: runs.created,
   modified: runs.modified,
 };
+
+// NOTE: plain SQL, so the subquery keeps its qualified columns; numeric, so money is never a float in SQL
+const runsCost: string = `select sum("runs"."cost_usd") from "runs" where "runs"."ticket_id" = "tickets"."id"`;
+const ticketCost: SQL<number> = sql<number>`coalesce((${sql.raw(runsCost)}), 0)`.mapWith(Number);
 
 export class TicketsModel {
   constructor(private readonly db: Postgres) {}
@@ -116,7 +121,9 @@ export class TicketsModel {
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
     const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const ticket: Types.Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
+    const cost_usd: number = await this.getCost(ticketId);
+    const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
+    const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
 
     return ticket;
   }
@@ -145,6 +152,15 @@ export class TicketsModel {
     };
 
     return ticket;
+  }
+
+  private async getCost(ticketId: string): Promise<number> {
+    const [{ cost_usd }]: Pick<Types.CostedTicket, 'cost_usd'>[] = await this.db
+      .select({ cost_usd: ticketCost })
+      .from(tickets)
+      .where(eq(tickets.id, ticketId));
+
+    return cost_usd;
   }
 
   private async getOpenGate(ticketId: string): Promise<GateRow | null> {
@@ -193,7 +209,12 @@ export class TicketsModel {
     const where: SQL | undefined = this.toWhere(filters);
 
     const rows: Types.CountedTicket[] = await this.db
-      .select({ ticket: tickets, gate: gates, total: sql<number>`count(*) over()`.mapWith(Number) })
+      .select({
+        ticket: tickets,
+        gate: gates,
+        cost_usd: ticketCost,
+        total: sql<number>`count(*) over()`.mapWith(Number),
+      })
       .from(tickets)
       .leftJoin(gates, openGateOf(tickets.id))
       .where(where)
@@ -238,7 +259,7 @@ export class TicketsModel {
     return where;
   }
 
-  // NOTE: its runs go with it through ON DELETE CASCADE
+  // NOTE: its runs stay with ticket_id null (ON DELETE SET NULL); the rest goes through ON DELETE CASCADE
   async deleteById(ticketId: string): Promise<boolean> {
     const deleted: Pick<TicketRow, 'id'>[] = await this.db
       .delete(tickets)
@@ -267,7 +288,9 @@ export class TicketsModel {
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
     const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const ticket: Types.Ticket = this.toTicket({ ticket: row, gate }, runs, pulls, attached);
+    const cost_usd: number = await this.getCost(ticketId);
+    const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
+    const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
 
     return ticket;
   }
@@ -328,7 +351,12 @@ export class TicketsModel {
     return where;
   }
 
-  async createRun(ticketId: string, name: Types.AgentStation, attempt: number): Promise<Types.Run> {
+  async createRun(
+    ticketId: string,
+    ticketKey: string,
+    name: Types.AgentStation,
+    attempt: number,
+  ): Promise<Types.Run> {
     const created: number = Date.now();
 
     const [row]: Types.RunColumns[] = await this.db
@@ -336,6 +364,7 @@ export class TicketsModel {
       .values({
         id: randomUUID(),
         ticket_id: ticketId,
+        ticket_key: ticketKey,
         name,
         status: 'requested',
         attempt,
@@ -350,10 +379,17 @@ export class TicketsModel {
   }
 
   // NOTE: an ended run is never updated, so modified stays its end time and a repeated report a no-op
-  async updateRun(runId: string, { status, output, reason }: Types.RunReport): Promise<Types.Run> {
+  // NOTE: job_name keeps the first value a report sent
+  async updateRun(runId: string, report: Types.RunReport): Promise<Types.Run> {
+    const { job_name, ...columns }: Types.RunReport = report;
+
     const [row]: Types.RunColumns[] = await this.db
       .update(runs)
-      .set({ status, output, reason, modified: Date.now() })
+      .set({
+        ...columns,
+        ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }),
+        modified: Date.now(),
+      })
       .where(and(eq(runs.id, runId), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(runColumns);
 
@@ -628,7 +664,7 @@ export class TicketsModel {
     runningBefore: number,
   ): Promise<Types.OverdueRun[]> {
     const overdue: Types.OverdueRun[] = await this.db
-      .select({ id: runs.id, ticket_id: runs.ticket_id })
+      .select({ id: runs.id, ticket_id: tickets.id })
       .from(runs)
       .innerJoin(tickets, eq(tickets.id, runs.ticket_id))
       .where(
@@ -689,20 +725,29 @@ export class TicketsModel {
     return run;
   }
 
+  // NOTE: cost_usd is left out while the run has none (GM-033)
   private toStationRecord({
     id,
     name,
     status,
     attempt,
+    cost_usd,
   }: Types.RunColumns | Types.Run): Types.StationRecord {
     const record: Types.StationRecord = Types.stationRecordSchema.parse({
       id,
       name,
       status,
       attempt,
+      ...(this.hasCost(cost_usd) && { cost_usd }),
     });
 
     return record;
+  }
+
+  private hasCost(cost_usd?: number | null): cost_usd is number {
+    const hasCost: boolean = cost_usd !== null && cost_usd !== undefined;
+
+    return hasCost;
   }
 
   private toGate(row: GateRow): Types.Gate {
@@ -734,7 +779,7 @@ export class TicketsModel {
   }
 
   private toTicket(
-    row: Types.TicketWithGate,
+    row: Types.CostedTicket,
     runs: Types.Run[],
     pulls: PullRequestRow[],
     attached: Artifact[],
@@ -752,13 +797,17 @@ export class TicketsModel {
   }
 
   // NOTE: `pulls` may hold other tickets' pull requests too, as the list reads them all at once
-  private toSummary(row: Types.TicketWithGate, pulls: PullRequestRow[]): Types.TicketSummary {
+  private toSummary(row: Types.CostedTicket, pulls: PullRequestRow[]): Types.TicketSummary {
     const ticketId: string = row.ticket.id;
     const own: PullRequestRow[] = pulls.filter(({ ticket_id }) => ticket_id === ticketId);
     const pull_requests: Types.TicketPullRequest[] = own.map((pull) =>
       this.toTicketPullRequest(pull),
     );
-    const summary: Types.TicketSummary = { ...this.toFields(row), pull_requests };
+    const summary: Types.TicketSummary = {
+      ...this.toFields(row),
+      pull_requests,
+      cost_usd: row.cost_usd,
+    };
 
     return summary;
   }

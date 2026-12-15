@@ -714,7 +714,7 @@ export class TicketsService {
       case 'request_run': {
         const station: Types.AgentStation = action.station;
         const attempt: number = this.nextAttempt(ticket.stations, station);
-        const run: Types.Run = await model.createRun(ticket.id, station, attempt);
+        const run: Types.Run = await model.createRun(ticket.id, ticket.key, station, attempt);
         const requested: Types.RequestedRun = { ...run, name: station };
 
         return requested;
@@ -1721,7 +1721,7 @@ export class TicketsService {
     overdue: Types.OverdueRun,
     cutoffs: Types.Cutoffs,
   ): Promise<boolean> {
-    const report: Types.RunReport = { status: 'failed', reason: Constants.RunReasons.TIMEOUT };
+    const report: Types.RunReport = this.toTimeoutReport();
 
     const recorded: Types.Recorded | undefined = await this.ticketsModel.transaction(
       async (model) => {
@@ -1755,6 +1755,16 @@ export class TicketsService {
     const changed: boolean = recorded?.changed ?? false;
 
     return changed;
+  }
+
+  private toTimeoutReport(): Types.RunReport {
+    const report: Types.RunReport = {
+      status: 'failed',
+      reason: Constants.RunReasons.TIMEOUT,
+      finished: Date.now(),
+    };
+
+    return report;
   }
 
   // NOTE: countsAs overrides the ended status the retry rules see, for a timeout
@@ -1869,19 +1879,56 @@ export class TicketsService {
 
   // NOTE: an ended report is the output document and its error the reason; a succeeded run has none
   private toReport(body: Types.RunReportBody): Types.RunReport {
-    const { status, error }: Types.RunReportBody = body;
+    const { status, error, job_name }: Types.RunReportBody = body;
     const errorText: string = error ?? Constants.Common.EMPTY_STRING;
     const reason: string = stripNul(errorText).slice(0, Constants.Runs.MAX_REASON_LENGTH);
     const hasEnded: boolean = this.isEnded(status);
     const keepsReason: boolean = hasEnded && !this.isSucceeded(body) && Boolean(reason);
+    const usage: Types.RunUsage = this.readUsage(body);
 
     const report: Types.RunReport = {
       status,
-      ...(hasEnded && { output: stripNulFromDocument(body) }),
+      ...(hasEnded && { output: stripNulFromDocument(body), ...usage }),
       ...(keepsReason && { reason }),
+      ...(job_name && { job_name: stripNul(job_name) }),
+      ...this.toTimes(status),
     };
 
     return report;
+  }
+
+  // NOTE: forge's clock: a recorded running report is always the run's first, as a repeat is ignored
+  private toTimes(
+    status: Types.RunReport['status'],
+  ): Pick<Types.RunReport, 'started' | 'finished'> {
+    const now: number = Date.now();
+    const times: Pick<Types.RunReport, 'started' | 'finished'> = this.isEnded(status)
+      ? { finished: now }
+      : { started: now };
+
+    return times;
+  }
+
+  // NOTE: swagger cannot tie usage to status, so a running report with usage is a 400 here
+  private readUsage({ status, usage }: Types.RunReportBody): Types.RunUsage {
+    if (!usage) return {};
+
+    if (!this.isEnded(status)) throw new BadRequestError('A running report cannot have usage');
+
+    const { model, input_tokens, output_tokens, reasoning_tokens }: Types.ReportedUsage = usage;
+    const { cache_read_tokens, cache_write_tokens, cost }: Types.ReportedUsage = usage;
+
+    const columns: Types.RunUsage = {
+      ...(model && { model: stripNul(model) }),
+      input_tokens,
+      output_tokens,
+      reasoning_tokens,
+      cache_read_tokens,
+      cache_write_tokens,
+      cost_usd: cost,
+    };
+
+    return columns;
   }
 
   // NOTE: swagger cannot tie result to status, so a running report with result.artifacts is a 400 here
@@ -1957,7 +2004,7 @@ export class TicketsService {
     run: Types.Run,
     { output, reason }: Types.RunOutcome,
   ): Types.RunResource {
-    const { id, name, status, attempt, created, modified }: Types.Run = run;
+    const { id, name, status, attempt, cost_usd, created, modified }: Types.Run = run;
     const result: unknown = output?.result;
 
     const resource: Types.RunResource = {
@@ -1968,6 +2015,7 @@ export class TicketsService {
       status,
       ...(reason && { error: reason }),
       ...(isDocument(result) && { result }),
+      ...(this.hasCost(run) && { cost_usd }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     };
@@ -2039,6 +2087,12 @@ export class TicketsService {
     const higher: boolean = Types.RISK_LEVELS.indexOf(level) > Types.RISK_LEVELS.indexOf(than);
 
     return higher;
+  }
+
+  private hasCost({ cost_usd }: Types.Run): boolean {
+    const hasCost: boolean = cost_usd !== undefined;
+
+    return hasCost;
   }
 
   private isEnded(status: Types.RunStatus): status is Types.EndedRunStatus {

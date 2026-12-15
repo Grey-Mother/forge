@@ -63,6 +63,7 @@ export const stationRecordSchema = z
     name: z.enum(STATIONS),
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
+    cost_usd: z.number().optional(),
   })
   .strict();
 
@@ -138,6 +139,7 @@ export const ticketSchema = z
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
     config_version: z.number().int().optional(),
+    cost_usd: z.number(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -155,6 +157,7 @@ export const ticketFieldsSchema = ticketSchema.omit({
   stations: true,
   pull_requests: true,
   artifacts: true,
+  cost_usd: true,
 });
 
 export type TicketFields = z.infer<typeof ticketFieldsSchema>;
@@ -230,11 +233,28 @@ export const stationRequestedSchema = z
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
 
+// NOTE: mirrors ReportedUsage in swagger.yaml, which already validated it; parsing only narrows the type
+export const reportedUsageSchema = z
+  .object({
+    model: z.string().optional(),
+    input_tokens: z.number().optional(),
+    output_tokens: z.number().optional(),
+    reasoning_tokens: z.number().optional(),
+    cache_read_tokens: z.number().optional(),
+    cache_write_tokens: z.number().optional(),
+    cost: z.number().optional(),
+  })
+  .loose();
+
+export type ReportedUsage = z.infer<typeof reportedUsageSchema>;
+
 // NOTE: mirrors RunReport in swagger.yaml; stored whole, so the agent can add fields without a change here
 export const runReportSchema = z
   .object({
     status: z.enum(RUN_STATUSES).exclude(['requested']),
     error: z.string().optional(),
+    job_name: z.string().optional(),
+    usage: reportedUsageSchema.optional(),
   })
   .loose();
 
@@ -247,11 +267,29 @@ export const reportedArtifactsSchema = z
 
 export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
 
+// NOTE: the columns a report's usage fills in; cost_usd is the usage's cost
+export type RunUsage = Partial<
+  Pick<
+    RunRow,
+    | 'model'
+    | 'input_tokens'
+    | 'output_tokens'
+    | 'reasoning_tokens'
+    | 'cache_read_tokens'
+    | 'cache_write_tokens'
+    | 'cost_usd'
+  >
+>;
+
 // NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not succeed
-export interface RunReport {
+export interface RunReport extends RunUsage {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
+  job_name?: string;
+  // NOTE: forge's clock: started on the report that starts the run, finished on the one that ends it
+  started?: number;
+  finished?: number;
 }
 
 // NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
@@ -465,7 +503,7 @@ export interface Cutoffs {
 
 export type RunColumns = Pick<
   RunRow,
-  'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
+  'id' | 'name' | 'status' | 'attempt' | 'cost_usd' | 'created' | 'modified'
 >;
 
 export interface TicketWithGate {
@@ -473,7 +511,12 @@ export interface TicketWithGate {
   gate: GateRow | null;
 }
 
-export interface CountedTicket extends TicketWithGate {
+// NOTE: cost_usd is the sum over the ticket's runs, 0 when none has a cost
+export interface CostedTicket extends TicketWithGate {
+  cost_usd: number;
+}
+
+export interface CountedTicket extends CostedTicket {
   total: number;
 }
 

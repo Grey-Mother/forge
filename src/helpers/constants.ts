@@ -112,6 +112,8 @@ export const Database = {
   // NOTE: not in ERROR_CODES, which lists the codes a caller may retry
   FOREIGN_KEY_VIOLATION: '23503',
   UNIQUE_VIOLATION: '23505',
+  // NOTE: runs.cost_usd in US dollars, up to 999,999.999999
+  COST_USD: { precision: 12, scale: 6 },
   ERROR_CODES: {
     LOCK_NOT_AVAILABLE: '55P03',
     QUERY_CANCELED: '57014',

@@ -353,6 +353,12 @@ paths:
         more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
         A run of a done ticket is recorded, so its artifacts are saved too.
 
+        A report that ends the run can carry `usage` (see ReportedUsage): forge stores its model,
+        token counts and `cost` as the run's `cost_usd`. 400 for a malformed `usage`, and for a
+        running report that has one; nothing is recorded and the run stays open. `job_name` is
+        accepted on any report and the first one sent is kept. Forge's own clock sets when the run
+        started (its running report) and finished (the report that ends it, or the timeout).
+
         The response is the run: the fields the report sends under the same names (`status`,
         `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, left
         out when it has none. `result` is the stored `result`: as sent, except that each item of
@@ -1123,6 +1129,7 @@ components:
         - station
         - pull_requests
         - auto_approve
+        - cost_usd
         - created
         - modified
       properties:
@@ -1207,6 +1214,11 @@ components:
           type: integer
           description: The config version pinned at submit; left out until the factory starts
           example: 3
+        cost_usd:
+          type: number
+          minimum: 0
+          description: The sum of its runs' cost in US dollars; 0 when none has a cost
+          example: 1.25
         created:
           type: string
           format: date-time
@@ -1507,13 +1519,18 @@ components:
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+        cost_usd:
+          type: number
+          minimum: 0
+          description: The run's cost in US dollars, from its report's usage; left out when it has none
+          example: 1.25
       additionalProperties: false
 
     Run:
       type: object
       description: >-
         One run as its report changed it: the fields of RunReport forge keeps (`status`, `error`,
-        `result`) and the fields forge sets.
+        `result`), its cost and the fields forge sets.
       required:
         - id
         - ticket_id
@@ -1568,6 +1585,13 @@ components:
             risk:
               $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
+        cost_usd:
+          type: number
+          minimum: 0
+          description: >-
+            The `cost` of the `usage` of the report that ended the run, in US dollars; left out when
+            it has none
+          example: 1.25
         created:
           type: string
           format: date-time
@@ -1626,10 +1650,10 @@ components:
         twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
         run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
         with reason "raised by the <plan, code or review> agent: <reason>", and a lower or equal one
-        is ignored. result.artifacts only in a report that ends the run; each is saved as an artifact
-        of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
-        `id` of each artifact to its `result.artifacts` item. The body is status, error and result;
-        the run and ticket come from the route. Up to 10 MB.
+        is ignored. result.artifacts and usage only in a report that ends the run; each artifact is
+        saved as an artifact of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
+        `id` of each artifact to its `result.artifacts` item. The body is status, error, result,
+        job_name and usage; the run and ticket come from the route. Up to 10 MB.
       required:
         - status
       properties:
@@ -1669,6 +1693,13 @@ components:
             risk:
               $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
+        job_name:
+          type: string
+          minLength: 1
+          description: The name of the agent's Job; any report may send it, and the first one is kept
+          example: agent-5d0f7a3c
+        usage:
+          $ref: '#/components/schemas/ReportedUsage'
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -1682,6 +1713,42 @@ components:
             - type: link
               name: Review of pull request 87
               url: https://github.com/Grey-Mother/forge/pull/87
+
+    ReportedUsage:
+      type: object
+      description: >-
+        What the run used, sent by the report that ends it (400 on a running report). `cost` is in
+        US dollars and becomes the run's `cost_usd`. The agent may add fields.
+      properties:
+        model:
+          type: string
+          minLength: 1
+          example: claude-opus-5-5
+        input_tokens:
+          type: integer
+          minimum: 0
+          example: 120000
+        output_tokens:
+          type: integer
+          minimum: 0
+          example: 4000
+        reasoning_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cache_read_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cache_write_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cost:
+          type: number
+          minimum: 0
+          example: 1.25
+      additionalProperties: true
 
     ReportedReview:
       type: object

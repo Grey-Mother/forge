@@ -1,5 +1,7 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
+import { Database } from '../../helpers/constants';
+import { numeric } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id, pipeline_id, config_version until those tables exist
@@ -31,18 +33,28 @@ export const tickets = pgTable('tickets', {
 export const ticketsKeySeq = pgSequence('tickets_key_seq');
 
 // NOTE: a run ends at modified once terminal, so nothing updates a finished row (a repeated report no-ops)
+// NOTE: a run outlives its ticket (ticket_id set null, ticket_key kept), so a month's spend never drops
 export const runs = pgTable(
   'runs',
   {
     id: uuid('id').primaryKey(),
-    ticket_id: uuid('ticket_id')
-      .notNull()
-      .references(() => tickets.id, { onDelete: 'cascade' }),
+    ticket_id: uuid('ticket_id').references(() => tickets.id, { onDelete: 'set null' }),
+    ticket_key: text('ticket_key').notNull(),
     name: text('name').notNull(),
     status: text('status').notNull(),
     attempt: integer('attempt').notNull(),
+    job_name: text('job_name'),
     output: jsonb('output').$type<Record<string, unknown>>(),
     reason: text('reason'),
+    model: text('model'),
+    input_tokens: bigint('input_tokens', { mode: 'number' }),
+    output_tokens: bigint('output_tokens', { mode: 'number' }),
+    reasoning_tokens: bigint('reasoning_tokens', { mode: 'number' }),
+    cache_read_tokens: bigint('cache_read_tokens', { mode: 'number' }),
+    cache_write_tokens: bigint('cache_write_tokens', { mode: 'number' }),
+    cost_usd: numeric('cost_usd', { ...Database.COST_USD, mode: 'number' }),
+    started: bigint('started', { mode: 'number' }),
+    finished: bigint('finished', { mode: 'number' }),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
@@ -52,6 +64,8 @@ export const runs = pgTable(
     uniqueIndex('runs_open_run_idx')
       .on(table.ticket_id)
       .where(sql`${table.status} in ('requested', 'running')`),
+    // NOTE: the month's spend is summed by when runs finished
+    index('runs_finished_idx').on(table.finished),
   ],
 );
 

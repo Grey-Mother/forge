@@ -76,6 +76,7 @@ describe('POST /v1/tickets', function () {
         artifacts: [],
         auto_approve: false,
         config_version: 1,
+        cost_usd: 0,
         created: expect.any(String),
         modified: expect.any(String),
       };
