@@ -48,6 +48,7 @@ function at(
     ...(risk && { risk: { level: risk } }),
     ...(copy && { pipeline: copy }),
   });
+
   const state: PipelineState = service['toState'](ticket);
 
   return state;
@@ -423,6 +424,7 @@ describe('When moving a ticket through the pipeline', function () {
           R3: { gates: [] },
         },
       });
+
       const expected: PipelineState = {
         status: 'in_progress',
         station: 'build',
@@ -445,6 +447,7 @@ describe('When moving a ticket through the pipeline', function () {
         R3: { skip: ['plan'], gates: ['plan_approval', 'code_review'] },
       },
     });
+
     const own = (
       station: PipelineState['station'],
       risk: RiskLevel,

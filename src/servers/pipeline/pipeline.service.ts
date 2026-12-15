@@ -133,9 +133,10 @@ export class PipelineService {
   private checkContent(name: string, { content }: Types.FileSkill): string[] {
     const filled: boolean = this.hasText(content);
     const fits: boolean = this.fitsSkill(content);
+    const limit: number = Pipelines.MAX_SKILL_BYTES / Pipelines.BYTES_PER_KB;
     const problems: string[] = [
       ...(filled ? [] : [`skills.${name}.content: is empty`]),
-      ...(fits ? [] : [`skills.${name}.content: is over 64 KB`]),
+      ...(fits ? [] : [`skills.${name}.content: is over ${limit} KB`]),
     ];
 
     return problems;

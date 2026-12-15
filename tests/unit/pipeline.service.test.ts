@@ -11,6 +11,7 @@ import {
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { RiskLevel } from '../../src/servers/tickets/tickets.types';
 import { mkdtemp, readFile, writeFile, rm } from 'fs/promises';
+import { Pipelines } from '../../src/helpers/constants';
 import { createHash, randomUUID } from 'crypto';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -361,7 +362,7 @@ describe('When loading the pipeline file', function () {
     });
 
     it('should accept a skill of exactly 64 KB', async function () {
-      const content: string[] = ['x'.repeat(65_536)];
+      const content: string[] = ['x'.repeat(Pipelines.MAX_SKILL_BYTES)];
       const file: unknown = withSkill(valid, 'team_standards', { content });
       const path: string = await write(file);
 
@@ -600,7 +601,10 @@ describe('When loading the pipeline file', function () {
       },
       {
         name: "a skill's content over 64 KB",
-        file: (valid) => withSkill(valid, 'team_standards', { content: ['x'.repeat(65_536), ''] }),
+        file: (valid) =>
+          withSkill(valid, 'team_standards', {
+            content: ['x'.repeat(Pipelines.MAX_SKILL_BYTES), ''],
+          }),
         problem: 'skills.team_standards.content: is over 64 KB',
       },
     ])('should refuse $name, naming the problem', async function ({ file, problem }) {

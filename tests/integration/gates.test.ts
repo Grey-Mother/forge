@@ -1,5 +1,6 @@
 import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import { getRunStation } from '../utils/pipeline';
@@ -209,6 +210,7 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
       const replan: Ticket = await getTicket(waiting.id);
+      const planStation: PipelineStation = await getRunStation('plan');
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         replan.id,
         replan.stations[1].id,
@@ -218,7 +220,7 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.OK,
         body: {
           task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
-          station: await getRunStation('plan'),
+          station: planStation,
         },
       });
     });

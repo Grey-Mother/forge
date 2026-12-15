@@ -145,6 +145,7 @@ describe('When getting the prompt of a run', function () {
     getLatestSucceededOutput: vi.fn(),
     getPipeline: vi.fn(),
   };
+
   const loaded: Pipeline = buildPipeline();
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
@@ -305,6 +306,7 @@ describe('When getting the prompt of a run', function () {
         { key: 'deploy', max_rounds: 2, work: buildPipelineAgent('promoter') },
       ],
     });
+
     const expected: RunPrompt = {
       ...output,
       station: { key: 'build', max_rounds: 3, work, checks: [checkOn], advisors: [advisor] },
@@ -329,6 +331,7 @@ describe('When getting the prompt of a run', function () {
         { key: 'deploy', max_rounds: 2, work: buildPipelineAgent('promoter') },
       ],
     });
+
     const expected: RunPrompt = { task, station: { key: 'plan', max_rounds: 2, work } };
 
     model.getPipeline.mockResolvedValue(copy);

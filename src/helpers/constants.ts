@@ -201,6 +201,7 @@ export const Pipelines = {
   MIN_LIMIT: 1,
   MAX_LIMIT: 5,
   MAX_SKILL_BYTES: 65_536,
+  BYTES_PER_KB: 1024,
   // NOTE: joins the lines of a prompt or a skill's content into one text
   NEWLINE: '\n',
   ENCODING: 'utf8',

@@ -21,6 +21,7 @@ describe("When getting a ticket's pipeline", function () {
     const controller: TicketsController = new TicketsController({
       getPipeline,
     } as unknown as TicketsService);
+
     const ctx = { params: { id: randomUUID() } } as unknown as Context;
 
     await controller.getPipeline(ctx);

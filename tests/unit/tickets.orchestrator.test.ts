@@ -916,6 +916,7 @@ describe('TicketsOrchestrator', function () {
           R3: { gates: [] },
         },
       });
+
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',

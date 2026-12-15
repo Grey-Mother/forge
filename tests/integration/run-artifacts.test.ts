@@ -2,6 +2,7 @@ import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tick
 import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
+import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
@@ -574,6 +575,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       ...Pipeline.codeResultOf([opened]),
       artifacts: [made],
     };
+
     const report: object = { status: 'succeeded', result };
 
     return report;
@@ -673,10 +675,12 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     const { stations, artifacts }: Ticket = await Pipeline.getTicket(created.id);
     const [, review]: StationRecord[] = stations;
     const [artifact]: Artifact[] = artifacts;
+    const reviewStation: PipelineStation = await Pipeline.getRunStation('review');
     const result: Record<string, unknown> = {
       ...Pipeline.codeResultOf([pull]),
       artifacts: [itemOf(artifact)],
     };
+
     const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
       created.id,
       review.id,
@@ -684,7 +688,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { status: 'succeeded', result, station: await Pipeline.getRunStation('review') },
+      body: { status: 'succeeded', result, station: reviewStation },
     });
   });
 
@@ -820,6 +824,7 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
+    const planStation: PipelineStation = await Pipeline.getRunStation('plan');
     const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
     const reported: AxiosResponse<RunResource> = await API.reportRun(
       ticket.id,
@@ -830,7 +835,7 @@ describe('When a run route is called without a request id', function () {
 
     expect({ status: prompt.status, body: prompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task: expect.any(String), station: await Pipeline.getRunStation('plan') },
+      body: { task: expect.any(String), station: planStation },
     });
 
     expect({ status: reported.status, body: reported.data }).toEqual({
