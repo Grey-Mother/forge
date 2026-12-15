@@ -3,8 +3,8 @@ import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.typ
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { buildArtifactInput, buildTicketInput } from '../utils/builders';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
-import HttpStatusCodes from 'http-status-codes';
 import { deleteCreated } from '../utils/teardown';
+import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';

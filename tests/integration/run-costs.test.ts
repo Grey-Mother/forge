@@ -92,6 +92,7 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
         cost_usd: 1.25,
         stations: [{ ...run, status: 'succeeded', cost_usd: 1.25 }],
       });
+
       const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = after;
 
       expect(listed).toEqual(summary);
@@ -104,7 +105,8 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
         usage: { cost: 0.5 },
       });
 
-      const retry: StationRecord = retryOf(await getTicket());
+      const failed: Ticket = await getTicket();
+      const retry: StationRecord = retryOf(failed);
 
       await API.reportRun(ticket.id, retry.id, { status: 'succeeded', usage: { cost: 0.75 } });
 
@@ -128,7 +130,8 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
         usage: { cost: 0.5 },
       });
 
-      const retry: StationRecord = retryOf(await getTicket());
+      const failed: Ticket = await getTicket();
+      const retry: StationRecord = retryOf(failed);
       const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
         ticket.id,
         retry.id,
@@ -174,12 +177,27 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
     });
   });
 
+  // NOTE: the row is read from the database, as no API answers a run's job_name
+  it('should keep the first job_name a run reports', async function () {
+    await API.reportRun(ticket.id, run.id, { status: 'running', job_name: 'a' });
+    await API.reportRun(ticket.id, run.id, { status: 'succeeded', job_name: 'b' });
+
+    const row: RunRow = await DB.getRun(run.id);
+
+    expect(row).toEqual(expect.objectContaining({ status: 'succeeded', job_name: 'a' }));
+  });
+
   describe('4xx', function () {
     it.each([
       {
         name: 'a negative cost',
         report: { status: 'succeeded', usage: { cost: -1 } },
         description: '["body/usage.cost should be >= 0"]',
+      },
+      {
+        name: 'a cost of a million or more',
+        report: { status: 'succeeded', usage: { cost: 1_000_000 } },
+        description: '["body/usage.cost should be <= 999999.999999"]',
       },
       {
         name: 'a token count that is not an integer',
@@ -199,7 +217,11 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
     ])(
       'should reject $name with 400 and keep the run open',
       async function ({ report, description }) {
-        const { status, data: body } = await API.reportRun(ticket.id, run.id, report);
+        const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
+          ticket.id,
+          run.id,
+          report,
+        );
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.BAD_REQUEST,

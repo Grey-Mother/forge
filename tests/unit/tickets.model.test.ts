@@ -12,7 +12,9 @@ describe('When the model maps a run to its station record', function () {
   let row: RunColumns;
 
   function toRecord(columns: RunColumns): StationRecord {
-    return model['toStationRecord'](columns);
+    const record: StationRecord = model['toStationRecord'](columns);
+
+    return record;
   }
 
   beforeEach(function () {

@@ -24,8 +24,8 @@ import {
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { setTimeout as sleep } from 'timers/promises';
-import { deleteTickets } from '../utils/teardown';
 import { Common } from '../../src/helpers/constants';
+import { deleteTickets } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';

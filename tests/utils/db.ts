@@ -4,8 +4,8 @@ import { gates, pullRequests } from '../../src/integrations/postgres/postgres.de
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { runs } from '../../src/integrations/postgres/postgres.definitions';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { PullRequestRef } from './pipeline';
 import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'crypto';

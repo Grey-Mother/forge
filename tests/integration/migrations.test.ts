@@ -20,6 +20,8 @@ describe('Migration 0001_runs on a database with runs', function () {
   let ended: SeededStation;
   let open: SeededStation;
   let malformed: SeededStation;
+  let textCost: SeededStation;
+  let negativeCost: SeededStation;
 
   beforeAll(async function () {
     ticketId = uuid();
@@ -41,11 +43,29 @@ describe('Migration 0001_runs on a database with runs', function () {
       created: NOW - 900,
       modified: NOW - 800,
     };
+    textCost = {
+      id: uuid(),
+      ticket_id: ticketId,
+      status: 'failed',
+      attempt: 3,
+      output: { status: 'failed', usage: { cost: 'a lot', input_tokens: 5, model: 'opus' } },
+      created: NOW - 700,
+      modified: NOW - 650,
+    };
+    negativeCost = {
+      id: uuid(),
+      ticket_id: ticketId,
+      status: 'failed',
+      attempt: 4,
+      output: { status: 'failed', usage: { cost: -1, input_tokens: 5, model: 'opus' } },
+      created: NOW - 600,
+      modified: NOW - 550,
+    };
     open = {
       id: uuid(),
       ticket_id: ticketId,
       status: 'running',
-      attempt: 3,
+      attempt: 5,
       output: null,
       created: NOW - 500,
       modified: NOW - 400,
@@ -56,6 +76,8 @@ describe('Migration 0001_runs on a database with runs', function () {
     await scratch.insertTicket(ticketId, 'GM-1', NOW);
     await scratch.insertStation(ended);
     await scratch.insertStation(malformed);
+    await scratch.insertStation(textCost);
+    await scratch.insertStation(negativeCost);
     await scratch.insertStation(open);
     await scratch.migrate('0001_runs');
   });
@@ -113,6 +135,16 @@ describe('Migration 0001_runs on a database with runs', function () {
         modified: String(malformed.modified),
         finished: String(malformed.modified),
       },
+      ...[textCost, negativeCost].map((skipped) => ({
+        ...skipped,
+        name: 'plan',
+        reason: null,
+        ticket_key: 'GM-1',
+        ...empty,
+        created: String(skipped.created),
+        modified: String(skipped.modified),
+        finished: String(skipped.modified),
+      })),
       {
         ...open,
         name: 'plan',

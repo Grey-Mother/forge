@@ -2,8 +2,8 @@ import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/t
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
-import HttpStatusCodes from 'http-status-codes';
 import { deleteTickets } from '../utils/teardown';
+import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';

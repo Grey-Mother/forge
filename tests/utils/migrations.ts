@@ -1,3 +1,4 @@
+import { Common } from '../../src/helpers/constants';
 import { QueryResult, QueryResultRow, Client } from 'pg';
 import { randomBytes, randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
@@ -26,20 +27,21 @@ export class ScratchDatabase {
   private client?: Client;
 
   async create(): Promise<void> {
-    const url: URL = new URL(process.env.DATABASE_URL ?? '');
+    const base: string = process.env.DATABASE_URL ?? Common.EMPTY_STRING;
+    const scratch: URL = new URL(`/${this.name}`, base);
 
-    this.admin = new Client({ connectionString: url.toString() });
+    this.admin = new Client({ connectionString: base });
     await this.admin.connect();
     await this.admin.query(`CREATE DATABASE "${this.name}"`);
 
-    url.pathname = `/${this.name}`;
-    this.client = new Client({ connectionString: url.toString() });
+    this.client = new Client({ connectionString: scratch.toString() });
     await this.client.connect();
   }
 
   // NOTE: runs one migration file, statement by statement, as drizzle's migrator splits it
   async migrate(tag: string): Promise<void> {
-    const text: string = readFileSync(join(MIGRATIONS, `${tag}.sql`), 'utf8');
+    const path: string = join(MIGRATIONS, `${tag}.sql`);
+    const text: string = readFileSync(path, 'utf8');
     const statements: string[] = text.split(BREAKPOINT).map((statement) => statement.trim());
 
     for (const statement of statements) {
@@ -75,7 +77,13 @@ export class ScratchDatabase {
       [name],
     );
 
-    const found: boolean = rows[0].found !== null;
+    const found: boolean = this.isFound(rows[0].found);
+
+    return found;
+  }
+
+  private isFound(regclass: string | null): boolean {
+    const found: boolean = regclass !== null;
 
     return found;
   }

@@ -1235,6 +1235,15 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it('should store no job name when it is only U+0000', async function () {
+      await report(ticket, run, { status: 'succeeded', job_name: '\u0000\u0000' });
+
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        expect.not.objectContaining({ job_name: expect.anything() }),
+      );
+    });
+
     it('should refuse usage on a running report with 400 and record nothing', async function () {
       const requested: Run = buildRun({ status: 'requested' });
       const open: PipelineTicket = buildPipelineTicket({ stations: [requested] });
