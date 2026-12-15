@@ -431,6 +431,16 @@ describe('When getting the prompt of a run', function () {
     expect(model.getLatestGate).not.toHaveBeenCalled();
   });
 
+  it('should answer not found for a requested run of a done ticket', async function () {
+    const run: StationRecord = buildRun({ name: 'review', status: 'requested' });
+
+    await expect(promptOf(run, { status: 'done', station: 'deploy' })).rejects.toEqual(
+      new NotFoundError(`Ticket '${ticket.id}' is done`),
+    );
+
+    expect(model.getLatestSucceededOutput).not.toHaveBeenCalled();
+  });
+
   it('should answer not found for a run of another ticket', async function () {
     const runId: string = randomUUID();
     const read: Ticket = { ...ticket, stations: [buildRun()] };
@@ -446,6 +456,7 @@ describe('When getting the prompt of a run', function () {
     const repo: string = 'Grey-Mother/forge';
     const url: string = `https://github.com/${repo}/pull/7`;
     const comment: string = 'Keep the flag in the admin panel.';
+    const merged: string = '2026-12-15T00:00:00Z';
     const planOutput: Record<string, unknown> = {
       status: 'succeeded',
       task: 'The plan task',
@@ -454,7 +465,7 @@ describe('When getting the prompt of a run', function () {
 
     const pullRequests: Ticket['pull_requests'] = [
       { repo, number: 7, url },
-      { repo: 'Grey-Mother/agent', number: 3, url: 'https://x/3', merged: '2026-12-15T00:00:00Z' },
+      { repo: 'Grey-Mother/agent', number: 3, url: 'https://x/3', merged },
     ];
 
     let built: StationRecord;
@@ -534,12 +545,10 @@ describe('When getting the prompt of a run', function () {
     });
 
     it('should answer not found, and log no error, for a fix run whose ticket was merged on GitHub', async function () {
-      const merged: Ticket['pull_requests'] = [
-        { repo, number: 7, url, merged: '2026-12-15T00:00:00Z' },
-      ];
+      const mergedPulls: Ticket['pull_requests'] = [{ repo, number: 7, url, merged }];
 
       await expect(
-        fixPromptOf({ status: 'done', station: 'deploy', pull_requests: merged }),
+        fixPromptOf({ status: 'done', station: 'deploy', pull_requests: mergedPulls }),
       ).rejects.toEqual(new NotFoundError(`Ticket '${ticket.id}' is done`));
 
       expect(model.getLatestSucceededOutput).not.toHaveBeenCalled();
@@ -586,6 +595,7 @@ describe('When getting the prompt of a run', function () {
         build: undefined,
         pulls: pullRequests,
         problem: 'no build output',
+        reads: 1,
       },
       {
         name: 'the build output has no branch',
@@ -593,13 +603,15 @@ describe('When getting the prompt of a run', function () {
         build: { status: 'succeeded', result: {} },
         pulls: pullRequests,
         problem: 'no branch',
+        reads: 1,
       },
       {
         name: 'every pull request is merged',
         plan: planOutput,
         build: { status: 'succeeded', result: { branch } },
-        pulls: [{ repo, number: 7, url, merged: '2026-12-15T00:00:00Z' }],
+        pulls: [{ repo, number: 7, url, merged }],
         problem: 'no unmerged pull request',
+        reads: 0,
       },
       {
         name: 'the plan output has no task',
@@ -607,10 +619,11 @@ describe('When getting the prompt of a run', function () {
         build: { status: 'succeeded', result: { branch } },
         pulls: pullRequests,
         problem: 'no task',
+        reads: 2,
       },
     ])(
       'should answer not found and log when $name',
-      async function ({ plan, build, pulls, problem }) {
+      async function ({ plan, build, pulls, problem, reads }) {
         outputs(plan, build);
 
         await expect(fixPromptOf({ pull_requests: pulls })).rejects.toEqual(
@@ -621,6 +634,7 @@ describe('When getting the prompt of a run', function () {
           { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, problem },
           'A fix run has no input',
         );
+        expect(model.getLatestSucceededOutput).toHaveBeenCalledTimes(reads);
       },
     );
   });
