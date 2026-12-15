@@ -5,6 +5,7 @@ import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/b
 import { codeResultOf, createTicket, getTicket, inReview } from '../utils/pipeline';
 import { newPullRequest, PullRequestRef, reviewResultOf } from '../utils/pipeline';
 import { atPlanApproval, openGateOf, shownPullRequestOf } from '../utils/pipeline';
+import { getRunStation } from '../utils/pipeline';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
@@ -683,7 +684,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { status: 'succeeded', result },
+      body: { status: 'succeeded', result, station: await getRunStation('review') },
     });
   });
 
@@ -829,7 +830,7 @@ describe('When a run route is called without a request id', function () {
 
     expect({ status: prompt.status, body: prompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task: expect.any(String) },
+      body: { task: expect.any(String), station: await getRunStation('plan') },
     });
 
     expect({ status: reported.status, body: reported.data }).toEqual({

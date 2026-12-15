@@ -1,4 +1,5 @@
 import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
+import { getRunStation } from '../utils/pipeline';
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
@@ -217,6 +218,7 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.OK,
         body: {
           task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
+          station: await getRunStation('plan'),
         },
       });
     });

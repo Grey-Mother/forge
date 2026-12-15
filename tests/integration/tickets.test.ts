@@ -1,6 +1,8 @@
 import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { getPipeline } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
@@ -21,6 +23,7 @@ describe('POST /v1/tickets', function () {
   let ticketInput: CreateTicketInput;
   let headers: Record<string, string>;
   let userId: string;
+  let pipeline: Pipeline;
 
   beforeAll(async function () {
     ticketInput = {
@@ -30,6 +33,7 @@ describe('POST /v1/tickets', function () {
       repositories: ['Grey-Mother/forge'],
       dod: ['The flag is removed from the code and the config'],
     };
+    pipeline = await getPipeline();
 
     await listener.start();
   });
@@ -75,7 +79,7 @@ describe('POST /v1/tickets', function () {
         pull_requests: [],
         artifacts: [],
         auto_approve: false,
-        config_version: 1,
+        pipeline_source: pipeline.source,
         created: expect.any(String),
         modified: expect.any(String),
       };

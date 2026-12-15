@@ -1,6 +1,7 @@
 import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Gate, GateDecision, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { StationRecord } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -49,6 +50,32 @@ export function headers(): Record<string, string> {
   };
 
   return sent;
+}
+
+// NOTE: the pipeline the running app loaded, which every ticket a test creates is stamped with
+export async function getPipeline(): Promise<Pipeline> {
+  const { status, data: pipeline }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
+
+  if (status !== HttpStatusCodes.OK) throw new Error(`Pipeline not read: ${status}`);
+
+  return pipeline;
+}
+
+// NOTE: a station as a run's prompt carries it: without the checks and advisors that are off
+export async function getRunStation(key: PipelineStation['key']): Promise<PipelineStation> {
+  const pipeline: Pipeline = await getPipeline();
+  const [{ checks = [], advisors = [], ...rest }]: PipelineStation[] = pipeline.stations.filter(
+    (station) => station.key === key,
+  );
+  const checksOn: PipelineStation['checks'] = checks.filter(({ enabled }) => enabled);
+  const advisorsOn: PipelineStation['advisors'] = advisors.filter(({ enabled }) => enabled);
+  const station: PipelineStation = {
+    ...rest,
+    ...(checksOn.length && { checks: checksOn }),
+    ...(advisorsOn.length && { advisors: advisorsOn }),
+  };
+
+  return station;
 }
 
 export async function createTicket(level: RiskLevel): Promise<Ticket> {
