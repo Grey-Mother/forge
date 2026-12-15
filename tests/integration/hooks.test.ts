@@ -148,6 +148,12 @@ describe('POST /v1/hooks/github', function () {
       const gate: OpenGate = openGateOf(waiting);
 
       await API.decideGate(gate.id, { status: 'changes_requested' }, headers);
+
+      expect(stateOf(await getTicket(waiting.id))).toEqual({
+        status: 'in_progress',
+        station: 'build',
+      });
+
       await deliver(pullRequestEvent(pull, login));
 
       expect(stateOf(await getTicket(waiting.id))).toEqual({
