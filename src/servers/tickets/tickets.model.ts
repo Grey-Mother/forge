@@ -782,6 +782,21 @@ export class TicketsModel {
     return gate;
   }
 
+  // NOTE: the ticket's pipeline id, with the source and version of its copy when it has one
+  private toPipelineRef({
+    pipeline_id,
+    pipeline_config,
+    pipeline_version,
+  }: Types.TicketColumns): Types.TicketPipeline {
+    const pipeline: Types.TicketPipeline = {
+      id: pipeline_id,
+      ...(pipeline_config && { config: pipeline_config }),
+      ...(pipeline_version && { version: pipeline_version }),
+    };
+
+    return pipeline;
+  }
+
   private toTicket(
     row: Types.TicketWithGate,
     runs: Types.Run[],
@@ -832,9 +847,9 @@ export class TicketsModel {
 
   private toFields({ ticket, gate }: Types.TicketWithGate): Types.TicketFields {
     const {
-      pipeline_version,
-      pipeline_config,
-      pipeline_id,
+      pipeline_version: _version,
+      pipeline_config: _config,
+      pipeline_id: _id,
       risk_reason,
       project_id,
       risk_level,
@@ -845,15 +860,12 @@ export class TicketsModel {
     }: Types.TicketColumns = ticket;
 
     const openGate: Types.OpenGate | undefined = this.toOpenGate(gate);
+    const pipeline: Types.TicketPipeline = this.toPipelineRef(ticket);
 
     const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({
       ...rest,
       ...(openGate && { gate: openGate }),
-      pipeline: {
-        id: pipeline_id,
-        ...(pipeline_config && { config: pipeline_config }),
-        ...(pipeline_version && { version: pipeline_version }),
-      },
+      pipeline,
       ...(risk_level && {
         risk: { level: risk_level, ...(risk_reason && { reason: risk_reason }) },
       }),

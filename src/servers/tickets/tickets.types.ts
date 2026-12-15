@@ -119,6 +119,8 @@ export const ticketPipelineSchema = z
   .object({ id: z.uuid(), config: z.string().optional(), version: z.number().optional() })
   .strict();
 
+export type TicketPipeline = z.infer<typeof ticketPipelineSchema>;
+
 // NOTE: not typed as ZodObject, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({

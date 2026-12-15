@@ -53,12 +53,16 @@ export class TicketsService {
     return prompt;
   }
 
-  // NOTE: the ticket's own copy; a ticket created before forge stamped pipelines uses the loaded one
   private async getTicketPipeline(ticketId: string): Promise<Pipeline> {
     const copy: Pipeline | undefined = await this.ticketsModel.getPipeline(ticketId);
-    const pipeline: Pipeline = copy ?? this.pipeline;
+    const pipeline: Pipeline = this.ticketPipeline(copy);
 
     return pipeline;
+  }
+
+  // NOTE: the ticket's own copy; a ticket created before forge stamped pipelines uses the loaded one
+  private ticketPipeline(copy: Pipeline = this.pipeline): Pipeline {
+    return copy;
   }
 
   async listTickets(ctx: Context, filters: Types.TicketFilters): Promise<Types.TicketList> {
@@ -733,7 +737,7 @@ export class TicketsService {
 
   // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
-    const { copy: pipeline = this.pipeline }: Types.PipelineTicket = ticket;
+    const pipeline: Pipeline = this.ticketPipeline(ticket.copy);
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,
