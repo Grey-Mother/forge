@@ -688,7 +688,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { status: 'succeeded', result, station: reviewStation },
+      body: { status: 'succeeded', result, instructions: reviewStation },
     });
   });
 
@@ -835,7 +835,7 @@ describe('When a run route is called without a request id', function () {
 
     expect({ status: prompt.status, body: prompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task: expect.any(String), station: planStation },
+      body: { task: expect.any(String), instructions: planStation },
     });
 
     expect({ status: reported.status, body: reported.data }).toEqual({

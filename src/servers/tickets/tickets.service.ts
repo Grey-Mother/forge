@@ -35,12 +35,12 @@ export class TicketsService {
     private readonly pipeline: Pipeline,
   ) {}
 
-  // NOTE: what the run starts from, and its station in the ticket's pipeline
+  // NOTE: what the run starts from, and its station in the ticket's pipeline as its instructions
   async getRunPrompt(ctx: Context): Promise<Types.RunPrompt> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
     const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
-    const station: PipelineStation = this.getRunStation(pipeline, run);
+    const instructions: PipelineStation = this.getRunStation(pipeline, run);
     const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getRunStart(
       ctx.context,
       ticket,
@@ -48,7 +48,7 @@ export class TicketsService {
       pipeline,
     );
 
-    const prompt: Types.RunPrompt = { ...start, station };
+    const prompt: Types.RunPrompt = { ...start, instructions };
 
     return prompt;
   }

@@ -309,7 +309,7 @@ paths:
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
         A build run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded build run, and 404 when there is none. Every prompt also carries `station`: the
+        succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the
         run's station in the ticket's pipeline, without the checks and advisors that are off. A run
         that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not
         start work.
@@ -834,7 +834,7 @@ components:
               summary: A plan run, or the build run of an R0 ticket that skipped plan, gets a task built from the ticket
               value:
                 task: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
-                station:
+                instructions:
                   key: plan
                   max_rounds: 2
                   work:
@@ -887,7 +887,7 @@ components:
                   errors: 0
                 started_at: '2026-12-08T10:15:00Z'
                 finished_at: '2026-12-08T10:21:34Z'
-                station:
+                instructions:
                   key: build
                   max_rounds: 2
                   work:
@@ -1884,26 +1884,26 @@ components:
       description: >-
         A task built from the ticket (plan runs, and build runs of a ticket that skipped plan), or the
         output document of the run this run continues from, as that run reported it, with the `id` of
-        each artifact on its `result.artifacts` item. Both carry `station`.
+        each artifact on its `result.artifacts` item. Both carry `instructions`.
       anyOf:
         - $ref: '#/components/schemas/PlanRunPrompt'
         - type: object
-          description: An output document, plus `station`
+          description: An output document, plus `instructions`
           required:
-            - station
+            - instructions
           properties:
-            station:
-              $ref: '#/components/schemas/RunStation'
+            instructions:
+              $ref: '#/components/schemas/RunInstructions'
           additionalProperties: true
 
     PlanRunPrompt:
       type: object
       required:
         - task
-        - station
+        - instructions
       properties:
-        station:
-          $ref: '#/components/schemas/RunStation'
+        instructions:
+          $ref: '#/components/schemas/RunInstructions'
         task:
           type: string
           description: >-
@@ -1912,7 +1912,7 @@ components:
           example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
       additionalProperties: false
 
-    RunStation:
+    RunInstructions:
       description: >-
         The run's station in the ticket's pipeline: the worker, and the checks and advisors that are
         on. A check or an advisor that is off is left out.

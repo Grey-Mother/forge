@@ -120,7 +120,7 @@ describe("A ticket's pipeline copy", function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { task: expect.any(String), station: expected },
+        body: { task: expect.any(String), instructions: expected },
       });
     });
   });
@@ -173,7 +173,7 @@ describe("A ticket's pipeline copy", function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { task: expect.any(String), station: planWithoutOff },
+        body: { task: expect.any(String), instructions: planWithoutOff },
       });
     });
 
@@ -220,7 +220,7 @@ describe("A ticket's pipeline copy", function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { task: expect.any(String), station: expected },
+        body: { task: expect.any(String), instructions: expected },
       });
     });
 

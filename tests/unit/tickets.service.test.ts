@@ -195,7 +195,7 @@ describe('When getting the prompt of a run', function () {
 
   it('should build a plan run task from the ticket', async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
-    const expected: RunPrompt = { task, station: stationOf('plan') };
+    const expected: RunPrompt = { task, instructions: stationOf('plan') };
 
     const prompt: RunPrompt = await promptOf(run);
 
@@ -213,7 +213,7 @@ describe('When getting the prompt of a run', function () {
     const comment: string = 'Keep the flag in the admin panel.';
     const expected: RunPrompt = {
       task: `${task}\n\n## Changes requested on the last plan\n\n${comment}`,
-      station: stationOf('plan'),
+      instructions: stationOf('plan'),
     };
 
     model.getLatestGate.mockResolvedValue({ comment });
@@ -231,7 +231,7 @@ describe('When getting the prompt of a run', function () {
     async function ({ station, from }) {
       const run: StationRecord = buildRun({ name: station });
       const output: Record<string, unknown> = { status: 'succeeded', result: { from } };
-      const expected: RunPrompt = { ...output, station: stationOf(station) };
+      const expected: RunPrompt = { ...output, instructions: stationOf(station) };
 
       model.getLatestSucceededOutput.mockResolvedValue(output);
 
@@ -244,7 +244,7 @@ describe('When getting the prompt of a run', function () {
 
   it('should quietly give the build run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
-    const expected: RunPrompt = { task, station: stationOf('build') };
+    const expected: RunPrompt = { task, instructions: stationOf('build') };
 
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
@@ -262,7 +262,7 @@ describe('When getting the prompt of a run', function () {
     'should give a build run on $name without a succeeded plan the task, and warn',
     async function ({ changes }) {
       const run: StationRecord = buildRun({ name: 'build' });
-      const expected: RunPrompt = { task, station: stationOf('build') };
+      const expected: RunPrompt = { task, instructions: stationOf('build') };
 
       model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
@@ -309,7 +309,7 @@ describe('When getting the prompt of a run', function () {
 
     const expected: RunPrompt = {
       ...output,
-      station: { key: 'build', max_rounds: 3, work, checks: [checkOn], advisors: [advisor] },
+      instructions: { key: 'build', max_rounds: 3, work, checks: [checkOn], advisors: [advisor] },
     };
 
     model.getPipeline.mockResolvedValue(copy);
@@ -332,7 +332,7 @@ describe('When getting the prompt of a run', function () {
       ],
     });
 
-    const expected: RunPrompt = { task, station: { key: 'plan', max_rounds: 2, work } };
+    const expected: RunPrompt = { task, instructions: { key: 'plan', max_rounds: 2, work } };
 
     model.getPipeline.mockResolvedValue(copy);
 

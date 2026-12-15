@@ -220,7 +220,7 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.OK,
         body: {
           task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
-          station: planStation,
+          instructions: planStation,
         },
       });
     });

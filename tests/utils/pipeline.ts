@@ -67,7 +67,7 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
-// NOTE: a station as a run's prompt carries it: without the checks and advisors that are off
+// NOTE: a station as a run's prompt carries it in `instructions`: without the checks and advisors that are off
 export async function getRunStation(key: PipelineStation['key']): Promise<PipelineStation> {
   const pipeline: Pipeline = await getPipeline();
   const [{ checks = [], advisors = [], ...rest }]: PipelineStation[] = pipeline.stations.filter(

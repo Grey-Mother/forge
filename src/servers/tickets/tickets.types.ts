@@ -308,12 +308,12 @@ export interface PlanRunPrompt {
 }
 
 // NOTE: the run's station in the ticket's pipeline, without the checks and advisors that are off
-export interface RunStation {
-  station: PipelineStation;
+export interface RunInstructions {
+  instructions: PipelineStation;
 }
 
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
-export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & RunStation;
+export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & RunInstructions;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 

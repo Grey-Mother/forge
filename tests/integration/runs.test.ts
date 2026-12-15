@@ -180,7 +180,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task, station: planStation },
+      body: { task, instructions: planStation },
     });
 
     // NOTE: plan started and finished: build requested, and its prompt is the plan
@@ -214,7 +214,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planOutput, station: buildStation },
+      body: { ...planOutput, instructions: buildStation },
     });
 
     // NOTE: build finished: review requested, and its prompt is the build run's output
@@ -244,7 +244,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...codeOutput, station: reviewStation },
+      body: { ...codeOutput, instructions: reviewStation },
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits
@@ -713,7 +713,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { task, station },
+        body: { task, instructions: station },
       });
     });
   });
