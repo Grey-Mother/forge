@@ -41,7 +41,8 @@ export class PipelineService {
 
       return text;
     } catch (err) {
-      const failed: never = this.fail(path, [`cannot be read: ${this.messageOf(err)}`]);
+      const message: string = this.messageOf(err);
+      const failed: never = this.fail(path, [`cannot be read: ${message}`]);
 
       return failed;
     }
@@ -67,7 +68,8 @@ export class PipelineService {
 
       return json;
     } catch (err) {
-      const failed: never = this.fail(path, [`is not JSON: ${this.messageOf(err)}`]);
+      const message: string = this.messageOf(err);
+      const failed: never = this.fail(path, [`is not JSON: ${message}`]);
 
       return failed;
     }
@@ -101,12 +103,16 @@ export class PipelineService {
       ...problems.map((problem) => `${Pipelines.PROBLEM_PREFIX}${problem}`),
     ];
 
-    throw new Error(lines.join(Pipelines.NEWLINE));
+    const message: string = lines.join(Pipelines.NEWLINE);
+
+    throw new Error(message);
   }
 
-  // NOTE: what the schema cannot see: every name a station, an agent or a risk uses must be defined
+  // NOTE: what the schema cannot see: texts that are empty or too long, and names that are not defined
   private check(file: Types.PipelineFile): string[] {
     const problems: string[] = [
+      ...Object.entries(file.agents).flatMap(([name, agent]) => this.checkPrompt(name, agent)),
+      ...Object.entries(file.skills).flatMap(([name, skill]) => this.checkContent(name, skill)),
       ...Types.STATION_KEYS.flatMap((key) => this.checkStation(file, key)),
       ...Object.entries(file.agents).flatMap(([name, agent]) =>
         this.checkSkills(file, name, agent),
@@ -117,14 +123,47 @@ export class PipelineService {
     return problems;
   }
 
+  private checkPrompt(name: string, { prompt }: Types.FileAgent): string[] {
+    const filled: boolean = this.hasText(prompt);
+    const problems: string[] = filled ? [] : [`agents.${name}.prompt: is empty`];
+
+    return problems;
+  }
+
+  private checkContent(name: string, { content }: Types.FileSkill): string[] {
+    const filled: boolean = this.hasText(content);
+    const fits: boolean = this.fitsSkill(content);
+    const problems: string[] = [
+      ...(filled ? [] : [`skills.${name}.content: is empty`]),
+      ...(fits ? [] : [`skills.${name}.content: is over 64 KB`]),
+    ];
+
+    return problems;
+  }
+
+  private hasText(lines: string[]): boolean {
+    const text: string = lines.join(Pipelines.NEWLINE).trim();
+    const filled: boolean = text.length > 0;
+
+    return filled;
+  }
+
+  private fitsSkill(lines: string[]): boolean {
+    const text: string = lines.join(Pipelines.NEWLINE);
+    const bytes: number = Buffer.byteLength(text);
+    const fits: boolean = bytes <= Pipelines.MAX_SKILL_BYTES;
+
+    return fits;
+  }
+
   private checkStation(file: Types.PipelineFile, key: Types.StationKey): string[] {
     const { work, checks = [], advisors = [], off = [] }: Types.FileStation = file.stations[key];
     const examiners: string[] = [...checks, ...advisors];
     const names: string[] = [work, ...examiners];
-    const unknown: string[] = this.unique(
-      names.filter((name) => !Object.hasOwn(file.agents, name)),
-    );
-    const twice: string[] = this.unique(names.filter((name, i) => names.indexOf(name) !== i));
+    const missing: string[] = names.filter((name) => !Object.hasOwn(file.agents, name));
+    const repeated: string[] = names.filter((name, i) => names.indexOf(name) !== i);
+    const unknown: string[] = this.unique(missing);
+    const twice: string[] = this.unique(repeated);
     const notListed: string[] = off.filter((name) => !examiners.includes(name));
     const problems: string[] = [
       ...unknown.map((name) => `stations.${key}: agent '${name}' is not defined`),

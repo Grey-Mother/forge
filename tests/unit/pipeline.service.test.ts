@@ -1,21 +1,35 @@
 import {
+  pipelineFileSchema,
   PipelineStation,
+  PipelineAgent,
   PipelineCheck,
+  PipelineSkill,
+  PipelineFile,
+  StationKey,
   Pipeline,
 } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
+import { RiskLevel } from '../../src/servers/tickets/tickets.types';
 import { mkdtemp, readFile, writeFile, rm } from 'fs/promises';
 import { createHash, randomUUID } from 'crypto';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
 describe('When loading the pipeline file', function () {
+  // NOTE: a row of an invalid file: the valid file with one thing wrong, as a new object
+  interface InvalidRow {
+    name: string;
+    file: (valid: PipelineFile) => unknown;
+    problem: string;
+  }
+
   let folder: string;
   let pipelineService: PipelineService;
+  let valid: PipelineFile;
 
-  // NOTE: the smallest valid file: one agent per station, one skill, one gate
-  function validFile(): any {
-    return {
+  // NOTE: the smallest valid file: one agent per station, one skill, the two gates
+  function validFile(): PipelineFile {
+    const file: PipelineFile = {
       version: 1,
       defaults: { max_attempts: 2, max_rounds: 2 },
       agents: {
@@ -55,6 +69,50 @@ describe('When loading the pipeline file', function () {
         R3: { gates: ['plan_approval', 'code_review'] },
       },
     };
+
+    return file;
+  }
+
+  // NOTE: the with* helpers answer a copy of the file with one part changed; undefined removes a field
+  function withDefaults(valid: PipelineFile, change: object): unknown {
+    const file: unknown = { ...valid, defaults: { ...valid.defaults, ...change } };
+
+    return file;
+  }
+
+  function withAgent(valid: PipelineFile, name: string, change: object): unknown {
+    const agents: object = { ...valid.agents, [name]: { ...valid.agents[name], ...change } };
+    const file: unknown = { ...valid, agents };
+
+    return file;
+  }
+
+  function withSkill(valid: PipelineFile, name: string, change: object): unknown {
+    const skills: object = { ...valid.skills, [name]: { ...valid.skills[name], ...change } };
+    const file: unknown = { ...valid, skills };
+
+    return file;
+  }
+
+  function withStation(valid: PipelineFile, key: StationKey, change: object): unknown {
+    const stations: object = { ...valid.stations, [key]: { ...valid.stations[key], ...change } };
+    const file: unknown = { ...valid, stations };
+
+    return file;
+  }
+
+  function withGate(valid: PipelineFile, name: string, change: object): unknown {
+    const gates: object = { ...valid.gates, [name]: { ...valid.gates[name], ...change } };
+    const file: unknown = { ...valid, gates };
+
+    return file;
+  }
+
+  function withRisk(valid: PipelineFile, level: RiskLevel, change: object): unknown {
+    const risks: object = { ...valid.risks, [level]: { ...valid.risks[level], ...change } };
+    const file: unknown = { ...valid, risks };
+
+    return file;
   }
 
   async function writeText(text: string): Promise<string> {
@@ -65,13 +123,9 @@ describe('When loading the pipeline file', function () {
     return path;
   }
 
-  // NOTE: the valid file after `change`, written to a file of its own
-  async function write(change: (file: any) => void = () => {}): Promise<string> {
-    const file = validFile();
-
-    change(file);
-
-    const path: string = await writeText(JSON.stringify(file));
+  async function write(file: unknown): Promise<string> {
+    const text: string = JSON.stringify(file);
+    const path: string = await writeText(text);
 
     return path;
   }
@@ -81,14 +135,29 @@ describe('When loading the pipeline file', function () {
       `Invalid pipeline config '${path}':`,
       ...problems.map((problem) => `- ${problem}`),
     ];
+    const message: string = lines.join('\n');
+    const error: Error = new Error(message);
 
-    return new Error(lines.join('\n'));
+    return error;
   }
 
-  function stationOf(pipeline: Pipeline, key: PipelineStation['key']): PipelineStation {
+  function stationOf(pipeline: Pipeline, key: StationKey): PipelineStation {
     const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
 
     return station;
+  }
+
+  // NOTE: why JSON.parse refuses the text, as this Node words it
+  function jsonErrorOf(text: string): string {
+    try {
+      JSON.parse(text);
+
+      return '';
+    } catch (err) {
+      const message: string = err instanceof Error ? err.message : String(err);
+
+      return message;
+    }
   }
 
   beforeAll(async function () {
@@ -101,13 +170,14 @@ describe('When loading the pipeline file', function () {
 
   beforeEach(function () {
     pipelineService = new PipelineService();
+    valid = validFile();
   });
 
   describe('When the file is valid', function () {
     it('should resolve it: the stations in order, texts as one string, skills whole, gates as a list', async function () {
-      const path: string = await write();
+      const path: string = await write(valid);
       const text: string = await readFile(path, 'utf8');
-      const teamStandards = {
+      const teamStandards: PipelineSkill = {
         name: 'team_standards',
         description: 'The rules',
         content: '## Team standards\n\n1. Be kind.',
@@ -208,10 +278,9 @@ describe('When loading the pipeline file', function () {
     });
 
     it('should give the same source for the same file, and another for a changed one', async function () {
-      const path: string = await write();
-      const changed: string = await write((file) => {
-        file.agents.planner.prompt = ['Plan it well.'];
-      });
+      const path: string = await write(valid);
+      const changedFile: unknown = withAgent(valid, 'planner', { prompt: ['Plan it well.'] });
+      const changed: string = await write(changedFile);
 
       const first: Pipeline = await pipelineService.load(path);
       const second: Pipeline = await new PipelineService().load(path);
@@ -222,14 +291,15 @@ describe('When loading the pipeline file', function () {
     });
 
     it('should keep an agent that is off in its place, with enabled false', async function () {
-      const path: string = await write((file) => {
-        file.stations.build.off = ['simplifier'];
-        file.stations.plan.off = ['cost_estimator'];
-      });
+      const buildOff: unknown = withStation(valid, 'build', { off: ['simplifier'] });
+      const planOff: unknown = withStation(valid, 'plan', { off: ['cost_estimator'] });
+      const buildPath: string = await write(buildOff);
+      const planPath: string = await write(planOff);
 
-      const pipeline: Pipeline = await pipelineService.load(path);
-      const checks: PipelineCheck[] | undefined = stationOf(pipeline, 'build').checks;
-      const advisors: PipelineCheck[] | undefined = stationOf(pipeline, 'plan').advisors;
+      const withBuildOff: Pipeline = await pipelineService.load(buildPath);
+      const withPlanOff: Pipeline = await new PipelineService().load(planPath);
+      const checks: PipelineCheck[] | undefined = stationOf(withBuildOff, 'build').checks;
+      const advisors: PipelineCheck[] | undefined = stationOf(withPlanOff, 'plan').advisors;
 
       expect(checks?.map(({ name, enabled }) => ({ name, enabled }))).toEqual([
         { name: 'simplifier', enabled: false },
@@ -241,10 +311,12 @@ describe('When loading the pipeline file', function () {
     });
 
     it("should take a station's max_rounds over the default", async function () {
-      const path: string = await write((file) => {
-        file.defaults.max_rounds = 4;
-        file.stations.build.max_rounds = 5;
-      });
+      const file: PipelineFile = {
+        ...valid,
+        defaults: { ...valid.defaults, max_rounds: 4 },
+        stations: { ...valid.stations, build: { ...valid.stations.build, max_rounds: 5 } },
+      };
+      const path: string = await write(file);
 
       const pipeline: Pipeline = await pipelineService.load(path);
 
@@ -257,13 +329,18 @@ describe('When loading the pipeline file', function () {
     });
 
     it("should give an agent its own model, or the default's, and none when neither is set", async function () {
-      const withDefault: string = await write((file) => {
-        file.defaults.model = 'claude-sonnet-5-5';
-        file.agents.standards.model = 'claude-haiku-5-5';
+      const withDefault: string = await write({
+        ...valid,
+        defaults: { ...valid.defaults, model: 'claude-sonnet-5-5' },
+        agents: {
+          ...valid.agents,
+          standards: { ...valid.agents.standards, model: 'claude-haiku-5-5' },
+        },
       });
-      const withoutDefault: string = await write((file) => {
-        file.agents.standards.model = 'anthropic/claude-haiku-5-5@20261001';
-      });
+
+      const ownModel: string = 'anthropic/claude-haiku-5-5@20261001';
+      const bareFile: unknown = withAgent(valid, 'standards', { model: ownModel });
+      const withoutDefault: string = await write(bareFile);
 
       const defaulted: Pipeline = await pipelineService.load(withDefault);
       const bare: Pipeline = await new PipelineService().load(withoutDefault);
@@ -281,9 +358,9 @@ describe('When loading the pipeline file', function () {
     });
 
     it('should accept a skill of exactly 64 KB', async function () {
-      const path: string = await write((file) => {
-        file.skills.team_standards.content = ['x'.repeat(65_536)];
-      });
+      const content: string[] = ['x'.repeat(65_536)];
+      const file: unknown = withSkill(valid, 'team_standards', { content });
+      const path: string = await write(file);
 
       await expect(pipelineService.load(path)).resolves.toMatchObject({
         source: expect.any(String),
@@ -304,317 +381,239 @@ describe('When loading the pipeline file', function () {
     it('should name a file that is not JSON as one problem', async function () {
       const text: string = '{ "version": 1,';
       const path: string = await writeText(text);
-      const reason: string = (() => {
-        try {
-          return JSON.parse(text);
-        } catch (err) {
-          return (err as Error).message;
-        }
-      })();
+      const reason: string = jsonErrorOf(text);
+      const expected: Error = invalid(path, [`is not JSON: ${reason}`]);
 
-      await expect(pipelineService.load(path)).rejects.toEqual(
-        invalid(path, [`is not JSON: ${reason}`]),
-      );
+      await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
 
     it('should name a file that is not an object as one problem', async function () {
       const path: string = await writeText('[]');
+      const expected: Error = invalid(path, ['Invalid input: expected object, received array']);
 
-      await expect(pipelineService.load(path)).rejects.toEqual(
-        invalid(path, ['Invalid input: expected object, received array']),
-      );
+      await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
 
     it('should not keep a pipeline it refused', async function () {
-      const path: string = await write((file) => {
-        file.version = 2;
-      });
+      const path: string = await write({ ...valid, version: 2 });
+      const expected: Error = invalid(path, ['version: Invalid input: expected 1']);
 
-      await expect(pipelineService.load(path)).rejects.toThrow();
+      await expect(pipelineService.load(path)).rejects.toEqual(expected);
 
       expect(() => pipelineService.getPipeline()).toThrow(new Error('The pipeline is not loaded'));
     });
 
-    it.each([
+    it.each<InvalidRow>([
       {
         name: 'an unknown version',
-        change: (file: any): void => {
-          file.version = 2;
-        },
+        file: (valid) => ({ ...valid, version: 2 }),
         problem: 'version: Invalid input: expected 1',
       },
       {
         name: 'an unknown field at the top',
-        change: (file: any): void => {
-          file.owners = [];
-        },
+        file: (valid) => ({ ...valid, owners: [] }),
         problem: 'Unrecognized key: "owners"',
       },
       {
         name: 'an unknown field of an agent',
-        change: (file: any): void => {
-          file.agents.planner.timeout = 60;
-        },
+        file: (valid) => withAgent(valid, 'planner', { timeout: 60 }),
         problem: 'agents.planner: Unrecognized key: "timeout"',
       },
       {
         name: 'an unknown field of a station',
-        change: (file: any): void => {
-          file.stations.build.role = 'x';
-        },
+        file: (valid) => withStation(valid, 'build', { role: 'x' }),
         problem: 'stations.build: Unrecognized key: "role"',
       },
       {
         name: 'a missing station key',
-        change: (file: any): void => {
-          delete file.stations.deploy;
-        },
+        file: (valid) => ({ ...valid, stations: { ...valid.stations, deploy: undefined } }),
         problem: 'stations.deploy: Invalid input: expected object, received undefined',
       },
       {
         name: 'an unknown station key',
-        change: (file: any): void => {
-          file.stations.ship = { work: 'promoter' };
-        },
+        file: (valid) => ({
+          ...valid,
+          stations: { ...valid.stations, ship: { work: 'promoter' } },
+        }),
         problem: 'stations: Unrecognized key: "ship"',
       },
       {
         name: 'a station without work',
-        change: (file: any): void => {
-          delete file.stations.review.work;
-        },
+        file: (valid) => withStation(valid, 'review', { work: undefined }),
         problem: 'stations.review.work: Invalid input: expected string, received undefined',
       },
       {
         name: 'an agent listed twice in one station',
-        change: (file: any): void => {
-          file.stations.build.checks = ['simplifier', 'standards', 'simplifier'];
-        },
+        file: (valid) =>
+          withStation(valid, 'build', { checks: ['simplifier', 'standards', 'simplifier'] }),
         problem: "stations.build: agent 'simplifier' is listed twice",
       },
       {
         name: 'the worker also listed as a check',
-        change: (file: any): void => {
-          file.stations.build.checks = ['builder'];
-        },
+        file: (valid) => withStation(valid, 'build', { checks: ['builder'] }),
         problem: "stations.build: agent 'builder' is listed twice",
       },
       {
         name: 'an agent listed as a check and as an advisor',
-        change: (file: any): void => {
-          file.stations.build.advisors = ['standards'];
-        },
+        file: (valid) => withStation(valid, 'build', { advisors: ['standards'] }),
         problem: "stations.build: agent 'standards' is listed twice",
       },
       {
         name: "a name in off that is not one of the station's checks or advisors",
-        change: (file: any): void => {
-          file.stations.build.off = ['cost_estimator'];
-        },
+        file: (valid) => withStation(valid, 'build', { off: ['cost_estimator'] }),
         problem: "stations.build.off: 'cost_estimator' is not one of its checks or advisors",
       },
       {
         name: 'the worker in off',
-        change: (file: any): void => {
-          file.stations.build.off = ['builder'];
-        },
+        file: (valid) => withStation(valid, 'build', { off: ['builder'] }),
         problem: "stations.build.off: 'builder' is not one of its checks or advisors",
       },
       {
         name: 'a station whose worker is not defined',
-        change: (file: any): void => {
-          file.stations.deploy.work = 'shipper';
-        },
+        file: (valid) => withStation(valid, 'deploy', { work: 'shipper' }),
         problem: "stations.deploy: agent 'shipper' is not defined",
       },
       {
         name: 'a station with a check that is not defined',
-        change: (file: any): void => {
-          file.stations.build.checks = ['ghost'];
-        },
+        file: (valid) => withStation(valid, 'build', { checks: ['ghost'] }),
         problem: "stations.build: agent 'ghost' is not defined",
       },
       {
         name: 'an agent without a title',
-        change: (file: any): void => {
-          delete file.agents.planner.title;
-        },
+        file: (valid) => withAgent(valid, 'planner', { title: undefined }),
         problem: 'agents.planner.title: Invalid input: expected string, received undefined',
       },
       {
         name: 'an agent with an empty title',
-        change: (file: any): void => {
-          file.agents.planner.title = '';
-        },
+        file: (valid) => withAgent(valid, 'planner', { title: '' }),
         problem: 'agents.planner.title: Too small: expected string to have >=1 characters',
       },
       {
         name: 'a gate without a title',
-        change: (file: any): void => {
-          delete file.gates.code_review.title;
-        },
+        file: (valid) => withGate(valid, 'code_review', { title: undefined }),
         problem: 'gates.code_review.title: Invalid input: expected string, received undefined',
       },
       {
         name: 'an agent listing a skill that is not defined',
-        change: (file: any): void => {
-          file.agents.reviewer.skills = ['review_threads'];
-        },
+        file: (valid) => withAgent(valid, 'reviewer', { skills: ['review_threads'] }),
         problem: "agents.reviewer.skills: skill 'review_threads' is not defined",
       },
       {
         name: 'an agent with an empty prompt',
-        change: (file: any): void => {
-          file.agents.planner.prompt = [];
-        },
+        file: (valid) => withAgent(valid, 'planner', { prompt: [] }),
         problem: 'agents.planner.prompt: is empty',
       },
       {
         name: 'an agent whose prompt is only blank lines',
-        change: (file: any): void => {
-          file.agents.planner.prompt = ['', '  '];
-        },
+        file: (valid) => withAgent(valid, 'planner', { prompt: ['', '  '] }),
         problem: 'agents.planner.prompt: is empty',
       },
       {
         name: 'a prompt that is one string, not a list of lines',
-        change: (file: any): void => {
-          file.agents.planner.prompt = 'Plan it.';
-        },
+        file: (valid) => withAgent(valid, 'planner', { prompt: 'Plan it.' }),
         problem: 'agents.planner.prompt: Invalid input: expected array, received string',
       },
       {
         name: 'a skill with empty content',
-        change: (file: any): void => {
-          file.skills.team_standards.content = [];
-        },
+        file: (valid) => withSkill(valid, 'team_standards', { content: [] }),
         problem: 'skills.team_standards.content: is empty',
       },
       {
         name: 'an agent name that is not snake_case',
-        change: (file: any): void => {
-          file.agents['Plan-Agent'] = file.agents.planner;
-        },
+        file: (valid) => withAgent(valid, 'Plan-Agent', valid.agents.planner),
         problem: 'agents.Plan-Agent: is not snake_case',
       },
       {
         name: 'a skill name that is not snake_case',
-        change: (file: any): void => {
-          file.skills['review-threads'] = file.skills.team_standards;
-        },
+        file: (valid) => withSkill(valid, 'review-threads', valid.skills.team_standards),
         problem: 'skills.review-threads: is not snake_case',
       },
       {
         name: 'a gate name that is not snake_case',
-        change: (file: any): void => {
-          file.gates.codeReview = file.gates.code_review;
-        },
+        file: (valid) => withGate(valid, 'codeReview', valid.gates.code_review),
         problem: 'gates.codeReview: is not snake_case',
       },
       {
         name: 'a gate after an unknown station',
-        change: (file: any): void => {
-          file.gates.code_review.after = 'ship';
-        },
+        file: (valid) => withGate(valid, 'code_review', { after: 'ship' }),
         problem:
           'gates.code_review.after: Invalid option: expected one of "plan"|"build"|"review"|"deploy"',
       },
       {
         name: 'a risk listing an unknown gate',
-        change: (file: any): void => {
-          file.risks.R1.gates = ['deploy_approval'];
-        },
+        file: (valid) => withRisk(valid, 'R1', { gates: ['deploy_approval'] }),
         problem: "risks.R1.gates: gate 'deploy_approval' is not defined",
       },
       {
         name: 'a risk skipping an unknown station',
-        change: (file: any): void => {
-          file.risks.R0.skip = ['ship'];
-        },
+        file: (valid) => withRisk(valid, 'R0', { skip: ['ship'] }),
         problem:
           'risks.R0.skip.0: Invalid option: expected one of "plan"|"build"|"review"|"deploy"',
       },
       {
         name: 'a missing risk level',
-        change: (file: any): void => {
-          delete file.risks.R3;
-        },
+        file: (valid) => ({ ...valid, risks: { ...valid.risks, R3: undefined } }),
         problem: 'risks.R3: Invalid input: expected object, received undefined',
       },
       {
         name: 'an unknown risk level',
-        change: (file: any): void => {
-          file.risks.R4 = { gates: [] };
-        },
+        file: (valid) => ({ ...valid, risks: { ...valid.risks, R4: { gates: [] } } }),
         problem: 'risks: Unrecognized key: "R4"',
       },
       {
         name: "an agent's model outside the model rule",
-        change: (file: any): void => {
-          file.agents.planner.model = '-claude opus';
-        },
+        file: (valid) => withAgent(valid, 'planner', { model: '-claude opus' }),
         problem: 'agents.planner.model: is not a model name',
       },
       {
         name: 'a default model outside the model rule',
-        change: (file: any): void => {
-          file.defaults.model = '';
-        },
+        file: (valid) => withDefaults(valid, { model: '' }),
         problem: 'defaults.model: is not a model name',
       },
       {
         name: 'max_attempts under 1',
-        change: (file: any): void => {
-          file.defaults.max_attempts = 0;
-        },
+        file: (valid) => withDefaults(valid, { max_attempts: 0 }),
         problem: 'defaults.max_attempts: Too small: expected number to be >=1',
       },
       {
         name: 'max_attempts over 5',
-        change: (file: any): void => {
-          file.defaults.max_attempts = 6;
-        },
+        file: (valid) => withDefaults(valid, { max_attempts: 6 }),
         problem: 'defaults.max_attempts: Too big: expected number to be <=5',
       },
       {
         name: 'a default max_rounds over 5',
-        change: (file: any): void => {
-          file.defaults.max_rounds = 6;
-        },
+        file: (valid) => withDefaults(valid, { max_rounds: 6 }),
         problem: 'defaults.max_rounds: Too big: expected number to be <=5',
       },
       {
         name: "a station's max_rounds under 1",
-        change: (file: any): void => {
-          file.stations.review.max_rounds = 0;
-        },
+        file: (valid) => withStation(valid, 'review', { max_rounds: 0 }),
         problem: 'stations.review.max_rounds: Too small: expected number to be >=1',
       },
       {
         name: 'a max_rounds that is not a whole number',
-        change: (file: any): void => {
-          file.defaults.max_rounds = 1.5;
-        },
+        file: (valid) => withDefaults(valid, { max_rounds: 1.5 }),
         problem: 'defaults.max_rounds: Invalid input: expected int, received number',
       },
       {
         name: "a skill's content over 64 KB",
-        change: (file: any): void => {
-          file.skills.team_standards.content = ['x'.repeat(65_536), ''];
-        },
+        file: (valid) => withSkill(valid, 'team_standards', { content: ['x'.repeat(65_536), ''] }),
         problem: 'skills.team_standards.content: is over 64 KB',
       },
-    ])('should refuse $name, naming the problem', async function ({ change, problem }) {
-      const path: string = await write(change);
+    ])('should refuse $name, naming the problem', async function ({ file, problem }) {
+      const invalidFile: unknown = file(valid);
+      const path: string = await write(invalidFile);
+      const expected: Error = invalid(path, [problem]);
 
-      await expect(pipelineService.load(path)).rejects.toEqual(invalid(path, [problem]));
+      await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
 
     it('should name every problem of the shape of a file with several', async function () {
-      const path: string = await write((file) => {
-        file.version = 3;
-        file.defaults.max_attempts = 9;
-        delete file.agents.planner.title;
+      const path: string = await write({
+        ...valid,
+        version: 3,
+        defaults: { ...valid.defaults, max_attempts: 9 },
+        agents: { ...valid.agents, planner: { ...valid.agents.planner, title: undefined } },
       });
       const expected: Error = invalid(path, [
         'version: Invalid input: expected 1',
@@ -625,14 +624,26 @@ describe('When loading the pipeline file', function () {
       await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
 
-    it('should name every name that is not defined in a file with several', async function () {
-      const path: string = await write((file) => {
-        file.stations.plan.work = 'architect';
-        file.stations.build.off = ['planner'];
-        file.agents.reviewer.skills = ['review_threads'];
-        file.risks.R2.gates = ['deploy_approval'];
-      });
+    it('should name every empty text and every name that is not defined in a file with several', async function () {
+      const file: PipelineFile = {
+        ...valid,
+        agents: {
+          ...valid.agents,
+          planner: { ...valid.agents.planner, prompt: [] },
+          reviewer: { ...valid.agents.reviewer, skills: ['review_threads'] },
+        },
+        skills: { team_standards: { description: 'The rules', content: [''] } },
+        stations: {
+          ...valid.stations,
+          plan: { work: 'architect' },
+          build: { ...valid.stations.build, off: ['planner'] },
+        },
+        risks: { ...valid.risks, R2: { gates: ['deploy_approval'] } },
+      };
+      const path: string = await write(file);
       const expected: Error = invalid(path, [
+        'agents.planner.prompt: is empty',
+        'skills.team_standards.content: is empty',
         "stations.plan: agent 'architect' is not defined",
         "stations.build.off: 'planner' is not one of its checks or advisors",
         "agents.reviewer.skills: skill 'review_threads' is not defined",
@@ -641,37 +652,78 @@ describe('When loading the pipeline file', function () {
 
       await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
+
+    it('should name only the problems of the shape when a name is not defined either, which a second start names', async function () {
+      const nameOnly: PipelineFile = {
+        ...valid,
+        stations: { ...valid.stations, build: { work: 'builder', checks: ['ghost'] } },
+      };
+      const shapeAndName: unknown = { ...nameOnly, version: 2 };
+      const first: string = await write(shapeAndName);
+      const second: string = await write(nameOnly);
+      const shapeProblems: Error = invalid(first, ['version: Invalid input: expected 1']);
+      const nameProblems: Error = invalid(second, ["stations.build: agent 'ghost' is not defined"]);
+
+      await expect(pipelineService.load(first)).rejects.toEqual(shapeProblems);
+      await expect(pipelineService.load(second)).rejects.toEqual(nameProblems);
+    });
   });
 });
 
 describe("When loading the chart's pipeline.json", function () {
   const seedPath: string = join(__dirname, '../../chart/forge/pipeline.json');
   const standardsUsers: string[] = ['builder', 'standards', 'standards_reviewer'];
+  // NOTE: a station of the resolved pipeline by the names of its agents
+  interface StationNames {
+    key: StationKey;
+    max_rounds: number;
+    work: string;
+    checks?: string[];
+    advisors?: string[];
+  }
+
   let pipeline: Pipeline;
-  let file: any;
+  let file: PipelineFile;
 
   // NOTE: every agent of the resolved pipeline, once per station that lists it
-  function agents(): PipelineStation['work'][] {
-    return pipeline.stations.flatMap(({ work, checks = [], advisors = [] }) => [
-      work,
-      ...checks,
-      ...advisors,
-    ]);
+  function agents(): PipelineAgent[] {
+    const all: PipelineAgent[] = pipeline.stations.flatMap(
+      ({ work, checks = [], advisors = [] }) => [work, ...checks, ...advisors],
+    );
+
+    return all;
+  }
+
+  function isReviewer({ name }: PipelineAgent): boolean {
+    const reviewer: boolean = name === 'reviewer';
+
+    return reviewer;
+  }
+
+  function hasTeamStandards({ skills }: PipelineAgent): boolean {
+    const has: boolean = skills.some(({ name }) => name === 'team_standards');
+
+    return has;
   }
 
   beforeAll(async function () {
-    file = JSON.parse(await readFile(seedPath, 'utf8'));
+    const text: string = await readFile(seedPath, 'utf8');
+    const json: unknown = JSON.parse(text);
+
+    file = pipelineFileSchema.parse(json);
     pipeline = await new PipelineService().load(seedPath);
   });
 
   it('should load, with the four stations in order and their agents in the order of the file', function () {
-    const stations = pipeline.stations.map(({ key, max_rounds, work, checks, advisors }) => ({
-      key,
-      max_rounds,
-      work: work.name,
-      checks: checks?.map(({ name }) => name),
-      advisors: advisors?.map(({ name }) => name),
-    }));
+    const stations: StationNames[] = pipeline.stations.map(
+      ({ key, max_rounds, work, checks, advisors }) => ({
+        key,
+        max_rounds,
+        work: work.name,
+        checks: checks?.map(({ name }) => name),
+        advisors: advisors?.map(({ name }) => name),
+      }),
+    );
 
     expect(stations).toEqual([
       {
@@ -766,21 +818,19 @@ describe("When loading the chart's pipeline.json", function () {
   });
 
   it('should give the team standards to the builder and the two standards agents as a skill, not in their prompts', function () {
-    const users = agents().filter(({ name }) => standardsUsers.includes(name));
-    const others = agents().filter(({ name }) => !standardsUsers.includes(name));
+    const users: PipelineAgent[] = agents().filter(({ name }) => standardsUsers.includes(name));
+    const others: PipelineAgent[] = agents().filter(({ name }) => !standardsUsers.includes(name));
 
     expect(
       users.map(({ name, skills }) => ({ name, skills: skills.map((skill) => skill.name) })),
     ).toEqual(standardsUsers.map((name) => ({ name, skills: ['team_standards'] })));
     expect(users.filter(({ prompt }) => prompt.includes('## Team standards'))).toEqual([]);
     expect(users.filter(({ prompt }) => /^1\. Imports:/m.test(prompt))).toEqual([]);
-    expect(
-      others.filter(({ skills }) => skills.some(({ name }) => name === 'team_standards')),
-    ).toEqual([]);
+    expect(others.filter(hasTeamStandards)).toEqual([]);
   });
 
   it('should give the reviewer the review_threads skill', function () {
-    const [reviewer] = agents().filter(({ name }) => name === 'reviewer');
+    const [reviewer]: PipelineAgent[] = agents().filter(isReviewer);
 
     expect(reviewer.skills.map(({ name }) => name)).toEqual(['review_threads']);
     expect(reviewer.skills[0].content).toContain('# Review threads on GitHub');

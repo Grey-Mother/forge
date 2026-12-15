@@ -7,26 +7,12 @@ export const STATION_KEYS = ['plan', 'build', 'review', 'deploy'] as const;
 
 export type StationKey = (typeof STATION_KEYS)[number];
 
-function hasText(lines: string[]): boolean {
-  const text: string = lines.join(Pipelines.NEWLINE).trim();
-  const filled: boolean = text.length > 0;
-
-  return filled;
-}
-
-function fitsSkill(lines: string[]): boolean {
-  const bytes: number = Buffer.byteLength(lines.join(Pipelines.NEWLINE));
-  const fits: boolean = bytes <= Pipelines.MAX_SKILL_BYTES;
-
-  return fits;
-}
-
 // NOTE: no OpenAPI contract covers the file, so its rules are here; every object is strict
 const nameSchema = z.string().regex(Pipelines.NAME, 'is not snake_case');
 const modelSchema = z.string().regex(Pipelines.MODEL, 'is not a model name');
 const limitSchema = z.number().int().min(Pipelines.MIN_LIMIT).max(Pipelines.MAX_LIMIT);
 // NOTE: a text is a list of lines, so a change to one sentence is one changed line in a diff
-const textSchema = z.array(z.string()).refine(hasText, 'is empty');
+const textSchema = z.array(z.string());
 
 const fileAgentSchema = z
   .object({
@@ -41,7 +27,7 @@ const fileAgentSchema = z
 const fileSkillSchema = z
   .object({
     description: z.string(),
-    content: textSchema.refine(fitsSkill, 'is over 64 KB'),
+    content: textSchema,
   })
   .strict();
 
@@ -65,7 +51,7 @@ const defaultsSchema = z
   .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
   .strict();
 
-// NOTE: pipeline.json as it is written; what its names point at is checked after it parses
+// NOTE: pipeline.json as it is written; its texts and what its names point at are checked after it parses
 export const pipelineFileSchema = z
   .object({
     version: z.literal(Pipelines.VERSION),
