@@ -11,8 +11,6 @@ export type StationKey = (typeof STATION_KEYS)[number];
 const nameSchema = z.string().regex(Pipelines.NAME, 'is not snake_case');
 const modelSchema = z.string().regex(Pipelines.MODEL, 'is not a model name');
 const limitSchema = z.number().int().min(Pipelines.MIN_LIMIT).max(Pipelines.MAX_LIMIT);
-// NOTE: a text is a list of lines, so a change to one sentence is one changed line in a diff
-const textSchema = z.array(z.string());
 
 const fileAgentSchema = z
   .object({
@@ -20,14 +18,14 @@ const fileAgentSchema = z
     description: z.string(),
     model: modelSchema.optional(),
     skills: z.array(z.string()).optional(),
-    prompt: textSchema,
+    prompt: z.string(),
   })
   .strict();
 
 const fileSkillSchema = z
   .object({
     description: z.string(),
-    content: textSchema,
+    content: z.string(),
   })
   .strict();
 
@@ -51,7 +49,7 @@ const defaultsSchema = z
   .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
   .strict();
 
-// NOTE: pipeline.json as it is written; its texts and what its names point at are checked after it parses
+// NOTE: pipeline.yaml as it is written; its texts and what its names point at are checked after it parses
 export const pipelineFileSchema = z
   .object({
     version: z.literal(Pipelines.VERSION),
@@ -77,7 +75,7 @@ export interface PipelineSkill {
   content: string;
 }
 
-// NOTE: an agent in the resolved form: its texts as one string, its skills whole, its model resolved
+// NOTE: an agent in the resolved form: its skills whole, its model resolved
 export interface PipelineAgent {
   name: string;
   title: string;

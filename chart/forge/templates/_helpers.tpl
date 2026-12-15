@@ -35,10 +35,10 @@ empty one, {} or { matchLabels: {} }, would match every pod (or every namespace)
 
 {{/* Where the pipeline file is mounted, and what PIPELINE_CONFIG_PATH is set to. */}}
 {{- define "forge.pipelinePath" -}}
-/etc/forge/pipeline.json
+/etc/forge/pipeline.yaml
 {{- end }}
 
-{{/* The ConfigMap with pipeline.json: the operator's own, or the one this chart renders. */}}
+{{/* The ConfigMap with pipeline.yaml: the operator's own, or the one this chart renders. */}}
 {{- define "forge.pipelineConfigMap" -}}
 {{- .Values.pipeline.existingConfigMap | default (printf "%s-pipeline" (include "forge.fullname" .) | trunc 63 | trimSuffix "-") }}
 {{- end }}

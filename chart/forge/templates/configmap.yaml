@@ -1,5 +1,5 @@
 {{- if not .Values.pipeline.existingConfigMap }}
-# The pipeline Forge loads at startup: chart/forge/pipeline.json, as it is in this chart version.
+# The pipeline Forge loads at startup: chart/forge/pipeline.yaml, as it is in this chart version.
 # Forge reads it once and never writes it; the Deployment's checksum/pipeline annotation restarts
 # the pods when it changes.
 apiVersion: v1
@@ -9,6 +9,6 @@ metadata:
   labels:
     {{- include "forge.labels" . | nindent 4 }}
 data:
-  pipeline.json: |
-    {{- .Files.Get "pipeline.json" | nindent 4 }}
+  pipeline.yaml: |
+    {{- .Files.Get "pipeline.yaml" | nindent 4 }}
 {{- end }}

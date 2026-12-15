@@ -232,22 +232,22 @@ jobs:
           helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
           helm template forge chart/forge --set kafka.brokers=kafka:9092 \
             --show-only templates/configmap.yaml > configmap.yaml
-          # The file as the pod reads it: the ConfigMap's pipeline.json as YAML parses it (yq is on the runner).
-          if ! yq -e '.data["pipeline.json"] == load_str("chart/forge/pipeline.json")' configmap.yaml; then
-            echo "::error::The ConfigMap must hold chart/forge/pipeline.json unchanged."
+          # The file as the pod reads it: the ConfigMap's pipeline.yaml as YAML parses it (yq is on the runner).
+          if ! yq -e '.data["pipeline.yaml"] == load_str("chart/forge/pipeline.yaml")' configmap.yaml; then
+            echo "::error::The ConfigMap must hold chart/forge/pipeline.yaml unchanged."
             exit 1
           fi
-          checksum=$(sha256sum chart/forge/pipeline.json | cut -d' ' -f1)
+          checksum=$(sha256sum chart/forge/pipeline.yaml | cut -d' ' -f1)
           if ! grep -q "^        checksum/pipeline: $checksum$" rendered.yaml; then
-            echo "::error::The pods must carry checksum/pipeline, the sha256 of pipeline.json, so a change restarts them."
+            echo "::error::The pods must carry checksum/pipeline, the sha256 of pipeline.yaml, so a change restarts them."
             exit 1
           fi
           mount() {
             grep -A3 '^            - name: pipeline$' "$1" | tr -s ' \n' ' '
           }
-          expected=' - name: pipeline mountPath: /etc/forge/pipeline.json subPath: pipeline.json readOnly: true '
+          expected=' - name: pipeline mountPath: /etc/forge/pipeline.yaml subPath: pipeline.yaml readOnly: true '
           if [ "$(mount rendered.yaml)" != "$expected" ]; then
-            echo "::error::The pipeline must be mounted read-only at /etc/forge/pipeline.json, got: $(mount rendered.yaml)"
+            echo "::error::The pipeline must be mounted read-only at /etc/forge/pipeline.yaml, got: $(mount rendered.yaml)"
             exit 1
           fi
           if ! grep -A2 '^        - name: pipeline$' rendered.yaml | grep -q '^            name: forge-pipeline$'; then
@@ -262,7 +262,7 @@ jobs:
           fi
           if [ "$(mount existing.yaml)" != "$expected" ] ||
             ! grep -A2 '^        - name: pipeline$' existing.yaml | grep -q '^            name: my-pipeline$'; then
-            echo "::error::With pipeline.existingConfigMap the pods must mount that ConfigMap at /etc/forge/pipeline.json."
+            echo "::error::With pipeline.existingConfigMap the pods must mount that ConfigMap at /etc/forge/pipeline.yaml."
             exit 1
           fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL

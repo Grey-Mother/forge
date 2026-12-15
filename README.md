@@ -253,18 +253,18 @@ hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket mov
 
 ## Pipeline config
 
-The pipeline is config as code: one JSON file, `chart/forge/pipeline.json`, says who does the work
+The pipeline is config as code: one YAML file, `chart/forge/pipeline.yaml`, says who does the work
 (`agents`: title, description, prompt, optional `model` and `skills`), what they can install
 (`skills`), what runs at each station (`stations`: a `work` agent, its `checks` and its
 `advisors`, and `off` for the ones switched off), where a person decides (`gates`) and which path
-each risk level takes (`risks`). `prompt` and `content` are lists of lines, so a change to one
+each risk level takes (`risks`). `prompt` and `content` are block scalars (`|-`), so a change to one
 sentence is one changed line in a pull request. Every key and name is lowercase snake_case, apart
 from the risk levels `R0` to `R3` and the free-text `title`.
 
 - **Read only.** Forge has no route that writes it. A change is a pull request to the file and a
   rollout.
 - **Loaded at boot.** Forge reads the file at `PIPELINE_CONFIG_PATH` once, validates it and keeps
-  it in memory. When the file is missing, is not JSON or breaks a rule, forge logs every problem
+  it in memory. When the file is missing, is not YAML or breaks a rule, forge logs every problem
   and exits with code 1. The shape is checked first (unknown `version` or field, station keys,
   titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5, empty texts, a
   skill over 64 KB), then the names (a station naming an agent that is not defined or naming one
@@ -272,12 +272,12 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   listing a skill that is not defined, a risk listing a gate that is not defined), so a file with
   problems of both kinds reports them in two starts.
 - **Deployed as a ConfigMap.** The chart renders the file into a ConfigMap and mounts it at
-  `/etc/forge/pipeline.json`; a checksum annotation restarts the pods when it changes. The image
+  `/etc/forge/pipeline.yaml`; a checksum annotation restarts the pods when it changes. The image
   holds no copy. `pipeline.existingConfigMap` mounts your own ConfigMap instead (see
   [Deploying with Helm](#deploying-with-helm)). Locally, `./loadEnv.sh local` points
   `PIPELINE_CONFIG_PATH` at the file in the repo.
 - **Served resolved.** `GET /v1/pipeline` answers the loaded pipeline in its resolved form: the
-  four stations in order, each agent whole (its prompt as one string, its skills, its model when
+  four stations in order, each agent whole (its prompt, its skills, its model when
   one is set, and `enabled` on a check or an advisor), the gates as a list, `risks` and `defaults`
   as in the file, and `source`, the sha256 of the file.
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
@@ -427,7 +427,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `kafka.stationRequestedTopic`                       | `forge.station.requested`        | `KAFKA_STATION_REQUESTED_TOPIC`.                                            |
 | `kafka.acks`                                        | `1`                              | `KAFKA_ACKS`: `1` or `-1`.                                                  |
 | `ticketKeyPrefix`                                   | `GM`                             | `TICKET_KEY_PREFIX`.                                                        |
-| `pipeline.existingConfigMap`                        | none                             | A ConfigMap of yours with `pipeline.json`, mounted in place of the chart's. |
+| `pipeline.existingConfigMap`                        | none                             | A ConfigMap of yours with `pipeline.yaml`, mounted in place of the chart's. |
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
@@ -459,11 +459,11 @@ How the chart runs Forge:
   (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
   Upgrading from a chart whose Job took `extraEnv`: copy the database variables there (such as
   `PGSSLMODE`) to `migrations.extraEnv` first, or the Job fails.
-- **Pipeline.** The chart renders its `pipeline.json` into the ConfigMap `<release>-pipeline` and
-  mounts that one file at `/etc/forge/pipeline.json`. The pods carry its sha256 as the
+- **Pipeline.** The chart renders its `pipeline.yaml` into the ConfigMap `<release>-pipeline` and
+  mounts that one file at `/etc/forge/pipeline.yaml`. The pods carry its sha256 as the
   `checksum/pipeline` annotation, so an upgrade that changes the file restarts them. With
   `pipeline.existingConfigMap` the chart renders no ConfigMap and no checksum, and mounts yours
-  (key `pipeline.json`): restart the pods yourself after you change it. Forge does not start on a
+  (key `pipeline.yaml`): restart the pods yourself after you change it. Forge does not start on a
   missing or invalid file, so a bad one keeps the old pods serving. See
   [Pipeline config](#pipeline-config).
 - **Probes.** Readiness asks `/health`, so a pod that cannot reach Postgres gets no requests.
@@ -589,7 +589,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                   | whole number, `60000` to `2147483647`        | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
 | `GITHUB_API_URL`                | optional | `https://api.github.com`   | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                      | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
-| `PIPELINE_CONFIG_PATH`          | optional | `/etc/forge/pipeline.json` | a file path                                  | The pipeline file, read once at startup (see [Pipeline config](#pipeline-config)). Forge does not start when it is missing or invalid.          |
+| `PIPELINE_CONFIG_PATH`          | optional | `/etc/forge/pipeline.yaml` | a file path                                  | The pipeline file, read once at startup (see [Pipeline config](#pipeline-config)). Forge does not start when it is missing or invalid.          |
 
 Notes:
 
@@ -611,7 +611,7 @@ What it does:
   devstack's Postgres and Kafka, log level `debug`, 1 ms shutdown timings and a 1 s sweep.
 - Writes fake GitHub App settings with a throwaway key, and points `GITHUB_API_URL` at the fake
   GitHub the integration tests serve. Never put a real key here.
-- Points `PIPELINE_CONFIG_PATH` at the repo's `chart/forge/pipeline.json`.
+- Points `PIPELINE_CONFIG_PATH` at the repo's `chart/forge/pipeline.yaml`.
 - Writes a few settings at their defaults, because `pnpm devstack` or the integration tests read
   them from `.env`, plus `HOST_IP` and `APP_URL` for the tests.
 
@@ -709,7 +709,7 @@ Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
 | `tests:unit`                 | all            | `pnpm unit-tests`                                                                                          |
 | `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                                |
 | `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                                        |
-| `tests:integration`          | all            | Starts the devstack and the image just built, with the repo's `pipeline.json` mounted, then runs the tests |
+| `tests:integration`          | all            | Starts the devstack and the image just built, with the repo's `pipeline.yaml` mounted, then runs the tests |
 | `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                            |
 
 `lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
@@ -902,11 +902,11 @@ src/
   servers/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById, pipeline, run prompt and reports): routes, controller, service, model, types
-    pipeline/            # /v1/pipeline, and loading pipeline.json at boot: routes, controller, service, types
+    pipeline/            # /v1/pipeline, and loading pipeline.yaml at boot: routes, controller, service, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
-chart/forge/             # Helm chart, with pipeline.json: the pipeline it deploys
+chart/forge/             # Helm chart, with pipeline.yaml: the pipeline it deploys
 .releaserc.yaml          # semantic-release config, used by the release:tag workflow
 loadEnv.sh               # Local .env generator (with setv)
 .env.example             # Every setting, for any other install

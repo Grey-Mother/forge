@@ -13,6 +13,7 @@ import { RiskLevel } from '../../src/servers/tickets/tickets.types';
 import { mkdtemp, readFile, writeFile, rm } from 'fs/promises';
 import { Pipelines } from '../../src/helpers/constants';
 import { createHash, randomUUID } from 'crypto';
+import { dump, load } from 'js-yaml';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -34,23 +35,23 @@ describe('When loading the pipeline file', function () {
       version: 1,
       defaults: { max_attempts: 2, max_rounds: 2 },
       agents: {
-        planner: { title: 'Plan agent', description: 'Plans', prompt: ['Plan it.'] },
+        planner: { title: 'Plan agent', description: 'Plans', prompt: 'Plan it.' },
         builder: {
           title: 'Build agent',
           description: 'Builds',
           skills: ['team_standards'],
-          prompt: ['# Build', '', 'Build it.'],
+          prompt: '# Build\n\nBuild it.',
         },
-        standards: { title: 'Standards checker', description: 'Checks', prompt: ['Check it.'] },
-        simplifier: { title: 'Simplifier', description: 'Simplifies', prompt: ['Cut it.'] },
-        cost_estimator: { title: 'Cost estimator', description: 'Prices', prompt: ['Price it.'] },
-        reviewer: { title: 'Review agent', description: 'Reviews', prompt: ['Review it.'] },
-        promoter: { title: 'Deploy agent', description: 'Deploys', prompt: ['Deploy it.'] },
+        standards: { title: 'Standards checker', description: 'Checks', prompt: 'Check it.' },
+        simplifier: { title: 'Simplifier', description: 'Simplifies', prompt: 'Cut it.' },
+        cost_estimator: { title: 'Cost estimator', description: 'Prices', prompt: 'Price it.' },
+        reviewer: { title: 'Review agent', description: 'Reviews', prompt: 'Review it.' },
+        promoter: { title: 'Deploy agent', description: 'Deploys', prompt: 'Deploy it.' },
       },
       skills: {
         team_standards: {
           description: 'The rules',
-          content: ['## Team standards', '', '1. Be kind.'],
+          content: '## Team standards\n\n1. Be kind.',
         },
       },
       stations: {
@@ -117,7 +118,7 @@ describe('When loading the pipeline file', function () {
   }
 
   async function writeText(text: string): Promise<string> {
-    const path: string = join(folder, `${randomUUID()}.json`);
+    const path: string = join(folder, `${randomUUID()}.yaml`);
 
     await writeFile(path, text);
 
@@ -125,7 +126,7 @@ describe('When loading the pipeline file', function () {
   }
 
   async function write(file: unknown): Promise<string> {
-    const text: string = JSON.stringify(file);
+    const text: string = dump(file, { skipInvalid: true });
     const path: string = await writeText(text);
 
     return path;
@@ -149,10 +150,10 @@ describe('When loading the pipeline file', function () {
     return station;
   }
 
-  // NOTE: why JSON.parse refuses the text, as this Node words it
-  function jsonErrorOf(text: string): string {
+  // NOTE: why js-yaml refuses the text, in its own words
+  function yamlErrorOf(text: string): string {
     try {
-      JSON.parse(text);
+      load(text);
 
       return '';
     } catch (err) {
@@ -282,7 +283,7 @@ describe('When loading the pipeline file', function () {
 
     it('should give the same source for the same file, and another for a changed one', async function () {
       const path: string = await write(valid);
-      const changedFile: unknown = withAgent(valid, 'planner', { prompt: ['Plan it well.'] });
+      const changedFile: unknown = withAgent(valid, 'planner', { prompt: 'Plan it well.' });
       const changed: string = await write(changedFile);
 
       const first: Pipeline = await pipelineService.load(path);
@@ -362,7 +363,7 @@ describe('When loading the pipeline file', function () {
     });
 
     it('should accept a skill of exactly 64 KB', async function () {
-      const content: string[] = ['x'.repeat(Pipelines.MAX_SKILL_BYTES)];
+      const content: string = 'x'.repeat(Pipelines.MAX_SKILL_BYTES);
       const file: unknown = withSkill(valid, 'team_standards', { content });
       const path: string = await write(file);
 
@@ -374,7 +375,7 @@ describe('When loading the pipeline file', function () {
 
   describe('When the file cannot be used', function () {
     it('should name a missing file as one problem', async function () {
-      const path: string = join(folder, `${randomUUID()}.json`);
+      const path: string = join(folder, `${randomUUID()}.yaml`);
       const expected: Error = invalid(path, [
         `cannot be read: ENOENT: no such file or directory, open '${path}'`,
       ]);
@@ -382,11 +383,11 @@ describe('When loading the pipeline file', function () {
       await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
 
-    it('should name a file that is not JSON as one problem', async function () {
+    it('should name a file that is not YAML as one problem', async function () {
       const text: string = '{ "version": 1,';
       const path: string = await writeText(text);
-      const reason: string = jsonErrorOf(text);
-      const expected: Error = invalid(path, [`is not JSON: ${reason}`]);
+      const reason: string = yamlErrorOf(text);
+      const expected: Error = invalid(path, [`is not YAML: ${reason}`]);
 
       await expect(pipelineService.load(path)).rejects.toEqual(expected);
     });
@@ -504,22 +505,22 @@ describe('When loading the pipeline file', function () {
       },
       {
         name: 'an agent with an empty prompt',
-        file: (valid) => withAgent(valid, 'planner', { prompt: [] }),
+        file: (valid) => withAgent(valid, 'planner', { prompt: '' }),
         problem: 'agents.planner.prompt: is empty',
       },
       {
         name: 'an agent whose prompt is only blank lines',
-        file: (valid) => withAgent(valid, 'planner', { prompt: ['', '  '] }),
+        file: (valid) => withAgent(valid, 'planner', { prompt: '\n  \n' }),
         problem: 'agents.planner.prompt: is empty',
       },
       {
-        name: 'a prompt that is one string, not a list of lines',
-        file: (valid) => withAgent(valid, 'planner', { prompt: 'Plan it.' }),
-        problem: 'agents.planner.prompt: Invalid input: expected array, received string',
+        name: 'a prompt that is a list of lines, not one text',
+        file: (valid) => withAgent(valid, 'planner', { prompt: ['Plan it.'] }),
+        problem: 'agents.planner.prompt: Invalid input: expected string, received array',
       },
       {
         name: 'a skill with empty content',
-        file: (valid) => withSkill(valid, 'team_standards', { content: [] }),
+        file: (valid) => withSkill(valid, 'team_standards', { content: '' }),
         problem: 'skills.team_standards.content: is empty',
       },
       {
@@ -603,7 +604,7 @@ describe('When loading the pipeline file', function () {
         name: "a skill's content over 64 KB",
         file: (valid) =>
           withSkill(valid, 'team_standards', {
-            content: ['x'.repeat(Pipelines.MAX_SKILL_BYTES), ''],
+            content: 'x'.repeat(Pipelines.MAX_SKILL_BYTES + 1),
           }),
         problem: 'skills.team_standards.content: is over 64 KB',
       },
@@ -637,10 +638,10 @@ describe('When loading the pipeline file', function () {
         ...valid,
         agents: {
           ...valid.agents,
-          planner: { ...valid.agents.planner, prompt: [] },
+          planner: { ...valid.agents.planner, prompt: '' },
           reviewer: { ...valid.agents.reviewer, skills: ['review_threads'] },
         },
-        skills: { team_standards: { description: 'The rules', content: [''] } },
+        skills: { team_standards: { description: 'The rules', content: ' ' } },
         stations: {
           ...valid.stations,
           plan: { work: 'architect' },
@@ -680,8 +681,8 @@ describe('When loading the pipeline file', function () {
   });
 });
 
-describe("When loading the chart's pipeline.json", function () {
-  const seedPath: string = join(__dirname, '../../chart/forge/pipeline.json');
+describe("When loading the chart's pipeline.yaml", function () {
+  const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
   const standardsUsers: string[] = ['builder', 'standards', 'standards_reviewer'];
   // NOTE: a station of the resolved pipeline by the names of its agents
   interface StationNames {
@@ -718,9 +719,9 @@ describe("When loading the chart's pipeline.json", function () {
 
   beforeAll(async function () {
     const text: string = await readFile(seedPath, 'utf8');
-    const json: unknown = JSON.parse(text);
+    const yaml: unknown = load(text);
 
-    file = pipelineFileSchema.parse(json);
+    file = pipelineFileSchema.parse(yaml);
     pipeline = await new PipelineService().load(seedPath);
   });
 
@@ -818,12 +819,12 @@ describe("When loading the chart's pipeline.json", function () {
   });
 
   it('should hold the team standards once, rules 1 to 23, in the team_standards skill', function () {
-    const content: string[] = file.skills.team_standards.content;
-    const numbers: number[] = content
+    const lines: string[] = file.skills.team_standards.content.split('\n');
+    const numbers: number[] = lines
       .map((line) => /^(\d+)\. /.exec(line))
       .flatMap((match) => (match ? [Number(match[1])] : []));
 
-    expect(content[0]).toEqual('## Team standards');
+    expect(lines[0]).toEqual('## Team standards');
     expect(numbers).toEqual(Array.from({ length: 23 }, (_, i) => i + 1));
   });
 

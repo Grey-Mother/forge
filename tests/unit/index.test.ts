@@ -36,7 +36,7 @@ vi.mock('../../src/helpers/graceful-shutdown', () => ({
 }));
 vi.mock('../../src/helpers/utils', () => ({ exit: vi.fn() }));
 vi.mock('../../src/helpers/env', () => ({
-  env: { PORT: 4500, PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.json' },
+  env: { PORT: 4500, PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml' },
 }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -60,7 +60,7 @@ describe('When booting the server', function () {
 
     await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
 
-    expect(pipelineService.load).toHaveBeenCalledExactlyOnceWith('/etc/forge/pipeline.json');
+    expect(pipelineService.load).toHaveBeenCalledExactlyOnceWith('/etc/forge/pipeline.yaml');
     expect(producer.connect).toHaveBeenCalledTimes(1);
     expect(orchestrator.startSweep).toHaveBeenCalledTimes(1);
     expect(register).toHaveBeenCalledWith(
@@ -83,7 +83,7 @@ describe('When booting the server', function () {
 
   it('should log the problems and exit with code 1 when the pipeline file is invalid, before connecting', async function () {
     const err: Error = new Error(
-      "Invalid pipeline config '/etc/forge/pipeline.json':\n- version: Invalid input: expected 1\n- stations.build: agent 'ghost' is not defined",
+      "Invalid pipeline config '/etc/forge/pipeline.yaml':\n- version: Invalid input: expected 1\n- stations.build: agent 'ghost' is not defined",
     );
 
     pipelineService.load.mockRejectedValueOnce(err);

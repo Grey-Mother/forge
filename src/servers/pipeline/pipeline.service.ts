@@ -5,6 +5,7 @@ import { isEmpty } from '../../helpers/utils';
 import * as Types from './pipeline.types';
 import { readFile } from 'fs/promises';
 import { createHash } from 'crypto';
+import { load } from 'js-yaml';
 
 // NOTE: the pipeline is config as code: read once at boot, kept in memory and never written
 export class PipelineService {
@@ -49,8 +50,8 @@ export class PipelineService {
   }
 
   private parse(path: string, text: string): Types.PipelineFile {
-    const json: unknown = this.parseJson(path, text);
-    const parsed: ZodSafeParseResult<Types.PipelineFile> = Types.pipelineFileSchema.safeParse(json);
+    const yaml: unknown = this.parseYaml(path, text);
+    const parsed: ZodSafeParseResult<Types.PipelineFile> = Types.pipelineFileSchema.safeParse(yaml);
 
     if (!parsed.success) {
       const problems: string[] = parsed.error.issues.map((issue) => this.toProblem(issue));
@@ -62,14 +63,14 @@ export class PipelineService {
     return parsed.data;
   }
 
-  private parseJson(path: string, text: string): unknown {
+  private parseYaml(path: string, text: string): unknown {
     try {
-      const json: unknown = JSON.parse(text);
+      const yaml: unknown = load(text);
 
-      return json;
+      return yaml;
     } catch (err) {
       const message: string = this.messageOf(err);
-      const failed: never = this.fail(path, [`is not JSON: ${message}`]);
+      const failed: never = this.fail(path, [`is not YAML: ${message}`]);
 
       return failed;
     }
@@ -142,15 +143,13 @@ export class PipelineService {
     return problems;
   }
 
-  private hasText(lines: string[]): boolean {
-    const text: string = lines.join(Pipelines.NEWLINE).trim();
-    const filled: boolean = text.length > 0;
+  private hasText(text: string): boolean {
+    const filled: boolean = text.trim().length > 0;
 
     return filled;
   }
 
-  private fitsSkill(lines: string[]): boolean {
-    const text: string = lines.join(Pipelines.NEWLINE);
+  private fitsSkill(text: string): boolean {
     const bytes: number = Buffer.byteLength(text);
     const fits: boolean = bytes <= Pipelines.MAX_SKILL_BYTES;
 
@@ -256,7 +255,7 @@ export class PipelineService {
       title,
       description,
       ...(model && { model }),
-      prompt: prompt.join(Pipelines.NEWLINE),
+      prompt,
       skills: skills.map((skill) => this.resolveSkill(file, skill)),
     };
 
@@ -268,7 +267,7 @@ export class PipelineService {
     const skill: Types.PipelineSkill = {
       name,
       description,
-      content: content.join(Pipelines.NEWLINE),
+      content,
     };
 
     return skill;

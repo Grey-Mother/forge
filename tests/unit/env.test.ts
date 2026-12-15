@@ -58,7 +58,7 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: '300000',
     GITHUB_API_URL: 'http://localhost:4501',
     GITHUB_WEBHOOK_SECRET: 'local-webhook-secret',
-    PIPELINE_CONFIG_PATH: 'chart/forge/pipeline.json',
+    PIPELINE_CONFIG_PATH: 'chart/forge/pipeline.yaml',
   };
 
   const defaults: Record<string, unknown> = {
@@ -82,7 +82,7 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: 300_000,
     GITHUB_API_URL: 'https://api.github.com',
     GITHUB_WEBHOOK_SECRET: undefined,
-    PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.json',
+    PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml',
   };
 
   // NOTE: every setting is stubbed, so a value from the shell's environment never leaks in

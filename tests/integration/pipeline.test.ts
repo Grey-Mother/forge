@@ -21,7 +21,7 @@ afterAll(async function () {
 
 describe('GET /v1/pipeline', function () {
   // NOTE: the file the running app loaded: ./loadEnv.sh local points PIPELINE_CONFIG_PATH at it
-  const path: string = join(__dirname, '../../chart/forge/pipeline.json');
+  const path: string = join(__dirname, '../../chart/forge/pipeline.yaml');
 
   describe('2xx', function () {
     it('should return the loaded pipeline in its resolved form', async function () {

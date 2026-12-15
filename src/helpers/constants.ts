@@ -82,7 +82,7 @@ export const EnvDefaults = {
   RUN_RUNNING_TIMEOUT: 3_600_000,
   RUN_MERGE_TIMEOUT: 300_000,
   GITHUB_API_URL: 'https://api.github.com',
-  PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.json',
+  PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml',
 };
 
 // NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
@@ -190,7 +190,7 @@ export const Runs = {
 // NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline
 export const UNSET_RISK: RiskLevel = 'R3';
 
-// NOTE: the rules of the pipeline file (pipeline.json) that forge loads at boot
+// NOTE: the rules of the pipeline file (pipeline.yaml) that forge loads at boot
 export const Pipelines = {
   VERSION: 1,
   // NOTE: the names of agents, skills and gates
@@ -202,7 +202,7 @@ export const Pipelines = {
   MAX_LIMIT: 5,
   MAX_SKILL_BYTES: 65_536,
   BYTES_PER_KB: 1024,
-  // NOTE: joins the lines of a prompt or a skill's content into one text
+  // NOTE: joins the problems of a refused file into one error message
   NEWLINE: '\n',
   ENCODING: 'utf8',
   // NOTE: a pipeline's source is the hex sha256 of its file

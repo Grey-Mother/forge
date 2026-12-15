@@ -70,9 +70,9 @@ kafka:
 # each risk level opens. Forge reads it once at startup, and does not start when it is missing or
 # invalid. A ticket keeps the pipeline it was created under.
 pipeline:
-  # Default: the chart's own pipeline.json, rendered into a ConfigMap; a change of it restarts
+  # Default: the chart's own pipeline.yaml, rendered into a ConfigMap; a change of it restarts
   # the pods. To run your own, set the name of a ConfigMap in the release's namespace that holds
-  # the file under the key pipeline.json. The chart cannot see that one change: restart the pods
+  # the file under the key pipeline.yaml. The chart cannot see that one change: restart the pods
   # yourself after you change it (kubectl rollout restart).
   existingConfigMap: ''
 
