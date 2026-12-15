@@ -265,11 +265,11 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 - **Loaded at boot.** Forge reads the file at `PIPELINE_CONFIG_PATH` once, validates it and keeps
   it in memory. When the file is missing, is not YAML or breaks a rule, forge logs every problem
   and exits with code 1. The shape is checked first (unknown `version` or field, station keys,
-  titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5, empty texts, a
-  skill over 64 KB), then the names (a station naming an agent that is not defined or naming one
-  twice, `off` naming an agent that is not one of the station's checks or advisors, an agent
-  listing a skill that is not defined, a risk listing a gate that is not defined), so a file with
-  problems of both kinds reports them in two starts.
+  titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5), then the texts
+  and the names (an empty prompt or skill content, a skill over 64 KB, a station naming an agent
+  that is not defined or naming one twice, `off` naming an agent that is not one of the station's
+  checks or advisors, an agent listing a skill that is not defined, a risk listing a gate that is
+  not defined), so a file with problems of both kinds reports them in two starts.
 - **Deployed as a ConfigMap.** The chart renders the file into a ConfigMap and mounts it at
   `/etc/forge/pipeline.yaml`; a checksum annotation restarts the pods when it changes. The image
   holds no copy. `pipeline.existingConfigMap` mounts your own ConfigMap instead (see
@@ -901,7 +901,7 @@ src/
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, list, getById, deleteById, pipeline, run prompt and reports): routes, controller, service, model, types
+    tickets/             # /v1/tickets (create, list, getById, deleteById, run prompt and reports): routes, controller, service, model, types
     pipeline/            # /v1/pipeline, and loading pipeline.yaml at boot: routes, controller, service, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec

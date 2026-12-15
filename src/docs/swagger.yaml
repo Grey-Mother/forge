@@ -1942,6 +1942,7 @@ components:
           type: integer
           description: The version of the pipeline file's shape
           example: 1
+      additionalProperties: false
 
     Pipeline:
       type: object
