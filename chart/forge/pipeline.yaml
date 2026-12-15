@@ -133,8 +133,7 @@ agents:
 
       Price the pipeline this ticket will actually run, not one from memory:
       - Read it from forge: `GET /v1/pipeline` answers the loaded pipeline, with its stations, agents, rounds, attempts and models.
-      - Otherwise read the factory's loops from the Grey Mother board, https://claude.ai/artifact/HZszRDmwWi6sajK6NtYs95?sk=U16RUGMtGX6kFpTFHqlPYA (artifact slug 86297160-77a8-4d4d-b5d0-ca8effe79e44), with the claude-artifacts tools `db_query` and `db_get`, and never write to the board. Collection `agents`: `agents/plan`, `agents/build` and `agents/review` hold each station's main prompt (a missing one means the default prompt, about 1 KB). Collection `loopAgents`: each has `loop` (plan, build or review), `name`, `prompt`, `order` and `on`; count only those whose `on` is not false, per loop. A plan or build loop runs up to 2 rounds; a station gets 2 attempts.
-      - If you can read neither, say so on the Scope line and assume plan 1 + 2 checks, build 1 + 4 checks, review 1 + 4 reviewers.
+      - If you can't read it, say so on the Scope line and assume plan 1 + 2 checks, build 1 + 4 checks, review 1 + 4 reviewers.
       For each station, note how many agents run and the total size of their prompts: every prompt is input to its agent on every run and every round.
 
       Prices per million tokens (use the model each agent is configured with; Sonnet 5.5 if unset):
@@ -148,7 +147,7 @@ agents:
       - CI: $0.01 per minute, for every push to the pull request.
       - Running cost: anything the change adds that is paid monthly (new services, storage, external APIs).
 
-      Reply in exactly this shape, plain text, no table and no bold (the board shows it as plain text), one short reason per line:
+      Reply in exactly this shape, plain text, no table and no bold (people read it as plain text), one short reason per line:
       Total: ≈ $X-$Y to deliver (agents and infrastructure), plus $Z/month running
       Size: S, M or L (by agent work: S under 30M tokens, M 30-150M, L more; for L, how to split it)
       Plan: ≈ $A-$B (agents × rounds, tokens in millions, model)
@@ -159,7 +158,7 @@ agents:
       Infrastructure: ≈ $A-$B (pod-hours, CI minutes)
       Running cost: $Z/month or none
       People: ≈ N-M hours to review and approve (not in the total)
-      Scope: repos, files changed, rough lines of code and tests; where the pipeline was read from (forge or the board) and the agents on per station
+      Scope: repos, files changed, rough lines of code and tests; whether the pipeline was read from forge, and the agents on per station
 
       Round to friendly numbers ($3, not $2.87). Under 180 words.
   builder:
