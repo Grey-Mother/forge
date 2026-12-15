@@ -530,6 +530,25 @@ describe('When loading the pipeline file', function () {
         problem: 'briefs.check: is empty',
       },
       {
+        name: 'a brief with a placeholder forge does not fill',
+        file: (valid) => ({
+          ...valid,
+          briefs: { ...valid.briefs, work: 'Write to {report_file} at {station}, {report_file}.' },
+        }),
+        problem: "briefs.work: placeholder '{report_file}' is not one forge fills",
+      },
+      {
+        name: 'a brief with a placeholder forge does not fill, next to JSON in the text',
+        file: (valid) => ({
+          ...valid,
+          briefs: {
+            ...valid.briefs,
+            check: 'Return {"verdict": "pass"} for {check_count} or {round}.',
+          },
+        }),
+        problem: "briefs.check: placeholder '{round}' is not one forge fills",
+      },
+      {
         name: 'no briefs',
         file: (valid) => ({ ...valid, briefs: undefined }),
         problem: 'briefs: Invalid input: expected object, received undefined',
@@ -871,6 +890,17 @@ describe("When loading the chart's pipeline.yaml", function () {
     ).toEqual([]);
     expect(users.filter(({ system_prompt }) => /^1\. Imports:/m.test(system_prompt))).toEqual([]);
     expect(others.filter(hasTeamStandards)).toEqual([]);
+  });
+
+  it('should name the team standards by their skill, and every skill a prompt names exists', function () {
+    const prompts: string[] = agents().map(({ system_prompt }) => system_prompt);
+    const named: string[] = prompts.flatMap((prompt) =>
+      [...prompt.matchAll(/your ([a-z][a-z0-9_]*) skill/g)].map(([, name]) => name),
+    );
+
+    expect(prompts.filter((prompt) => prompt.includes('standards below'))).toEqual([]);
+    expect(named.filter((name) => !Object.hasOwn(file.skills, name))).toEqual([]);
+    expect(new Set(named)).toEqual(new Set(['team_standards', 'review_threads']));
   });
 
   it('should give the reviewer the review_threads skill', function () {

@@ -7,6 +7,7 @@ import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/
 import { RunAgent, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
@@ -23,6 +24,7 @@ import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { Context } from 'koa';
+import { join } from 'path';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/env', () => ({
@@ -435,6 +437,39 @@ describe('When getting the prompt of a run', function () {
     await expect(ticketsService.getRunPrompt(ctx)).rejects.toEqual(
       new NotFoundError(`Run '${runId}' does not exist`),
     );
+  });
+});
+
+describe("When compiling a run's instructions from the chart's pipeline.yaml", function () {
+  const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
+  let seed: Pipeline;
+  let ticketsService: TicketsService;
+
+  beforeAll(async function () {
+    seed = await new PipelineService().load(seedPath);
+    ticketsService = new TicketsService(
+      {} as TicketsModel,
+      {} as ArtifactsModel,
+      {} as KafkaProducer,
+      {} as GitHubClient,
+      seed,
+    );
+  });
+
+  it('should leave no placeholder in the system prompt of any agent of any station', function () {
+    const prompts: string[] = seed.stations.flatMap(({ key }) => {
+      const run: StationRecord = buildRun({ name: key });
+      const {
+        work,
+        checks = [],
+        advisors = [],
+      }: RunInstructions = ticketsService['getRunInstructions'](seed, run);
+
+      return [work, ...checks, ...advisors].map(({ system_prompt }) => system_prompt);
+    });
+
+    expect(prompts).toHaveLength(14);
+    expect(prompts.filter((prompt) => /\{[a-z_]+\}/.test(prompt))).toEqual([]);
   });
 });
 

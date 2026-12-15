@@ -126,10 +126,24 @@ export class PipelineService {
   }
 
   private checkBrief(file: Types.PipelineFile, key: Types.BriefKey): string[] {
-    const filled: boolean = this.hasText(file.briefs[key]);
-    const problems: string[] = filled ? [] : [`briefs.${key}: is empty`];
+    const brief: string = file.briefs[key];
+    const filled: boolean = this.hasText(brief);
+    const unknown: string[] = this.unknownPlaceholders(brief);
+    const problems: string[] = [
+      ...(filled ? [] : [`briefs.${key}: is empty`]),
+      ...unknown.map((name) => `briefs.${key}: placeholder '{${name}}' is not one forge fills`),
+    ];
 
     return problems;
+  }
+
+  private unknownPlaceholders(brief: string): string[] {
+    const filled: Set<string> = new Set(Pipelines.BRIEF_PLACEHOLDERS);
+    const names: string[] = [...brief.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
+    const unknown: string[] = names.filter((name) => !filled.has(name));
+    const once: string[] = this.unique(unknown);
+
+    return once;
   }
 
   private checkPrompt(name: string, { system_prompt }: Types.FileAgent): string[] {

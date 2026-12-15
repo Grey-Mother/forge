@@ -210,6 +210,9 @@ export const Pipelines = {
   PROBLEM_PREFIX: '- ',
   // NOTE: between an agent's system prompt and its role's brief in a run's instructions
   BRIEF_SEPARATOR: '\n\n',
+  // NOTE: a placeholder in a brief; forge fills only BRIEF_PLACEHOLDERS, so no other may reach an agent
+  PLACEHOLDER: /\{([a-z_]+)\}/g,
+  BRIEF_PLACEHOLDERS: ['station', 'max_rounds', 'check_count'],
 } as const;
 
 // NOTE: the station whose latest succeeded output a run of this station starts from
