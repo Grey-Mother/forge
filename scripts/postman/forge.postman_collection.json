@@ -15,20 +15,129 @@
           "  const run = open[open.length - 1];",
           "",
           "  pm.collectionVariables.set('ticket_id', t.id);",
+          "  pm.collectionVariables.set('ticket_key', t.key);",
           "  pm.collectionVariables.set('run_id', run ? run.id : '');",
+          "  pm.collectionVariables.set('run_station', run ? run.name : '');",
           "  pm.collectionVariables.set('gate_id', t.gate ? t.gate.id : '');",
           "  console.log(t.key + ': ' + t.status + ' at ' + t.station",
           "    + (run ? ', run ' + run.name + ' #' + run.attempt + ' ' + run.status : ', no open run')",
           "    + (t.gate ? ', gate ' + t.gate.kind + ' open' : ''));",
           "}",
           "",
+          "// NOTE: a ticket answers pipeline { id, config, version }: config and version as GET /v1/pipeline answered them",
+          "function checkPipeline(t) {",
+          "  const source = pm.collectionVariables.get('pipeline_source');",
+          "  const version = pm.collectionVariables.get('pipeline_version');",
+          "",
+          "  pm.expect(t.pipeline).to.be.an('object');",
+          "  pm.expect(Object.keys(t.pipeline)).to.have.members(['id', 'config', 'version']);",
+          "  pm.expect(t.pipeline.id).to.be.a('string');",
+          "  if (source) pm.expect(t.pipeline.config).to.equal(source);",
+          "  if (version) pm.expect(t.pipeline.version).to.equal(Number(version));",
+          "  ['pipeline_id', 'config_version', 'pipeline_source'].forEach((key) => pm.expect(t).to.not.have.property(key));",
+          "}",
+          "",
+          "const BRIEF = '\\n\\n## Your place in this run';",
+          "",
+          "// NOTE: one agent for the visualizer: its own system prompt, then the brief forge added",
+          "function agentView(agent, role) {",
+          "  const at = agent.system_prompt.lastIndexOf(BRIEF);",
+          "",
+          "  return {",
+          "    role,",
+          "    name: agent.name,",
+          "    title: agent.title,",
+          "    model: agent.model || 'the deployment default',",
+          "    skills: (agent.skills || []).map((skill) => skill.name).join(', ') || 'none',",
+          "    own: at < 0 ? agent.system_prompt : agent.system_prompt.slice(0, at),",
+          "    brief: at < 0 ? '' : agent.system_prompt.slice(at + 2),",
+          "  };",
+          "}",
+          "",
+          "const VIEW = [",
+          "  '<style>',",
+          "  'body { font-family: -apple-system, sans-serif; font-size: 13px; }',",
+          "  'section { border: 1px solid #ccc; border-radius: 6px; margin: 12px 0; padding: 8px 12px; }',",
+          "  'pre { white-space: pre-wrap; background: #f6f6f6; padding: 8px; margin: 6px 0; }',",
+          "  'pre.brief { background: #eef5ff; border-left: 3px solid #4a7fd6; }',",
+          "  '.role { text-transform: uppercase; color: #666; font-size: 11px; }',",
+          "  '</style>',",
+          "  '<h2>{{station}} run: max_rounds {{max_rounds}}</h2>',",
+          "  '<p>{{summary}}</p>',",
+          "  '{{#each agents}}',",
+          "  '<section>',",
+          "  '<div class=\"role\">{{role}}</div>',",
+          "  '<h3>{{title}} <code>{{name}}</code></h3>',",
+          "  '<p>Model: {{model}}. Skills: {{skills}}.</p>',",
+          "  '<div class=\"role\">system prompt</div>',",
+          "  '<pre>{{own}}</pre>',",
+          "  '<div class=\"role\">brief, filled in by forge</div>',",
+          "  '<pre class=\"brief\">{{brief}}</pre>',",
+          "  '</section>',",
+          "  '{{/each}}',",
+          "].join('\\n');",
+          "",
+          "// NOTE: a run's instructions: its station's agents that are on, each with its brief filled in",
+          "function checkInstructions(prompt) {",
+          "  const instructions = prompt.instructions || {};",
+          "  const work = instructions.work || {};",
+          "  const checks = instructions.checks || [];",
+          "  const advisors = instructions.advisors || [];",
+          "  const agents = [work, ...checks, ...advisors];",
+          "  const station = pm.collectionVariables.get('run_station');",
+          "  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');",
+          "  const summary = pm.collectionVariables.get('ticket_key') + ' ' + instructions.station + ' run: '",
+          "    + work.name + ' + ' + plural(checks.length, 'check') + ', ' + plural(advisors.length, 'advisor')",
+          "    + ', max_rounds ' + instructions.max_rounds;",
+          "",
+          "  pm.test('instructions are for the run\\'s station, ' + station, () => {",
+          "    pm.expect(instructions.station).to.equal(station);",
+          "    pm.expect(instructions.max_rounds).to.be.a('number');",
+          "  });",
+          "  pm.test('the worker has its fields and its brief', () => {",
+          "    ['name', 'title', 'description', 'skills', 'system_prompt'].forEach((key) => pm.expect(work).to.have.property(key));",
+          "    pm.expect(work.system_prompt).to.include('## Your place in this run');",
+          "  });",
+          "  pm.test('no agent carries enabled, and an empty list is left out', () => {",
+          "    agents.forEach((agent) => pm.expect(agent).to.not.have.property('enabled'));",
+          "    if ('checks' in instructions) pm.expect(instructions.checks).to.not.be.empty;",
+          "    if ('advisors' in instructions) pm.expect(instructions.advisors).to.not.be.empty;",
+          "  });",
+          "  pm.test('forge filled {station}, {max_rounds} and {check_count}; the agent\\'s placeholders stay', () => {",
+          "    agents.forEach((agent) => pm.expect(agent.system_prompt).to.not.match(/\\{(station|max_rounds|check_count)\\}/));",
+          "    pm.expect(work.system_prompt).to.include('{report_file}').and.to.include('{round}');",
+          "  });",
+          "  pm.test('each check says it is one of ' + checks.length + ' checks', () => {",
+          "    checks.forEach((check) => pm.expect(check.system_prompt).to.include('one of ' + checks.length + ' checks'));",
+          "  });",
+          "",
+          "  console.log(summary);",
+          "  pm.visualizer.set(VIEW, {",
+          "    station: instructions.station,",
+          "    max_rounds: instructions.max_rounds,",
+          "    summary,",
+          "    agents: [",
+          "      agentView(work, 'work'),",
+          "      ...checks.map((check) => agentView(check, 'check')),",
+          "      ...advisors.map((advisor) => agentView(advisor, 'advise')),",
+          "    ],",
+          "  });",
+          "}",
+          "",
           "let json;",
           "try { json = pm.response.json(); } catch (e) { json = undefined; }",
           "",
-          "if (json && Array.isArray(json.stations)) saveTicket(json);",
+          "const path = pm.request.url.getPath();",
+          "const isTicket = json && Array.isArray(json.stations) && typeof json.key === 'string';",
+          "",
+          "if (isTicket) saveTicket(json);",
+          "if (isTicket && pm.response.code < 300) pm.test(json.key + ' answers pipeline { id, config, version }', () => checkPipeline(json));",
+          "if (json && Array.isArray(json.data) && /\\/v1\\/tickets$/.test(path)) {",
+          "  pm.test('every listed ticket answers pipeline { id, config, version }', () => json.data.forEach(checkPipeline));",
+          "}",
+          "if (json && pm.response.code === 200 && /\\/prompt$/.test(path)) checkInstructions(json);",
           "if (json && json.description && pm.response.code >= 400) console.warn(pm.response.code + ': ' + json.description);",
           "",
-          "const path = pm.request.url.getPath();",
           "const movesTicket = (pm.request.method === 'PATCH' && /\\/(runs|gates)\\//.test(path)) || /\\/hooks\\/github/.test(path);",
           "// NOTE: the Ticket to done steps (named \"01 ...\") read the ticket in a step of their own",
           "const inFlow = /^\\d{2} /.test(pm.info.requestName);",
@@ -82,15 +191,78 @@
     {
       "key": "task_json",
       "value": "\"\""
+    },
+    {
+      "key": "ticket_key",
+      "value": ""
+    },
+    {
+      "key": "run_station",
+      "value": ""
+    },
+    {
+      "key": "pipeline_source",
+      "value": ""
+    },
+    {
+      "key": "pipeline_version",
+      "value": ""
     }
   ],
   "item": [
     {
       "name": "Ticket to done (run this folder)",
-      "description": "One click from a new ticket to done. Right-click this folder, **Run folder**, and keep the order. It uses the environment's `risk` and skips what that risk does not take:\n\n- R0: build, review, then forge merges. The pull request is fake, so the merge fails and a code_review gate opens; the GitHub merge finishes it.\n- R1: plan, build, review, code_review gate, GitHub merge.\n- R2 / R3: plan, plan_approval gate, build, review, code_review gate, GitHub merge.\n\nAfter each move a check says where the ticket is, so the run reads as the ticket's journey. The last step checks it is done at deploy, its pull request merged, every run succeeded and its plan attached as a Claude artifact. Forge must run with `./loadEnv.sh local` (the hook's secret) and no controller listening.",
+      "description": "One click from a new ticket to done. Right-click this folder, **Run folder**, and keep the order. It uses the environment's `risk` and skips what that risk does not take:\n\n- R0: build, review, then forge merges. The pull request is fake, so the merge fails and a code_review gate opens; the GitHub merge finishes it.\n- R1: plan, build, review, code_review gate, GitHub merge.\n- R2 / R3: plan, plan_approval gate, build, review, code_review gate, GitHub merge.\n\nIt first reads the pipeline, so every ticket read checks the ticket's `pipeline` against it. Each get-prompt step checks the run's compiled `instructions`; open its **Visualize** tab to read each agent's system prompt. After each move a check says where the ticket is, so the run reads as the ticket's journey. The last step checks it is done at deploy, its pull request merged, every run succeeded and its plan attached as a Claude artifact. Forge must run with `./loadEnv.sh local` (the hook's secret) and no controller listening.",
       "item": [
         {
-          "name": "01 Submit ticket",
+          "name": "01 Pipeline: get",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const p = pm.response.json();",
+                  "",
+                  "pm.test('the stations are plan, build, review, deploy', () => {",
+                  "  pm.expect(p.stations.map((station) => station.key)).to.eql(['plan', 'build', 'review', 'deploy']);",
+                  "});",
+                  "pm.test('the briefs are work, check and advise', () => {",
+                  "  pm.expect(Object.keys(p.briefs)).to.have.members(['work', 'check', 'advise']);",
+                  "});",
+                  "pm.test('version and source are set', () => {",
+                  "  pm.expect(p.version).to.be.a('number');",
+                  "  pm.expect(p.source).to.match(/^[a-f0-9]{64}$/);",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('pipeline_source', p.source);",
+                  "pm.collectionVariables.set('pipeline_version', p.version);",
+                  "console.log('pipeline ' + p.source.slice(0, 12) + ', version ' + p.version + ': '",
+                  "  + p.stations.map((s) => s.key + ' (' + (s.checks || []).length + ' checks, ' + (s.advisors || []).length + ' advisors)').join(', '));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/pipeline",
+            "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `source` and `version`, which every ticket read then checks against the ticket's `pipeline`."
+          }
+        },
+        {
+          "name": "02 Submit ticket",
           "event": [
             {
               "listen": "prerequest",
@@ -153,7 +325,7 @@
           }
         },
         {
-          "name": "02 Plan: prepare, read the ticket's artifacts",
+          "name": "03 Plan: prepare, read the ticket's artifacts",
           "event": [
             {
               "listen": "prerequest",
@@ -199,7 +371,7 @@
           }
         },
         {
-          "name": "03 Plan: get prompt",
+          "name": "04 Plan: get prompt",
           "event": [
             {
               "listen": "prerequest",
@@ -237,7 +409,7 @@
           }
         },
         {
-          "name": "04 Plan: report running",
+          "name": "05 Plan: report running",
           "event": [
             {
               "listen": "prerequest",
@@ -282,7 +454,7 @@
           }
         },
         {
-          "name": "05 Plan: report succeeded",
+          "name": "06 Plan: report succeeded",
           "event": [
             {
               "listen": "prerequest",
@@ -342,7 +514,7 @@
           }
         },
         {
-          "name": "06 Plan artifact: get by id",
+          "name": "07 Plan artifact: get by id",
           "event": [
             {
               "listen": "prerequest",
@@ -389,7 +561,7 @@
           }
         },
         {
-          "name": "07 Ticket: get (after plan, with the plan artifact)",
+          "name": "08 Ticket: get (after plan, with the plan artifact)",
           "event": [
             {
               "listen": "prerequest",
@@ -440,7 +612,7 @@
           }
         },
         {
-          "name": "08 Plan gate: approve",
+          "name": "09 Plan gate: approve",
           "event": [
             {
               "listen": "prerequest",
@@ -489,7 +661,7 @@
           }
         },
         {
-          "name": "09 Ticket: get (after the plan gate)",
+          "name": "10 Ticket: get (after the plan gate)",
           "event": [
             {
               "listen": "prerequest",
@@ -533,7 +705,7 @@
           }
         },
         {
-          "name": "10 Build: prepare, read the ticket's artifacts",
+          "name": "11 Build: prepare, read the ticket's artifacts",
           "event": [
             {
               "listen": "test",
@@ -570,7 +742,7 @@
           }
         },
         {
-          "name": "11 Build: get prompt",
+          "name": "12 Build: get prompt",
           "event": [
             {
               "listen": "test",
@@ -599,7 +771,7 @@
           }
         },
         {
-          "name": "12 Build: report running",
+          "name": "13 Build: report running",
           "event": [
             {
               "listen": "test",
@@ -635,7 +807,7 @@
           }
         },
         {
-          "name": "13 Build: report succeeded",
+          "name": "14 Build: report succeeded",
           "event": [
             {
               "listen": "test",
@@ -671,7 +843,7 @@
           }
         },
         {
-          "name": "14 Ticket: get (after build, with its pull request)",
+          "name": "15 Ticket: get (after build, with its pull request)",
           "event": [
             {
               "listen": "test",
@@ -713,7 +885,7 @@
           }
         },
         {
-          "name": "15 Review: prepare, read the ticket's artifacts",
+          "name": "16 Review: prepare, read the ticket's artifacts",
           "event": [
             {
               "listen": "test",
@@ -750,7 +922,7 @@
           }
         },
         {
-          "name": "16 Review: get prompt",
+          "name": "17 Review: get prompt",
           "event": [
             {
               "listen": "test",
@@ -779,7 +951,7 @@
           }
         },
         {
-          "name": "17 Review: report running",
+          "name": "18 Review: report running",
           "event": [
             {
               "listen": "test",
@@ -815,7 +987,7 @@
           }
         },
         {
-          "name": "18 Review: report approve",
+          "name": "19 Review: report approve",
           "event": [
             {
               "listen": "test",
@@ -851,7 +1023,7 @@
           }
         },
         {
-          "name": "19 Ticket: get (after review)",
+          "name": "20 Ticket: get (after review)",
           "event": [
             {
               "listen": "test",
@@ -886,7 +1058,7 @@
           }
         },
         {
-          "name": "20 GitHub: pull request merged",
+          "name": "21 GitHub: pull request merged",
           "event": [
             {
               "listen": "prerequest",
@@ -936,7 +1108,7 @@
           }
         },
         {
-          "name": "21 Ticket: get (done)",
+          "name": "22 Ticket: get (done)",
           "event": [
             {
               "listen": "test",
@@ -1014,6 +1186,53 @@
             ],
             "url": "{{base_url}}/health",
             "description": ""
+          }
+        },
+        {
+          "name": "Pipeline: get",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const p = pm.response.json();",
+                  "",
+                  "pm.test('the stations are plan, build, review, deploy', () => {",
+                  "  pm.expect(p.stations.map((station) => station.key)).to.eql(['plan', 'build', 'review', 'deploy']);",
+                  "});",
+                  "pm.test('the briefs are work, check and advise', () => {",
+                  "  pm.expect(Object.keys(p.briefs)).to.have.members(['work', 'check', 'advise']);",
+                  "});",
+                  "pm.test('version and source are set', () => {",
+                  "  pm.expect(p.version).to.be.a('number');",
+                  "  pm.expect(p.source).to.match(/^[a-f0-9]{64}$/);",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('pipeline_source', p.source);",
+                  "pm.collectionVariables.set('pipeline_version', p.version);",
+                  "console.log('pipeline ' + p.source.slice(0, 12) + ', version ' + p.version + ': '",
+                  "  + p.stations.map((s) => s.key + ' (' + (s.checks || []).length + ' checks, ' + (s.advisors || []).length + ' advisors)').join(', '));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/pipeline",
+            "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `source` and `version`, which every ticket read then checks against the ticket's `pipeline`."
           }
         }
       ]
