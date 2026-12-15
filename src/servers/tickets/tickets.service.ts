@@ -1930,11 +1930,13 @@ export class TicketsService {
 
     if (!this.isEnded(status)) throw new BadRequestError('A running report cannot have usage');
 
-    const { model, input_tokens, output_tokens, reasoning_tokens }: Types.ReportedUsage = usage;
+    const { input_tokens, output_tokens, reasoning_tokens }: Types.ReportedUsage = usage;
     const { cache_read_tokens, cache_write_tokens, cost }: Types.ReportedUsage = usage;
+    const { model: reportedModel = Constants.Common.EMPTY_STRING }: Types.ReportedUsage = usage;
+    const model: string = stripNul(reportedModel);
 
     const columns: Types.RunUsage = {
-      ...(model && { model: stripNul(model) }),
+      ...(model && { model }),
       input_tokens,
       output_tokens,
       reasoning_tokens,

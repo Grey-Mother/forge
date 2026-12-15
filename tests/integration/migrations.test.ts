@@ -87,8 +87,10 @@ describe('Migration 0001_runs on a database with runs', function () {
   });
 
   it('should rename stations to runs', async function () {
-    expect(await scratch.hasTable('stations')).toBe(false);
-    expect(await scratch.hasTable('runs')).toBe(true);
+    const hasStations: boolean = await scratch.hasTable('stations');
+    const hasRuns: boolean = await scratch.hasTable('runs');
+
+    expect({ hasStations, hasRuns }).toEqual({ hasStations: false, hasRuns: true });
   });
 
   it('should keep every run with its ticket key, fill in the cost from its output and finished for ended runs', async function () {
@@ -104,8 +106,10 @@ describe('Migration 0001_runs on a database with runs', function () {
       started: null,
     };
 
+    const rows: Record<string, unknown>[] = await scratch.listRuns();
+
     // NOTE: pg answers bigint and numeric as strings
-    expect(await scratch.listRuns()).toEqual([
+    expect(rows).toEqual([
       {
         ...ended,
         name: 'plan',

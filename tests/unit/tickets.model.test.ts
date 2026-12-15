@@ -4,7 +4,7 @@ import { Postgres } from '../../src/integrations/postgres';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 
-// env.ts hard-exits when a var is missing (no .env in CI).
+// NOTE: env.ts hard-exits when a var is missing (no .env in CI)
 vi.mock('../../src/helpers/env', () => ({ env: { TICKET_KEY_PREFIX: 'GM' } }));
 
 describe('When the model maps a run to its station record', function () {
@@ -37,8 +37,9 @@ describe('When the model maps a run to its station record', function () {
     { name: 'no cost', cost_usd: null, expected: {} },
   ])('should map a run with $name', function ({ cost_usd, expected }) {
     const { id, name, status, attempt }: RunColumns = row;
+    const record: StationRecord = toRecord({ ...row, cost_usd });
 
-    expect(toRecord({ ...row, cost_usd })).toStrictEqual({
+    expect(record).toStrictEqual({
       id,
       name,
       status,

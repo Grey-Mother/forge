@@ -1,5 +1,5 @@
-import { Common } from '../../src/helpers/constants';
 import { QueryResult, QueryResultRow, Client } from 'pg';
+import { Common } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -51,12 +51,14 @@ export class ScratchDatabase {
 
   // NOTE: a ticket as 0000 stores it
   async insertTicket(id: string, key: string, now: number): Promise<void> {
+    const pipelineId: string = randomUUID();
+
     await this.query(
       `INSERT INTO tickets (id, key, title, description, type, status, origin, repositories, tags,
         dod, pipeline_id, user_id, station, auto_approve, created, modified)
       VALUES ($1, $2, 'Title', '', 'chore', 'in_progress', 'api', '{}', '{}', '{}', $3, 'user',
         'plan', false, $4, $4)`,
-      [id, key, randomUUID(), now],
+      [id, key, pipelineId, now],
     );
   }
 

@@ -164,6 +164,7 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
         status: 'succeeded',
         usage,
       });
+
       const before: Ticket = await getTicket();
 
       const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
@@ -172,8 +173,10 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
         { status: 'succeeded', usage: { ...usage, cost: 9 } },
       );
 
+      const after: Ticket = await getTicket();
+
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: first });
-      expect(await getTicket()).toEqual(before);
+      expect(after).toEqual(before);
     });
   });
 
@@ -223,11 +226,13 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
           report,
         );
 
+        const after: Ticket = await getTicket();
+
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.BAD_REQUEST,
           body: { description },
         });
-        expect(await getTicket()).toEqual(ticket);
+        expect(after).toEqual(ticket);
       },
     );
   });
