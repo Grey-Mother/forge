@@ -398,6 +398,16 @@ export class TicketsModel {
     return run;
   }
 
+  // NOTE: a deleted ticket's open runs end failed, so the runs it leaves behind all have an end
+  async failOpenRuns(ticketId: string, reason: string): Promise<void> {
+    const now: number = Date.now();
+
+    await this.db
+      .update(runs)
+      .set({ status: 'failed', reason, finished: now, modified: now })
+      .where(and(eq(runs.ticket_id, ticketId), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])));
+  }
+
   // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
   async getRunOutcome(runId: string): Promise<Types.RunOutcome> {
     const [outcome]: Types.RunOutcome[] = await this.db

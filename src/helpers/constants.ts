@@ -161,6 +161,7 @@ export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
   INVALID_CODE_OUTPUT: 'invalid code output',
+  TICKET_DELETED: 'ticket deleted',
 } as const;
 
 // NOTE: why a build run's pull requests are refused; logged, and the run fails as invalid code output

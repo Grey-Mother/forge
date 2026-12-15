@@ -355,8 +355,17 @@ describe('When listing tickets', function () {
 });
 
 describe('When deleting a ticket', function () {
-  const deleteById = vi.fn();
-  const ticketsModel = { deleteById } as unknown as TicketsModel;
+  const getByIdForUpdate: Mock = vi.fn();
+  const failOpenRuns: Mock = vi.fn();
+  const deleteById: Mock = vi.fn();
+  const locked: object = { getByIdForUpdate, failOpenRuns, deleteById };
+
+  // NOTE: runs the work with the mocks, as the model bound to the transaction
+  const transaction: Mock = vi.fn((work: (model: TicketsModel) => unknown) =>
+    work(locked as TicketsModel),
+  );
+
+  const ticketsModel: TicketsModel = { transaction } as unknown as TicketsModel;
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
@@ -364,29 +373,50 @@ describe('When deleting a ticket', function () {
     {} as GitHubClient,
   );
 
-  let ticketId: string;
+  let ticket: PipelineTicket;
 
   beforeEach(function () {
-    vi.resetAllMocks();
+    vi.clearAllMocks();
 
-    ticketId = randomUUID();
+    ticket = buildPipelineTicket({ stations: [buildRun({ status: 'running' })] });
+
+    getByIdForUpdate.mockResolvedValue(ticket);
+    deleteById.mockResolvedValue(true);
+  });
+
+  it('should lock the ticket, fail its open runs with reason ticket deleted, then delete it', async function () {
+    await expect(ticketsService.deleteTicketById(ticket.id)).resolves.toBeUndefined();
+
+    const [lockOrder]: number[] = getByIdForUpdate.mock.invocationCallOrder;
+    const [failOrder]: number[] = failOpenRuns.mock.invocationCallOrder;
+    const [deleteOrder]: number[] = deleteById.mock.invocationCallOrder;
+
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(getByIdForUpdate).toHaveBeenCalledExactlyOnceWith(ticket.id, false);
+    expect(failOpenRuns).toHaveBeenCalledExactlyOnceWith(ticket.id, 'ticket deleted');
+    expect(deleteById).toHaveBeenCalledExactlyOnceWith(ticket.id);
+    expect(lockOrder).toBeLessThan(failOrder);
+    expect(failOrder).toBeLessThan(deleteOrder);
   });
 
   it('should let a database error reach the caller', async function () {
     const err: Error = new Error('connection terminated');
     deleteById.mockRejectedValue(err);
 
-    await expect(ticketsService.deleteTicketById(ticketId)).rejects.toBe(err);
+    await expect(ticketsService.deleteTicketById(ticket.id)).rejects.toBe(err);
 
-    expect(deleteById).toHaveBeenCalledWith(ticketId);
+    expect(deleteById).toHaveBeenCalledWith(ticket.id);
   });
 
-  it('should reject with NotFoundError when no ticket was deleted', async function () {
-    deleteById.mockResolvedValue(false);
+  it('should reject with NotFoundError and change nothing when the ticket does not exist', async function () {
+    getByIdForUpdate.mockResolvedValue(undefined);
 
-    await expect(ticketsService.deleteTicketById(ticketId)).rejects.toEqual(
-      new NotFoundError(`Ticket '${ticketId}' does not exist`),
+    await expect(ticketsService.deleteTicketById(ticket.id)).rejects.toEqual(
+      new NotFoundError(`Ticket '${ticket.id}' does not exist`),
     );
+
+    expect(failOpenRuns).not.toHaveBeenCalled();
+    expect(deleteById).not.toHaveBeenCalled();
   });
 });
 

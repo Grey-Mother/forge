@@ -63,8 +63,22 @@ export class TicketsService {
     return list;
   }
 
+  // NOTE: under the ticket's lock, so no run opens between failing its open runs and the delete
   async deleteTicketById(ticketId: string): Promise<void> {
-    const deleted: boolean = await this.ticketsModel.deleteById(ticketId);
+    const deleted: boolean = await this.ticketsModel.transaction(async (model) => {
+      const ticket: Types.PipelineTicket | undefined = await model.getByIdForUpdate(
+        ticketId,
+        false,
+      );
+
+      if (!ticket) return false;
+
+      await model.failOpenRuns(ticketId, Constants.RunReasons.TICKET_DELETED);
+
+      const isDeleted: boolean = await model.deleteById(ticketId);
+
+      return isDeleted;
+    });
 
     if (!deleted) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
   }
