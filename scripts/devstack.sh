@@ -130,10 +130,13 @@ run_app_if_needed() {
 
   echo "ℹ️  Running container with .env file..."
 
+  # The image holds no pipeline file: the repo's one is mounted where .env's PIPELINE_CONFIG_PATH
+  # points, relative to the image's /app.
   docker run -d \
     --name "$APP_NAME" \
     --env-file "$ENV_FILE" \
     --network host \
+    --volume "$BASE_DIR/../chart/forge/pipeline.json:/app/$PIPELINE_CONFIG_PATH:ro" \
     "$DOCKER_IMAGE"
 
   if [ $? -eq 0 ]; then

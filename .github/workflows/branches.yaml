@@ -227,6 +227,45 @@ jobs:
             echo "::error::extraIngress must not stand in for the ingress controller peer: it would drop GitHub's deliveries."
             exit 1
           fi
+      - name: Mounts the pipeline from its own ConfigMap, or from pipeline.existingConfigMap
+        run: |
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 \
+            --show-only templates/pipeline-configmap.yaml > configmap.yaml
+          # The file as the pod reads it: the ConfigMap's pipeline.json, without the YAML indent.
+          sed -n '/^  pipeline.json: |$/,$p' configmap.yaml | sed '1d; s/^    //' > mounted.json
+          if ! cmp mounted.json chart/forge/pipeline.json; then
+            echo "::error::The ConfigMap must hold chart/forge/pipeline.json unchanged."
+            exit 1
+          fi
+          checksum=$(sha256sum chart/forge/pipeline.json | cut -d' ' -f1)
+          if ! grep -q "^        checksum/pipeline: $checksum$" rendered.yaml; then
+            echo "::error::The pods must carry checksum/pipeline, the sha256 of pipeline.json, so a change restarts them."
+            exit 1
+          fi
+          mount() {
+            grep -A3 '^            - name: pipeline$' "$1" | tr -s ' \n' ' '
+          }
+          expected=' - name: pipeline mountPath: /etc/forge/pipeline.json subPath: pipeline.json readOnly: true '
+          if [ "$(mount rendered.yaml)" != "$expected" ]; then
+            echo "::error::The pipeline must be mounted read-only at /etc/forge/pipeline.json, got: $(mount rendered.yaml)"
+            exit 1
+          fi
+          if ! grep -A2 '^        - name: pipeline$' rendered.yaml | grep -q '^            name: forge-pipeline$'; then
+            echo "::error::By default the pods must mount the chart's ConfigMap, forge-pipeline."
+            exit 1
+          fi
+          helm template forge chart/forge --set kafka.brokers=kafka:9092 \
+            --set pipeline.existingConfigMap=my-pipeline > existing.yaml
+          if grep -q '^kind: ConfigMap' existing.yaml || grep -q 'checksum/pipeline' existing.yaml; then
+            echo "::error::With pipeline.existingConfigMap the chart must render no ConfigMap and no checksum of its own file."
+            exit 1
+          fi
+          if [ "$(mount existing.yaml)" != "$expected" ] ||
+            ! grep -A2 '^        - name: pipeline$' existing.yaml | grep -q '^            name: my-pipeline$'; then
+            echo "::error::With pipeline.existingConfigMap the pods must mount that ConfigMap at /etc/forge/pipeline.json."
+            exit 1
+          fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 \
