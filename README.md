@@ -23,7 +23,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records and artifacts; `404` when it does not exist
-- `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
+- `DELETE /v1/tickets/:id`: Delete a ticket with its gate records and its links to artifacts, keeping its runs (an open one ends `failed`); `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from (agent pod)
@@ -83,7 +83,10 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   so a person fixes the pull requests by hand and merges them, and the GitHub hook finishes the
   ticket. At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
-  `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
+  `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
+  and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
+- **Cost:** `cost_usd` on the ticket (get and list) is the sum of its runs' `cost_usd` in US dollars,
+  `0` when none has one. The list reads it in the page's query, not once per ticket.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
   and combine with AND. `sort` is `-created` (default), `created`, `-modified` or `modified`, with
   ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
@@ -211,8 +214,16 @@ plan, build and review stations). The pod only reports on that run:
   `name`, `attempt`, `status`, `error` (its stored reason, or `null`), `result` (the `result` of
   its output document as sent, except that each `result.artifacts` item is the artifact as saved:
   `id`, `type`, `name`, `url`; for a reused url, the saved artifact's values, not the report's; or
-  `null` while it has none) and `created`/`modified`. A report that
-  changes nothing answers the run as it is stored.
+  `null` while it has none), `cost_usd` when the run has a cost, and `created`/`modified`. A report
+  that changes nothing answers the run as it is stored.
+- **Usage:** a report that ends the run may carry the agent's `usage`: `model`, `input_tokens`,
+  `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens` and `cost` (US
+  dollars), checked by the contract (`cost` a number >= 0, the token counts integers >= 0, other
+  fields allowed). Forge stores them on the run, `cost` as `cost_usd`. A malformed `usage`, or one on
+  a `running` report, is a `400` and the run stays open. A failed or incomplete run's cost counts too.
+- **Job name and times:** any report may send `job_name` (the agent's Job); the first one is kept.
+  Forge's own clock sets the run's `started` when its `running` report is recorded and `finished`
+  when the report that ends it is, or when the sweep times it out.
 - **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
   carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules
   of `POST /v1/artifacts`. Example:
@@ -748,19 +759,21 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                             | Notes                                                                                                                                 |
-| ------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                | `key` is unique. No foreign keys to projects yet.                                                                                     |
-| `runs`             | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                |
-| `gates`            | One row per human decision point on a ticket      | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                      |
-| `artifacts`        | One row per artifact                              | `url` is unique.                                                                                                                      |
-| `ticket_artifacts` | One row per link between a ticket and an artifact | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`. |
+| Table              | Holds                                                                                                                                   | Notes                                                                                                                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tickets`          | One row per ticket                                                                                                                      | `key` is unique. No foreign keys to projects yet.                                                                                                                                                      |
+| `runs`             | One row per run (attempt of a station), with its job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`; index on `finished`. |
+| `gates`            | One row per human decision point on a ticket                                                                                            | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                       |
+| `artifacts`        | One row per artifact                                                                                                                    | `url` is unique.                                                                                                                                                                                       |
+| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                       | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                  |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
-Deleting a ticket is a hard delete of its row; `runs.ticket_id`, `gates.ticket_id`,
-`pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its run,
-gate, pull request and link rows go in the same statement. A deleted ticket's key
+Deleting a ticket is a hard delete of its row, under its lock. Its runs stay, so the month's spend
+never drops: first its open runs (`requested`, `running`) end `failed` with reason `ticket deleted`,
+then `runs.ticket_id` is `ON DELETE SET NULL` and `runs.ticket_key` keeps its key. `gates.ticket_id`,
+`pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its gate,
+pull request and link rows go in the same statement. A deleted ticket's key
 number is not reused.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
