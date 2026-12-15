@@ -440,6 +440,135 @@ describe('When getting the prompt of a run', function () {
       new NotFoundError(`Run '${runId}' does not exist`),
     );
   });
+
+  describe('When the build run follows a succeeded one (a fix run)', function () {
+    const branch: string = 'agent/1f0c';
+    const repo: string = 'Grey-Mother/forge';
+    const url: string = `https://github.com/${repo}/pull/7`;
+    const comment: string = 'Keep the flag in the admin panel.';
+    const planOutput: Record<string, unknown> = {
+      status: 'succeeded',
+      task: 'The plan task',
+      result: { repos: [{ repo, access: 'write' }], plan_md: '# Plan' },
+    };
+    const pullRequests: Ticket['pull_requests'] = [
+      { repo, number: 7, url },
+      { repo: 'Grey-Mother/agent', number: 3, url: 'https://x/3', merged: '2026-12-15T00:00:00Z' },
+    ];
+    let built: StationRecord;
+    let run: StationRecord;
+
+    // NOTE: the outputs the model answers by station; build's carries the pull requests' branch
+    function outputs(plan?: Record<string, unknown>, build?: Record<string, unknown>): void {
+      const byStation: Record<string, Record<string, unknown> | undefined> = { plan, build };
+
+      model.getLatestSucceededOutput.mockImplementation((_id: string, name: string) =>
+        Promise.resolve(byStation[name]),
+      );
+    }
+
+    function fixPromptOf(changes: Partial<Ticket> = {}): Promise<RunPrompt> {
+      const read: Ticket = {
+        ...ticket,
+        pull_requests: pullRequests,
+        ...changes,
+        stations: [built, run],
+      };
+      const ctx: Context = requestFor(read, run.id);
+      const prompt: Promise<RunPrompt> = ticketsService.getRunPrompt(ctx);
+
+      return prompt;
+    }
+
+    beforeEach(function () {
+      built = buildRun({ name: 'build', status: 'succeeded', attempt: 1 });
+      run = buildRun({ name: 'build', status: 'requested', attempt: 2 });
+    });
+
+    it('should give the plan output with the comment in its task and result.fix', async function () {
+      const expected: RunPrompt = {
+        ...planOutput,
+        task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
+        result: {
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+        },
+      };
+
+      outputs(planOutput, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockResolvedValue({ comment });
+
+      const prompt: RunPrompt = await fixPromptOf();
+
+      expect(prompt).toEqual(expected);
+      expect(model.getLatestGate).toHaveBeenCalledWith(
+        ticket.id,
+        'code_review',
+        'changes_requested',
+      );
+    });
+
+    it('should keep the task when the code review has no comment', async function () {
+      const expected: RunPrompt = {
+        ...planOutput,
+        result: {
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+        },
+      };
+
+      outputs(planOutput, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockResolvedValue({});
+
+      const prompt: RunPrompt = await fixPromptOf();
+
+      expect(prompt).toEqual(expected);
+    });
+
+    it('should give an R0 ticket, which skipped plan, the task and result.fix', async function () {
+      const expected: RunPrompt = {
+        task: `${task}\n\n## Changes requested at code review\n\n${comment}`,
+        result: { fix: { branch, pull_requests: [{ repo, url }] } },
+      };
+
+      outputs(undefined, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockImplementation((_id: string, kind: string) =>
+        Promise.resolve(kind === 'code_review' ? { comment } : undefined),
+      );
+
+      const prompt: RunPrompt = await fixPromptOf({ risk: { level: 'R0' } });
+
+      expect(prompt).toEqual(expected);
+    });
+
+    it.each([
+      {
+        name: 'the build output has no branch',
+        build: { status: 'succeeded', result: {} },
+        pulls: pullRequests,
+        problem: 'no branch',
+      },
+      {
+        name: 'every pull request is merged',
+        build: { status: 'succeeded', result: { branch } },
+        pulls: [{ repo, number: 7, url, merged: '2026-12-15T00:00:00Z' }],
+        problem: 'no unmerged pull request',
+      },
+    ])('should answer not found and log when $name', async function ({ build, pulls, problem }) {
+      outputs(planOutput, build);
+
+      await expect(fixPromptOf({ pull_requests: pulls })).rejects.toEqual(
+        new NotFoundError(`Run '${run.id}' has no fix input: ${problem}`),
+      );
+
+      expect(logger.error).toHaveBeenCalledWith(
+        { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, problem },
+        'A fix run has no input',
+      );
+    });
+  });
 });
 
 describe("When compiling a run's instructions from the chart's pipeline.yaml", function () {

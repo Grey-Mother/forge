@@ -1283,6 +1283,22 @@ describe('TicketsOrchestrator', function () {
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'plan', 4);
     });
 
+    it('should retry a fix run that fails after a succeeded build, as its first failure', async function () {
+      const runs: Run[] = [
+        buildRun({ name: 'build', status: 'failed', attempt: 1 }),
+        buildRun({ name: 'build', status: 'succeeded', attempt: 2 }),
+        buildRun({ name: 'review', status: 'succeeded', attempt: 1 }),
+        buildRun({ name: 'build', status: 'running', attempt: 3 }),
+      ];
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: runs });
+
+      reads(ticket);
+
+      await report(ticket, runs[3], { status: 'failed' });
+
+      expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 4);
+    });
+
     it('should open plan_approval and publish nothing when plan succeeds on R2', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
@@ -2076,9 +2092,9 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
-    // NOTE: unreachable over the API: a ticket with a succeeded build run is always at review
+    // NOTE: unreachable over the API: a ticket with a succeeded build run is never back at plan
     it('should log a merge the ticket cannot take, record the pull request merged and not throw', async function () {
-      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'build' });
+      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'plan' });
 
       await expect(orchestrator.mergedOnGitHub(context, merged)).resolves.toBeUndefined();
 
@@ -2091,7 +2107,7 @@ describe('TicketsOrchestrator', function () {
           ticket_id: ticket.id,
           ticket_key: ticket.key,
           status: 'in_progress',
-          station: 'build',
+          station: 'plan',
         },
         'Refused a pull request merged on GitHub that the ticket cannot take',
       );

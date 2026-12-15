@@ -368,6 +368,31 @@ export interface PlanRunPrompt {
   task: string;
 }
 
+// NOTE: the part of a build run's output a fix run reads: the branch its pull requests are on
+export const fixSourceSchema = z
+  .object({ result: z.object({ branch: z.string() }).loose() })
+  .loose();
+
+export type FixSource = z.infer<typeof fixSourceSchema>;
+
+// NOTE: what a fix run starts from, as the first build run got it: the plan's output, or the task on R0
+export const fixBaseSchema = z
+  .object({ task: z.string(), result: z.record(z.string(), z.unknown()).optional() })
+  .loose();
+
+export type FixBase = z.infer<typeof fixBaseSchema>;
+
+export type FixPullRequest = Pick<TicketPullRequest, 'repo' | 'url'>;
+
+// NOTE: mirrors the code agent's fix mode: push to this branch and fix these pull requests
+export interface FixInput {
+  branch: string;
+  pull_requests: FixPullRequest[];
+}
+
+// NOTE: what a build run after a succeeded one starts from: its base, the review's changes, and result.fix
+export type FixRunPrompt = FixBase & { result: { fix: FixInput } };
+
 // NOTE: the run's plan, from the ticket's pipeline: its station's agents that are on, each system prompt followed by its brief
 export interface RunInstructions {
   station: StationKey;

@@ -143,6 +143,7 @@ export const Tickets = {
   TITLE_PREFIX: '# ',
   DOD_HEADING: '## Done when',
   CHANGES_HEADING: '## Changes requested on the last plan',
+  REVIEW_CHANGES_HEADING: '## Changes requested at code review',
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
   NEWLINE: '\n',

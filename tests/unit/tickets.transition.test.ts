@@ -288,12 +288,16 @@ describe('When moving a ticket through the pipeline', function () {
         input: { type: 'gate_decided', kind: 'code_review', decision: 'approved' },
         expected: merging(reviewGate),
       },
-      {
-        name: 'a code review with changes requested keeps waiting',
-        state: reviewGate,
-        input: { type: 'gate_decided', kind: 'code_review', decision: 'changes_requested' },
-        expected: waiting(reviewGate),
-      },
+      ...RISKS.map((risk) => ({
+        name: `a code review with changes requested on ${risk ?? 'no risk'} requests a fix build`,
+        state: at('review', risk, 'waiting'),
+        input: {
+          type: 'gate_decided',
+          kind: 'code_review',
+          decision: 'changes_requested',
+        } as const,
+        expected: requested(at('review', risk, 'waiting'), 'build'),
+      })),
       {
         name: 'a rejected code review cancels the ticket and closes its pull requests',
         state: reviewGate,
@@ -335,8 +339,20 @@ describe('When moving a ticket through the pipeline', function () {
         expected: done(at('review', 'R1', 'waiting')),
       },
       {
-        name: 'a ticket in progress at build is refused',
+        name: 'a ticket in progress at build (a fix round) is done at deploy',
         state: at('build', 'R1'),
+        input: { type: 'merged' },
+        expected: done(at('build', 'R1')),
+      },
+      {
+        name: 'a ticket waiting at build (a fix run that failed twice) is done at deploy',
+        state: at('build', 'R1', 'waiting'),
+        input: { type: 'merged' },
+        expected: done(at('build', 'R1', 'waiting')),
+      },
+      {
+        name: 'a ticket in progress at plan is refused',
+        state: at('plan', 'R1'),
         input: { type: 'merged' },
         expected: undefined,
       },

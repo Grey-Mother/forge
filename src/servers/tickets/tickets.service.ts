@@ -243,7 +243,7 @@ export class TicketsService {
     return sorted;
   }
 
-  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0); a review the build's
+  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0), or a fix; a review the build's
   private async getRunStart(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -256,20 +256,20 @@ export class TicketsService {
       return prompt;
     }
 
-    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
+    if (this.isFixRun(ticket, run)) {
+      const prompt: Types.FixRunPrompt = await this.getFixRunPrompt(context, ticket, run, pipeline);
 
-    if (output) return output;
+      return prompt;
+    }
 
-    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
-
-    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(
+    const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getContinuedRunPrompt(
       context,
       ticket,
       run,
       pipeline,
     );
 
-    return task;
+    return start;
   }
 
   // NOTE: a check or an advisor that is off does not run, so the run is not told about it
@@ -384,11 +384,7 @@ export class TicketsService {
       `${Constants.Tickets.TITLE_PREFIX}${title}`,
       description,
       `${Constants.Tickets.DOD_HEADING}${Constants.Tickets.SECTION_SEPARATOR}${items}`,
-      ...(changes?.comment
-        ? [
-            `${Constants.Tickets.CHANGES_HEADING}${Constants.Tickets.SECTION_SEPARATOR}${changes.comment}`,
-          ]
-        : []),
+      ...this.toChangesSection(Constants.Tickets.CHANGES_HEADING, changes),
     ];
 
     const prompt: Types.PlanRunPrompt = {
@@ -396,6 +392,117 @@ export class TicketsService {
     };
 
     return prompt;
+  }
+
+  // NOTE: the comment of a gate that asked for changes, under its heading; none without a comment
+  private toChangesSection(heading: string, changes?: GateRow): string[] {
+    const section: string[] = changes?.comment
+      ? [`${heading}${Constants.Tickets.SECTION_SEPARATOR}${changes.comment}`]
+      : [];
+
+    return section;
+  }
+
+  // NOTE: a build run after a succeeded one fixes that run's pull requests
+  private isFixRun(ticket: Types.Ticket, run: Types.StationRecord): boolean {
+    const isFix: boolean =
+      this.isBuild(run.name) &&
+      ticket.stations.some((built) => this.isBuild(built.name) && this.isSucceeded(built));
+
+    return isFix;
+  }
+
+  // NOTE: what the first build run got, plus the code review's comment in its task and result.fix
+  private async getFixRunPrompt(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+  ): Promise<Types.FixRunPrompt> {
+    const fix: Types.FixInput = await this.getFixInput(context, ticket, run);
+    const base: Types.FixBase = await this.getFixBase(context, ticket, run, pipeline);
+    const task: string = await this.getFixTask(ticket.id, base.task);
+    const prompt: Types.FixRunPrompt = { ...base, task, result: { ...base.result, fix } };
+
+    return prompt;
+  }
+
+  // NOTE: the branch of the latest succeeded build run and its pull requests not merged yet
+  private async getFixInput(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+  ): Promise<Types.FixInput> {
+    const output: Record<string, unknown> | undefined =
+      await this.ticketsModel.getLatestSucceededOutput(ticket.id, 'build');
+    const parsed: ZodSafeParseResult<Types.FixSource> = Types.fixSourceSchema.safeParse(output);
+    const pullRequests: Types.FixPullRequest[] = ticket.pull_requests
+      .filter(({ merged }) => !merged)
+      .map(({ repo, url }) => ({ repo, url }));
+
+    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no branch');
+
+    if (isEmpty(pullRequests)) throw this.toNoFix(context, ticket, run, 'no unmerged pull request');
+
+    const fix: Types.FixInput = { branch: parsed.data.result.branch, pull_requests: pullRequests };
+
+    return fix;
+  }
+
+  private async getFixBase(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+  ): Promise<Types.FixBase> {
+    const first: Types.PlanRunPrompt | Record<string, unknown> = await this.getContinuedRunPrompt(
+      context,
+      ticket,
+      run,
+      pipeline,
+    );
+
+    const parsed: ZodSafeParseResult<Types.FixBase> = Types.fixBaseSchema.safeParse(first);
+
+    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no task');
+
+    const base: Types.FixBase = parsed.data;
+
+    return base;
+  }
+
+  // NOTE: the first build run's task, plus what a person asked to change at the last code review
+  private async getFixTask(ticketId: string, task: string): Promise<string> {
+    const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
+      ticketId,
+      'code_review',
+      'changes_requested',
+    );
+
+    const sections: string[] = [
+      task,
+      ...this.toChangesSection(Constants.Tickets.REVIEW_CHANGES_HEADING, changes),
+    ];
+
+    const fixTask: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
+
+    return fixTask;
+  }
+
+  // NOTE: without a fix input the code agent would open new pull requests, so the run gets none
+  private toNoFix(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    problem: string,
+  ): NotFoundError {
+    const log: Types.LogFields = this.logFields(context, ticket);
+
+    logger.error({ ...log, run_id: run.id, problem }, 'A fix run has no input');
+
+    const error: NotFoundError = new NotFoundError(`Run '${run.id}' has no fix input: ${problem}`);
+
+    return error;
   }
 
   // NOTE: a run can get its prompt until it ends or its ticket is cancelled
@@ -408,6 +515,29 @@ export class TicketsService {
     if (this.isCancelled(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
 
     return run;
+  }
+
+  // NOTE: the previous station's output; the task for a build run without a plan (R0)
+  private async getContinuedRunPrompt(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+  ): Promise<Types.PlanRunPrompt | Record<string, unknown>> {
+    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
+
+    if (output) return output;
+
+    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
+
+    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(
+      context,
+      ticket,
+      run,
+      pipeline,
+    );
+
+    return task;
   }
 
   // NOTE: the latest succeeded output of the station this run builds on: plan for code, code for review
@@ -766,7 +896,6 @@ export class TicketsService {
     }
   }
 
-  // NOTE: changes requested on code review keeps waiting until fix rounds exist
   private onCodeReviewDecided(
     state: Types.PipelineState,
     decision: Types.GateDecision,
@@ -778,7 +907,7 @@ export class TicketsService {
         return next;
       }
       case 'changes_requested': {
-        const next: Types.Transition = this.wait(state);
+        const next: Types.Transition = this.requestRun(state, 'build');
 
         return next;
       }
@@ -795,13 +924,13 @@ export class TicketsService {
     }
   }
 
-  // NOTE: waiting at review too: a person may merge on GitHub instead of at the gate
+  // NOTE: waiting too, and at build during a fix round: a person may merge on GitHub instead of at the gate
   private onMerged(state: Types.PipelineState): Types.Transition | undefined {
-    const isAtReview: boolean =
-      this.isReview(state.station) &&
-      (this.isInProgress(state.status) || this.isWaiting(state.status));
+    const isAtStation: boolean = this.isReview(state.station) || this.isBuild(state.station);
+    const isMergeable: boolean =
+      isAtStation && (this.isInProgress(state.status) || this.isWaiting(state.status));
 
-    if (!isAtReview) return undefined;
+    if (!isMergeable) return undefined;
 
     const next: Types.Transition = this.done(state);
 
