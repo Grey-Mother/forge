@@ -1,8 +1,8 @@
 import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
-import { getRunStation } from '../utils/pipeline';
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getRunStation } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';

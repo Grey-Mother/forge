@@ -1,10 +1,10 @@
 import { PipelineInput, PipelineState, Transition } from '../../src/servers/tickets/tickets.types';
 import { AgentStation, GateKind, RiskLevel } from '../../src/servers/tickets/tickets.types';
+import { PipelineTicket, ReviewVerdict } from '../../src/servers/tickets/tickets.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { ReviewVerdict } from '../../src/servers/tickets/tickets.types';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
@@ -42,14 +42,15 @@ function at(
   status: PipelineState['status'] = 'in_progress',
   copy?: Pipeline,
 ): PipelineState {
-  return service['toState'](
-    buildPipelineTicket({
-      station,
-      status,
-      ...(risk && { risk: { level: risk } }),
-      ...(copy && { pipeline: copy }),
-    }),
-  );
+  const ticket: PipelineTicket = buildPipelineTicket({
+    station,
+    status,
+    ...(risk && { risk: { level: risk } }),
+    ...(copy && { pipeline: copy }),
+  });
+  const state: PipelineState = service['toState'](ticket);
+
+  return state;
 }
 
 function requested(state: PipelineState, station: AgentStation): Transition {

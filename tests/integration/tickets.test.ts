@@ -2,8 +2,8 @@ import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/t
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
-import { getPipeline } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getPipeline } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';

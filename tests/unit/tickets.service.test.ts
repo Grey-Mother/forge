@@ -1,13 +1,13 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
-import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
+import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
-import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -402,13 +402,15 @@ describe("When getting a ticket's pipeline", function () {
 
   // NOTE: forge as it runs after a rollout: built with the pipeline it loaded now
   function serviceWith(loaded: Pipeline): TicketsService {
-    return new TicketsService(
+    const service: TicketsService = new TicketsService(
       ticketsModel,
       {} as ArtifactsModel,
       {} as KafkaProducer,
       {} as GitHubClient,
       loaded,
     );
+
+    return service;
   }
 
   beforeEach(function () {

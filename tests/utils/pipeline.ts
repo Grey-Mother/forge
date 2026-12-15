@@ -43,6 +43,12 @@ function isCreated(status: number): boolean {
   return created;
 }
 
+function isOk(status: number): boolean {
+  const ok: boolean = status === HttpStatusCodes.OK;
+
+  return ok;
+}
+
 export function headers(): Record<string, string> {
   const sent: Record<string, string> = {
     [Headers.X_REQUEST_ID]: randomUUID(),
@@ -56,7 +62,7 @@ export function headers(): Record<string, string> {
 export async function getPipeline(): Promise<Pipeline> {
   const { status, data: pipeline }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
 
-  if (status !== HttpStatusCodes.OK) throw new Error(`Pipeline not read: ${status}`);
+  if (!isOk(status)) throw new Error(`Pipeline not read: ${status}`);
 
   return pipeline;
 }

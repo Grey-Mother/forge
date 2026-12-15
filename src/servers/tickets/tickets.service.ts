@@ -723,6 +723,7 @@ export class TicketsService {
       maxAttempts: _maxAttempts,
       ...moved
     }: Types.PipelineState = next.state;
+
     const updated: Types.Ticket = await model.updateState(ticket.id, moved, runs);
 
     this.logMove(log, ticket, next);
