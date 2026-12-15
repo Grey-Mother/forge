@@ -110,7 +110,7 @@ agents:
       - A station that fails runs again, up to max attempts.
 
       Price the pipeline this ticket will actually run, not one from memory:
-      - If the ticket carries its own pipeline (forge stamps it on the ticket when it is created: `GET /v1/tickets/{id}/pipeline`), use that copy and nothing else: its stations, agents, rounds, attempts and models. A pipeline changed after the ticket was created does not apply to it.
+      - Read it from forge: `GET /v1/pipeline` answers the loaded pipeline, with its stations, agents, rounds, attempts and models.
       - Otherwise read the factory's loops from the Grey Mother board, https://claude.ai/artifact/HZszRDmwWi6sajK6NtYs95?sk=U16RUGMtGX6kFpTFHqlPYA (artifact slug 86297160-77a8-4d4d-b5d0-ca8effe79e44), with the claude-artifacts tools `db_query` and `db_get`, and never write to the board. Collection `agents`: `agents/plan`, `agents/build` and `agents/review` hold each station's main prompt (a missing one means the default prompt, about 1 KB). Collection `loopAgents`: each has `loop` (plan, build or review), `name`, `prompt`, `order` and `on`; count only those whose `on` is not false, per loop. A plan or build loop runs up to 2 rounds; a station gets 2 attempts.
       - If you can read neither, say so on the Scope line and assume plan 1 + 2 checks, build 1 + 4 checks, review 1 + 4 reviewers.
       For each station, note how many agents run and the total size of their prompts: every prompt is input to its agent on every run and every round.
@@ -137,7 +137,7 @@ agents:
       Infrastructure: ≈ $A-$B (pod-hours, CI minutes)
       Running cost: $Z/month or none
       People: ≈ N-M hours to review and approve (not in the total)
-      Scope: repos, files changed, rough lines of code and tests; where the pipeline was read from (the ticket's copy or the board) and the agents on per station
+      Scope: repos, files changed, rough lines of code and tests; where the pipeline was read from (forge or the board) and the agents on per station
 
       Round to friendly numbers ($3, not $2.87). Under 180 words.
   builder:
