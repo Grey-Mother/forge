@@ -480,6 +480,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         shownPullRequestOf(other),
         shownPullRequestOf(pull),
       ];
+
       const read: Types.Ticket = await getTicket(ticket.id);
       const { status, data: body }: AxiosResponse<Types.TicketList> = await API.listTickets(
         { user_id: ticket.user_id },

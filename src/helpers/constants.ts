@@ -197,6 +197,8 @@ export const Pipelines = {
   MODEL: /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/,
   // NOTE: the bounds of max_attempts and max_rounds
   MIN_LIMIT: 1,
+  // NOTE: a station with this many rounds has the checks look once: nothing goes back to the worker
+  SINGLE_ROUND: 1,
   MAX_LIMIT: 5,
   MAX_SKILL_BYTES: 65_536,
   BYTES_PER_KB: 1024,

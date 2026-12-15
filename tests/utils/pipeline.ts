@@ -86,7 +86,7 @@ function runAgentOf(agent: PipelineAgent, brief: string, values: Types.BriefValu
   return runAgent;
 }
 
-// NOTE: the worker hears about rework only when a check is on and the station has more than one round
+// NOTE: mirrors the service's rework rule on purpose, as the integration tests' oracle
 function hasChecks(checksOn: PipelineCheck[]): boolean {
   const has: boolean = checksOn.length > 0;
 
@@ -94,7 +94,7 @@ function hasChecks(checksOn: PipelineCheck[]): boolean {
 }
 
 function hasRework(rounds: number): boolean {
-  const rework: boolean = rounds > Pipelines.MIN_LIMIT;
+  const rework: boolean = rounds > Pipelines.SINGLE_ROUND;
 
   return rework;
 }

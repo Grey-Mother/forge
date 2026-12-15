@@ -314,7 +314,7 @@ export class TicketsService {
 
   // NOTE: a single round is the checks' one look: nothing goes back to the worker
   private hasRework(maxRounds: number): boolean {
-    const rework: boolean = maxRounds > Constants.Pipelines.MIN_LIMIT;
+    const rework: boolean = maxRounds > Constants.Pipelines.SINGLE_ROUND;
 
     return rework;
   }
