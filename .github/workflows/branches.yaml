@@ -231,7 +231,7 @@ jobs:
         run: |
           helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
           helm template forge chart/forge --set kafka.brokers=kafka:9092 \
-            --show-only templates/pipeline-configmap.yaml > configmap.yaml
+            --show-only templates/configmap.yaml > configmap.yaml
           # The file as the pod reads it: the ConfigMap's pipeline.json as YAML parses it (yq is on the runner).
           if ! yq -e '.data["pipeline.json"] == load_str("chart/forge/pipeline.json")' configmap.yaml; then
             echo "::error::The ConfigMap must hold chart/forge/pipeline.json unchanged."
