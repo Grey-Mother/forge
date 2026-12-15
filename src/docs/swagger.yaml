@@ -2066,9 +2066,12 @@ components:
       description: >-
         A task built from the ticket (plan runs, and build runs of a ticket that skipped plan), or the
         output document of the run this run continues from, as that run reported it, with the `id` of
-        each artifact on its `result.artifacts` item. Both carry `instructions`.
+        each artifact on its `result.artifacts` item. A fix run (a build run after a succeeded one)
+        gets the first build run's prompt with the code review's comment in its `task` and
+        `result.fix`. All carry `instructions`.
       anyOf:
         - $ref: '#/components/schemas/PlanRunPrompt'
+        - $ref: '#/components/schemas/FixRunPrompt'
         - type: object
           description: An output document, plus `instructions`
           required:
@@ -2077,6 +2080,53 @@ components:
             instructions:
               $ref: '#/components/schemas/RunInstructions'
           additionalProperties: true
+
+    FixRunPrompt:
+      type: object
+      required:
+        - task
+        - result
+      properties:
+        task:
+          type: string
+          description: >-
+            The first build run's task, then the comment of the last code_review changes_requested
+            decision under `## Changes requested at code review`; no section without a comment
+        result:
+          type: object
+          description: The first build run's `result` (the plan's), with `fix` added
+          required:
+            - fix
+          properties:
+            fix:
+              type: object
+              required:
+                - branch
+                - pull_requests
+              properties:
+                branch:
+                  type: string
+                  description: The branch of the latest succeeded build run, to push the fixes to
+                  example: agent/5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+                pull_requests:
+                  type: array
+                  description: That run's pull requests not merged yet
+                  items:
+                    type: object
+                    required:
+                      - repo
+                      - url
+                    properties:
+                      repo:
+                        type: string
+                        example: grey-mother/checkout
+                      url:
+                        type: string
+                        example: https://github.com/Grey-Mother/checkout/pull/87
+                    additionalProperties: false
+              additionalProperties: false
+          additionalProperties: true
+      additionalProperties: true
 
     PlanRunPrompt:
       type: object
