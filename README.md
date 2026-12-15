@@ -254,7 +254,7 @@ hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket mov
 
 The pipeline is config as code: one YAML file, `chart/forge/pipeline.yaml`, says who does the work
 (`agents`: title, description, `system_prompt`, optional `model` and `skills`), what they can install
-(`skills`), what tells an agent its role in a run (`briefs`: `work`, `check` and `advise`), what
+(`skills`), what tells an agent its role in a run (`briefs`: `work`, `rework`, `check` and `advise`), what
 runs at each station (`stations`: a `work` agent, its `checks` and its `advisors`, and `off` for
 the ones switched off), where a person decides (`gates`) and which path
 each risk level takes (`risks`). `system_prompt`, `content` and the briefs are block scalars, so a change to one
@@ -281,13 +281,15 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   one is set, and `enabled` on a check or an advisor), the gates as a list, `version`, `briefs`,
   `risks` and `defaults` as in the file, and `source`, the sha256 of the file.
 - **Briefs and placeholders.** A brief tells an agent its place in the run: `work` for the
-  station's worker, `check` for each check, `advise` for each advisor. Forge fills `{station}`,
+  station's worker, `check` for each check, `advise` for each advisor. The worker also gets
+  `rework` when a check can send work back: the station has a check on and more than one round
+  (so not review, whose `max_rounds` is 1, nor deploy, which has no checks). Forge fills `{station}`,
   `{max_rounds}` and `{check_count}` (the checks that are on), the only placeholders a brief may
   hold: forge refuses to start on any other `{name}`, so a run gets a finished system prompt. The
   agent engine hands over the materials (the task, the worker's report, the work, the findings) in
   each session's messages.
 - **A run's instructions.** `GET /v1/tickets/:id/runs/:run_id/prompt` carries `instructions`, the
-  run's plan compiled from the ticket's copy (or the loaded pipeline): `{ station, max_rounds,
+  run's plan compiled from the ticket's copy: `{ station, max_rounds,
 work, checks?, advisors? }`, each agent `{ name, title, description, model?, skills,
 system_prompt }`, where `system_prompt` is the agent's own system prompt, a blank line, and its
   role's brief filled in. Agents that are off are left out, and so is an empty list.
@@ -295,8 +297,7 @@ system_prompt }`, where `system_prompt` is the agent's own system prompt, a blan
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
   sha256 (`source`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
   the `instructions` in its run prompts come from that copy: a later rollout does not change a ticket
-  in flight. A ticket created before the copy existed has none, answers `pipeline: { id }` only and
-  uses the loaded pipeline.
+  in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
   `promoter` are loaded, validated and handed to the run in its prompt's `instructions`; running them
   is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),
@@ -857,6 +858,27 @@ How migrations run:
   only `DATABASE_URL`; `LOG_LEVEL` is optional (default `info`). The Helm chart does this with a
   Job, see [Deploying with Helm](#deploying-with-helm).
 - Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
+
+### Starting over from a fresh `0000_init`
+
+Forge is not in production yet, so its migrations are one `0000_init` that creates the whole schema.
+A database made by an earlier `0000_init` must be emptied before the new one runs: dropping the
+tables is not enough, because the `tickets_key_seq` sequence stays (the new `0000_init` would fail
+at `CREATE SEQUENCE`) and so does `drizzle.__drizzle_migrations` (drizzle would skip `0000_init` as
+already applied). As the database's owner or a superuser, with `<app_user>` the user in
+`DATABASE_URL`:
+
+```sql
+DROP SCHEMA public CASCADE;
+CREATE SCHEMA public AUTHORIZATION <app_user>;
+DROP SCHEMA IF EXISTS drizzle CASCADE;
+```
+
+`AUTHORIZATION` gives the app user the new `public` schema, so it can create the tables in it again;
+the database-level right to create the `drizzle` schema is untouched. If you run these as the app
+user itself, `CREATE SCHEMA public;` makes it the owner already. Then run the migrations (the Helm
+Job, or `pnpm migrate` locally). Locally, `docker exec postgres psql -U postgres -d forge -c '…'`
+runs them on the devstack's `forge` database.
 
 **The history restarts at `0000_init`.** GM-025 replaced the earlier `0000_init` with a new baseline
 of the same name that holds the whole schema, `0001_ticket_artifacts` (GM-020) folded in; the next
