@@ -375,12 +375,15 @@ paths:
       description: >-
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
         A build run gets the output document of the ticket's latest succeeded plan run, or the same task
-        when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the
-        run's plan compiled from the ticket's pipeline, each agent's system prompt followed by its
-        role's brief, without the checks and advisors that are off. A run
-        that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not
-        start work.
+        when the ticket skipped plan (R0). A build run after a succeeded one is a fix run: it gets the
+        same, with the comment of the last code_review changes_requested decision added to its `task`,
+        and `result.fix` with the branch of the latest succeeded build run and its unmerged pull
+        requests; 404 when that run has no branch or every pull request is merged. A review run gets
+        the output document of the latest succeeded build run, and 404 when there is none. Every prompt
+        also carries `instructions`: the run's plan compiled from the ticket's pipeline, each agent's
+        system prompt followed by its role's brief, without the checks and advisors that are off. A run
+        that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not start
+        work.
       tags:
         - Tickets
       parameters:
@@ -526,11 +529,10 @@ paths:
           cancelled.
         - `code_review` approved: forge merges the run's pull requests, and the response waits for
           GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
-          cancelled and forge closes the run's unmerged pull requests the App opened.
-          changes_requested: the
-          comment is kept on the gate and the ticket stays waiting with no gate; no agent reads the
-          comment yet, so a person fixes the pull requests by hand and merges them on GitHub, and
-          the GitHub hook finishes the ticket.
+          cancelled and forge closes the run's unmerged pull requests the App opened. changes_requested: build is
+          requested, its task carries the comment, and the build agent pushes its fixes to the same
+          pull requests; it does not count as a failure. Review runs again after it, and a new
+          `code_review` gate opens when it approves.
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
@@ -904,7 +906,9 @@ components:
             $ref: '#/components/schemas/Run'
 
     RunPrompt:
-      description: The run's prompt
+      description: >-
+        The run's prompt. A fix run's also has `result.fix`: the `branch` to push to and the
+        `pull_requests` (`repo`, `url`) to fix
       content:
         application/json:
           schema:
@@ -1653,7 +1657,8 @@ components:
           minLength: 1
           maxLength: 10000
           description: >-
-            Why. On a plan_approval with changes_requested, the next plan run's task carries it.
+            Why. On a plan_approval with changes_requested, the next plan run's task carries it. On
+            a code_review, the next build run's task carries it.
           example: Split the migration into two steps
       additionalProperties: false
 

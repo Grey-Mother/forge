@@ -105,9 +105,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
   the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
   `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
-  `code_review` with changes requested keeps its comment on the gate only: no agent reads it yet,
-  so a person fixes the pull requests by hand and merges them, and the GitHub hook finishes the
-  ticket. At most one gate of a kind is open per ticket (a partial unique index).
+  `code_review` with changes requested keeps its comment on the gate and requests a build run whose
+  task carries it. At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
@@ -131,18 +130,19 @@ two parts:
 
 The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
-| When                                     | Then                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------ |
-| Created, or a backlog ticket started     | Request plan; `R0` skips plan and requests build                         |
-| Plan succeeded                           | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
-| Build succeeded                          | Request review                                                           |
-| Review succeeded, every PR approved      | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
-| Review succeeded, changes requested      | Wait for a person (`comment` counts as changes requested)                |
-| A run incomplete, failed, timed out      | Retry once; then wait, except a plan the agent failed twice fails it     |
-| Merged, in progress or waiting at review | Done, at station `deploy`                                                |
-| Merge failed                             | Open a `code_review` gate and wait, `R0` too                             |
-| `code_review` rejected                   | Cancel, and close the run's unmerged pull requests                       |
-| Cancelled by a person, unless done       | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
+| When                                              | Then                                                                     |
+| ------------------------------------------------- | ------------------------------------------------------------------------ |
+| Created, or a backlog ticket started              | Request plan; `R0` skips plan and requests build                         |
+| Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
+| Build succeeded                                   | Request review                                                           |
+| Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
+| Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                |
+| A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it     |
+| Merged, in progress or waiting at build or review | Done, at station `deploy`                                                |
+| Merge failed                                      | Open a `code_review` gate and wait, `R0` too                             |
+| `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task     |
+| `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                       |
+| Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
 
 Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
 (see [Merging](#merging-and-the-github-hook)).
@@ -192,12 +192,13 @@ stateDiagram-v2
     review --> person: second miss
 
     reviewGate --> merging: approved (GM-025)
-    reviewGate --> person: changes requested (GM-025)
+    reviewGate --> build: changes requested, fix the PRs, comment goes in the task (GM-039)
     reviewGate --> cancelled: rejected, PRs closed (GM-025)
 
     merging --> done: PRs merged, at deploy (GM-025)
     merging --> reviewGate: merge failed (GM-025)
     reviewGate --> done: merged on GitHub (GM-025)
+    build --> done: merged on GitHub during a fix (GM-039)
 
     done --> [*]
     failed --> [*]
@@ -358,10 +359,15 @@ The response to the request that starts a merge (the `R0` review run's report, t
 approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it
 again changes nothing: the report or decision was already applied, and the merge goes on.
 
-**Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment, and the
-ticket waits with no gate. No agent reads the comment yet: a person fixes the pull requests by hand
-and merges them on GitHub, and the hook finishes the ticket. A rejected `code_review` cancels the
-ticket and closes its unmerged pull requests the App opened (best effort: a failure is logged).
+**Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment and
+requests a build run, a fix run. Its prompt is what the first build run got, with the comment under
+`## Changes requested at code review` in its `task`, and `result.fix`: the branch of the latest
+succeeded build run and its unmerged pull requests. The code agent pushes its fixes to that branch
+and opens no new pull request. The prompt is `404` when the branch is missing or every pull request
+is merged. A fix run is retried once like any build run. Review then runs again, and when it
+approves a new `code_review` gate opens (`R0` merges). A pull request merged on GitHub during the
+fix round still finishes the ticket. A rejected `code_review` cancels the ticket and closes its
+unmerged pull requests the App opened (best effort: a failure is logged).
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
