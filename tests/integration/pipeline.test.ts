@@ -159,8 +159,18 @@ describe("A ticket's pipeline copy", function () {
     });
 
     it("should answer the copy's config and version on the ticket, not the loaded pipeline's", async function () {
-      expect(ticket.pipeline).toEqual({ id: ticket.pipeline.id, config: copy.source, version: 1 });
-      expect(ticket.pipeline.config).not.toEqual(loaded.source);
+      const expected: Ticket = {
+        ...ticket,
+        pipeline: { id: ticket.pipeline.id, config: copy.source, version: copy.version },
+      };
+
+      const { status, data: body }: AxiosResponse<Ticket> = await API.getTicketById(
+        ticket.id,
+        headers(),
+      );
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+      expect(body.pipeline.config).not.toEqual(loaded.source);
     });
 
     it("should give the plan run the copy's station, without the check the copy turns off", async function () {
