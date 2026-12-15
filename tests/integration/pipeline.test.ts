@@ -94,14 +94,18 @@ describe("A ticket's pipeline copy", function () {
   });
 
   describe('When a ticket is created', function () {
-    it('should stamp it with the loaded pipeline, and answer its source on the ticket and in the list', async function () {
+    it('should stamp it with the loaded pipeline, and answer its id, config and version in the list', async function () {
       const ticket: Ticket = await createTicket('R1');
       const summary: TicketSummary = summaryOf(ticket);
 
       const { status, data: body }: AxiosResponse<TicketList> = await listOf(ticket);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: listed(summary) });
-      expect(summary.pipeline_source).toEqual(loaded.source);
+      expect(summary.pipeline).toEqual({
+        id: summary.pipeline.id,
+        config: loaded.source,
+        version: loaded.version,
+      });
     });
 
     it("should give the plan run its station of the ticket's pipeline, without the agents that are off", async function () {
@@ -154,9 +158,9 @@ describe("A ticket's pipeline copy", function () {
       ticket = await getTicket(created.id);
     });
 
-    it("should answer the copy's source on the ticket, not the loaded pipeline's", async function () {
-      expect(ticket.pipeline_source).toEqual(copy.source);
-      expect(ticket.pipeline_source).not.toEqual(loaded.source);
+    it("should answer the copy's config and version on the ticket, not the loaded pipeline's", async function () {
+      expect(ticket.pipeline).toEqual({ id: ticket.pipeline.id, config: copy.source, version: 1 });
+      expect(ticket.pipeline.config).not.toEqual(loaded.source);
     });
 
     it("should give the plan run the copy's station, without the check the copy turns off", async function () {
@@ -196,12 +200,12 @@ describe("A ticket's pipeline copy", function () {
       ticket = await getTicket(created.id);
     });
 
-    it('should answer the ticket and the list without pipeline_source', async function () {
+    it('should answer the ticket and the list with the pipeline id only', async function () {
       const summary: TicketSummary = summaryOf(ticket);
 
       const { status, data: body }: AxiosResponse<TicketList> = await listOf(ticket);
 
-      expect(ticket).not.toHaveProperty('pipeline_source');
+      expect(ticket.pipeline).toStrictEqual({ id: ticket.pipeline.id });
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: listed(summary) });
     });
 

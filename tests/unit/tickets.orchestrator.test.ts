@@ -922,7 +922,7 @@ describe('TicketsOrchestrator', function () {
         station: 'plan',
         risk: { level: 'R1' },
         stations: [run],
-        pipeline: copy,
+        copy,
       });
 
       reads(ticket);
@@ -945,7 +945,7 @@ describe('TicketsOrchestrator', function () {
         station: 'build',
         risk: { level: 'R1' },
         stations: [run],
-        pipeline: copy,
+        copy,
       });
 
       reads(ticket);

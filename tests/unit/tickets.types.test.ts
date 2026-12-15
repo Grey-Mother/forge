@@ -15,7 +15,7 @@ const valid: Ticket = {
   repositories: [],
   tags: [],
   dod: [],
-  pipeline_id: randomUUID(),
+  pipeline: { id: randomUUID() },
   user_id: 'user-123',
   station: 'plan',
   stations: [],
@@ -56,7 +56,7 @@ describe('ticketSchema', function () {
           modified: now,
         },
       ],
-      pipeline_source: buildPipelineSource(),
+      pipeline: { id: randomUUID(), config: buildPipelineSource(), version: 1 },
     };
 
     expect(ticketSchema.parse(full)).toEqual(full);
@@ -103,7 +103,7 @@ describe('createTicketSchema', function () {
     ['a missing origin', { ...input, origin: undefined }],
     ['missing repositories', { ...input, repositories: undefined }],
     ['a missing dod', { ...input, dod: undefined }],
-    ['a read-only field', { ...input, pipeline_id: valid.pipeline_id }],
+    ['a read-only field', { ...input, pipeline: valid.pipeline }],
     ['a user_id', { ...input, user_id: valid.user_id }],
   ])('should reject %s', function (_label, input) {
     expect(createTicketSchema.safeParse(input).success).toBe(false);

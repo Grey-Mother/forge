@@ -733,7 +733,7 @@ export class TicketsService {
 
   // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
-    const { pipeline = this.pipeline }: Types.PipelineTicket = ticket;
+    const { copy: pipeline = this.pipeline }: Types.PipelineTicket = ticket;
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,

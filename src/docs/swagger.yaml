@@ -136,12 +136,14 @@ paths:
                     priority: medium
                     dod: [The flag is removed from the code and the config]
                     project_id: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
-                    pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+                    pipeline:
+                      id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+                      config: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
+                      version: 1
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
                     pull_requests: []
                     auto_approve: false
-                    pipeline_source: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
                     created: '2026-12-08T10:15:00.000Z'
                     modified: '2026-12-08T10:15:00.000Z'
         '400':
@@ -905,6 +907,7 @@ components:
           schema:
             $ref: '#/components/schemas/Pipeline'
           example:
+            version: 1
             defaults:
               max_attempts: 2
               max_rounds: 2
@@ -1260,7 +1263,7 @@ components:
         - repositories
         - tags
         - dod
-        - pipeline_id
+        - pipeline
         - user_id
         - station
         - pull_requests
@@ -1319,11 +1322,8 @@ components:
           type: string
           format: uuid
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
-        pipeline_id:
-          type: string
-          format: uuid
-          description: The ticket's pipeline, created with the ticket
-          example: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+        pipeline:
+          $ref: '#/components/schemas/TicketPipeline'
         user_id:
           type: string
           description: The ticket owner
@@ -1345,13 +1345,6 @@ components:
           type: boolean
           description: Whether gates can pass without a person
           example: false
-        pipeline_source:
-          type: string
-          pattern: '^[a-f0-9]{64}$'
-          description: >-
-            The `source` of the pipeline the ticket was created under; left out on a ticket
-            created before Forge stamped pipelines
-          example: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
         created:
           type: string
           format: date-time
@@ -1926,18 +1919,48 @@ components:
       allOf:
         - $ref: '#/components/schemas/PipelineStation'
 
+    TicketPipeline:
+      type: object
+      description: >-
+        The ticket's pipeline. `config` and `version` are those of the pipeline file the ticket was
+        created under, read from the copy stamped on it; a ticket created before Forge stamped
+        pipelines has neither.
+      required:
+        - id
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The ticket's pipeline, created with the ticket
+          example: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+        config:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: The sha256 of the pipeline file
+          example: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
+        version:
+          type: integer
+          description: The version of the pipeline file's shape
+          example: 1
+
     Pipeline:
       type: object
       description: >-
         A pipeline in its resolved form: every station carries its agents whole, and each station's
         `max_rounds` is set.
       required:
+        - version
         - defaults
         - stations
         - gates
         - risks
         - source
       properties:
+        version:
+          type: integer
+          enum: [1]
+          description: The version of the pipeline file's shape
+          example: 1
         defaults:
           $ref: '#/components/schemas/PipelineDefaults'
         stations:

@@ -187,6 +187,7 @@ describe('When loading the pipeline file', function () {
       };
 
       const expected: Pipeline = {
+        version: 1,
         defaults: { max_attempts: 2, max_rounds: 2 },
         stations: [
           {

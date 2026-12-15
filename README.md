@@ -62,7 +62,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, `origin`, at
   least one repository and at least one `dod` item are required; a miss is a `400` and nothing is
   saved. A ticket is saved as `ready` at the `intake` station, stamped with the loaded pipeline
-  (`pipeline_source` in the response; see [Pipeline config](#pipeline-config)), and with
+  (`pipeline` in the response; see [Pipeline config](#pipeline-config)), and with
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
   already shows the ticket `in_progress` at `plan` (`build` for `R0`) with one `requested` run.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
@@ -70,7 +70,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
   attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
-- **Read-only:** fields such as `key`, `status`, `pipeline_id`, `station` and `stations` are set by
+- **Read-only:** fields such as `key`, `status`, `pipeline`, `station` and `stations` are set by
   Forge; sending one is a `400`.
 - **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
   `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
@@ -277,12 +277,14 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   `PIPELINE_CONFIG_PATH` at the file in the repo.
 - **Served resolved.** `GET /v1/pipeline` answers the loaded pipeline in its resolved form: the
   four stations in order, each agent whole (its prompt, its skills, its model when
-  one is set, and `enabled` on a check or an advisor), the gates as a list, `risks` and `defaults`
-  as in the file, and `source`, the sha256 of the file.
+  one is set, and `enabled` on a check or an advisor), the gates as a list, `version`, `risks` and
+  `defaults` as in the file, and `source`, the sha256 of the file.
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
-  column) and answers its `pipeline_source`. From then on its gates, skipped stations, retries and
+  column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
+  sha256 (`source`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
   the `station` in its run prompts come from that copy: a later rollout does not change a ticket
-  in flight. A ticket created before the copy existed has none and uses the loaded pipeline.
+  in flight. A ticket created before the copy existed has none, answers `pipeline: { id }` only and
+  uses the loaded pipeline.
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
   `promoter` are loaded, validated and handed to the run in its prompt's `station`; running them
   is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),

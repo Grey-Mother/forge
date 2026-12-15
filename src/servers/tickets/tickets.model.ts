@@ -34,10 +34,11 @@ function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
 
 const { pipeline: _pipeline, config_version: _version, ...ownColumns } = getTableColumns(tickets);
 
-// NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's source is read
+// NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's source and version are read
 const ticketColumns = {
   ...ownColumns,
-  pipeline_source: sql<string | null>`${tickets.pipeline}->>'source'`,
+  pipeline_config: sql<string | null>`${tickets.pipeline}->>'source'`,
+  pipeline_version: sql<number | null>`(${tickets.pipeline}->>'version')::int`,
 };
 
 // NOTE: the station columns a run carries; `output` is read only where it is needed
@@ -89,7 +90,7 @@ export class TicketsModel {
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate: null }),
       stations: [],
-      pipeline,
+      copy: pipeline,
     };
 
     return ticket;
@@ -164,7 +165,7 @@ export class TicketsModel {
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate }),
       stations: runs,
-      ...(pipeline && { pipeline }),
+      ...(pipeline && { copy: pipeline }),
     };
 
     return ticket;
@@ -831,7 +832,9 @@ export class TicketsModel {
 
   private toFields({ ticket, gate }: Types.TicketWithGate): Types.TicketFields {
     const {
-      pipeline_source,
+      pipeline_version,
+      pipeline_config,
+      pipeline_id,
       risk_reason,
       project_id,
       risk_level,
@@ -846,7 +849,11 @@ export class TicketsModel {
     const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({
       ...rest,
       ...(openGate && { gate: openGate }),
-      ...(pipeline_source && { pipeline_source }),
+      pipeline: {
+        id: pipeline_id,
+        ...(pipeline_config && { config: pipeline_config }),
+        ...(pipeline_version && { version: pipeline_version }),
+      },
       ...(risk_level && {
         risk: { level: risk_level, ...(risk_reason && { reason: risk_reason }) },
       }),

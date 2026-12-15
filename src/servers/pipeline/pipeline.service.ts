@@ -205,7 +205,7 @@ export class PipelineService {
   }
 
   private resolve(file: Types.PipelineFile, source: string): Types.Pipeline {
-    const { defaults, risks }: Types.PipelineFile = file;
+    const { version, defaults, risks }: Types.PipelineFile = file;
     const stations: Types.PipelineStation[] = Types.STATION_KEYS.map((key) =>
       this.resolveStation(file, key),
     );
@@ -215,7 +215,7 @@ export class PipelineService {
       ...gate,
     }));
 
-    const pipeline: Types.Pipeline = { defaults, stations, gates, risks, source };
+    const pipeline: Types.Pipeline = { version, defaults, stations, gates, risks, source };
 
     return pipeline;
   }

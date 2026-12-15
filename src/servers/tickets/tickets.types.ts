@@ -114,6 +114,11 @@ export const ticketPullRequestSchema = z
 
 export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
 
+// NOTE: the ticket's pipeline: its id, and the sha256 and schema version of the file its copy came from
+export const ticketPipelineSchema = z
+  .object({ id: z.uuid(), config: z.string().optional(), version: z.number().optional() })
+  .strict();
+
 // NOTE: not typed as ZodObject, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
@@ -130,7 +135,7 @@ export const ticketSchema = z
     priority: z.enum(TICKET_PRIORITIES).optional(),
     dod: z.array(z.string()),
     project_id: z.uuid().optional(),
-    pipeline_id: z.uuid(),
+    pipeline: ticketPipelineSchema,
     user_id: z.string(),
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
@@ -138,7 +143,6 @@ export const ticketSchema = z
     artifacts: z.array(artifactSchema),
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
-    pipeline_source: z.string().optional(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -322,8 +326,8 @@ export interface Run extends StationRecord {
 // NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
   stations: Run[];
-  // NOTE: the copy stamped at submit; a ticket created before the copy existed has none
-  pipeline?: Pipeline;
+  // NOTE: the pipeline stamped at submit; a ticket created before the copy existed has none
+  copy?: Pipeline;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
@@ -473,9 +477,10 @@ export type RunColumns = Pick<
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
 
-// NOTE: a ticket's row as the model reads it: the source of its pipeline copy, not the copy
+// NOTE: a ticket's row as the model reads it: the source and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline' | 'config_version'> & {
-  pipeline_source: string | null;
+  pipeline_config: string | null;
+  pipeline_version: number | null;
 };
 
 export interface TicketWithGate {

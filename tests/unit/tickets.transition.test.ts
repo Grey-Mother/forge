@@ -46,7 +46,7 @@ function at(
     station,
     status,
     ...(risk && { risk: { level: risk } }),
-    ...(copy && { pipeline: copy }),
+    ...(copy && { copy }),
   });
 
   const state: PipelineState = service['toState'](ticket);

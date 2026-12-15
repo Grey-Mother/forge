@@ -38,6 +38,7 @@ export function buildPipelineCheck(name: string, enabled: boolean = true): Pipel
 // NOTE: a resolved pipeline with the paths forge ships: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3
 export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   const pipeline: Pipeline = {
+    version: 1,
     defaults: { max_attempts: 2, max_rounds: 2 },
     stations: [
       {
@@ -87,14 +88,13 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     repositories: ['Grey-Mother/forge'],
     tags: [],
     dod: ['The flag is removed from the code and the config'],
-    pipeline_id: randomUUID(),
+    pipeline: { id: randomUUID(), config: buildPipelineSource(), version: 1 },
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
     pull_requests: [],
     artifacts: [],
     auto_approve: false,
-    pipeline_source: buildPipelineSource(),
     created: now,
     modified: now,
     ...overrides,

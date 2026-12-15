@@ -66,7 +66,11 @@ describe('POST /v1/tickets', function () {
         type: 'triage',
         status: 'in_progress',
         tags: [],
-        pipeline_id: expect.stringMatching(UUID_PATTERN),
+        pipeline: {
+          id: expect.stringMatching(UUID_PATTERN),
+          config: pipeline.source,
+          version: pipeline.version,
+        },
         user_id: userId,
         station: 'plan',
         stations: [
@@ -80,7 +84,6 @@ describe('POST /v1/tickets', function () {
         pull_requests: [],
         artifacts: [],
         auto_approve: false,
-        pipeline_source: pipeline.source,
         created: expect.any(String),
         modified: expect.any(String),
       };
@@ -237,8 +240,8 @@ describe('POST /v1/tickets', function () {
       },
       {
         name: 'a read-only field',
-        change: { pipeline_id: uuid() },
-        description: `["body should NOT have additional properties 'pipeline_id'"]`,
+        change: { pipeline: { id: uuid() } },
+        description: `["body should NOT have additional properties 'pipeline'"]`,
       },
       {
         name: 'a user_id in the body',

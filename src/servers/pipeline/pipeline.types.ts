@@ -106,6 +106,7 @@ export interface PipelineGate {
 
 // NOTE: the resolved form (Pipeline in swagger.yaml): what forge answers and stamps on a ticket
 export interface Pipeline {
+  version: typeof Pipelines.VERSION;
   defaults: PipelineDefaults;
   stations: PipelineStation[];
   gates: PipelineGate[];
