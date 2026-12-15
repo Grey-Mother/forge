@@ -228,17 +228,15 @@ describe('PATCH /v1/gates/:id', function () {
     describe('When a code_review asks for changes on an R1 ticket', function () {
       let pull: Pipeline.PullRequestRef;
       let waiting: Ticket;
+      let decided: OpenGate;
       let fixing: Ticket;
 
       beforeEach(async function () {
         pull = Pipeline.newPullRequest();
         waiting = await Pipeline.atCodeReview([pull]);
+        decided = Pipeline.openGateOf(waiting);
 
-        await API.decideGate(
-          Pipeline.openGateOf(waiting).id,
-          { status: 'changes_requested', comment },
-          headers,
-        );
+        await API.decideGate(decided.id, { status: 'changes_requested', comment }, headers);
 
         fixing = await Pipeline.getTicket(waiting.id);
       });
@@ -274,9 +272,10 @@ describe('PATCH /v1/gates/:id', function () {
           'review',
           Pipeline.reviewResultOf([pull]),
         );
+
         const gate: OpenGate = Pipeline.openGateOf(reviewed);
 
-        expect(gate.id).not.toBe(Pipeline.openGateOf(waiting).id);
+        expect(gate.id).not.toBe(decided.id);
         expect(Pipeline.stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate });
 
         await API.decideGate(gate.id, { status: 'approved' }, headers);
