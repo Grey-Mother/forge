@@ -451,7 +451,7 @@ skills:
       23. Commit messages and PR titles start with `feat:`, `fix:`, `chore:`, `test:`, `docs:` or `refactor:` and end with the ticket number, e.g. `feat: list tickets (GM-008)`.
   review_threads:
     description: 'Use when reviewing a pull request: how to list its review threads, post a review with inline comments, reply on a thread and resolve one, with gh api.'
-    content: |-
+    content: |
       ---
       name: review-threads
       description: Use when reviewing a pull request: how to list its review threads, post a review with inline comments, reply on a thread and resolve one, with gh api.
