@@ -42,7 +42,6 @@ export const Common = {
     '/v1/hooks/github',
     // NOTE: a pipeline carries every prompt, tens of KB
     '/v1/pipeline',
-    '/v1/tickets/:id/pipeline',
   ],
   JSON_TYPE: 'application/json',
   PROCESS_ERROR_EVENTS: ['unhandledRejection', 'uncaughtException'],

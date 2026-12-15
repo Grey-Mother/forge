@@ -63,11 +63,6 @@ describe('When logging an inbound request', function () {
     { name: 'a GitHub hook delivery', path: '/v1/hooks/github', route: '/v1/hooks/github' },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
-      name: "a ticket's pipeline",
-      path: '/v1/tickets/1/pipeline',
-      route: '/v1/tickets/:id/pipeline',
-    },
-    {
       name: 'a run report with a trailing slash',
       path: '/v1/tickets/1/runs/2/',
       route: '/v1/tickets/:id/runs/:run_id',

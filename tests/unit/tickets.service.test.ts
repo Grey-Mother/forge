@@ -397,55 +397,6 @@ describe('When getting the prompt of a run', function () {
   });
 });
 
-describe("When getting a ticket's pipeline", function () {
-  const model = { getPipeline: vi.fn() };
-  const ticketsModel = model as unknown as TicketsModel;
-  let ticketId: string;
-  let ctx: Context;
-
-  // NOTE: forge as it runs after a rollout: built with the pipeline it loaded now
-  function serviceWith(loaded: Pipeline): TicketsService {
-    const service: TicketsService = new TicketsService(
-      ticketsModel,
-      {} as ArtifactsModel,
-      {} as KafkaProducer,
-      {} as GitHubClient,
-      loaded,
-    );
-
-    return service;
-  }
-
-  beforeEach(function () {
-    vi.resetAllMocks();
-
-    ticketId = randomUUID();
-    ctx = { params: { id: ticketId } } as unknown as Context;
-  });
-
-  it('should answer the copy the ticket was created under when forge runs with another pipeline', async function () {
-    const createdUnder: Pipeline = buildPipeline();
-    const loadedNow: Pipeline = buildPipeline({ defaults: { max_attempts: 5, max_rounds: 5 } });
-
-    model.getPipeline.mockResolvedValue(createdUnder);
-
-    const pipeline: Pipeline = await serviceWith(loadedNow).getPipeline(ctx);
-
-    expect(pipeline).toEqual(createdUnder);
-    expect(model.getPipeline).toHaveBeenCalledExactlyOnceWith(ticketId);
-  });
-
-  it('should answer the loaded pipeline for a ticket that has no copy', async function () {
-    const loadedNow: Pipeline = buildPipeline();
-
-    model.getPipeline.mockResolvedValue(undefined);
-
-    const pipeline: Pipeline = await serviceWith(loadedNow).getPipeline(ctx);
-
-    expect(pipeline).toEqual(loadedNow);
-  });
-});
-
 describe('When listing tickets', function () {
   const list = vi.fn();
   const ticketsModel = { list } as unknown as TicketsModel;

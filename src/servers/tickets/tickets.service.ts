@@ -39,7 +39,7 @@ export class TicketsService {
   async getRunPrompt(ctx: Context): Promise<Types.RunPrompt> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
-    const pipeline: Pipeline = await this.getPipeline(ctx);
+    const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
     const station: PipelineStation = this.getRunStation(pipeline, run);
     const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getRunStart(
       ctx.context,
@@ -54,8 +54,8 @@ export class TicketsService {
   }
 
   // NOTE: the ticket's own copy; a ticket created before forge stamped pipelines uses the loaded one
-  async getPipeline(ctx: Context): Promise<Pipeline> {
-    const copy: Pipeline | undefined = await this.ticketsModel.getPipeline(ctx.params.id);
+  private async getTicketPipeline(ticketId: string): Promise<Pipeline> {
+    const copy: Pipeline | undefined = await this.ticketsModel.getPipeline(ticketId);
     const pipeline: Pipeline = copy ?? this.pipeline;
 
     return pipeline;

@@ -1,8 +1,6 @@
 import { Recorded, RunReportBody, RunResource } from '../../src/servers/tickets/tickets.types';
 import { TicketsController } from '../../src/servers/tickets/tickets.controller';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { buildPipeline } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -13,26 +11,6 @@ vi.mock('../../src/helpers/env', () => ({ env: {} }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-
-describe("When getting a ticket's pipeline", function () {
-  it('should answer what the service returns', async function () {
-    const pipeline: Pipeline = buildPipeline();
-    const getPipeline = vi.fn().mockResolvedValue(pipeline);
-    const controller: TicketsController = new TicketsController({
-      getPipeline,
-    } as unknown as TicketsService);
-
-    const ctx = { params: { id: randomUUID() } } as unknown as Context;
-
-    await controller.getPipeline(ctx);
-
-    expect(getPipeline).toHaveBeenCalledExactlyOnceWith(ctx);
-    expect({ status: ctx.status, body: ctx.body }).toEqual({
-      status: HttpStatusCodes.OK,
-      body: pipeline,
-    });
-  });
-});
 
 describe('When a run reports', function () {
   const reportRun = vi.fn();

@@ -26,7 +26,6 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/pipeline`: The pipeline the ticket was created under (see [Pipeline config](#pipeline-config)); `404` when the ticket does not exist
 - `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its station in the ticket's pipeline (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
@@ -283,8 +282,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers its `pipeline_source`. From then on its gates, skipped stations, retries and
   the `station` in its run prompts come from that copy: a later rollout does not change a ticket
-  in flight. `GET /v1/tickets/:id/pipeline` answers the copy. A ticket created before the copy
-  existed has none and uses the loaded pipeline.
+  in flight. A ticket created before the copy existed has none and uses the loaded pipeline.
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
   `promoter` are loaded, validated and handed to the run in its prompt's `station`; running them
   is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),

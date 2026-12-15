@@ -37,10 +37,6 @@ export function ticketsRouter(
     ticketsController.deleteTicketById(ctx),
   );
 
-  router.get('/:id/pipeline', validate, ticketById, (ctx: Context): Promise<void> =>
-    ticketsController.getPipeline(ctx),
-  );
-
   router.post('/:id/artifacts', validate, (ctx: Context): Promise<void> =>
     ticketsController.attachArtifact(ctx),
   );

@@ -233,30 +233,6 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
-  /v1/tickets/{id}/pipeline:
-    get:
-      operationId: getTicketPipeline
-      summary: Get a ticket's pipeline
-      description: >-
-        The pipeline the ticket was created under: its gates, skips, retries and prompts come from
-        this copy, whatever Forge has loaded since. A ticket created before Forge stamped pipelines
-        has no copy and answers the loaded pipeline.
-      tags:
-        - Tickets
-      parameters:
-        - $ref: '#/components/parameters/RequestId'
-        - $ref: '#/components/parameters/UserId'
-        - $ref: '#/components/parameters/TicketId'
-      responses:
-        '200':
-          $ref: '#/components/responses/Pipeline'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalServerError'
-
   /v1/tickets/{id}/artifacts:
     post:
       operationId: attachArtifact
@@ -1373,9 +1349,8 @@ components:
           type: string
           pattern: '^[a-f0-9]{64}$'
           description: >-
-            The `source` of the pipeline the ticket was created under, read at
-            `GET /v1/tickets/{id}/pipeline`; left out on a ticket created before Forge stamped
-            pipelines
+            The `source` of the pipeline the ticket was created under; left out on a ticket
+            created before Forge stamped pipelines
           example: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
         created:
           type: string
@@ -1954,8 +1929,8 @@ components:
     Pipeline:
       type: object
       description: >-
-        A pipeline in its resolved form: every station carries its agents whole, texts are one
-        string, and each station's `max_rounds` is set.
+        A pipeline in its resolved form: every station carries its agents whole, and each station's
+        `max_rounds` is set.
       required:
         - defaults
         - stations
