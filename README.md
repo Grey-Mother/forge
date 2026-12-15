@@ -26,8 +26,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from (agent pod)
+- `GET /v1/tickets/:id/pipeline`: The pipeline the ticket was created under (see [Pipeline config](#pipeline-config)); `404` when the ticket does not exist
+- `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its station in the ticket's pipeline (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
+- `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
@@ -60,7 +62,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 
 - **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, `origin`, at
   least one repository and at least one `dod` item are required; a miss is a `400` and nothing is
-  saved. A ticket is saved as `ready` at the `intake` station with `config_version` `1`, and with
+  saved. A ticket is saved as `ready` at the `intake` station, stamped with the loaded pipeline
+  (`pipeline_source` in the response; see [Pipeline config](#pipeline-config)), and with
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
   already shows the ticket `in_progress` at `plan` (`build` for `R0`) with one `requested` run.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
@@ -94,8 +97,9 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 `TicketsService` (`src/servers/tickets/tickets.service.ts`) is the only code that moves a ticket past `ready`. It has
 two parts:
 
-- **`transition(state, input)`**: a pure state machine over built-in defaults (`PIPELINE_DEFAULTS`,
-  until config versions exist). It answers the ticket's next state and the actions to take
+- **`transition(state, input)`**: a pure state machine. The state carries what the ticket's own
+  pipeline turns on for its risk (skip plan, the two gates) and its `max_attempts`; a ticket with no
+  copy uses the loaded pipeline. It answers the ticket's next state and the actions to take
   (request a run, open a gate, merge), or nothing for an input that does not fit the state (`409`).
 - **The runner**: each change runs in one transaction with the ticket row locked
   (`SELECT ... FOR UPDATE`). It writes the ticket, run and gate rows, then publishes
@@ -247,6 +251,45 @@ Every TicketsService transaction sets `lock_timeout` (5s), so a stuck lock fails
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
 `info`, or at `warn` when the ticket fails or waits for a person without a gate.
 
+## Pipeline config
+
+The pipeline is config as code: one JSON file, `chart/forge/pipeline.json`, says who does the work
+(`agents`: title, description, prompt, optional `model` and `skills`), what they can install
+(`skills`), what runs at each station (`stations`: a `work` agent, its `checks` and its
+`advisors`, and `off` for the ones switched off), where a person decides (`gates`) and which path
+each risk level takes (`risks`). `prompt` and `content` are lists of lines, so a change to one
+sentence is one changed line in a pull request. Every key and name is lowercase snake_case, apart
+from the risk levels `R0` to `R3` and the free-text `title`.
+
+- **Read only.** Forge has no route that writes it. A change is a pull request to the file and a
+  rollout.
+- **Loaded at boot.** Forge reads the file at `PIPELINE_CONFIG_PATH` once, validates it and keeps
+  it in memory. When the file is missing, is not JSON or breaks a rule, forge logs every problem
+  and exits with code 1. The shape is checked first (unknown `version` or field, station keys,
+  titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5, empty texts, a
+  skill over 64 KB), then the names (a station naming an agent that is not defined or naming one
+  twice, `off` naming an agent that is not one of the station's checks or advisors, an agent
+  listing a skill that is not defined, a risk listing a gate that is not defined), so a file with
+  problems of both kinds reports them in two starts.
+- **Deployed as a ConfigMap.** The chart renders the file into a ConfigMap and mounts it at
+  `/etc/forge/pipeline.json`; a checksum annotation restarts the pods when it changes. The image
+  holds no copy. `pipeline.existingConfigMap` mounts your own ConfigMap instead (see
+  [Deploying with Helm](#deploying-with-helm)). Locally, `./loadEnv.sh local` points
+  `PIPELINE_CONFIG_PATH` at the file in the repo.
+- **Served resolved.** `GET /v1/pipeline` answers the loaded pipeline in its resolved form: the
+  four stations in order, each agent whole (its prompt as one string, its skills, its model when
+  one is set, and `enabled` on a check or an advisor), the gates as a list, `risks` and `defaults`
+  as in the file, and `source`, the sha256 of the file.
+- **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
+  column) and answers its `pipeline_source`. From then on its gates, skipped stations, retries and
+  the `station` in its run prompts come from that copy: a later rollout does not change a ticket
+  in flight. `GET /v1/tickets/:id/pipeline` answers the copy. A ticket created before the copy
+  existed has none and uses the loaded pipeline.
+- **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
+  `promoter` are loaded, validated and handed to the run in its prompt's `station`; running them
+  is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),
+  the gates `plan_approval` and `code_review`, and `max_attempts`.
+
 ## Merging and the GitHub hook
 
 **Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
@@ -384,6 +427,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `kafka.stationRequestedTopic`                       | `forge.station.requested`        | `KAFKA_STATION_REQUESTED_TOPIC`.                                            |
 | `kafka.acks`                                        | `1`                              | `KAFKA_ACKS`: `1` or `-1`.                                                  |
 | `ticketKeyPrefix`                                   | `GM`                             | `TICKET_KEY_PREFIX`.                                                        |
+| `pipeline.existingConfigMap`                        | none                             | A ConfigMap of yours with `pipeline.json`, mounted in place of the chart's. |
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
@@ -415,6 +459,13 @@ How the chart runs Forge:
   (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
   Upgrading from a chart whose Job took `extraEnv`: copy the database variables there (such as
   `PGSSLMODE`) to `migrations.extraEnv` first, or the Job fails.
+- **Pipeline.** The chart renders its `pipeline.json` into the ConfigMap `<release>-pipeline` and
+  mounts that one file at `/etc/forge/pipeline.json`. The pods carry its sha256 as the
+  `checksum/pipeline` annotation, so an upgrade that changes the file restarts them. With
+  `pipeline.existingConfigMap` the chart renders no ConfigMap and no checksum, and mounts yours
+  (key `pipeline.json`): restart the pods yourself after you change it. Forge does not start on a
+  missing or invalid file, so a bad one keeps the old pods serving. See
+  [Pipeline config](#pipeline-config).
 - **Probes.** Readiness asks `/health`, so a pod that cannot reach Postgres gets no requests.
   Liveness only checks that the port answers, so a Postgres outage does not restart the pods.
 - **Security.** The pod runs as a non-root user with a read-only file system and no Kubernetes API
@@ -429,8 +480,9 @@ How the chart runs Forge:
 [Environment variables](#environment-variables) table and `.env.example`. The chart sets every
 variable, the optional ones too, so its values are what runs. Add it to `forge.migrateEnv` only when
 the migration script reads it. CI checks this (`chart:lint`), and that the Ingress and the
-NetworkPolicy are off by default, the Ingress routes only the hook, and the migrate Job gets only
-`DATABASE_URL` and `LOG_LEVEL`.
+NetworkPolicy are off by default, the Ingress routes only the hook, the migrate Job gets only
+`DATABASE_URL` and `LOG_LEVEL`, and the pipeline is mounted from the chart's ConfigMap or from
+`pipeline.existingConfigMap`.
 
 ### NetworkPolicy
 
@@ -511,32 +563,33 @@ A missing required setting or an invalid value makes the process print a report 
 at import time. Values come from the environment or from a `.env` file: `./loadEnv.sh local` writes
 the local one (see below); every other install starts from [.env.example](.env.example).
 
-| Setting                         | Required | Default                   | Bounds                                       | Purpose                                                                                                                                         |
-| ------------------------------- | -------- | ------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                  | required | none                      | any string                                   | Postgres connection string.                                                                                                                     |
-| `KAFKA_HOST`                    | required | none                      | any string                                   | Kafka broker addresses, comma-separated `host:port`.                                                                                            |
-| `GITHUB_APP_ID`                 | required | none                      | any string                                   | The GitHub App forge merges and closes pull requests with: the one the agents use.                                                              |
-| `GITHUB_ORG`                    | required | none                      | any string                                   | The organization (or user) the App is installed on.                                                                                             |
-| `GITHUB_APP_PRIVATE_KEY`        | required | none                      | any string                                   | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. |
-| `CLUSTER`                       | optional | `production`              | any string                                   | `local` allows a plain-http `GITHUB_API_URL`, for the fake GitHub; anything else requires https.                                                |
-| `LOG_LEVEL`                     | optional | `info`                    | a pino level: `trace` to `fatal`, `silent`   | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                   |
-| `APP_NAME`                      | optional | `forge`                   | any string                                   | Service name in logs.                                                                                                                           |
-| `PORT`                          | optional | `3000`                    | whole number                                 | HTTP server port.                                                                                                                               |
-| `HTTP_TIMEOUT`                  | optional | `30000`                   | number                                       | Timeout of outbound HTTP requests (ms).                                                                                                         |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | optional | `60000`                   | whole number                                 | Node server keep-alive timeout (ms).                                                                                                            |
-| `SERVER_SHUTDOWN_DELAY`         | optional | `5000`                    | whole number                                 | How long the server keeps serving after SIGTERM, before it shuts down (ms).                                                                     |
-| `SERVER_SHUTDOWN_TIMEOUT`       | optional | `30000`                   | whole number                                 | How long the shutdown waits for open requests (ms).                                                                                             |
-| `EXIT_ON_PROCESS_ERROR`         | optional | `false`                   | `true` or `false`                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                          |
-| `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                   | whole number                                 | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                   |
-| `KAFKA_ACKS`                    | optional | `1`                       | `1` or `-1`                                  | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                    |
-| `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested` | any string                                   | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                         |
-| `TICKET_KEY_PREFIX`             | optional | `GM`                      | any string                                   | Prefix of ticket keys, as in `GM-123`.                                                                                                          |
-| `RUN_SWEEP_INTERVAL`            | optional | `60000`                   | whole number, `1000` to `2147483647`         | How often the run timeout sweep runs (ms).                                                                                                      |
-| `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                  | whole number, `60000` to `2147483647`        | A run still `requested` this long is failed (ms).                                                                                               |
-| `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                 | whole number, `3300000` to `2147483647`      | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                    |
-| `RUN_MERGE_TIMEOUT`             | optional | `300000`                  | whole number, `60000` to `2147483647`        | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
-| `GITHUB_API_URL`                | optional | `https://api.github.com`  | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
-| `GITHUB_WEBHOOK_SECRET`         | optional | unset                     | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
+| Setting                         | Required | Default                    | Bounds                                       | Purpose                                                                                                                                         |
+| ------------------------------- | -------- | -------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | required | none                       | any string                                   | Postgres connection string.                                                                                                                     |
+| `KAFKA_HOST`                    | required | none                       | any string                                   | Kafka broker addresses, comma-separated `host:port`.                                                                                            |
+| `GITHUB_APP_ID`                 | required | none                       | any string                                   | The GitHub App forge merges and closes pull requests with: the one the agents use.                                                              |
+| `GITHUB_ORG`                    | required | none                       | any string                                   | The organization (or user) the App is installed on.                                                                                             |
+| `GITHUB_APP_PRIVATE_KEY`        | required | none                       | any string                                   | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. |
+| `CLUSTER`                       | optional | `production`               | any string                                   | `local` allows a plain-http `GITHUB_API_URL`, for the fake GitHub; anything else requires https.                                                |
+| `LOG_LEVEL`                     | optional | `info`                     | a pino level: `trace` to `fatal`, `silent`   | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                   |
+| `APP_NAME`                      | optional | `forge`                    | any string                                   | Service name in logs.                                                                                                                           |
+| `PORT`                          | optional | `3000`                     | whole number                                 | HTTP server port.                                                                                                                               |
+| `HTTP_TIMEOUT`                  | optional | `30000`                    | number                                       | Timeout of outbound HTTP requests (ms).                                                                                                         |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | optional | `60000`                    | whole number                                 | Node server keep-alive timeout (ms).                                                                                                            |
+| `SERVER_SHUTDOWN_DELAY`         | optional | `5000`                     | whole number                                 | How long the server keeps serving after SIGTERM, before it shuts down (ms).                                                                     |
+| `SERVER_SHUTDOWN_TIMEOUT`       | optional | `30000`                    | whole number                                 | How long the shutdown waits for open requests (ms).                                                                                             |
+| `EXIT_ON_PROCESS_ERROR`         | optional | `false`                    | `true` or `false`                            | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                          |
+| `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                    | whole number                                 | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                   |
+| `KAFKA_ACKS`                    | optional | `1`                        | `1` or `-1`                                  | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                    |
+| `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`  | any string                                   | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                         |
+| `TICKET_KEY_PREFIX`             | optional | `GM`                       | any string                                   | Prefix of ticket keys, as in `GM-123`.                                                                                                          |
+| `RUN_SWEEP_INTERVAL`            | optional | `60000`                    | whole number, `1000` to `2147483647`         | How often the run timeout sweep runs (ms).                                                                                                      |
+| `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                   | whole number, `60000` to `2147483647`        | A run still `requested` this long is failed (ms).                                                                                               |
+| `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                  | whole number, `3300000` to `2147483647`      | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                    |
+| `RUN_MERGE_TIMEOUT`             | optional | `300000`                   | whole number, `60000` to `2147483647`        | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
+| `GITHUB_API_URL`                | optional | `https://api.github.com`   | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
+| `GITHUB_WEBHOOK_SECRET`         | optional | unset                      | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
+| `PIPELINE_CONFIG_PATH`          | optional | `/etc/forge/pipeline.json` | a file path                                  | The pipeline file, read once at startup (see [Pipeline config](#pipeline-config)). Forge does not start when it is missing or invalid.          |
 
 Notes:
 
@@ -558,6 +611,7 @@ What it does:
   devstack's Postgres and Kafka, log level `debug`, 1 ms shutdown timings and a 1 s sweep.
 - Writes fake GitHub App settings with a throwaway key, and points `GITHUB_API_URL` at the fake
   GitHub the integration tests serve. Never put a real key here.
+- Points `PIPELINE_CONFIG_PATH` at the repo's `chart/forge/pipeline.json`.
 - Writes a few settings at their defaults, because `pnpm devstack` or the integration tests read
   them from `.env`, plus `HOST_IP` and `APP_URL` for the tests.
 
@@ -648,15 +702,15 @@ Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
 
 ### deploy:branch
 
-| Job                          | Branches       | Notes                                                                           |
-| ---------------------------- | -------------- | ------------------------------------------------------------------------------- |
-| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                     |
-| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges          |
-| `tests:unit`                 | all            | `pnpm unit-tests`                                                               |
-| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                     |
-| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms             |
-| `tests:integration`          | all            | Starts the devstack and the image just built, then runs the tests               |
-| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts` |
+| Job                          | Branches       | Notes                                                                                                      |
+| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                                                |
+| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges                                     |
+| `tests:unit`                 | all            | `pnpm unit-tests`                                                                                          |
+| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                                |
+| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                                        |
+| `tests:integration`          | all            | Starts the devstack and the image just built, with the repo's `pipeline.json` mounted, then runs the tests |
+| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                            |
 
 `lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
 only for the builds, so it still runs when one of those three fails; the run as a whole is red either
@@ -748,13 +802,13 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                             | Notes                                                                                                                                 |
-| ------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                | `key` is unique. No foreign keys to projects yet.                                                                                     |
-| `stations`         | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                |
-| `gates`            | One row per human decision point on a ticket      | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                      |
-| `artifacts`        | One row per artifact                              | `url` is unique.                                                                                                                      |
-| `ticket_artifacts` | One row per link between a ticket and an artifact | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`. |
+| Table              | Holds                                             | Notes                                                                                                                                                           |
+| ------------------ | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under; `config_version` is no longer used. |
+| `stations`         | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                          |
+| `gates`            | One row per human decision point on a ticket      | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                |
+| `artifacts`        | One row per artifact                              | `url` is unique.                                                                                                                                                |
+| `ticket_artifacts` | One row per link between a ticket and an artifact | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                           |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -847,11 +901,12 @@ src/
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, ticket-by-id, paginate
   servers/
     health/              # /health
-    tickets/             # /v1/tickets (create, list, getById, deleteById, run prompt and reports): routes, controller, service, model, types
+    tickets/             # /v1/tickets (create, list, getById, deleteById, pipeline, run prompt and reports): routes, controller, service, model, types
+    pipeline/            # /v1/pipeline, and loading pipeline.json at boot: routes, controller, service, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
-chart/forge/             # Helm chart
+chart/forge/             # Helm chart, with pipeline.json: the pipeline it deploys
 .releaserc.yaml          # semantic-release config, used by the release:tag workflow
 loadEnv.sh               # Local .env generator (with setv)
 .env.example             # Every setting, for any other install
