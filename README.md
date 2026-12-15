@@ -282,8 +282,10 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   `risks` and `defaults` as in the file, and `source`, the sha256 of the file.
 - **Briefs and placeholders.** A brief tells an agent its place in the run: `work` for the
   station's worker, `check` for each check, `advise` for each advisor. Forge fills `{station}`,
-  `{max_rounds}` and `{check_count}` (the checks that are on); `{input_file}`, `{report_file}`,
-  `{output_file}`, `{findings_file}` and `{round}` stay as written, for the agent engine to fill.
+  `{max_rounds}` and `{check_count}` (the checks that are on), the only placeholders a brief may
+  hold: forge refuses to start on any other `{name}`, so a run gets a finished system prompt. The
+  agent engine hands over the materials (the task, the worker's report, the work, the findings) in
+  each session's messages.
 - **A run's instructions.** `GET /v1/tickets/:id/runs/:run_id/prompt` carries `instructions`, the
   run's plan compiled from the ticket's copy (or the loaded pipeline): `{ station, max_rounds,
 work, checks?, advisors? }`, each agent `{ name, title, description, model?, skills,

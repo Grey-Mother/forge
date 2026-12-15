@@ -843,13 +843,13 @@ components:
                     title: Plan agent
                     description: Turns the ticket into an implementation plan
                     skills: []
-                    system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization.\n\n## Your place in this run\nYou are the worker of the plan station. What to do is in {input_file}."
+                    system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization.\n\n## Your place in this run\nYou are the worker of the plan station. Your task is in your first message."
                   checks:
                     - name: dod_scope_checker
                       title: DoD & scope checker
                       description: Checks the plan against the ticket's done criteria and scope
                       skills: []
-                      system_prompt: "You check an implementation plan against its ticket on two things only.\n\n## Your place in this run\nYou are one of 1 checks of the plan station."
+                      system_prompt: "You check an implementation plan against its ticket on two things only.\n\n## Your place in this run\nThe plan station runs 1 check(s) at the same time, each on its own concern: stay on yours."
             buildRun:
               summary: >-
                 The plan run's output document, given to the build run; each `result.artifacts` item
@@ -898,7 +898,7 @@ components:
                       - name: team_standards
                         description: The team's 23 coding rules
                         content: "## Team standards\n\nThey apply to new and changed lines only."
-                    system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent.\n\n## Your place in this run\nYou are the worker of the build station. What to do is in {input_file}."
+                    system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent.\n\n## Your place in this run\nYou are the worker of the build station. Your task is in your first message."
 
     Pipeline:
       description: The pipeline, resolved
@@ -913,7 +913,7 @@ components:
               max_rounds: 2
             briefs:
               work: "## Your place in this run\nYou are the worker of the {station} station."
-              check: "## Your place in this run\nYou are one of {check_count} checks of the {station} station."
+              check: "## Your place in this run\nThe {station} station runs {check_count} check(s) at the same time, each on its own concern: stay on yours."
               advise: "## Your place in this run\nYou advise the {station} station."
             stations:
               - key: plan
@@ -1951,7 +1951,7 @@ components:
       description: >-
         An agent as the run gets it. `system_prompt` is the agent's own system prompt, a blank line,
         then its role's brief (`work`, `check` or `advise`) with `{station}`, `{max_rounds}` and
-        `{check_count}` (the checks that are on) filled in; the brief's other placeholders are left
+        `{check_count}` (the checks that are on) filled in. It is finished: no placeholder is left
         for the agent.
       required:
         - name
@@ -1981,7 +1981,7 @@ components:
             $ref: '#/components/schemas/PipelineSkill'
         system_prompt:
           type: string
-          example: "You check the diff against the team standards.\n\n## Your place in this run\nYou are one of 4 checks of the build station."
+          example: "You check the diff against the team standards.\n\n## Your place in this run\nThe build station runs 4 check(s) at the same time, each on its own concern: stay on yours."
       additionalProperties: false
 
     TicketPipeline:
@@ -2132,8 +2132,9 @@ components:
       description: >-
         What tells an agent its role in a run, added after its `system_prompt` in a run's
         `instructions`: `work` for the worker, `check` for a check, `advise` for an advisor. Forge
-        fills `{station}`, `{max_rounds}` and `{check_count}`; `{input_file}`, `{report_file}`,
-        `{output_file}`, `{findings_file}` and `{round}` stay for the agent.
+        fills `{station}`, `{max_rounds}` and `{check_count}`, the only placeholders a brief may hold:
+        forge refuses to start on any other, so a run's system prompt is finished. The agent engine
+        hands over the task, the report, the work and the findings in each session's messages.
       required:
         - work
         - check
@@ -2144,7 +2145,7 @@ components:
           example: "## Your place in this run\nYou are the worker of the {station} station."
         check:
           type: string
-          example: "## Your place in this run\nYou are one of {check_count} checks of the {station} station."
+          example: "## Your place in this run\nThe {station} station runs {check_count} check(s) at the same time, each on its own concern: stay on yours."
         advise:
           type: string
           example: "## Your place in this run\nYou advise the {station} station."
