@@ -216,8 +216,10 @@ plan, build and review stations). The pod only reports on that run:
 - `GET .../runs/:run_id/prompt`: a plan run gets a task built from the ticket's title, description
   and done criteria (plus the comment of a plan approval that asked for changes); a build run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a review run the latest succeeded build run's output document. A run that ended, or a run
-  of a done or cancelled ticket, is `404`.
+  (`R0`); a build run after a succeeded one (a fix run) the same, with the code review's comment in
+  its `task` and `result.fix`, and `404` when the fix input is missing; a review run the latest
+  succeeded build run's output document. A run that ended, or a run of a done or cancelled ticket,
+  is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
@@ -363,11 +365,12 @@ again changes nothing: the report or decision was already applied, and the merge
 requests a build run, a fix run. Its prompt is what the first build run got, with the comment under
 `## Changes requested at code review` in its `task`, and `result.fix`: the branch of the latest
 succeeded build run and its unmerged pull requests. The code agent pushes its fixes to that branch
-and opens no new pull request. The prompt is `404` when the branch is missing or every pull request
-is merged. A fix run is retried once like any build run. Review then runs again, and when it
-approves a new `code_review` gate opens (`R0` merges). A pull request merged on GitHub during the
-fix round still finishes the ticket. A rejected `code_review` cancels the ticket and closes its
-unmerged pull requests the App opened (best effort: a failure is logged).
+and opens no new pull request. The prompt is `404` when the fix input is missing: no build output,
+no branch, no task, or every pull request merged. A fix run is retried once like any build run.
+Review then runs again, and when it approves a new `code_review` gate opens (`R0` merges). A pull
+request merged on GitHub during the fix round still finishes the ticket. A rejected `code_review`
+cancels the ticket and closes its unmerged pull requests the App opened (best effort: a failure is
+logged).
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
