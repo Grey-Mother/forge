@@ -4,12 +4,15 @@ import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.typ
 import { buildArtifactInput, buildTicketInput } from '../utils/builders';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
+import { deleteCreated } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
+import DB from '../utils/db';
 
 afterAll(async function () {
-  await API.deleteCreated();
+  await deleteCreated();
+  await DB.close();
 });
 
 describe('POST /v1/tickets/:id/artifacts', function () {

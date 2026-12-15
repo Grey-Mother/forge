@@ -15,6 +15,8 @@ class API {
   private client: AxiosInstance;
   // NOTE: every ticket this file created, so afterAll can delete them
   private readonly created: string[] = [];
+  // NOTE: their keys, so afterAll can delete the runs a deleted ticket leaves behind
+  private readonly createdKeys: string[] = [];
   // NOTE: every artifact this file created, so afterAll can delete them
   private readonly createdArtifacts: string[] = [];
 
@@ -41,8 +43,16 @@ class API {
     const isCreated: boolean = response.status === HttpStatusCodes.CREATED;
 
     if (isCreated) this.created.push(response.data.id);
+    if (isCreated) this.createdKeys.push(response.data.key);
 
     return response;
+  }
+
+  // NOTE: the keys of the tickets created since the last call
+  takeCreatedKeys(): string[] {
+    const keys: string[] = this.createdKeys.splice(0);
+
+    return keys;
   }
 
   /**

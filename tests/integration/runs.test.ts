@@ -24,6 +24,7 @@ import {
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { setTimeout as sleep } from 'timers/promises';
+import { deleteTickets } from '../utils/teardown';
 import { Common } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
@@ -151,7 +152,7 @@ beforeAll(async function () {
 });
 
 afterAll(async function () {
-  await API.deleteCreatedTickets();
+  await deleteTickets();
   await deleteDeliveries();
   await listener.stop();
   await DB.close();

@@ -3,6 +3,7 @@ import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.typ
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
+import { deleteTickets } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
@@ -10,7 +11,7 @@ import API from '../utils/api';
 import DB from '../utils/db';
 
 afterAll(async function () {
-  await API.deleteCreatedTickets();
+  await deleteTickets();
   await DB.close();
 });
 
@@ -702,7 +703,7 @@ describe('DELETE /v1/tickets/:id', function () {
       });
     });
 
-    it('should delete the station and gate rows of a ticket that has runs', async function () {
+    it('should delete the gate rows of a ticket that has runs, and keep its ended run unlinked', async function () {
       // R2: a succeeded plan opens a plan_approval gate, so the ticket has a run and a gate.
       const { data: r2 } = await API.createTicket(
         { ...ticketInput, risk: { level: 'R2' } },
@@ -715,7 +716,12 @@ describe('DELETE /v1/tickets/:id', function () {
       const { status } = await API.deleteTicketById(r2.id, headers);
 
       expect(status).toBe(HttpStatusCodes.NO_CONTENT);
-      expect(await DB.listRuns(r2.id)).toEqual([]);
+      expect(await DB.getRun(r2.stations[0].id)).toMatchObject({
+        ticket_id: null,
+        ticket_key: r2.key,
+        status: 'succeeded',
+        reason: null,
+      });
       expect(await DB.listGates(r2.id)).toEqual([]);
     });
 
