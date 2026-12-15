@@ -135,6 +135,7 @@ describe('When loading the pipeline file', function () {
       `Invalid pipeline config '${path}':`,
       ...problems.map((problem) => `- ${problem}`),
     ];
+
     const message: string = lines.join('\n');
     const error: Error = new Error(message);
 
@@ -182,6 +183,7 @@ describe('When loading the pipeline file', function () {
         description: 'The rules',
         content: '## Team standards\n\n1. Be kind.',
       };
+
       const expected: Pipeline = {
         defaults: { max_attempts: 2, max_rounds: 2 },
         stations: [
@@ -316,6 +318,7 @@ describe('When loading the pipeline file', function () {
         defaults: { ...valid.defaults, max_rounds: 4 },
         stations: { ...valid.stations, build: { ...valid.stations.build, max_rounds: 5 } },
       };
+
       const path: string = await write(file);
 
       const pipeline: Pipeline = await pipelineService.load(path);
@@ -615,6 +618,7 @@ describe('When loading the pipeline file', function () {
         defaults: { ...valid.defaults, max_attempts: 9 },
         agents: { ...valid.agents, planner: { ...valid.agents.planner, title: undefined } },
       });
+
       const expected: Error = invalid(path, [
         'version: Invalid input: expected 1',
         'defaults.max_attempts: Too big: expected number to be <=5',
@@ -640,6 +644,7 @@ describe('When loading the pipeline file', function () {
         },
         risks: { ...valid.risks, R2: { gates: ['deploy_approval'] } },
       };
+
       const path: string = await write(file);
       const expected: Error = invalid(path, [
         'agents.planner.prompt: is empty',
@@ -658,6 +663,7 @@ describe('When loading the pipeline file', function () {
         ...valid,
         stations: { ...valid.stations, build: { work: 'builder', checks: ['ghost'] } },
       };
+
       const shapeAndName: unknown = { ...nameOnly, version: 2 };
       const first: string = await write(shapeAndName);
       const second: string = await write(nameOnly);

@@ -33,6 +33,7 @@ describe('POST /v1/tickets', function () {
       repositories: ['Grey-Mother/forge'],
       dod: ['The flag is removed from the code and the config'],
     };
+
     pipeline = await getPipeline();
 
     await listener.start();

@@ -8,6 +8,7 @@ import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import { buildPipelineSource } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
+import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import API from '../utils/api';
@@ -15,8 +16,7 @@ import DB from '../utils/db';
 import { join } from 'path';
 
 afterAll(async function () {
-  await API.deleteCreatedTickets();
-  await DB.close();
+  await tearDown();
 });
 
 describe('GET /v1/pipeline', function () {

@@ -1,8 +1,8 @@
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
+import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
-import { PipelineStation, PipelineRisk, Pipeline } from '../pipeline/pipeline.types';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
@@ -364,9 +364,9 @@ export class TicketsService {
   private pipelineOf(pipeline: Pipeline, risk?: Types.RiskLevel): Types.RiskPipeline {
     const { skip = [], gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
     const riskPipeline: Types.RiskPipeline = {
-      skipPlan: skip.includes('plan'),
-      planApproval: gates.includes('plan_approval'),
-      codeReview: gates.includes('code_review'),
+      skipPlan: this.skipsPlan(skip),
+      planApproval: this.hasPlanApproval(gates),
+      codeReview: this.hasCodeReview(gates),
     };
 
     return riskPipeline;
@@ -2124,6 +2124,24 @@ export class TicketsService {
     const plan: boolean = station === 'plan';
 
     return plan;
+  }
+
+  private skipsPlan(skip: StationKey[]): boolean {
+    const skips: boolean = skip.includes('plan');
+
+    return skips;
+  }
+
+  private hasPlanApproval(gates: string[]): boolean {
+    const has: boolean = gates.includes('plan_approval');
+
+    return has;
+  }
+
+  private hasCodeReview(gates: string[]): boolean {
+    const has: boolean = gates.includes('code_review');
+
+    return has;
   }
 
   private isBuild(station: Types.Station): boolean {

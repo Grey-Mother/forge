@@ -73,6 +73,7 @@ export async function getRunStation(key: PipelineStation['key']): Promise<Pipeli
   const [{ checks = [], advisors = [], ...rest }]: PipelineStation[] = pipeline.stations.filter(
     (station) => station.key === key,
   );
+
   const checksOn: PipelineStation['checks'] = checks.filter(({ enabled }) => enabled);
   const advisorsOn: PipelineStation['advisors'] = advisors.filter(({ enabled }) => enabled);
   const station: PipelineStation = {
