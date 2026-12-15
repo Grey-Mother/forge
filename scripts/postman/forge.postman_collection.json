@@ -687,7 +687,7 @@
                   "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));",
                   "",
                   "",
-                  "pm.test('the ticket shows the pull request the code run opened', () => {",
+                  "pm.test('the ticket shows the pull request the build run opened', () => {",
                   "  pm.expect(t.pull_requests).to.have.lengthOf(1);",
                   "  pm.expect(t.pull_requests[0]).to.include({ number: Number(pm.collectionVariables.get('pr_number')) });",
                   "  pm.expect(t.pull_requests[0]).to.not.have.property('merged');",
@@ -1452,7 +1452,7 @@
     },
     {
       "name": "4. Build run",
-      "description": "Plays the pod of the code run. Its draft pull request uses `repository` and a random `pr_number`; forge does not call GitHub here. Succeeded requests review.",
+      "description": "Plays the pod of the build run. Its draft pull request uses `repository` and a random `pr_number`; forge does not call GitHub here. Succeeded requests review.",
       "item": [
         {
           "name": "Build: prepare, read the ticket's artifacts",

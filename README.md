@@ -73,7 +73,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
   `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
-  A succeeded plan, code or review run may raise it (`result.risk` in its output), never lower it;
+  A succeeded plan, build or review run may raise it (`result.risk` in its output), never lower it;
   people lower it, with a reason (GM-026).
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
 - **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
@@ -194,11 +194,11 @@ plan, build and review stations). The pod only reports on that run:
   `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
   as `failed` with reason `invalid review output`; a pull request of the run the review leaves out
-  counts as `request_changes`, so the ticket is not merged. A succeeded code run is recorded as
+  counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
   `failed` with reason `invalid code output` when its pull requests are missing, name a repo
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
   ticket still in the pipeline holds. Either keeps its output and is retried like any failed run.
-  A code run's pull requests are saved, repo lower-cased; one an ended ticket held, or an older run
+  A build run's pull requests are saved, repo lower-cased; one an ended ticket held, or an older run
   of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk
   before it moves, so the gates follow the new level; a lower, equal or missing one is ignored, and
   an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the

@@ -334,9 +334,9 @@ paths:
         the ticket's state cannot take it. A run of a done ticket (someone merged while it was still
         going) is recorded and answers 200, and the ticket stays done. A succeeded review run without a
         known verdict is recorded as failed with reason `invalid review output`,
-        and a succeeded code run without pull requests it may take (see RunReport) with reason
+        and a succeeded build run without pull requests it may take (see RunReport) with reason
         `invalid code output`; either
-        keeps its output and is retried like any failed run. A succeeded plan, code or review run may
+        keeps its output and is retried like any failed run. A succeeded plan, build or review run may
         raise the ticket's risk (`result.risk`), never lower it. The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
@@ -1663,7 +1663,7 @@ components:
                 $ref: '#/components/schemas/ReportedReview'
             pull_requests:
               type: array
-              description: The pull requests a code run opened
+              description: The pull requests a build run opened
               items:
                 $ref: '#/components/schemas/ReportedPullRequest'
             risk:
@@ -1707,7 +1707,7 @@ components:
 
     ReportedPullRequest:
       type: object
-      description: A pull request a code run opened; the fields of PullRequest the run sets
+      description: A pull request a build run opened; the fields of PullRequest the run sets
       required:
         - repo
         - number

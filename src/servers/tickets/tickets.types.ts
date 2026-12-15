@@ -268,7 +268,7 @@ export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
   .loose();
 
-// NOTE: a pull request a code run opened, as its output lists it
+// NOTE: a pull request a build run opened, as its output lists it
 export const reportedPullRequestSchema = z.object({
   repo: z.string(),
   number: z.number(),
@@ -277,7 +277,7 @@ export const reportedPullRequestSchema = z.object({
 
 export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;
 
-// NOTE: the part of a code run's output forge reads: the pull requests it opened, one per repository
+// NOTE: the part of a build run's output forge reads: the pull requests it opened, one per repository
 export const codeOutputSchema = z
   .object({ result: z.object({ pull_requests: z.array(reportedPullRequestSchema) }).loose() })
   .loose();

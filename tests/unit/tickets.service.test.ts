@@ -221,7 +221,7 @@ describe('When getting the prompt of a run', function () {
     },
   );
 
-  it('should quietly give the code run of an R0 ticket, which skipped plan, the task', async function () {
+  it('should quietly give the build run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
     const expected: PlanRunPrompt = { task };
 
@@ -238,7 +238,7 @@ describe('When getting the prompt of a run', function () {
     { name: 'R3', changes: { risk: { level: 'R3' } } },
     { name: 'no risk', changes: {} },
   ] as const)(
-    'should give a code run on $name without a succeeded plan the task, and warn',
+    'should give a build run on $name without a succeeded plan the task, and warn',
     async function ({ changes }) {
       const run: StationRecord = buildRun({ name: 'build' });
       const expected: PlanRunPrompt = { task };

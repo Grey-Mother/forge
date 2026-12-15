@@ -65,7 +65,7 @@ Happy path for R2: **1. Submit** → **2. Plan run** (prepare, prompt, running, 
 Other moves to try:
 
 - **3. Plan gate: request changes** asks for plan again, with the comment in its task. **Reject** cancels the ticket.
-- **Incomplete reports**, as the agents send them: a plan that changes no repository, a code run with unpublished commits, a review missing on GitHub. The first retries the station; the second leaves the ticket waiting with no gate.
+- **Incomplete reports**, as the agents send them: a plan that changes no repository, a build run with unpublished commits, a review missing on GitHub. The first retries the station; the second leaves the ticket waiting with no gate.
 - **Build: report failed after opening a pull request** carries the pull request, as a run that timed out does.
 - **5. Review: report request_changes** leaves the ticket waiting with no gate.
 - **6. Code gate: approve** makes forge merge on GitHub. The pull request is fake, so the merge fails and a new code_review gate opens. Use **7. GitHub** to finish the ticket instead. **Reject** cancels it and closes the pull requests.

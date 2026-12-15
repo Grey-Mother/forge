@@ -81,7 +81,7 @@ describe('TicketsOrchestrator', function () {
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
-  // NOTE: the pull request a code run reports by default, and a review's approval of it
+  // NOTE: the pull request a build run reports by default, and a review's approval of it
   const reportedPull: ReportedPullRequest = {
     repo: 'Grey-Mother/forge',
     number: 87,
@@ -728,7 +728,7 @@ describe('TicketsOrchestrator', function () {
       ).rejects.toEqual(new NotFoundError(`Run '${runId}' does not exist`));
     });
 
-    it('should log a pull request the code run took from an ended ticket', async function () {
+    it('should log a pull request the build run took from an ended ticket', async function () {
       const run: Run = buildRun({ name: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
       const taken: PullRequestRow = buildPullRequest();
@@ -1065,7 +1065,7 @@ describe('TicketsOrchestrator', function () {
         problem: 'a pull request listed twice',
       },
     ])(
-      'should record a succeeded code run with $name as failed and retry it',
+      'should record a succeeded build run with $name as failed and retry it',
       async function ({ pulls, problem }) {
         const run: Run = buildRun({ name: 'build', status: 'running' });
         const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
@@ -1085,12 +1085,12 @@ describe('TicketsOrchestrator', function () {
         expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 2);
         expect(logger.warn).toHaveBeenCalledWith(
           expect.objectContaining({ ticket_id: ticket.id, run_id: run.id, problem }),
-          'A succeeded code run reported pull requests it cannot take',
+          'A succeeded build run reported pull requests it cannot take',
         );
       },
     );
 
-    it('should record a code run as failed when another live ticket holds its pull request', async function () {
+    it('should record a build run as failed when another live ticket holds its pull request', async function () {
       const run: Run = buildRun({ name: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
       const output: Record<string, unknown> = { result: { pull_requests: [reportedPull] } };
@@ -1296,7 +1296,7 @@ describe('TicketsOrchestrator', function () {
         output: outputWith({}, { level: 'R3', reason: 'Big' }),
       },
       {
-        name: 'succeeded code run without pull requests, recorded as failed,',
+        name: 'succeeded build run without pull requests, recorded as failed,',
         status: 'succeeded',
         output: outputWith({}, { level: 'R3', reason: 'Big' }),
       },
