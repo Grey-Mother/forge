@@ -1,8 +1,9 @@
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
-import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
+import { PipelineStation, PipelineAgent, PipelineCheck } from '../pipeline/pipeline.types';
 import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
@@ -40,7 +41,7 @@ export class TicketsService {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
     const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
-    const instructions: PipelineStation = this.getRunStation(pipeline, run);
+    const instructions: Types.RunInstructions = this.getRunInstructions(pipeline, run);
     const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getRunStart(
       ctx.context,
       ticket,
@@ -266,6 +267,39 @@ export class TicketsService {
   }
 
   // NOTE: a check or an advisor that is off does not run, so the run is not told about it
+  private getRunInstructions(pipeline: Pipeline, run: Types.StationRecord): Types.RunInstructions {
+    const {
+      key,
+      max_rounds,
+      work,
+      checks = [],
+      advisors = [],
+    }: PipelineStation = this.getRunStation(pipeline, run);
+
+    const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
+    const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
+    const values: Types.BriefValues = {
+      station: key,
+      max_rounds: String(max_rounds),
+      check_count: String(checksOn.length),
+    };
+
+    const { briefs }: Pipeline = pipeline;
+    const instructions: Types.RunInstructions = {
+      station: key,
+      max_rounds,
+      work: this.toRunAgent(work, briefs.work, values),
+      ...(!isEmpty(checksOn) && {
+        checks: checksOn.map((check) => this.toRunAgent(check, briefs.check, values)),
+      }),
+      ...(!isEmpty(advisorsOn) && {
+        advisors: advisorsOn.map((advisor) => this.toRunAgent(advisor, briefs.advise, values)),
+      }),
+    };
+
+    return instructions;
+  }
+
   private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
     const found: PipelineStation | undefined = pipeline.stations.find(
       ({ key }) => key === run.name,
@@ -273,16 +307,36 @@ export class TicketsService {
 
     if (!found) throw new NotFoundError(`Run '${run.id}' has no station in the pipeline`);
 
-    const { checks = [], advisors = [], ...rest }: PipelineStation = found;
-    const checksOn: PipelineStation['checks'] = checks.filter(({ enabled }) => enabled);
-    const advisorsOn: PipelineStation['advisors'] = advisors.filter(({ enabled }) => enabled);
-    const station: PipelineStation = {
-      ...rest,
-      ...(!isEmpty(checksOn) && { checks: checksOn }),
-      ...(!isEmpty(advisorsOn) && { advisors: advisorsOn }),
+    return found;
+  }
+
+  // NOTE: the agent's own system prompt, then its role's brief with the run's values filled in
+  private toRunAgent(
+    agent: PipelineAgent,
+    brief: string,
+    values: Types.BriefValues,
+  ): Types.RunAgent {
+    const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
+    const filled: string = this.fillBrief(brief, values);
+    const runAgent: Types.RunAgent = {
+      name,
+      title,
+      description,
+      ...(model && { model }),
+      skills,
+      system_prompt: `${system_prompt}${Constants.Pipelines.BRIEF_SEPARATOR}${filled}`,
     };
 
-    return station;
+    return runAgent;
+  }
+
+  private fillBrief(brief: string, values: Types.BriefValues): string {
+    const filled: string = Object.entries(values).reduce(
+      (text, [name, value]) => text.replaceAll(`{${name}}`, value),
+      brief,
+    );
+
+    return filled;
   }
 
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan

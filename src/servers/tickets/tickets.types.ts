@@ -1,8 +1,8 @@
 import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { PipelineSkill, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
-import { PipelineStation, Pipeline } from '../pipeline/pipeline.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
 
@@ -309,13 +309,32 @@ export interface PlanRunPrompt {
   task: string;
 }
 
-// NOTE: the run's station in the ticket's pipeline, without the checks and advisors that are off
-export interface RunInstructions {
-  instructions: PipelineStation;
+// NOTE: an agent as a run gets it: its system prompt followed by its role's brief, filled in
+export interface RunAgent {
+  name: string;
+  title: string;
+  description: string;
+  model?: string;
+  skills: PipelineSkill[];
+  system_prompt: string;
 }
 
+// NOTE: the run's plan, from the ticket's pipeline: its station's agents that are on
+export interface RunInstructions {
+  station: StationKey;
+  max_rounds: number;
+  work: RunAgent;
+  checks?: RunAgent[];
+  advisors?: RunAgent[];
+}
+
+// NOTE: what forge fills in a brief; the other placeholders stay for the agent
+export type BriefValues = Record<'station' | 'max_rounds' | 'check_count', string>;
+
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
-export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & RunInstructions;
+export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {
+  instructions: RunInstructions;
+};
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 

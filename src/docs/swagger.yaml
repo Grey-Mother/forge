@@ -310,7 +310,8 @@ paths:
         A build run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
         succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the
-        run's station in the ticket's pipeline, without the checks and advisors that are off. A run
+        run's plan compiled from the ticket's pipeline, each agent's system prompt followed by its
+        role's brief, without the checks and advisors that are off. A run
         that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not
         start work.
       tags:
@@ -835,21 +836,20 @@ components:
               value:
                 task: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
                 instructions:
-                  key: plan
+                  station: plan
                   max_rounds: 2
                   work:
                     name: planner
                     title: Plan agent
                     description: Turns the ticket into an implementation plan
-                    system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization."
                     skills: []
+                    system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization.\n\n## Your place in this run\nYou are the worker of the plan station. What to do is in {input_file}."
                   checks:
                     - name: dod_scope_checker
                       title: DoD & scope checker
                       description: Checks the plan against the ticket's done criteria and scope
-                      system_prompt: You check an implementation plan against its ticket on two things only.
                       skills: []
-                      enabled: true
+                      system_prompt: "You check an implementation plan against its ticket on two things only.\n\n## Your place in this run\nYou are one of 1 checks of the plan station."
             buildRun:
               summary: >-
                 The plan run's output document, given to the build run; each `result.artifacts` item
@@ -888,17 +888,17 @@ components:
                 started_at: '2026-12-08T10:15:00Z'
                 finished_at: '2026-12-08T10:21:34Z'
                 instructions:
-                  key: build
+                  station: build
                   max_rounds: 2
                   work:
                     name: builder
                     title: Build agent
                     description: Implements the approved plan and opens the pull requests
-                    system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent."
                     skills:
                       - name: team_standards
                         description: The team's 23 coding rules
                         content: "## Team standards\n\nThey apply to new and changed lines only."
+                    system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent.\n\n## Your place in this run\nYou are the worker of the build station. What to do is in {input_file}."
 
     Pipeline:
       description: The pipeline, resolved
@@ -1917,11 +1917,72 @@ components:
       additionalProperties: false
 
     RunInstructions:
+      type: object
       description: >-
-        The run's station in the ticket's pipeline: the worker, and the checks and advisors that are
-        on. A check or an advisor that is off is left out.
-      allOf:
-        - $ref: '#/components/schemas/PipelineStation'
+        The run's plan, compiled from the ticket's pipeline: its station's worker, and the checks and
+        advisors that are on (one that is off is left out, and so is an empty list).
+      required:
+        - station
+        - max_rounds
+        - work
+      properties:
+        station:
+          $ref: '#/components/schemas/PipelineStationKey'
+        max_rounds:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: The check-and-fix rounds of the run
+          example: 2
+        work:
+          $ref: '#/components/schemas/RunAgent'
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunAgent'
+        advisors:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunAgent'
+      additionalProperties: false
+
+    RunAgent:
+      type: object
+      description: >-
+        An agent as the run gets it. `system_prompt` is the agent's own system prompt, a blank line,
+        then its role's brief (`work`, `check` or `advise`) with `{station}`, `{max_rounds}` and
+        `{check_count}` (the checks that are on) filled in; the brief's other placeholders are left
+        for the agent.
+      required:
+        - name
+        - title
+        - description
+        - skills
+        - system_prompt
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+          example: standards
+        title:
+          type: string
+          example: Standards checker
+        description:
+          type: string
+          example: Checks the diff against the team standards
+        model:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
+          description: Left out when neither the agent nor the pipeline sets one
+          example: claude-haiku-5-5
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineSkill'
+        system_prompt:
+          type: string
+          example: "You check the diff against the team standards.\n\n## Your place in this run\nYou are one of 4 checks of the build station."
+      additionalProperties: false
 
     TicketPipeline:
       type: object

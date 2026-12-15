@@ -4,10 +4,10 @@ import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
+import { RunAgent, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
-import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -155,12 +155,40 @@ describe('When getting the prompt of a run', function () {
     loaded,
   );
 
-  // NOTE: the station of the loaded pipeline, which has no agent off
-  function stationOf(name: StationRecord['name']): PipelineStation {
-    const [station]: PipelineStation[] = loaded.stations.filter(({ key }) => key === name);
+  // NOTE: an agent of buildPipeline as a run gets it: its system prompt, then its brief filled in
+  function runAgentOf(name: string, brief: string): RunAgent {
+    const agent: RunAgent = {
+      name,
+      title: `The ${name}`,
+      description: `What the ${name} does`,
+      skills: [],
+      system_prompt: `You are the ${name}.\n\n${brief}`,
+    };
 
-    return station;
+    return agent;
   }
+
+  // NOTE: the instructions of the loaded pipeline's stations, which have no agent off
+  const loadedInstructions: Record<'plan' | 'build' | 'review', RunInstructions> = {
+    plan: {
+      station: 'plan',
+      max_rounds: 2,
+      work: runAgentOf('planner', 'You work at plan, up to 2 rounds.'),
+      checks: [runAgentOf('dod_scope_checker', 'You are one of 1 checks at plan.')],
+      advisors: [runAgentOf('cost_estimator', 'You advise plan.')],
+    },
+    build: {
+      station: 'build',
+      max_rounds: 2,
+      work: runAgentOf('builder', 'You work at build, up to 2 rounds.'),
+      checks: [runAgentOf('simplifier', 'You are one of 1 checks at build.')],
+    },
+    review: {
+      station: 'review',
+      max_rounds: 1,
+      work: runAgentOf('reviewer', 'You work at review, up to 1 rounds.'),
+    },
+  };
 
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
   const ticket: Ticket = buildTicket({
@@ -195,7 +223,7 @@ describe('When getting the prompt of a run', function () {
 
   it('should build a plan run task from the ticket', async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
-    const expected: RunPrompt = { task, instructions: stationOf('plan') };
+    const expected: RunPrompt = { task, instructions: loadedInstructions.plan };
 
     const prompt: RunPrompt = await promptOf(run);
 
@@ -213,7 +241,7 @@ describe('When getting the prompt of a run', function () {
     const comment: string = 'Keep the flag in the admin panel.';
     const expected: RunPrompt = {
       task: `${task}\n\n## Changes requested on the last plan\n\n${comment}`,
-      instructions: stationOf('plan'),
+      instructions: loadedInstructions.plan,
     };
 
     model.getLatestGate.mockResolvedValue({ comment });
@@ -231,7 +259,7 @@ describe('When getting the prompt of a run', function () {
     async function ({ station, from }) {
       const run: StationRecord = buildRun({ name: station });
       const output: Record<string, unknown> = { status: 'succeeded', result: { from } };
-      const expected: RunPrompt = { ...output, instructions: stationOf(station) };
+      const expected: RunPrompt = { ...output, instructions: loadedInstructions[station] };
 
       model.getLatestSucceededOutput.mockResolvedValue(output);
 
@@ -244,7 +272,7 @@ describe('When getting the prompt of a run', function () {
 
   it('should quietly give the build run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
-    const expected: RunPrompt = { task, instructions: stationOf('build') };
+    const expected: RunPrompt = { task, instructions: loadedInstructions.build };
 
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
@@ -262,7 +290,7 @@ describe('When getting the prompt of a run', function () {
     'should give a build run on $name without a succeeded plan the task, and warn',
     async function ({ changes }) {
       const run: StationRecord = buildRun({ name: 'build' });
-      const expected: RunPrompt = { task, instructions: stationOf('build') };
+      const expected: RunPrompt = { task, instructions: loadedInstructions.build };
 
       model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
@@ -309,7 +337,13 @@ describe('When getting the prompt of a run', function () {
 
     const expected: RunPrompt = {
       ...output,
-      instructions: { key: 'build', max_rounds: 3, work, checks: [checkOn], advisors: [advisor] },
+      instructions: {
+        station: 'build',
+        max_rounds: 3,
+        work: runAgentOf('builder', 'You work at build, up to 3 rounds.'),
+        checks: [runAgentOf('standards', 'You are one of 1 checks at build.')],
+        advisors: [runAgentOf('cost_estimator', 'You advise build.')],
+      },
     };
 
     model.getPipeline.mockResolvedValue(copy);
@@ -332,7 +366,14 @@ describe('When getting the prompt of a run', function () {
       ],
     });
 
-    const expected: RunPrompt = { task, instructions: { key: 'plan', max_rounds: 2, work } };
+    const expected: RunPrompt = {
+      task,
+      instructions: {
+        station: 'plan',
+        max_rounds: 2,
+        work: runAgentOf('planner', 'You work at plan, up to 2 rounds.'),
+      },
+    };
 
     model.getPipeline.mockResolvedValue(copy);
 

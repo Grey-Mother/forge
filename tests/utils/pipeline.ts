@@ -1,7 +1,9 @@
+import { BriefValues, RunAgent, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Gate, GateDecision, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
+import { PipelineCheck, StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { PipelineStation, PipelineAgent } from '../../src/servers/pipeline/pipeline.types';
 import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
-import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { StationRecord } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -67,22 +69,50 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
-// NOTE: a station as a run's prompt carries it in `instructions`: without the checks and advisors that are off
-export async function getRunStation(key: PipelineStation['key']): Promise<PipelineStation> {
-  const pipeline: Pipeline = await getPipeline();
-  const [{ checks = [], advisors = [], ...rest }]: PipelineStation[] = pipeline.stations.filter(
-    (station) => station.key === key,
+// NOTE: an agent as a run gets it: its system prompt, then its role's brief with the run's values in it
+function runAgentOf(agent: PipelineAgent, brief: string, values: BriefValues): RunAgent {
+  const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
+  const filled: string = Object.entries(values).reduce(
+    (text, [key, value]) => text.replaceAll(`{${key}}`, value),
+    brief,
   );
 
-  const checksOn: PipelineStation['checks'] = checks.filter(({ enabled }) => enabled);
-  const advisorsOn: PipelineStation['advisors'] = advisors.filter(({ enabled }) => enabled);
-  const station: PipelineStation = {
-    ...rest,
-    ...(checksOn.length && { checks: checksOn }),
-    ...(advisorsOn.length && { advisors: advisorsOn }),
+  const runAgent: RunAgent = {
+    name,
+    title,
+    description,
+    ...(model && { model }),
+    skills,
+    system_prompt: `${system_prompt}\n\n${filled}`,
   };
 
-  return station;
+  return runAgent;
+}
+
+// NOTE: a station of the loaded pipeline as a run's prompt carries it in `instructions`: without the agents that are off
+export async function getRunInstructions(key: StationKey): Promise<RunInstructions> {
+  const { stations, briefs }: Pipeline = await getPipeline();
+  const [station]: PipelineStation[] = stations.filter((item) => item.key === key);
+  const { max_rounds, work, checks = [], advisors = [] }: PipelineStation = station;
+  const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
+  const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
+  const values: BriefValues = {
+    station: key,
+    max_rounds: String(max_rounds),
+    check_count: String(checksOn.length),
+  };
+
+  const instructions: RunInstructions = {
+    station: key,
+    max_rounds,
+    work: runAgentOf(work, briefs.work, values),
+    ...(checksOn.length && { checks: checksOn.map((c) => runAgentOf(c, briefs.check, values)) }),
+    ...(advisorsOn.length && {
+      advisors: advisorsOn.map((a) => runAgentOf(a, briefs.advise, values)),
+    }),
+  };
+
+  return instructions;
 }
 
 export async function createTicket(level: RiskLevel): Promise<Ticket> {

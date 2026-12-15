@@ -2,7 +2,7 @@ import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tick
 import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
-import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
@@ -675,7 +675,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     const { stations, artifacts }: Ticket = await Pipeline.getTicket(created.id);
     const [, review]: StationRecord[] = stations;
     const [artifact]: Artifact[] = artifacts;
-    const reviewStation: PipelineStation = await Pipeline.getRunStation('review');
+    const reviewStation: RunInstructions = await Pipeline.getRunInstructions('review');
     const result: Record<string, unknown> = {
       ...Pipeline.codeResultOf([pull]),
       artifacts: [itemOf(artifact)],
@@ -824,7 +824,7 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
-    const planStation: PipelineStation = await Pipeline.getRunStation('plan');
+    const planStation: RunInstructions = await Pipeline.getRunInstructions('plan');
     const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
     const reported: AxiosResponse<RunResource> = await API.reportRun(
       ticket.id,

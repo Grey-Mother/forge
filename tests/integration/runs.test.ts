@@ -15,7 +15,7 @@ import {
   newPullRequest,
   PullRequestRef,
   reviewResultOf,
-  getRunStation,
+  getRunInstructions,
   codeResultOf,
   createTicket,
   ticketInput,
@@ -24,7 +24,7 @@ import {
 } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
-import { PipelineStation } from '../../src/servers/pipeline/pipeline.types';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { setTimeout as sleep } from 'timers/promises';
 import { Common } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -176,7 +176,7 @@ describe('When a ticket goes through its pipeline', function () {
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
     const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
-    const planStation: PipelineStation = await getRunStation('plan');
+    const planStation: RunInstructions = await getRunInstructions('plan');
 
     expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -210,7 +210,7 @@ describe('When a ticket goes through its pipeline', function () {
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
     const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
-    const buildStation: PipelineStation = await getRunStation('build');
+    const buildStation: RunInstructions = await getRunInstructions('build');
 
     expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -240,7 +240,7 @@ describe('When a ticket goes through its pipeline', function () {
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
     const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
-    const reviewStation: PipelineStation = await getRunStation('review');
+    const reviewStation: RunInstructions = await getRunInstructions('review');
 
     expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -705,7 +705,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
     it("should give the build run of an R0 ticket, which skipped plan, the ticket's task", async function () {
       const ticket: Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
-      const station: PipelineStation = await getRunStation('build');
+      const station: RunInstructions = await getRunInstructions('build');
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         ticket.id,
         buildRun.id,

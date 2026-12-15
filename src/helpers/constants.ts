@@ -208,6 +208,8 @@ export const Pipelines = {
   SOURCE_ENCODING: 'hex',
   PATH_SEPARATOR: '.',
   PROBLEM_PREFIX: '- ',
+  // NOTE: between an agent's system prompt and its role's brief in a run's instructions
+  BRIEF_SEPARATOR: '\n\n',
 } as const;
 
 // NOTE: the station whose latest succeeded output a run of this station starts from

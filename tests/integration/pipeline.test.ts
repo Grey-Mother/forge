@@ -1,8 +1,9 @@
 import { TicketSummary, StationRecord, RunPrompt } from '../../src/servers/tickets/tickets.types';
-import { createTicket, getPipeline, getRunStation, getTicket } from '../utils/pipeline';
+import { createTicket, getPipeline, getRunInstructions, getTicket } from '../utils/pipeline';
 import { TicketList, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { openGateOf, headers, stateOf, succeed } from '../utils/pipeline';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { Common, Headers } from '../../src/helpers/constants';
@@ -111,7 +112,7 @@ describe("A ticket's pipeline copy", function () {
     it("should give the plan run its station of the ticket's pipeline, without the agents that are off", async function () {
       const ticket: Ticket = await createTicket('R2');
       const [planRun]: StationRecord[] = ticket.stations;
-      const expected: PipelineStation = await getRunStation('plan');
+      const expected: RunInstructions = await getRunInstructions('plan');
 
       const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
         ticket.id,
@@ -129,7 +130,7 @@ describe("A ticket's pipeline copy", function () {
   describe('When the ticket has a copy that differs from the loaded pipeline', function () {
     let ticket: Ticket;
     let copy: Pipeline;
-    let planWithoutOff: PipelineStation;
+    let planWithoutOff: RunInstructions;
 
     // NOTE: the loaded pipeline with another source, R2 with no gates and every plan check off
     function alter(pipeline: Pipeline): Pipeline {
@@ -148,7 +149,7 @@ describe("A ticket's pipeline copy", function () {
 
     beforeEach(async function () {
       const created: Ticket = await createTicket('R2');
-      const { checks: _checks, ...plan }: PipelineStation = await getRunStation('plan');
+      const { checks: _checks, ...plan }: RunInstructions = await getRunInstructions('plan');
 
       copy = alter(loaded);
       planWithoutOff = plan;
@@ -221,7 +222,7 @@ describe("A ticket's pipeline copy", function () {
 
     it("should give the plan run the loaded pipeline's station", async function () {
       const [planRun]: StationRecord[] = ticket.stations;
-      const expected: PipelineStation = await getRunStation('plan');
+      const expected: RunInstructions = await getRunInstructions('plan');
 
       const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
         ticket.id,
