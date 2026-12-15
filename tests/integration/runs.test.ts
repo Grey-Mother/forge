@@ -701,7 +701,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
       const ticket: Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
 
-      const { status, data: body } = await API.getRunPrompt(ticket.id, buildRun.id);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        buildRun.id,
+      );
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: { task } });
     });
@@ -712,7 +715,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
       const ticket: Ticket = await createTicket('R1');
       const runId: string = uuid();
 
-      const { status, data: body } = await API.getRunPrompt(ticket.id, runId);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        runId,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
@@ -726,7 +732,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
 
       await API.reportRun(ticket.id, planRun.id, { status: 'failed' });
 
-      const { status, data: body } = await API.getRunPrompt(ticket.id, planRun.id);
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        planRun.id,
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
@@ -737,7 +746,10 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
     it('should reject a run id that is not a uuid with 400', async function () {
       const ticket: Ticket = await createTicket('R1');
 
-      const { status, data: body } = await API.getRunPrompt(ticket.id, '__not_a_uuid__');
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        ticket.id,
+        '__not_a_uuid__',
+      );
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,

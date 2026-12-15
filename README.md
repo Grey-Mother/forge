@@ -179,9 +179,9 @@ refused with `409` and changes nothing.
 plan, build and review stations). The pod only reports on that run:
 
 - `GET .../runs/:run_id/prompt`: a plan run gets a task built from the ticket's title, description
-  and done criteria (plus the comment of a plan approval that asked for changes); a code run the
+  and done criteria (plus the comment of a plan approval that asked for changes); a build run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a review run the latest succeeded code run's output document. A run that ended, or a run
+  (`R0`); a review run the latest succeeded build run's output document. A run that ended, or a run
   of a cancelled ticket, is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end

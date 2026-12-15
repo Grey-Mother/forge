@@ -165,8 +165,10 @@ describe('When getting the prompt of a run', function () {
 
   function promptOf(run: StationRecord, changes: Partial<Ticket> = {}): Promise<RunPrompt> {
     const read: Ticket = { ...ticket, ...changes, stations: [run] };
+    const ctx: Context = requestFor(read, run.id);
+    const prompt: Promise<RunPrompt> = ticketsService.getRunPrompt(ctx);
 
-    return ticketsService.getRunPrompt(requestFor(read, run.id));
+    return prompt;
   }
 
   beforeEach(function () {
@@ -290,8 +292,9 @@ describe('When getting the prompt of a run', function () {
   it('should answer not found for a run of another ticket', async function () {
     const runId: string = randomUUID();
     const read: Ticket = { ...ticket, stations: [buildRun()] };
+    const ctx: Context = requestFor(read, runId);
 
-    await expect(ticketsService.getRunPrompt(requestFor(read, runId))).rejects.toEqual(
+    await expect(ticketsService.getRunPrompt(ctx)).rejects.toEqual(
       new NotFoundError(`Run '${runId}' does not exist`),
     );
   });

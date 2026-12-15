@@ -49,13 +49,9 @@ export class TicketsService {
 
     if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
 
-    const prompt: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(
-      ctx.context,
-      ticket,
-      run,
-    );
+    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(ctx.context, ticket, run);
 
-    return prompt;
+    return task;
   }
 
   async listTickets(ctx: Context, filters: Types.TicketFilters): Promise<Types.TicketList> {
