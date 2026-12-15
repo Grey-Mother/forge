@@ -7,8 +7,8 @@ export const STATION_KEYS = ['plan', 'build', 'review', 'deploy'] as const;
 
 export type StationKey = (typeof STATION_KEYS)[number];
 
-// NOTE: the briefs that tell an agent its role in the run: the worker's, a check's and an advisor's
-export const BRIEF_KEYS = ['work', 'check', 'advise'] as const;
+// NOTE: the briefs that tell an agent its role in the run: the worker's (and its rework, when checks can send work back), a check's and an advisor's
+export const BRIEF_KEYS = ['work', 'rework', 'check', 'advise'] as const;
 
 export type BriefKey = (typeof BRIEF_KEYS)[number];
 
@@ -50,7 +50,9 @@ const riskSchema = z
   .object({ skip: z.array(z.enum(STATION_KEYS)).optional(), gates: z.array(z.string()) })
   .strict();
 
-const briefsSchema = z.object({ work: z.string(), check: z.string(), advise: z.string() }).strict();
+const briefsSchema = z
+  .object({ work: z.string(), rework: z.string(), check: z.string(), advise: z.string() })
+  .strict();
 
 const defaultsSchema = z
   .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })

@@ -37,8 +37,8 @@ const { pipeline: _pipeline, ...ownColumns } = getTableColumns(tickets);
 // NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's source and version are read
 const ticketColumns = {
   ...ownColumns,
-  pipeline_config: sql<string | null>`${tickets.pipeline}->>'source'`,
-  pipeline_version: sql<number | null>`(${tickets.pipeline}->>'version')::int`,
+  pipeline_config: sql<string>`${tickets.pipeline}->>'source'`,
+  pipeline_version: sql<number>`(${tickets.pipeline}->>'version')::int`,
 };
 
 // NOTE: the station columns a run carries; `output` is read only where it is needed
@@ -150,35 +150,35 @@ export class TicketsModel {
   ): Promise<Types.PipelineTicket | undefined> {
     const lock: LockConfig = skipLocked ? { skipLocked } : {};
 
-    const [row]: Types.TicketColumns[] = await this.db
-      .select(ticketColumns)
+    const [locked]: Types.LockedTicketColumns[] = await this.db
+      .select({ ...ticketColumns, pipeline: tickets.pipeline })
       .from(tickets)
       .where(eq(tickets.id, ticketId))
       .for('update', lock);
 
-    if (!row) return undefined;
+    if (!locked) return undefined;
 
+    const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const pipeline: Pipeline | undefined = await this.getPipeline(ticketId);
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate }),
       stations: runs,
-      ...(pipeline && { copy: pipeline }),
+      copy,
     };
 
     return ticket;
   }
 
-  // NOTE: the copy stamped on the ticket at submit; undefined for a ticket created before the copy existed
+  // NOTE: the copy stamped on the ticket at submit; undefined when the ticket is gone
   async getPipeline(ticketId: string): Promise<Pipeline | undefined> {
     const [row]: Pick<TicketRow, 'pipeline'>[] = await this.db
       .select({ pipeline: tickets.pipeline })
       .from(tickets)
       .where(eq(tickets.id, ticketId));
 
-    const pipeline: Pipeline | undefined = row?.pipeline ?? undefined;
+    const pipeline: Pipeline | undefined = row?.pipeline;
 
     return pipeline;
   }
@@ -790,8 +790,8 @@ export class TicketsModel {
   }: Types.TicketColumns): Types.TicketPipeline {
     const pipeline: Types.TicketPipeline = {
       id: pipeline_id,
-      ...(pipeline_config && { config: pipeline_config }),
-      ...(pipeline_version && { version: pipeline_version }),
+      config: pipeline_config,
+      version: pipeline_version,
     };
 
     return pipeline;

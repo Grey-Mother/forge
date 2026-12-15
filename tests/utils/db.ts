@@ -40,8 +40,8 @@ class DB {
       .where(eq(tickets.id, ticketId));
   }
 
-  // NOTE: no API writes a ticket's pipeline copy: forge stamps it once at submit; null is a ticket older than the copy
-  async setTicketPipeline(ticketId: string, pipeline: Pipeline | null): Promise<void> {
+  // NOTE: no API writes a ticket's pipeline copy: forge stamps it once at submit
+  async setTicketPipeline(ticketId: string, pipeline: Pipeline): Promise<void> {
     await this.db.update(tickets).set({ pipeline }).where(eq(tickets.id, ticketId));
   }
 

@@ -1,5 +1,5 @@
 {
-  "id": "f8377ba3-3309-4f46-b1c7-85169e11689a",
+  "id": "dc1ad779-ef59-4058-a2d9-56ecc1350cf4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -656,7 +656,7 @@
           "name": "pipeline",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created": {
           "name": "created",

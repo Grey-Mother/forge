@@ -34,7 +34,7 @@ describe('When loading the pipeline file', function () {
     const file: PipelineFile = {
       version: 1,
       defaults: { max_attempts: 2, max_rounds: 2 },
-      briefs: { work: 'Work.', check: 'Check.', advise: 'Advise.' },
+      briefs: { work: 'Work.', rework: 'Rework.', check: 'Check.', advise: 'Advise.' },
       agents: {
         planner: { title: 'Plan agent', description: 'Plans', system_prompt: 'Plan it.' },
         builder: {
@@ -198,7 +198,7 @@ describe('When loading the pipeline file', function () {
       const expected: Pipeline = {
         version: 1,
         defaults: { max_attempts: 2, max_rounds: 2 },
-        briefs: { work: 'Work.', check: 'Check.', advise: 'Advise.' },
+        briefs: { work: 'Work.', rework: 'Rework.', check: 'Check.', advise: 'Advise.' },
         stations: [
           {
             key: 'plan',
@@ -516,8 +516,19 @@ describe('When loading the pipeline file', function () {
       },
       {
         name: 'a missing brief',
-        file: (valid) => ({ ...valid, briefs: { work: 'Work.', check: 'Check.' } }),
+        file: (valid) => ({
+          ...valid,
+          briefs: { work: 'Work.', rework: 'Rework.', check: 'Check.' },
+        }),
         problem: 'briefs.advise: Invalid input: expected string, received undefined',
+      },
+      {
+        name: 'no rework brief',
+        file: (valid) => ({
+          ...valid,
+          briefs: { work: 'Work.', check: 'Check.', advise: 'Advise.' },
+        }),
+        problem: 'briefs.rework: Invalid input: expected string, received undefined',
       },
       {
         name: 'an unknown brief',
@@ -547,6 +558,16 @@ describe('When loading the pipeline file', function () {
           },
         }),
         problem: "briefs.check: placeholder '{round}' is not one forge fills",
+      },
+      {
+        name: 'a brief with a placeholder in camelCase',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, rework: 'Read {reportFile}.' } }),
+        problem: "briefs.rework: placeholder '{reportFile}' is not one forge fills",
+      },
+      {
+        name: 'a brief with a placeholder with a digit',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, advise: 'In round {round2}.' } }),
+        problem: "briefs.advise: placeholder '{round2}' is not one forge fills",
       },
       {
         name: 'no briefs',

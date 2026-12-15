@@ -1,13 +1,14 @@
 import { TicketSummary, StationRecord, RunPrompt } from '../../src/servers/tickets/tickets.types';
 import { createTicket, getPipeline, getRunInstructions, getTicket } from '../utils/pipeline';
-import { TicketList, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
+import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { openGateOf, headers, stateOf, succeed } from '../utils/pipeline';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
+import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
 import { buildPipelineSource } from '../utils/builders';
+import { instructionsOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -149,10 +150,9 @@ describe("A ticket's pipeline copy", function () {
 
     beforeEach(async function () {
       const created: Ticket = await createTicket('R2');
-      const { checks: _checks, ...plan }: RunInstructions = await getRunInstructions('plan');
 
       copy = alter(loaded);
-      planWithoutOff = plan;
+      planWithoutOff = instructionsOf(copy, 'plan');
 
       await DB.setTicketPipeline(created.id, copy);
 
@@ -196,51 +196,6 @@ describe("A ticket's pipeline copy", function () {
         { name: 'plan', status: 'succeeded' },
         { name: 'build', status: 'requested' },
       ]);
-    });
-  });
-
-  // NOTE: a ticket created before forge stamped pipelines; made through the database, as no API removes a copy
-  describe('When the ticket has no copy', function () {
-    let ticket: Ticket;
-
-    beforeEach(async function () {
-      const created: Ticket = await createTicket('R2');
-
-      await DB.setTicketPipeline(created.id, null);
-
-      ticket = await getTicket(created.id);
-    });
-
-    it('should answer the ticket and the list with the pipeline id only', async function () {
-      const summary: TicketSummary = summaryOf(ticket);
-
-      const { status, data: body }: AxiosResponse<TicketList> = await listOf(ticket);
-
-      expect(ticket.pipeline).toStrictEqual({ id: ticket.pipeline.id });
-      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: listed(summary) });
-    });
-
-    it("should give the plan run the loaded pipeline's station", async function () {
-      const [planRun]: StationRecord[] = ticket.stations;
-      const expected: RunInstructions = await getRunInstructions('plan');
-
-      const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
-        ticket.id,
-        planRun.id,
-      );
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { task: expect.any(String), instructions: expected },
-      });
-    });
-
-    it('should open plan_approval once the plan succeeds on R2, as the loaded pipeline says', async function () {
-      const planned: Ticket = await succeed(ticket, 'plan');
-      const gate: OpenGate = openGateOf(planned);
-
-      expect(stateOf(planned)).toEqual({ status: 'waiting', station: 'plan', gate });
-      expect(gate.kind).toEqual('plan_approval');
     });
   });
 });

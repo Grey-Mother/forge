@@ -1,9 +1,10 @@
 import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { PipelineSkill, StationKey, Pipeline } from '../pipeline/pipeline.types';
+import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
+import type { Pipelines } from '../../helpers/constants';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -116,7 +117,7 @@ export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
 
 // NOTE: the ticket's pipeline: its id, and the sha256 and schema version of the file its copy came from
 export const ticketPipelineSchema = z
-  .object({ id: z.uuid(), config: z.string().optional(), version: z.number().optional() })
+  .object({ id: z.uuid(), config: z.string(), version: z.number() })
   .strict();
 
 export type TicketPipeline = z.infer<typeof ticketPipelineSchema>;
@@ -309,27 +310,17 @@ export interface PlanRunPrompt {
   task: string;
 }
 
-// NOTE: an agent as a run gets it: its system prompt followed by its role's brief, filled in
-export interface RunAgent {
-  name: string;
-  title: string;
-  description: string;
-  model?: string;
-  skills: PipelineSkill[];
-  system_prompt: string;
-}
-
-// NOTE: the run's plan, from the ticket's pipeline: its station's agents that are on
+// NOTE: the run's plan, from the ticket's pipeline: its station's agents that are on, each system prompt followed by its brief
 export interface RunInstructions {
   station: StationKey;
   max_rounds: number;
-  work: RunAgent;
-  checks?: RunAgent[];
-  advisors?: RunAgent[];
+  work: PipelineAgent;
+  checks?: PipelineAgent[];
+  advisors?: PipelineAgent[];
 }
 
-// NOTE: what forge fills in a brief; the other placeholders stay for the agent
-export type BriefValues = Record<'station' | 'max_rounds' | 'check_count', string>;
+// NOTE: what forge fills in a brief; a brief holds no other placeholder
+export type BriefValues = Record<(typeof Pipelines.BRIEF_PLACEHOLDERS)[number], string>;
 
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
 export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {
@@ -347,8 +338,8 @@ export interface Run extends StationRecord {
 // NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
   stations: Run[];
-  // NOTE: the pipeline stamped at submit; a ticket created before the copy existed has none
-  copy?: Pipeline;
+  // NOTE: the pipeline stamped at submit
+  copy: Pipeline;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
@@ -500,9 +491,12 @@ export type RunColumns = Pick<
 
 // NOTE: a ticket's row as the model reads it: the source and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
-  pipeline_config: string | null;
-  pipeline_version: number | null;
+  pipeline_config: string;
+  pipeline_version: number;
 };
+
+// NOTE: a ticket's row as the locked read takes it, with its pipeline copy
+export type LockedTicketColumns = TicketColumns & Pick<TicketRow, 'pipeline'>;
 
 export interface TicketWithGate {
   ticket: TicketColumns;

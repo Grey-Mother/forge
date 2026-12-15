@@ -8,7 +8,7 @@ briefs:
     You are the worker of the {station} station. Your task is in your first message.
     When you finish, report what you did, what you tested (commands and results) and anything you did not do.
     If you cannot continue without a person, stop and say why.
-
+  rework: |-
     ## When checks ask for changes
     Checks review your work, for up to {max_rounds} rounds. When they ask for changes, you get their findings: fix each one, or say in your report why it is wrong.
     Re-run the tests that cover your fixes. Change nothing else.

@@ -1,9 +1,9 @@
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
+import { PipelineBriefs, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { PipelineStation, PipelineAgent, PipelineCheck } from '../pipeline/pipeline.types';
 import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
-import { PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
@@ -32,7 +32,7 @@ export class TicketsService {
     private readonly artifactsModel: ArtifactsModel,
     private readonly producer: KafkaProducer,
     private readonly github: GitHubClient,
-    // NOTE: the loaded pipeline: stamped on every new ticket, and used by a ticket that has no copy
+    // NOTE: the loaded pipeline, stamped on every new ticket
     private readonly pipeline: Pipeline,
   ) {}
 
@@ -54,15 +54,12 @@ export class TicketsService {
     return prompt;
   }
 
+  // NOTE: the copy stamped on the ticket at submit; the ticket may be deleted since ticketById read it
   private async getTicketPipeline(ticketId: string): Promise<Pipeline> {
     const copy: Pipeline | undefined = await this.ticketsModel.getPipeline(ticketId);
-    const pipeline: Pipeline = this.ticketPipeline(copy);
 
-    return pipeline;
-  }
+    if (!copy) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
 
-  // NOTE: the ticket's own copy; a ticket created before forge stamped pipelines uses the loaded one
-  private ticketPipeline(copy: Pipeline = this.pipeline): Pipeline {
     return copy;
   }
 
@@ -285,10 +282,11 @@ export class TicketsService {
     };
 
     const { briefs }: Pipeline = pipeline;
+    const workBrief: string = this.workBriefOf(briefs, checksOn, max_rounds);
     const instructions: Types.RunInstructions = {
       station: key,
       max_rounds,
-      work: this.toRunAgent(work, briefs.work, values),
+      work: this.toRunAgent(work, workBrief, values),
       ...(!isEmpty(checksOn) && {
         checks: checksOn.map((check) => this.toRunAgent(check, briefs.check, values)),
       }),
@@ -298,6 +296,27 @@ export class TicketsService {
     };
 
     return instructions;
+  }
+
+  // NOTE: the worker hears about rework only when a check can send work back to it
+  private workBriefOf(
+    briefs: PipelineBriefs,
+    checksOn: PipelineCheck[],
+    maxRounds: number,
+  ): string {
+    const reworks: boolean = !isEmpty(checksOn) && this.hasRework(maxRounds);
+    const brief: string = reworks
+      ? `${briefs.work}${Constants.Pipelines.BRIEF_SEPARATOR}${briefs.rework}`
+      : briefs.work;
+
+    return brief;
+  }
+
+  // NOTE: a single round is the checks' one look: nothing goes back to the worker
+  private hasRework(maxRounds: number): boolean {
+    const rework: boolean = maxRounds > Constants.Pipelines.MIN_LIMIT;
+
+    return rework;
   }
 
   private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
@@ -315,10 +334,10 @@ export class TicketsService {
     agent: PipelineAgent,
     brief: string,
     values: Types.BriefValues,
-  ): Types.RunAgent {
+  ): PipelineAgent {
     const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
     const filled: string = this.fillBrief(brief, values);
-    const runAgent: Types.RunAgent = {
+    const runAgent: PipelineAgent = {
       name,
       title,
       description,
@@ -791,7 +810,7 @@ export class TicketsService {
 
   // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
-    const pipeline: Pipeline = this.ticketPipeline(ticket.copy);
+    const { copy: pipeline }: Types.PipelineTicket = ticket;
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,

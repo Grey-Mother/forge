@@ -76,7 +76,7 @@ CREATE TABLE "tickets" (
 	"user_id" text NOT NULL,
 	"station" text NOT NULL,
 	"auto_approve" boolean NOT NULL,
-	"pipeline" jsonb,
+	"pipeline" jsonb NOT NULL,
 	"created" bigint NOT NULL,
 	"modified" bigint NOT NULL,
 	CONSTRAINT "tickets_key_unique" UNIQUE("key")

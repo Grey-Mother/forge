@@ -15,7 +15,7 @@ const valid: Ticket = {
   repositories: [],
   tags: [],
   dod: [],
-  pipeline: { id: randomUUID() },
+  pipeline: { id: randomUUID(), config: buildPipelineSource(), version: 1 },
   user_id: 'user-123',
   station: 'plan',
   stations: [],

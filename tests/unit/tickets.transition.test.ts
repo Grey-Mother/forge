@@ -35,7 +35,7 @@ const NOT_APPROVED: ReviewVerdict[][] = [
   [],
 ];
 
-// NOTE: the state as the service reads it from a ticket; without a copy, the ticket has none of its own
+// NOTE: the state as the service reads it from a ticket; its copy is buildPipeline's unless a test stamps another
 function at(
   station: PipelineState['station'],
   risk?: RiskLevel,
@@ -389,7 +389,7 @@ describe('When moving a ticket through the pipeline', function () {
       { risk: 'R2', pipeline: { skipPlan: false, planApproval: true, codeReview: true } },
       { risk: 'R3', pipeline: { skipPlan: false, planApproval: true, codeReview: true } },
     ] as const)(
-      'should carry what the loaded pipeline turns on for $risk when the ticket has no copy',
+      "should carry what the ticket's copy turns on for $risk",
       function ({ risk, pipeline }) {
         const expected: PipelineState = {
           status: 'in_progress',
@@ -403,7 +403,7 @@ describe('When moving a ticket through the pipeline', function () {
       },
     );
 
-    it('should count no risk as R3 of the loaded pipeline when the ticket has no copy', function () {
+    it("should count no risk as R3 of the ticket's copy", function () {
       const expected: PipelineState = {
         status: 'in_progress',
         station: 'plan',

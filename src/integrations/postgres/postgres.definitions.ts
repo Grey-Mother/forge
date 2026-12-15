@@ -23,8 +23,8 @@ export const tickets = pgTable('tickets', {
   user_id: text('user_id').notNull(),
   station: text('station').notNull(),
   auto_approve: boolean('auto_approve').notNull(),
-  // NOTE: the resolved pipeline the ticket was created under; a ticket without one uses the loaded pipeline
-  pipeline: jsonb('pipeline').$type<Pipeline>(),
+  // NOTE: the resolved pipeline the ticket was created under
+  pipeline: jsonb('pipeline').$type<Pipeline>().notNull(),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });

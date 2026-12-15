@@ -1,11 +1,8 @@
-import { BriefValues, RunAgent, RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { GateKind, OpenGate, RiskLevel, Ticket } from '../../src/servers/tickets/tickets.types';
-import { Gate, GateDecision, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
-import { PipelineCheck, StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { PipelineStation, PipelineAgent } from '../../src/servers/pipeline/pipeline.types';
-import { AgentType, CreateTicketInput } from '../../src/servers/tickets/tickets.types';
-import { StationRecord } from '../../src/servers/tickets/tickets.types';
-import { Headers } from '../../src/helpers/constants';
+import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
+import { PipelineAgent, PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
+import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import * as Types from '../../src/servers/tickets/tickets.types';
+import { Headers, Pipelines } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -15,7 +12,7 @@ type EndedStatus = 'succeeded' | 'failed';
 
 // NOTE: moves tickets through the pipeline over the API, reporting their runs as agent pods would
 
-export const ticketInput: CreateTicketInput = {
+export const ticketInput: Types.CreateTicketInput = {
   title: 'Remove the legacy checkout flag',
   description: 'The flag has been fully rolled out since March.',
   origin: 'api',
@@ -23,7 +20,7 @@ export const ticketInput: CreateTicketInput = {
   dod: ['The flag is removed from the code and the config'],
 };
 
-const results: Record<AgentType, Record<string, unknown>> = {
+const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
     branch: 'agent/code-1',
@@ -70,42 +67,75 @@ export async function getPipeline(): Promise<Pipeline> {
 }
 
 // NOTE: an agent as a run gets it: its system prompt, then its role's brief with the run's values in it
-function runAgentOf(agent: PipelineAgent, brief: string, values: BriefValues): RunAgent {
+function runAgentOf(agent: PipelineAgent, brief: string, values: Types.BriefValues): PipelineAgent {
   const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
   const filled: string = Object.entries(values).reduce(
     (text, [key, value]) => text.replaceAll(`{${key}}`, value),
     brief,
   );
 
-  const runAgent: RunAgent = {
+  const runAgent: PipelineAgent = {
     name,
     title,
     description,
     ...(model && { model }),
     skills,
-    system_prompt: `${system_prompt}\n\n${filled}`,
+    system_prompt: `${system_prompt}${Pipelines.BRIEF_SEPARATOR}${filled}`,
   };
 
   return runAgent;
 }
 
+// NOTE: the worker hears about rework only when a check is on and the station has more than one round
+function hasChecks(checksOn: PipelineCheck[]): boolean {
+  const has: boolean = checksOn.length > 0;
+
+  return has;
+}
+
+function hasRework(rounds: number): boolean {
+  const rework: boolean = rounds > Pipelines.MIN_LIMIT;
+
+  return rework;
+}
+
+function workBriefOf(
+  { work, rework }: PipelineBriefs,
+  checksOn: PipelineCheck[],
+  rounds: number,
+): string {
+  const reworks: boolean = hasChecks(checksOn) && hasRework(rounds);
+  const brief: string = reworks ? `${work}${Pipelines.BRIEF_SEPARATOR}${rework}` : work;
+
+  return brief;
+}
+
 // NOTE: a station of the loaded pipeline as a run's prompt carries it in `instructions`: without the agents that are off
-export async function getRunInstructions(key: StationKey): Promise<RunInstructions> {
-  const { stations, briefs }: Pipeline = await getPipeline();
+export async function getRunInstructions(key: StationKey): Promise<Types.RunInstructions> {
+  const pipeline: Pipeline = await getPipeline();
+  const instructions: Types.RunInstructions = instructionsOf(pipeline, key);
+
+  return instructions;
+}
+
+// NOTE: a station of this pipeline as a run's prompt carries it in `instructions`
+export function instructionsOf(pipeline: Pipeline, key: StationKey): Types.RunInstructions {
+  const { stations, briefs }: Pipeline = pipeline;
   const [station]: PipelineStation[] = stations.filter((item) => item.key === key);
   const { max_rounds, work, checks = [], advisors = [] }: PipelineStation = station;
   const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
   const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
-  const values: BriefValues = {
+  const workBrief: string = workBriefOf(briefs, checksOn, max_rounds);
+  const values: Types.BriefValues = {
     station: key,
     max_rounds: String(max_rounds),
     check_count: String(checksOn.length),
   };
 
-  const instructions: RunInstructions = {
+  const instructions: Types.RunInstructions = {
     station: key,
     max_rounds,
-    work: runAgentOf(work, briefs.work, values),
+    work: runAgentOf(work, workBrief, values),
     ...(checksOn.length && { checks: checksOn.map((c) => runAgentOf(c, briefs.check, values)) }),
     ...(advisorsOn.length && {
       advisors: advisorsOn.map((a) => runAgentOf(a, briefs.advise, values)),
@@ -115,17 +145,20 @@ export async function getRunInstructions(key: StationKey): Promise<RunInstructio
   return instructions;
 }
 
-export async function createTicket(level: RiskLevel): Promise<Ticket> {
-  const input: CreateTicketInput = { ...ticketInput, risk: { level } };
-  const { status, data: ticket }: AxiosResponse<Ticket> = await API.createTicket(input, headers());
+export async function createTicket(level: Types.RiskLevel): Promise<Types.Ticket> {
+  const input: Types.CreateTicketInput = { ...ticketInput, risk: { level } };
+  const { status, data: ticket }: AxiosResponse<Types.Ticket> = await API.createTicket(
+    input,
+    headers(),
+  );
 
   if (!isCreated(status)) throw new Error(`Ticket not created: ${status}`);
 
   return ticket;
 }
 
-export async function getTicket(id: string): Promise<Ticket> {
-  const { data: ticket }: AxiosResponse<Ticket> = await API.getTicketById(id, headers());
+export async function getTicket(id: string): Promise<Types.Ticket> {
+  const { data: ticket }: AxiosResponse<Types.Ticket> = await API.getTicketById(id, headers());
 
   return ticket;
 }
@@ -159,9 +192,9 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
 // NOTE: a pull request as the ticket shows it, by its repo lower-cased
 export function shownPullRequestOf(
   { repo, number }: PullRequestRef,
-  merge: Pick<TicketPullRequest, 'merged' | 'merge_error'> = {},
-): TicketPullRequest {
-  const shown: TicketPullRequest = {
+  merge: Pick<Types.TicketPullRequest, 'merged' | 'merge_error'> = {},
+): Types.TicketPullRequest {
+  const shown: Types.TicketPullRequest = {
     repo: repo.toLowerCase(),
     number,
     url: `https://github.com/${repo}/pull/${number}`,
@@ -186,18 +219,21 @@ export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown>
 
 // NOTE: ends the ticket's open run as succeeded, with its agent type's output or `result` instead
 export async function succeed(
-  ticket: Ticket,
-  agentType: AgentType,
+  ticket: Types.Ticket,
+  agentType: Types.AgentType,
   result: Record<string, unknown> = results[agentType],
-): Promise<Ticket> {
-  const next: Ticket = await end(ticket, agentType, 'succeeded', result);
+): Promise<Types.Ticket> {
+  const next: Types.Ticket = await end(ticket, agentType, 'succeeded', result);
 
   return next;
 }
 
 // NOTE: ends the ticket's open run as failed; answers the ticket
-export async function fail(ticket: Ticket, agentType: AgentType): Promise<Ticket> {
-  const next: Ticket = await end(ticket, agentType, 'failed', {});
+export async function fail(
+  ticket: Types.Ticket,
+  agentType: Types.AgentType,
+): Promise<Types.Ticket> {
+  const next: Types.Ticket = await end(ticket, agentType, 'failed', {});
 
   return next;
 }
@@ -208,12 +244,12 @@ const errors: Record<EndedStatus, string | undefined> = {
 };
 
 async function end(
-  ticket: Ticket,
-  agentType: AgentType,
+  ticket: Types.Ticket,
+  agentType: Types.AgentType,
   status: EndedStatus,
   result: Record<string, unknown>,
-): Promise<Ticket> {
-  const run: StationRecord = ticket.stations[ticket.stations.length - 1];
+): Promise<Types.Ticket> {
+  const run: Types.StationRecord = ticket.stations[ticket.stations.length - 1];
   const error: string | undefined = errors[status];
   const output: Record<string, unknown> = {
     version: 1,
@@ -227,45 +263,47 @@ async function end(
 
   await API.reportRun(ticket.id, run.id, output);
 
-  const next: Ticket = await getTicket(ticket.id);
+  const next: Types.Ticket = await getTicket(ticket.id);
 
   return next;
 }
 
 // NOTE: an R2 ticket whose plan succeeded, waiting at its plan_approval gate
-export async function atPlanApproval(): Promise<Ticket> {
-  const created: Ticket = await createTicket('R2');
-  const waiting: Ticket = await succeed(created, 'plan');
+export async function atPlanApproval(): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R2');
+  const waiting: Types.Ticket = await succeed(created, 'plan');
 
   return waiting;
 }
 
 // NOTE: an R1 ticket whose review approved every pull request, waiting at its code_review gate
-export async function atCodeReview(pulls: PullRequestRef[] = [newPullRequest()]): Promise<Ticket> {
-  const created: Ticket = await createTicket('R1');
-  const planned: Ticket = await succeed(created, 'plan');
-  const built: Ticket = await succeed(planned, 'code', codeResultOf(pulls));
-  const waiting: Ticket = await succeed(built, 'review', reviewResultOf(pulls));
+export async function atCodeReview(
+  pulls: PullRequestRef[] = [newPullRequest()],
+): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+  const built: Types.Ticket = await succeed(planned, 'code', codeResultOf(pulls));
+  const waiting: Types.Ticket = await succeed(built, 'review', reviewResultOf(pulls));
 
   return waiting;
 }
 
 // NOTE: an R0 ticket whose build opened these pull requests, with its review run still open
-export async function inReview(pulls: PullRequestRef[]): Promise<Ticket> {
-  const created: Ticket = await createTicket('R0');
-  const reviewing: Ticket = await succeed(created, 'code', codeResultOf(pulls));
+export async function inReview(pulls: PullRequestRef[]): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R0');
+  const reviewing: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
   return reviewing;
 }
 
-const gateTickets: Record<GateKind, () => Promise<Ticket>> = {
+const gateTickets: Record<Types.GateKind, () => Promise<Types.Ticket>> = {
   plan_approval: atPlanApproval,
   code_review: () => atCodeReview(),
 };
 
 // NOTE: a ticket waiting at an open gate of this kind
-export async function atGate(kind: GateKind): Promise<Ticket> {
-  const waiting: Ticket = await gateTickets[kind]();
+export async function atGate(kind: Types.GateKind): Promise<Types.Ticket> {
+  const waiting: Types.Ticket = await gateTickets[kind]();
 
   return waiting;
 }
@@ -275,8 +313,8 @@ export function stateOf({
   status,
   station,
   gate,
-}: Ticket): Pick<Ticket, 'status' | 'station' | 'gate'> {
-  const state: Pick<Ticket, 'status' | 'station' | 'gate'> = {
+}: Types.Ticket): Pick<Types.Ticket, 'status' | 'station' | 'gate'> {
+  const state: Pick<Types.Ticket, 'status' | 'station' | 'gate'> = {
     status,
     station,
     ...(gate && { gate }),
@@ -287,12 +325,12 @@ export function stateOf({
 
 // NOTE: a gate as the API answers it once decided; when it was decided may be any time
 export function decidedGateOf(
-  ticket: Ticket,
-  gate: OpenGate,
-  status: GateDecision,
+  ticket: Types.Ticket,
+  gate: Types.OpenGate,
+  status: Types.GateDecision,
   decided_by: string,
-): Gate {
-  const decided: Gate = {
+): Types.Gate {
+  const decided: Types.Gate = {
     id: gate.id,
     ticket_id: ticket.id,
     kind: gate.kind,
@@ -306,7 +344,7 @@ export function decidedGateOf(
   return decided;
 }
 
-export function openGateOf(ticket: Ticket): OpenGate {
+export function openGateOf(ticket: Types.Ticket): Types.OpenGate {
   if (!ticket.gate) throw new Error(`Ticket '${ticket.id}' waits at no gate`);
 
   return ticket.gate;

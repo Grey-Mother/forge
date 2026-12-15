@@ -41,7 +41,8 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
     version: 1,
     defaults: { max_attempts: 2, max_rounds: 2 },
     briefs: {
-      work: 'You work at {station}, up to {max_rounds} rounds.',
+      work: 'You work at {station}.',
+      rework: 'Fix what checks find, up to {max_rounds} rounds.',
       check: 'You are one of {check_count} checks at {station}.',
       advise: 'You advise {station}.',
     },
@@ -115,7 +116,14 @@ export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): Pi
     ...ticket
   } = buildTicket();
 
-  return { ...ticket, stations: [], ...overrides };
+  const pipelineTicket: PipelineTicket = {
+    ...ticket,
+    stations: [],
+    copy: buildPipeline(),
+    ...overrides,
+  };
+
+  return pipelineTicket;
 }
 
 export function buildRun(overrides: Partial<Run> = {}): Run {

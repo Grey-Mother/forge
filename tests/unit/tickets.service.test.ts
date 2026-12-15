@@ -4,7 +4,6 @@ import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
-import { RunAgent, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
@@ -12,6 +11,7 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
@@ -148,6 +148,7 @@ describe('When getting the prompt of a run', function () {
     getPipeline: vi.fn(),
   };
 
+  // NOTE: the ticket's copy, which is also the loaded pipeline unless a test stamps another
   const loaded: Pipeline = buildPipeline();
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
@@ -158,8 +159,8 @@ describe('When getting the prompt of a run', function () {
   );
 
   // NOTE: an agent of buildPipeline as a run gets it: its system prompt, then its brief filled in
-  function runAgentOf(name: string, brief: string): RunAgent {
-    const agent: RunAgent = {
+  function runAgentOf(name: string, brief: string): PipelineAgent {
+    const agent: PipelineAgent = {
       name,
       title: `The ${name}`,
       description: `What the ${name} does`,
@@ -175,20 +176,20 @@ describe('When getting the prompt of a run', function () {
     plan: {
       station: 'plan',
       max_rounds: 2,
-      work: runAgentOf('planner', 'You work at plan, up to 2 rounds.'),
+      work: runAgentOf('planner', 'You work at plan.\n\nFix what checks find, up to 2 rounds.'),
       checks: [runAgentOf('dod_scope_checker', 'You are one of 1 checks at plan.')],
       advisors: [runAgentOf('cost_estimator', 'You advise plan.')],
     },
     build: {
       station: 'build',
       max_rounds: 2,
-      work: runAgentOf('builder', 'You work at build, up to 2 rounds.'),
+      work: runAgentOf('builder', 'You work at build.\n\nFix what checks find, up to 2 rounds.'),
       checks: [runAgentOf('simplifier', 'You are one of 1 checks at build.')],
     },
     review: {
       station: 'review',
       max_rounds: 1,
-      work: runAgentOf('reviewer', 'You work at review, up to 1 rounds.'),
+      work: runAgentOf('reviewer', 'You work at review.'),
     },
   };
 
@@ -221,6 +222,7 @@ describe('When getting the prompt of a run', function () {
 
   beforeEach(function () {
     vi.resetAllMocks();
+    model.getPipeline.mockResolvedValue(loaded);
   });
 
   it('should build a plan run task from the ticket', async function () {
@@ -342,7 +344,7 @@ describe('When getting the prompt of a run', function () {
       instructions: {
         station: 'build',
         max_rounds: 3,
-        work: runAgentOf('builder', 'You work at build, up to 3 rounds.'),
+        work: runAgentOf('builder', 'You work at build.\n\nFix what checks find, up to 3 rounds.'),
         checks: [runAgentOf('standards', 'You are one of 1 checks at build.')],
         advisors: [runAgentOf('cost_estimator', 'You advise build.')],
       },
@@ -373,7 +375,7 @@ describe('When getting the prompt of a run', function () {
       instructions: {
         station: 'plan',
         max_rounds: 2,
-        work: runAgentOf('planner', 'You work at plan, up to 2 rounds.'),
+        work: runAgentOf('planner', 'You work at plan.'),
       },
     };
 
@@ -456,21 +458,40 @@ describe("When compiling a run's instructions from the chart's pipeline.yaml", f
     );
   });
 
+  function instructionsOf(key: StationRecord['name']): RunInstructions {
+    const run: StationRecord = buildRun({ name: key });
+    const instructions: RunInstructions = ticketsService['getRunInstructions'](seed, run);
+
+    return instructions;
+  }
+
   it('should leave no placeholder in the system prompt of any agent of any station', function () {
     const prompts: string[] = seed.stations.flatMap(({ key }) => {
-      const run: StationRecord = buildRun({ name: key });
-      const {
-        work,
-        checks = [],
-        advisors = [],
-      }: RunInstructions = ticketsService['getRunInstructions'](seed, run);
+      const { work, checks = [], advisors = [] }: RunInstructions = instructionsOf(key);
+      const texts: string[] = [work, ...checks, ...advisors].map(
+        ({ system_prompt }) => system_prompt,
+      );
 
-      return [work, ...checks, ...advisors].map(({ system_prompt }) => system_prompt);
+      return texts;
     });
 
     expect(prompts).toHaveLength(14);
-    expect(prompts.filter((prompt) => /\{[a-z_]+\}/.test(prompt))).toEqual([]);
+    expect(prompts.filter((prompt) => /\{[A-Za-z0-9_]+\}/.test(prompt))).toEqual([]);
   });
+
+  it.each([
+    { station: 'plan', rework: true },
+    { station: 'build', rework: true },
+    { station: 'review', rework: false },
+    { station: 'deploy', rework: false },
+  ] as const)(
+    'should give the $station worker the rework brief: $rework (a check on and more than one round)',
+    function ({ station, rework }) {
+      const { work }: RunInstructions = instructionsOf(station);
+
+      expect(work.system_prompt.includes('## When checks ask for changes')).toBe(rework);
+    },
+  );
 });
 
 describe('When listing tickets', function () {

@@ -913,6 +913,7 @@ components:
               max_rounds: 2
             briefs:
               work: "## Your place in this run\nYou are the worker of the {station} station."
+              rework: "## When checks ask for changes\nChecks review your work, for up to {max_rounds} rounds."
               check: "## Your place in this run\nThe {station} station runs {check_count} check(s) at the same time, each on its own concern: stay on yours."
               advise: "## Your place in this run\nYou advise the {station} station."
             stations:
@@ -1920,7 +1921,11 @@ components:
       type: object
       description: >-
         The run's plan, compiled from the ticket's pipeline: its station's worker, and the checks and
-        advisors that are on (one that is off is left out, and so is an empty list).
+        advisors that are on (one that is off is left out, and so is an empty list). Each agent's
+        `system_prompt` is its own system prompt, a blank line, then its role's brief with
+        `{station}`, `{max_rounds}` and `{check_count}` (the checks that are on) filled in; the
+        worker's also gets the `rework` brief when the station has a check on and more than one
+        round. It is finished: no placeholder is left for the agent.
       required:
         - station
         - max_rounds
@@ -1935,63 +1940,26 @@ components:
           description: The check-and-fix rounds of the run
           example: 2
         work:
-          $ref: '#/components/schemas/RunAgent'
+          $ref: '#/components/schemas/PipelineAgent'
         checks:
           type: array
           items:
-            $ref: '#/components/schemas/RunAgent'
+            $ref: '#/components/schemas/PipelineAgent'
         advisors:
           type: array
           items:
-            $ref: '#/components/schemas/RunAgent'
-      additionalProperties: false
-
-    RunAgent:
-      type: object
-      description: >-
-        An agent as the run gets it. `system_prompt` is the agent's own system prompt, a blank line,
-        then its role's brief (`work`, `check` or `advise`) with `{station}`, `{max_rounds}` and
-        `{check_count}` (the checks that are on) filled in. It is finished: no placeholder is left
-        for the agent.
-      required:
-        - name
-        - title
-        - description
-        - skills
-        - system_prompt
-      properties:
-        name:
-          type: string
-          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
-          example: standards
-        title:
-          type: string
-          example: Standards checker
-        description:
-          type: string
-          example: Checks the diff against the team standards
-        model:
-          type: string
-          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
-          description: Left out when neither the agent nor the pipeline sets one
-          example: claude-haiku-5-5
-        skills:
-          type: array
-          items:
-            $ref: '#/components/schemas/PipelineSkill'
-        system_prompt:
-          type: string
-          example: "You check the diff against the team standards.\n\n## Your place in this run\nThe build station runs 4 check(s) at the same time, each on its own concern: stay on yours."
+            $ref: '#/components/schemas/PipelineAgent'
       additionalProperties: false
 
     TicketPipeline:
       type: object
       description: >-
         The ticket's pipeline. `config` and `version` are those of the pipeline file the ticket was
-        created under, read from the copy stamped on it; a ticket created before Forge stamped
-        pipelines has neither.
+        created under, read from the copy stamped on it.
       required:
         - id
+        - config
+        - version
       properties:
         id:
           type: string
@@ -2131,18 +2099,23 @@ components:
       type: object
       description: >-
         What tells an agent its role in a run, added after its `system_prompt` in a run's
-        `instructions`: `work` for the worker, `check` for a check, `advise` for an advisor. Forge
+        `instructions`: `work` for the worker, and `rework` after it when the station has a check on
+        and more than one round; `check` for a check; `advise` for an advisor. Forge
         fills `{station}`, `{max_rounds}` and `{check_count}`, the only placeholders a brief may hold:
         forge refuses to start on any other, so a run's system prompt is finished. The agent engine
         hands over the task, the report, the work and the findings in each session's messages.
       required:
         - work
+        - rework
         - check
         - advise
       properties:
         work:
           type: string
           example: "## Your place in this run\nYou are the worker of the {station} station."
+        rework:
+          type: string
+          example: "## When checks ask for changes\nChecks review your work, for up to {max_rounds} rounds."
         check:
           type: string
           example: "## Your place in this run\nThe {station} station runs {check_count} check(s) at the same time, each on its own concern: stay on yours."
@@ -2189,17 +2162,47 @@ components:
       additionalProperties: false
 
     PipelineCheck:
-      description: An agent as a station's check or advisor
-      allOf:
-        - $ref: '#/components/schemas/PipelineAgent'
-        - type: object
-          required:
-            - enabled
-          properties:
-            enabled:
-              type: boolean
-              description: false when the station switched it off; it keeps its place and does not run
-              example: true
+      type: object
+      description: An agent as a station's check or advisor, with whether it runs
+      required:
+        - name
+        - title
+        - description
+        - system_prompt
+        - skills
+        - enabled
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+          example: standards
+        title:
+          type: string
+          description: The name a person sees
+          example: Standards checker
+        description:
+          type: string
+          example: Checks the diff against the team standards
+        model:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
+          description: >-
+            The agent's model, or the pipeline's default; left out when neither is set, and the
+            deployment's default runs
+          example: claude-haiku-5-5
+        system_prompt:
+          type: string
+          example: You check the diff against the team standards, and nothing else.
+        skills:
+          type: array
+          description: The skills the agent can install and call
+          items:
+            $ref: '#/components/schemas/PipelineSkill'
+        enabled:
+          type: boolean
+          description: false when the station switched it off; it keeps its place and does not run
+          example: true
+      additionalProperties: false
 
     PipelineSkill:
       type: object
