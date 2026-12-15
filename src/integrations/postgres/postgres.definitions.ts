@@ -23,9 +23,7 @@ export const tickets = pgTable('tickets', {
   user_id: text('user_id').notNull(),
   station: text('station').notNull(),
   auto_approve: boolean('auto_approve').notNull(),
-  // NOTE: no longer read or written; kept so the previous version's pods still work during a rollout
-  config_version: integer('config_version'),
-  // NOTE: the resolved pipeline the ticket was created under; null on a ticket older than the column
+  // NOTE: the resolved pipeline the ticket was created under; a ticket without one uses the loaded pipeline
   pipeline: jsonb('pipeline').$type<Pipeline>(),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),

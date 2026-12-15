@@ -32,7 +32,7 @@ function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
   return where;
 }
 
-const { pipeline: _pipeline, config_version: _version, ...ownColumns } = getTableColumns(tickets);
+const { pipeline: _pipeline, ...ownColumns } = getTableColumns(tickets);
 
 // NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's source and version are read
 const ticketColumns = {
