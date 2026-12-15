@@ -37,7 +37,7 @@ describe('Migration 0001_runs on a database with runs', function () {
       ticket_id: ticketId,
       status: 'failed',
       attempt: 2,
-      output: { status: 'failed', usage: { cost: 'a lot', input_tokens: 1.5 } },
+      output: { status: 'failed', usage: { cost: 0.5, input_tokens: 1.5, output_tokens: 4000.0 } },
       created: NOW - 900,
       modified: NOW - 800,
     };
@@ -107,6 +107,8 @@ describe('Migration 0001_runs on a database with runs', function () {
         reason: null,
         ticket_key: 'GM-1',
         ...empty,
+        cost_usd: '0.500000',
+        output_tokens: '4000',
         created: String(malformed.created),
         modified: String(malformed.modified),
         finished: String(malformed.modified),

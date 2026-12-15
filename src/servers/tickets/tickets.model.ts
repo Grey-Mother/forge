@@ -113,7 +113,10 @@ export class TicketsModel {
   }
 
   async getById(ticketId: string): Promise<Types.Ticket | undefined> {
-    const [row]: TicketRow[] = await this.db.select().from(tickets).where(eq(tickets.id, ticketId));
+    const [row]: Pick<Types.CostedTicket, 'ticket' | 'cost_usd'>[] = await this.db
+      .select({ ticket: tickets, cost_usd: ticketCost })
+      .from(tickets)
+      .where(eq(tickets.id, ticketId));
 
     if (!row) return undefined;
 
@@ -121,8 +124,7 @@ export class TicketsModel {
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
     const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const cost_usd: number = await this.getCost(ticketId);
-    const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
+    const costed: Types.CostedTicket = { ...row, gate };
     const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
 
     return ticket;
