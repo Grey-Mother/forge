@@ -1,8 +1,8 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
-import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
+import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { stations } from '../../src/integrations/postgres/postgres.definitions';
+import { runs } from '../../src/integrations/postgres/postgres.definitions';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -25,10 +25,10 @@ class DB {
     columns: ('created' | 'modified')[] = ['created', 'modified'],
   ): Promise<void> {
     const changes = Object.fromEntries(
-      columns.map((column) => [column, sql`${stations[column]} - ${ms}`]),
+      columns.map((column) => [column, sql`${runs[column]} - ${ms}`]),
     );
 
-    await this.db.update(stations).set(changes).where(eq(stations.id, runId));
+    await this.db.update(runs).set(changes).where(eq(runs.id, runId));
   }
 
   // NOTE: moves a ticket's `modified`, when it last moved, `ms` back, as if it had waited that long
@@ -41,7 +41,7 @@ class DB {
 
   // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it
   async succeedRun(runId: string): Promise<void> {
-    await this.db.update(stations).set({ status: 'succeeded' }).where(eq(stations.id, runId));
+    await this.db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, runId));
   }
 
   async deleteDeliveries(deliveryIds: string[]): Promise<void> {
@@ -50,17 +50,14 @@ class DB {
       .where(inArray(webhookDeliveries.delivery_id, deliveryIds));
   }
 
-  async getRun(runId: string): Promise<StationRow> {
-    const [row]: StationRow[] = await this.db.select().from(stations).where(eq(stations.id, runId));
+  async getRun(runId: string): Promise<RunRow> {
+    const [row]: RunRow[] = await this.db.select().from(runs).where(eq(runs.id, runId));
 
     return row;
   }
 
-  async listRuns(ticketId: string): Promise<StationRow[]> {
-    const rows: StationRow[] = await this.db
-      .select()
-      .from(stations)
-      .where(eq(stations.ticket_id, ticketId));
+  async listRuns(ticketId: string): Promise<RunRow[]> {
+    const rows: RunRow[] = await this.db.select().from(runs).where(eq(runs.ticket_id, ticketId));
 
     return rows;
   }

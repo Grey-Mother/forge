@@ -31,8 +31,8 @@ export const tickets = pgTable('tickets', {
 export const ticketsKeySeq = pgSequence('tickets_key_seq');
 
 // NOTE: a run ends at modified once terminal, so nothing updates a finished row (a repeated report no-ops)
-export const stations = pgTable(
-  'stations',
+export const runs = pgTable(
+  'runs',
   {
     id: uuid('id').primaryKey(),
     ticket_id: uuid('ticket_id')
@@ -49,7 +49,7 @@ export const stations = pgTable(
   (table) => [
     unique().on(table.ticket_id, table.name, table.attempt),
     // NOTE: one open run per ticket; a prepared statement (.prepare) would not use this partial index
-    uniqueIndex('stations_open_run_idx')
+    uniqueIndex('runs_open_run_idx')
       .on(table.ticket_id)
       .where(sql`${table.status} in ('requested', 'running')`),
   ],
@@ -95,7 +95,7 @@ export const pullRequests = pgTable(
       .references(() => tickets.id, { onDelete: 'cascade' }),
     run_id: uuid('run_id')
       .notNull()
-      .references(() => stations.id, { onDelete: 'cascade' }),
+      .references(() => runs.id, { onDelete: 'cascade' }),
     repo: text('repo').notNull(),
     number: integer('number').notNull(),
     url: text('url').notNull(),

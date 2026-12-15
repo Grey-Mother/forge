@@ -1,6 +1,6 @@
-import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { z } from 'zod';
@@ -464,7 +464,7 @@ export interface Cutoffs {
 }
 
 export type RunColumns = Pick<
-  StationRow,
+  RunRow,
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
 
@@ -492,4 +492,4 @@ export interface SavedDelivery {
   id: string;
 }
 
-export type LatestRun = Pick<StationRow, 'id' | 'output'>;
+export type LatestRun = Pick<RunRow, 'id' | 'output'>;

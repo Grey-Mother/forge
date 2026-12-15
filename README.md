@@ -174,7 +174,7 @@ stateDiagram-v2
 Anything else (a report for a station the ticket is not at, a gate decision while nothing waits) is
 refused with `409` and changes nothing.
 
-**Runs.** Forge saves every run (a `stations` row, `requested`) before it publishes
+**Runs.** Forge saves every run (a `runs` row, `requested`) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run:
 
@@ -751,15 +751,15 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | Table              | Holds                                             | Notes                                                                                                                                 |
 | ------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `tickets`          | One row per ticket                                | `key` is unique. No foreign keys to projects yet.                                                                                     |
-| `stations`         | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                |
+| `runs`             | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                |
 | `gates`            | One row per human decision point on a ticket      | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                      |
 | `artifacts`        | One row per artifact                              | `url` is unique.                                                                                                                      |
 | `ticket_artifacts` | One row per link between a ticket and an artifact | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`. |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
-Deleting a ticket is a hard delete of its row; `stations.ticket_id`, `gates.ticket_id`,
-`pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its station,
+Deleting a ticket is a hard delete of its row; `runs.ticket_id`, `gates.ticket_id`,
+`pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its run,
 gate, pull request and link rows go in the same statement. A deleted ticket's key
 number is not reused.
 

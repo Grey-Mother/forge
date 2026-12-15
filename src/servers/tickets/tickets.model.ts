@@ -4,9 +4,9 @@ import {
   ticketsKeySeq,
   pullRequests,
   artifacts,
-  stations,
   tickets,
   gates,
+  runs,
 } from '../../integrations/postgres/postgres.definitions';
 import { arrayContains, notExists, inArray, desc, and, asc, eq, lt, ne, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
@@ -33,12 +33,12 @@ function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
 
 // NOTE: the station columns a run carries; `output` is read only where it is needed
 const runColumns = {
-  id: stations.id,
-  name: stations.name,
-  status: stations.status,
-  attempt: stations.attempt,
-  created: stations.created,
-  modified: stations.modified,
+  id: runs.id,
+  name: runs.name,
+  status: runs.status,
+  attempt: runs.attempt,
+  created: runs.created,
+  modified: runs.modified,
 };
 
 export class TicketsModel {
@@ -157,13 +157,13 @@ export class TicketsModel {
   private async listRuns(ticketId: string): Promise<Types.Run[]> {
     const rows: Types.RunColumns[] = await this.db
       .select(runColumns)
-      .from(stations)
-      .where(eq(stations.ticket_id, ticketId))
-      .orderBy(stations.created, stations.attempt);
+      .from(runs)
+      .where(eq(runs.ticket_id, ticketId))
+      .orderBy(runs.created, runs.attempt);
 
-    const runs: Types.Run[] = rows.map((row) => this.toRun(row));
+    const listed: Types.Run[] = rows.map((row) => this.toRun(row));
 
-    return runs;
+    return listed;
   }
 
   // NOTE: the ticket's artifacts in the order they were attached; ties are ordered by artifact id
@@ -238,7 +238,7 @@ export class TicketsModel {
     return where;
   }
 
-  // NOTE: its stations go with it through ON DELETE CASCADE
+  // NOTE: its runs go with it through ON DELETE CASCADE
   async deleteById(ticketId: string): Promise<boolean> {
     const deleted: Pick<TicketRow, 'id'>[] = await this.db
       .delete(tickets)
@@ -332,7 +332,7 @@ export class TicketsModel {
     const created: number = Date.now();
 
     const [row]: Types.RunColumns[] = await this.db
-      .insert(stations)
+      .insert(runs)
       .values({
         id: randomUUID(),
         ticket_id: ticketId,
@@ -352,9 +352,9 @@ export class TicketsModel {
   // NOTE: an ended run is never updated, so modified stays its end time and a repeated report a no-op
   async updateRun(runId: string, { status, output, reason }: Types.RunReport): Promise<Types.Run> {
     const [row]: Types.RunColumns[] = await this.db
-      .update(stations)
+      .update(runs)
       .set({ status, output, reason, modified: Date.now() })
-      .where(and(eq(stations.id, runId), inArray(stations.status, [...Types.OPEN_RUN_STATUSES])))
+      .where(and(eq(runs.id, runId), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(runColumns);
 
     const run: Types.Run = this.toRun(row);
@@ -365,9 +365,9 @@ export class TicketsModel {
   // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
   async getRunOutcome(runId: string): Promise<Types.RunOutcome> {
     const [outcome]: Types.RunOutcome[] = await this.db
-      .select({ output: stations.output, reason: stations.reason })
-      .from(stations)
-      .where(eq(stations.id, runId));
+      .select({ output: runs.output, reason: runs.reason })
+      .from(runs)
+      .where(eq(runs.id, runId));
 
     return outcome;
   }
@@ -387,16 +387,10 @@ export class TicketsModel {
     name: Types.AgentStation,
   ): Promise<Types.LatestRun | undefined> {
     const [row]: Types.LatestRun[] = await this.db
-      .select({ id: stations.id, output: stations.output })
-      .from(stations)
-      .where(
-        and(
-          eq(stations.ticket_id, ticketId),
-          eq(stations.name, name),
-          eq(stations.status, 'succeeded'),
-        ),
-      )
-      .orderBy(desc(stations.attempt))
+      .select({ id: runs.id, output: runs.output })
+      .from(runs)
+      .where(and(eq(runs.ticket_id, ticketId), eq(runs.name, name), eq(runs.status, 'succeeded')))
+      .orderBy(desc(runs.attempt))
       .limit(1);
 
     return row;
@@ -502,16 +496,16 @@ export class TicketsModel {
     if (isEmpty(ticketIds)) return [];
 
     const builds: SQLWrapper = this.db
-      .selectDistinctOn([stations.ticket_id], { id: stations.id })
-      .from(stations)
+      .selectDistinctOn([runs.ticket_id], { id: runs.id })
+      .from(runs)
       .where(
         and(
-          inArray(stations.ticket_id, ticketIds),
-          eq(stations.name, 'build'),
-          eq(stations.status, 'succeeded'),
+          inArray(runs.ticket_id, ticketIds),
+          eq(runs.name, 'build'),
+          eq(runs.status, 'succeeded'),
         ),
       )
-      .orderBy(stations.ticket_id, desc(stations.attempt));
+      .orderBy(runs.ticket_id, desc(runs.attempt));
 
     const rows: PullRequestRow[] = await this.db
       .select()
@@ -633,38 +627,35 @@ export class TicketsModel {
     requestedBefore: number,
     runningBefore: number,
   ): Promise<Types.OverdueRun[]> {
-    const runs: Types.OverdueRun[] = await this.db
-      .select({ id: stations.id, ticket_id: stations.ticket_id })
-      .from(stations)
-      .innerJoin(tickets, eq(tickets.id, stations.ticket_id))
+    const overdue: Types.OverdueRun[] = await this.db
+      .select({ id: runs.id, ticket_id: runs.ticket_id })
+      .from(runs)
+      .innerJoin(tickets, eq(tickets.id, runs.ticket_id))
       .where(
         and(
           // NOTE: a done ticket's run, still open when it was merged, times out too; the ticket stays done
           or(
-            and(eq(tickets.status, 'in_progress'), eq(tickets.station, stations.name)),
+            and(eq(tickets.status, 'in_progress'), eq(tickets.station, runs.name)),
             eq(tickets.status, 'done'),
           ),
           or(
-            and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)),
-            and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
+            and(eq(runs.status, 'requested'), lt(runs.created, requestedBefore)),
+            and(eq(runs.status, 'running'), lt(runs.modified, runningBefore)),
           ),
         ),
       )
       .limit(Runs.SWEEP_LIMIT);
 
-    return runs;
+    return overdue;
   }
 
   // NOTE: TicketsService.isMergePending defines merge-pending too; change both together
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const openRun: SQLWrapper = this.db
-      .select({ id: stations.id })
-      .from(stations)
+      .select({ id: runs.id })
+      .from(runs)
       .where(
-        and(
-          eq(stations.ticket_id, tickets.id),
-          inArray(stations.status, [...Types.OPEN_RUN_STATUSES]),
-        ),
+        and(eq(runs.ticket_id, tickets.id), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])),
       );
 
     const rows: Pick<TicketRow, 'id'>[] = await this.db
