@@ -1893,7 +1893,8 @@ export class TicketsService {
 
   // NOTE: an ended report is the output document and its error the reason; a succeeded run has none
   private toReport(body: Types.RunReportBody): Types.RunReport {
-    const { status, error, job_name }: Types.RunReportBody = body;
+    const { status, error, job_name = Constants.Common.EMPTY_STRING }: Types.RunReportBody = body;
+    const jobName: string = stripNul(job_name);
     const errorText: string = error ?? Constants.Common.EMPTY_STRING;
     const reason: string = stripNul(errorText).slice(0, Constants.Runs.MAX_REASON_LENGTH);
     const hasEnded: boolean = this.isEnded(status);
@@ -1904,7 +1905,7 @@ export class TicketsService {
       status,
       ...(hasEnded && { output: stripNulFromDocument(body), ...usage }),
       ...(keepsReason && { reason }),
-      ...(job_name && { job_name: stripNul(job_name) }),
+      ...(jobName && { job_name: jobName }),
       ...this.toTimes(status),
     };
 
@@ -2029,7 +2030,7 @@ export class TicketsService {
       status,
       ...(reason && { error: reason }),
       ...(isDocument(result) && { result }),
-      ...(this.hasCost(run) && { cost_usd }),
+      ...(this.hasCost(cost_usd) && { cost_usd }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     };
@@ -2103,8 +2104,8 @@ export class TicketsService {
     return higher;
   }
 
-  private hasCost({ cost_usd }: Types.Run): boolean {
-    const hasCost: boolean = cost_usd !== undefined;
+  private hasCost(cost_usd?: number | null): cost_usd is number {
+    const hasCost: boolean = cost_usd !== null && cost_usd !== undefined;
 
     return hasCost;
   }

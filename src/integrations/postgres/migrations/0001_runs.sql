@@ -20,8 +20,7 @@ ALTER TABLE "runs" ADD COLUMN "cache_write_tokens" bigint;--> statement-breakpoi
 ALTER TABLE "runs" ADD COLUMN "cost_usd" numeric(12, 6);--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "started" bigint;--> statement-breakpoint
 ALTER TABLE "runs" ADD COLUMN "finished" bigint;--> statement-breakpoint
--- NOTE: past runs' usage was never checked: only a cost that is a number in range fills in a run, and each
--- field is cast only once CASE has checked its type, so bad past data is skipped instead of failing the deploy
+-- NOTE: past usage was never checked, so CASE checks each field before its cast and bad data is skipped
 UPDATE "runs" SET
 	"cost_usd" = ("usage"."u"->>'cost')::numeric(12, 6),
 	"model" = CASE WHEN jsonb_typeof("usage"."u"->'model') = 'string' THEN "usage"."u"->>'model' END,
@@ -32,7 +31,7 @@ UPDATE "runs" SET
 	"cache_write_tokens" = CASE WHEN jsonb_typeof("usage"."u"->'cache_write_tokens') <> 'number' THEN NULL WHEN ("usage"."u"->>'cache_write_tokens')::numeric % 1 = 0 AND ("usage"."u"->>'cache_write_tokens')::numeric BETWEEN 0 AND 9223372036854775807 THEN ("usage"."u"->>'cache_write_tokens')::numeric::bigint END
 FROM (SELECT "id", "output"->'usage' AS "u" FROM "runs") AS "usage"
 WHERE "usage"."id" = "runs"."id"
-	AND CASE WHEN jsonb_typeof("usage"."u"->'cost') = 'number' THEN ("usage"."u"->>'cost')::numeric BETWEEN 0 AND 999999.999999 ELSE false END;--> statement-breakpoint
+	AND CASE WHEN jsonb_typeof("usage"."u"->'cost') = 'number' THEN round(("usage"."u"->>'cost')::numeric, 6) BETWEEN 0 AND 999999.999999 ELSE false END;--> statement-breakpoint
 -- NOTE: an ended run is never updated again, so its modified is when it finished
 UPDATE "runs" SET "finished" = "modified" WHERE "status" IN ('succeeded', 'incomplete', 'failed');--> statement-breakpoint
 CREATE INDEX "runs_finished_idx" ON "runs" USING btree ("finished");

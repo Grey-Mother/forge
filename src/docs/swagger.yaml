@@ -1720,7 +1720,8 @@ components:
       type: object
       description: >-
         What the run used, sent by the report that ends it (400 on a running report). `cost` is in
-        US dollars and becomes the run's `cost_usd`. The agent may add fields.
+        US dollars, up to 999,999.999999, and becomes the run's `cost_usd`; a token count is at most
+        2^53 - 1. The agent may add fields.
       properties:
         model:
           type: string
@@ -1729,26 +1730,32 @@ components:
         input_tokens:
           type: integer
           minimum: 0
+          maximum: 9007199254740991
           example: 120000
         output_tokens:
           type: integer
           minimum: 0
+          maximum: 9007199254740991
           example: 4000
         reasoning_tokens:
           type: integer
           minimum: 0
+          maximum: 9007199254740991
           example: 0
         cache_read_tokens:
           type: integer
           minimum: 0
+          maximum: 9007199254740991
           example: 0
         cache_write_tokens:
           type: integer
           minimum: 0
+          maximum: 9007199254740991
           example: 0
         cost:
           type: number
           minimum: 0
+          maximum: 999999.999999
           example: 1.25
       additionalProperties: true
 
