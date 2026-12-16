@@ -2086,7 +2086,10 @@ components:
       required:
         - task
         - result
+        - instructions
       properties:
+        instructions:
+          $ref: '#/components/schemas/RunInstructions'
         task:
           type: string
           description: >-

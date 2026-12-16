@@ -508,6 +508,7 @@ describe('When getting the prompt of a run', function () {
           plan_md: '# Plan',
           fix: { branch, pull_requests: [{ repo, url }] },
         },
+        instructions: loadedInstructions.build,
       };
 
       outputs(planOutput, { status: 'succeeded', result: { branch } });
@@ -533,6 +534,7 @@ describe('When getting the prompt of a run', function () {
           plan_md: '# Plan',
           fix: { branch, pull_requests: [{ repo, url }] },
         },
+        instructions: loadedInstructions.build,
       };
 
       run = buildRun({ name: 'build', status: 'requested', attempt: 3 });
@@ -563,6 +565,7 @@ describe('When getting the prompt of a run', function () {
           plan_md: '# Plan',
           fix: { branch, pull_requests: [{ repo, url }] },
         },
+        instructions: loadedInstructions.build,
       };
 
       outputs(planOutput, { status: 'succeeded', result: { branch } });
@@ -577,6 +580,7 @@ describe('When getting the prompt of a run', function () {
       const expected: RunPrompt = {
         task: `${task}\n\n## Changes requested at code review\n\n${comment}`,
         result: { fix: { branch, pull_requests: [{ repo, url }] } },
+        instructions: loadedInstructions.build,
       };
 
       outputs(undefined, { status: 'succeeded', result: { branch } });

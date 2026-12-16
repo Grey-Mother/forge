@@ -243,6 +243,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       it('should give the fix run the plan, the comment and result.fix, then review and gate it again', async function () {
         const { repo, url }: TicketPullRequest = Pipeline.shownPullRequestOf(pull);
+        const buildStation: RunInstructions = await Pipeline.getRunInstructions('build');
         const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
           fixing.id,
           fixing.stations[3].id,
@@ -263,6 +264,7 @@ describe('PATCH /v1/gates/:id', function () {
               plan_md: '## Goal',
               fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
             },
+            instructions: buildStation,
           },
         });
 
