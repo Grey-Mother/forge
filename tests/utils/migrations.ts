@@ -125,21 +125,39 @@ export class ScratchDatabase {
     );
   }
 
-  async hasTable(name: string): Promise<boolean> {
-    const { rows }: QueryResult<{ found: string | null }> = await this.query(
-      'SELECT to_regclass($1) AS found',
+  // NOTE: what the previous version's report does to a run, through the stations view
+  async updateStation(id: string, status: string, modified: number): Promise<void> {
+    await this.query('UPDATE stations SET status = $2, modified = $3 WHERE id = $1', [
+      id,
+      status,
+      modified,
+    ]);
+  }
+
+  // NOTE: the previous version's delete: the ticket's row only, its runs left to the foreign key
+  async deleteTicket(id: string): Promise<void> {
+    await this.query('DELETE FROM tickets WHERE id = $1', [id]);
+  }
+
+  async getRun(id: string): Promise<Record<string, unknown>> {
+    const { rows }: QueryResult<Record<string, unknown>> = await this.query(
+      'SELECT * FROM runs WHERE id = $1',
+      [id],
+    );
+
+    return rows[0];
+  }
+
+  // NOTE: r for a table, v for a view; null when there is no such relation
+  async getKind(name: string): Promise<string | null> {
+    const { rows }: QueryResult<{ relkind: string }> = await this.query(
+      'SELECT relkind FROM pg_class WHERE oid = to_regclass($1)',
       [name],
     );
 
-    const found: boolean = this.isFound(rows[0].found);
+    const kind: string | null = rows[0]?.relkind ?? null;
 
-    return found;
-  }
-
-  private isFound(regclass: string | null): boolean {
-    const found: boolean = regclass !== null;
-
-    return found;
+    return kind;
   }
 
   // NOTE: pg answers bigint and numeric columns as strings

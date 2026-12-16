@@ -257,8 +257,11 @@ plan, build and review stations). The pod only reports on that run:
   dollars), checked by the contract (`cost` a number from 0 to 999,999.999999, the token counts
   integers from 0 to 2^53 - 1, `model` up to 200 characters, other fields allowed). Forge stores them on the run, `cost` as `cost_usd`. A malformed `usage`, or one on
   a `running` report, is a `400` and the run stays open. A failed or incomplete run's cost counts too.
+  A report that comes after the run ended (for example after the sweep timed it out) or repeats its
+  status changes nothing else, but fills in each usage field the run has none of, so a late cost
+  still counts. A report after the ticket was deleted is a `404`, so its cost is not recorded.
 - **Job name and times:** any report may send `job_name` (the agent's Job, up to 253 characters);
-  the first one is kept, and the run answers it.
+  the first one is kept, also from a report that changes nothing else, and the run answers it.
   Forge's own clock, read once the ticket is locked, sets the run's `started` when its `running` report is recorded and `finished`
   when the report that ends it is, or when the sweep times it out.
 - **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
@@ -877,6 +880,12 @@ then `runs.ticket_id` is `ON DELETE SET NULL` and `runs.ticket_key` keeps its ke
 `pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its gate,
 pull request and link rows go in the same statement. A deleted ticket's key
 number is not reused.
+
+`0003_runs` renamed `stations` to `runs`. So that the previous version's pods, which serve until the
+rollout ends, keep working, it also left a `stations` view over `runs` and a `runs_previous_version`
+trigger, which fills in what that version does not set: a run's `ticket_key`, `started` and
+`finished`, and the end of an open run whose ticket it deleted. A migration of the next release
+drops the view, the trigger and its function.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
 and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.

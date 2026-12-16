@@ -66,6 +66,36 @@ WHERE "usage"."id" = "runs"."id"
 			THEN round(("usage"."u"->>'cost')::numeric, 6) BETWEEN 0 AND 999999.999999
 		ELSE false
 	END;--> statement-breakpoint
--- NOTE: an ended run is never updated again, so its modified is when it finished
+-- NOTE: an ended run's modified is when it finished, except a cancelled build whose late output moved it later
 UPDATE "runs" SET "finished" = "modified" WHERE "status" IN ('succeeded', 'incomplete', 'failed');--> statement-breakpoint
-CREATE INDEX "runs_finished_idx" ON "runs" USING btree ("finished");
+CREATE INDEX "runs_finished_idx" ON "runs" USING btree ("finished");--> statement-breakpoint
+-- NOTE: the previous version's pods serve until the rollout ends (migrate-job.yaml), so they keep the stations
+-- name as a view and this trigger fills what they do not set; a migration of the next release drops both
+CREATE VIEW "stations" AS
+	SELECT "id", "ticket_id", "name", "status", "attempt", "output", "reason", "created", "modified" FROM "runs";--> statement-breakpoint
+CREATE FUNCTION "runs_previous_version"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+	"now" bigint := floor(extract(epoch from clock_timestamp()) * 1000);
+	"open" boolean := TG_OP = 'UPDATE' AND OLD."status" IN ('requested', 'running');
+BEGIN
+	IF TG_OP = 'INSERT' AND NEW."ticket_key" IS NULL THEN
+		SELECT "key" INTO NEW."ticket_key" FROM "tickets" WHERE "id" = NEW."ticket_id";
+	END IF;
+	-- NOTE: a ticket the previous version deleted ends its open runs as this version's delete does
+	IF "open" AND OLD."ticket_id" IS NOT NULL AND NEW."ticket_id" IS NULL
+		AND NEW."status" IN ('requested', 'running') THEN
+		NEW."status" := 'failed';
+		NEW."reason" := 'ticket deleted';
+		NEW."modified" := "now";
+	END IF;
+	IF "open" AND OLD."status" = 'requested' AND NEW."status" = 'running' AND NEW."started" IS NULL THEN
+		NEW."started" := NEW."modified";
+	END IF;
+	IF "open" AND NEW."status" IN ('succeeded', 'incomplete', 'failed') AND NEW."finished" IS NULL THEN
+		NEW."finished" := NEW."modified";
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "runs_previous_version" BEFORE INSERT OR UPDATE ON "runs"
+	FOR EACH ROW EXECUTE FUNCTION "runs_previous_version"();

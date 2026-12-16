@@ -98,11 +98,11 @@ describe('The runs migration on a database with runs', function () {
     await scratch.drop();
   });
 
-  it('should rename stations to runs', async function () {
-    const hasStations: boolean = await scratch.hasTable('stations');
-    const hasRuns: boolean = await scratch.hasTable('runs');
+  it('should rename stations to runs and leave stations as a view for the previous version', async function () {
+    const stations: string | null = await scratch.getKind('stations');
+    const runs: string | null = await scratch.getKind('runs');
 
-    expect({ hasStations, hasRuns }).toEqual({ hasStations: false, hasRuns: true });
+    expect({ stations, runs }).toEqual({ stations: 'v', runs: 'r' });
   });
 
   it('should keep every run with its ticket key, fill in a valid cost from its output and finished for ended runs', async function () {
@@ -123,5 +123,91 @@ describe('The runs migration on a database with runs', function () {
       expectedRow(negativeCost),
       expectedRow(open, { finished: null }),
     ]);
+  });
+});
+
+// NOTE: the previous version's pods serve until the rollout ends, so they still write runs as stations
+describe('The previous version on a database after the runs migration', function () {
+  const NOW: number = 1_797_000_000_000;
+  const KEY: string = 'GM-2';
+  const scratch: ScratchDatabase = new ScratchDatabase();
+  const runsTag: string = findTag('runs');
+
+  let ticketId: string;
+
+  // NOTE: a run as the previous version inserts it: no ticket_key, started or finished
+  function buildStation(attempt: number, status: string): SeededStation {
+    const station: SeededStation = {
+      id: uuid(),
+      ticket_id: ticketId,
+      status,
+      attempt,
+      output: null,
+      created: NOW + attempt,
+      modified: NOW + attempt,
+    };
+
+    return station;
+  }
+
+  beforeAll(async function () {
+    ticketId = uuid();
+
+    await scratch.create();
+    await scratch.migrateBefore(runsTag);
+    await scratch.migrate(runsTag);
+    await scratch.insertTicket(ticketId, KEY, NOW);
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should give a run it inserts the key of its ticket', async function () {
+    const station: SeededStation = buildStation(1, 'succeeded');
+
+    await scratch.insertStation(station);
+
+    const row: Record<string, unknown> = await scratch.getRun(station.id);
+
+    expect(row.ticket_key).toBe(KEY);
+  });
+
+  it('should time a run it starts and ends from its modified', async function () {
+    const station: SeededStation = buildStation(2, 'requested');
+
+    await scratch.insertStation(station);
+    await scratch.updateStation(station.id, 'running', NOW + 100);
+    await scratch.updateStation(station.id, 'failed', NOW + 200);
+
+    const row: Record<string, unknown> = await scratch.getRun(station.id);
+
+    expect(row).toEqual(
+      expect.objectContaining({
+        status: 'failed',
+        started: String(NOW + 100),
+        finished: String(NOW + 200),
+      }),
+    );
+  });
+
+  it('should end the open run of a ticket it deletes and keep the run', async function () {
+    const station: SeededStation = buildStation(3, 'running');
+
+    await scratch.insertStation(station);
+    await scratch.deleteTicket(ticketId);
+
+    const row: Record<string, unknown> = await scratch.getRun(station.id);
+
+    expect(row).toEqual(
+      expect.objectContaining({
+        ticket_id: null,
+        ticket_key: KEY,
+        status: 'failed',
+        reason: 'ticket deleted',
+        finished: expect.any(String),
+      }),
+    );
+    expect(row.finished).toBe(row.modified);
   });
 });
