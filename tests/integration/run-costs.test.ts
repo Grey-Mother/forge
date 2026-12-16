@@ -180,14 +180,34 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
     });
   });
 
-  // NOTE: the row is read from the database, as no API answers a run's job_name
-  it('should keep the first job_name a run reports', async function () {
-    await API.reportRun(ticket.id, run.id, { status: 'running', job_name: 'a' });
-    await API.reportRun(ticket.id, run.id, { status: 'succeeded', job_name: 'b' });
+  it('should answer the first job_name a run reports, and keep it', async function () {
+    const running: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
+      status: 'running',
+      job_name: 'a',
+    });
+    const ended: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
+      status: 'succeeded',
+      job_name: 'b',
+    });
 
-    const row: RunRow = await DB.getRun(run.id);
+    const answered: Record<string, unknown>[] = [running, ended].map(({ status, data: body }) => ({
+      status,
+      body,
+    }));
 
-    expect(row).toEqual(expect.objectContaining({ status: 'succeeded', job_name: 'a' }));
+    expect(answered).toEqual(
+      ['running', 'succeeded'].map((reported) => ({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...run,
+          ticket_id: ticket.id,
+          status: reported,
+          job_name: 'a',
+          created: expect.any(String),
+          modified: expect.any(String),
+        },
+      })),
+    );
   });
 
   describe('4xx', function () {
@@ -196,6 +216,16 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
         name: 'a negative cost',
         report: { status: 'succeeded', usage: { cost: -1 } },
         description: '["body/usage.cost should be >= 0"]',
+      },
+      {
+        name: 'a job_name over 253 characters',
+        report: { status: 'running', job_name: 'j'.repeat(254) },
+        description: '["body/job_name should NOT be longer than 253 characters"]',
+      },
+      {
+        name: 'a model over 200 characters',
+        report: { status: 'succeeded', usage: { model: 'm'.repeat(201) } },
+        description: '["body/usage.model should NOT be longer than 200 characters"]',
       },
       {
         name: 'a cost of a million or more',

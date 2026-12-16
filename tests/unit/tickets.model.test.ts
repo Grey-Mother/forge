@@ -26,6 +26,7 @@ describe('When the model maps a run to its station record', function () {
       status: 'succeeded',
       attempt: 1,
       cost_usd: null,
+      job_name: null,
       created: now,
       modified: now,
     };

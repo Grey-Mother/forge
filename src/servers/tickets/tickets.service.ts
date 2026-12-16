@@ -1921,11 +1921,7 @@ export class TicketsService {
   }
 
   private toTimeoutReport(): Types.RunReport {
-    const report: Types.RunReport = {
-      status: 'failed',
-      reason: Constants.RunReasons.TIMEOUT,
-      finished: Date.now(),
-    };
+    const report: Types.RunReport = { status: 'failed', reason: Constants.RunReasons.TIMEOUT };
 
     return report;
   }
@@ -1955,7 +1951,7 @@ export class TicketsService {
 
     const withIds: Types.RunReport = await this.saveArtifacts(model, ticket, reported, artifacts);
     const checked: Types.CheckedReport = await this.checkReport(model, ticket, run, withIds, log);
-    const updated: Types.Run = await model.updateRun(run.id, checked.report);
+    const updated: Types.Run = await this.saveRun(model, run, checked.report);
     const resource: Types.RunResource = this.toResource(ticket.id, updated, checked.report);
     const recorded: Types.Recorded = { run: resource, changed: true };
     const { status }: Types.RunReport = checked.report;
@@ -1968,6 +1964,19 @@ export class TicketsService {
     const moved: Types.Recorded = { ...recorded, applied };
 
     return moved;
+  }
+
+  // NOTE: one time, read under the ticket's lock, so started and finished match modified
+  private async saveRun(
+    model: TicketsModel,
+    run: Types.Run,
+    report: Types.RunReport,
+  ): Promise<Types.Run> {
+    const now: number = Date.now();
+    const timed: Types.RunReport = { ...report, ...this.toTimes(report.status, now) };
+    const updated: Types.Run = await model.updateRun(run.id, timed, now);
+
+    return updated;
   }
 
   // NOTE: an ignored report answers the run as it is stored
@@ -2055,7 +2064,6 @@ export class TicketsService {
       ...(hasEnded && { output: stripNulFromDocument(body), ...usage }),
       ...(keepsReason && { reason }),
       ...(jobName && { job_name: jobName }),
-      ...this.toTimes(status),
     };
 
     return report;
@@ -2064,8 +2072,8 @@ export class TicketsService {
   // NOTE: forge's clock: a recorded running report is always the run's first, as a repeat is ignored
   private toTimes(
     status: Types.RunReport['status'],
+    now: number,
   ): Pick<Types.RunReport, 'started' | 'finished'> {
-    const now: number = Date.now();
     const times: Pick<Types.RunReport, 'started' | 'finished'> = this.isEnded(status)
       ? { finished: now }
       : { started: now };
@@ -2170,18 +2178,15 @@ export class TicketsService {
     run: Types.Run,
     { output, reason }: Types.RunOutcome,
   ): Types.RunResource {
-    const { id, name, status, attempt, cost_usd, created, modified }: Types.Run = run;
+    // NOTE: the run's cost_usd and job_name come with it, as the model leaves them out when unset
+    const { created, modified, ...record }: Types.Run = run;
     const result: unknown = output?.result;
 
     const resource: Types.RunResource = {
-      id,
+      ...record,
       ticket_id: ticketId,
-      name,
-      attempt,
-      status,
       ...(reason && { error: reason }),
       ...(isDocument(result) && { result }),
-      ...(this.hasCost(cost_usd) && { cost_usd }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     };
@@ -2253,12 +2258,6 @@ export class TicketsService {
     const higher: boolean = Types.RISK_LEVELS.indexOf(level) > Types.RISK_LEVELS.indexOf(than);
 
     return higher;
-  }
-
-  private hasCost(cost_usd?: number | null): cost_usd is number {
-    const hasCost: boolean = cost_usd !== null && cost_usd !== undefined;
-
-    return hasCost;
   }
 
   private isEnded(status: Types.RunStatus): status is Types.EndedRunStatus {

@@ -48,6 +48,7 @@ const runColumns = {
   status: runs.status,
   attempt: runs.attempt,
   cost_usd: runs.cost_usd,
+  job_name: runs.job_name,
   created: runs.created,
   modified: runs.modified,
 };
@@ -177,6 +178,7 @@ export class TicketsModel {
     return ticket;
   }
 
+  // NOTE: its own query after the update, so the cost counts the run this transaction just ended
   private async getCost(ticketId: string): Promise<number> {
     const [{ cost_usd }]: Pick<Types.CostedTicket, 'cost_usd'>[] = await this.db
       .select({ cost_usd: ticketCost })
@@ -415,7 +417,7 @@ export class TicketsModel {
 
   // NOTE: an ended run is never updated, so modified stays its end time and a repeated report a no-op
   // NOTE: job_name keeps the first value a report sent
-  async updateRun(runId: string, report: Types.RunReport): Promise<Types.Run> {
+  async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
     const { job_name, ...columns }: Types.RunReport = report;
 
     const [row]: Types.RunColumns[] = await this.db
@@ -423,7 +425,7 @@ export class TicketsModel {
       .set({
         ...columns,
         ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }),
-        modified: Date.now(),
+        modified,
       })
       .where(and(eq(runs.id, runId), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(runColumns);
@@ -764,8 +766,13 @@ export class TicketsModel {
   }
 
   private toRun(row: Types.RunColumns): Types.Run {
-    const { created, modified }: Types.RunColumns = row;
-    const run: Types.Run = { ...this.toStationRecord(row), created, modified };
+    const { job_name, created, modified }: Types.RunColumns = row;
+    const run: Types.Run = {
+      ...this.toStationRecord(row),
+      ...(job_name && { job_name }),
+      created,
+      modified,
+    };
 
     return run;
   }

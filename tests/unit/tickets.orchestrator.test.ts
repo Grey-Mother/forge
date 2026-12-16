@@ -259,11 +259,15 @@ describe('TicketsOrchestrator', function () {
 
       await orchestrator.sweep();
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'failed',
-        reason: 'timeout',
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'failed',
+          reason: 'timeout',
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(publishStationRequested).toHaveBeenCalledTimes(2);
       expect(publishStationRequested).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -311,10 +315,14 @@ describe('TicketsOrchestrator', function () {
         changed: true,
       });
       expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, false);
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-        status: 'running',
-        started: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        {
+          status: 'running',
+          started: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
     });
@@ -403,10 +411,14 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, { status: 'running', error: 'ignored' });
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'running',
-        started: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'running',
+          started: expect.any(Number),
+        },
+        expect.any(Number),
+      );
     });
 
     it.each([
@@ -459,12 +471,16 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, body);
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'failed',
-        output: body,
-        reason: 'e'.repeat(2_000),
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'failed',
+          output: body,
+          reason: 'e'.repeat(2_000),
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
     });
 
     it('should give a succeeded run no reason, even with an error', async function () {
@@ -480,11 +496,15 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, body);
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'succeeded',
-        output: body,
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'succeeded',
+          output: body,
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
     });
 
     it('should drop U+0000 from the output document and the reason', async function () {
@@ -500,12 +520,16 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, body);
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'incomplete',
-        output: { status: 'incomplete', error: 'stopped', result: { log: ['ab'] } },
-        reason: 'stopped',
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'incomplete',
+          output: { status: 'incomplete', error: 'stopped', result: { log: ['ab'] } },
+          reason: 'stopped',
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
     });
 
     describe('with result.artifacts', function () {
@@ -546,11 +570,15 @@ describe('TicketsOrchestrator', function () {
           other,
           item,
         ]);
-        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-          status: 'succeeded',
-          output: { ...body, result },
-          finished: expect.any(Number),
-        });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          run.id,
+          {
+            status: 'succeeded',
+            output: { ...body, result },
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
         expect(saveOrder).toBeLessThan(updateOrder);
         expect(reported.run).toEqual(
           resourceOf(ticket, { ...run, status: 'succeeded' }, undefined, result),
@@ -565,11 +593,15 @@ describe('TicketsOrchestrator', function () {
 
         await report(ticket, run, body);
 
-        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-          status: 'succeeded',
-          output: body,
-          finished: expect.any(Number),
-        });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          run.id,
+          {
+            status: 'succeeded',
+            output: body,
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
       });
 
       it('should drop U+0000 from the name and url of each', async function () {
@@ -713,11 +745,15 @@ describe('TicketsOrchestrator', function () {
           run: resourceOf(ticket, { ...run, status }, undefined, { reviews: [approve] }),
           changed: true,
         });
-        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-          status,
-          output: { ...output, status },
-          finished: expect.any(Number),
-        });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          run.id,
+          {
+            status,
+            output: { ...output, status },
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
         expect(model.updateState).not.toHaveBeenCalled();
         expect(model.createRun).not.toHaveBeenCalled();
         expect(publishStationRequested).not.toHaveBeenCalled();
@@ -793,11 +829,15 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, { ...output, status: 'succeeded' });
 
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-        status: 'succeeded',
-        output,
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        {
+          status: 'succeeded',
+          output,
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(model.upsertPullRequests).toHaveBeenCalledExactlyOnceWith(ticket.id, run.id, [
         pullRequest,
       ]);
@@ -876,12 +916,16 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, { status: 'failed', error: reason });
 
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-        status: 'failed',
-        output: { status: 'failed', error: reason },
-        reason,
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        {
+          status: 'failed',
+          output: { status: 'failed', error: reason },
+          reason,
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ reason: reason.slice(0, 200) }),
         'Ticket moved',
@@ -1113,12 +1157,16 @@ describe('TicketsOrchestrator', function () {
         const reported: Recorded = await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(reported.changed).toBe(true);
-        expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-          status: 'failed',
-          output: { ...output, status: 'succeeded' },
-          reason: 'invalid review output',
-          finished: expect.any(Number),
-        });
+        expect(model.updateRun).toHaveBeenCalledWith(
+          run.id,
+          {
+            status: 'failed',
+            output: { ...output, status: 'succeeded' },
+            reason: 'invalid review output',
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
         expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'review', 2);
         expect(logger.warn).toHaveBeenCalledWith(
           expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
@@ -1152,12 +1200,16 @@ describe('TicketsOrchestrator', function () {
         const reported: Recorded = await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(reported.changed).toBe(true);
-        expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-          status: 'failed',
-          output: { ...output, status: 'succeeded' },
-          reason: 'invalid code output',
-          finished: expect.any(Number),
-        });
+        expect(model.updateRun).toHaveBeenCalledWith(
+          run.id,
+          {
+            status: 'failed',
+            output: { ...output, status: 'succeeded' },
+            reason: 'invalid code output',
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
         expect(model.upsertPullRequests).not.toHaveBeenCalled();
         expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'build', 2);
         expect(logger.warn).toHaveBeenCalledWith(
@@ -1180,12 +1232,16 @@ describe('TicketsOrchestrator', function () {
       expect(model.listHeldByLiveTickets).toHaveBeenCalledExactlyOnceWith(ticket.id, [
         reportedPull,
       ]);
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-        status: 'failed',
-        output: { ...output, status: 'succeeded' },
-        reason: 'invalid code output',
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        {
+          status: 'failed',
+          output: { ...output, status: 'succeeded' },
+          reason: 'invalid code output',
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(model.upsertPullRequests).not.toHaveBeenCalled();
     });
 
@@ -1248,18 +1304,22 @@ describe('TicketsOrchestrator', function () {
 
       const reported: Recorded = await report(ticket, run, body);
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'succeeded',
-        output: body,
-        model: 'claude-opus-5-5',
-        input_tokens: 120_000,
-        output_tokens: 4_000,
-        reasoning_tokens: 0,
-        cache_read_tokens: 10,
-        cache_write_tokens: 20,
-        cost_usd: 1.25,
-        finished: NOW,
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'succeeded',
+          output: body,
+          model: 'claude-opus-5-5',
+          input_tokens: 120_000,
+          output_tokens: 4_000,
+          reasoning_tokens: 0,
+          cache_read_tokens: 10,
+          cache_write_tokens: 20,
+          cost_usd: 1.25,
+          finished: NOW,
+        },
+        NOW,
+      );
       expect(reported.run.cost_usd).toBe(1.25);
     });
 
@@ -1268,13 +1328,17 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, body);
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-        status: 'failed',
-        output: body,
-        reason: 'boom',
-        cost_usd: 0.5,
-        finished: NOW,
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        {
+          status: 'failed',
+          output: body,
+          reason: 'boom',
+          cost_usd: 0.5,
+          finished: NOW,
+        },
+        NOW,
+      );
     });
 
     it('should drop U+0000 from the model and the job name', async function () {
@@ -1289,6 +1353,7 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateRun).toHaveBeenCalledWith(
         run.id,
         expect.objectContaining({ model: 'opus', job_name: 'agent-1' }),
+        expect.any(Number),
       );
     });
 
@@ -1298,6 +1363,7 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateRun).toHaveBeenCalledWith(
         run.id,
         expect.not.objectContaining({ job_name: expect.anything() }),
+        expect.any(Number),
       );
     });
 
@@ -1307,7 +1373,16 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateRun).toHaveBeenCalledWith(
         run.id,
         expect.not.objectContaining({ model: expect.anything() }),
+        expect.any(Number),
       );
+    });
+
+    it('should answer the run with its stored job name', async function () {
+      model.updateRun.mockResolvedValue({ ...run, status: 'succeeded', job_name: 'agent-1' });
+
+      const reported: Recorded = await report(ticket, run, { status: 'succeeded' });
+
+      expect(reported.run.job_name).toBe('agent-1');
     });
 
     it('should refuse usage on a running report with 400 and record nothing', async function () {
@@ -1331,11 +1406,15 @@ describe('TicketsOrchestrator', function () {
 
       await report(open, requested, { status: 'running', job_name: 'agent-5d0f7a3c' });
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(requested.id, {
-        status: 'running',
-        job_name: 'agent-5d0f7a3c',
-        started: NOW,
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        requested.id,
+        {
+          status: 'running',
+          job_name: 'agent-5d0f7a3c',
+          started: NOW,
+        },
+        NOW,
+      );
     });
 
     it('should change nothing for a repeated report with usage', async function () {
@@ -1509,11 +1588,15 @@ describe('TicketsOrchestrator', function () {
 
       await report(ticket, run, { ...output, status: 'succeeded' });
 
-      expect(model.updateRun).toHaveBeenCalledWith(run.id, {
-        status: 'succeeded',
-        output,
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        {
+          status: 'succeeded',
+          output,
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(model.updateRisk).not.toHaveBeenCalled();
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
     });
@@ -2112,11 +2195,15 @@ describe('TicketsOrchestrator', function () {
           NOW - RUNNING_TIMEOUT,
         );
         expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, true);
-        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
-          status: 'failed',
-          reason: 'timeout',
-          finished: expect.any(Number),
-        });
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          run.id,
+          {
+            status: 'failed',
+            reason: 'timeout',
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
         expect(logger.warn).toHaveBeenCalledWith(
           expect.objectContaining({ run_id: run.id }),
           'Failed a run that timed out',
@@ -2200,11 +2287,15 @@ describe('TicketsOrchestrator', function () {
 
       await orchestrator.sweep();
 
-      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(runs[1].id, {
-        status: 'failed',
-        reason: 'timeout',
-        finished: expect.any(Number),
-      });
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        runs[1].id,
+        {
+          status: 'failed',
+          reason: 'timeout',
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
       expect(logger.error).toHaveBeenCalledWith(
         expect.objectContaining({ run_id: runs[0].id }),
         expect.any(String),

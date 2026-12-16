@@ -221,11 +221,12 @@ plan, build and review stations). The pod only reports on that run:
   that changes nothing answers the run as it is stored.
 - **Usage:** a report that ends the run may carry the agent's `usage`: `model`, `input_tokens`,
   `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens` and `cost` (US
-  dollars), checked by the contract (`cost` a number >= 0, the token counts integers >= 0, other
-  fields allowed). Forge stores them on the run, `cost` as `cost_usd`. A malformed `usage`, or one on
+  dollars), checked by the contract (`cost` a number from 0 to 999,999.999999, the token counts
+  integers from 0 to 2^53 - 1, `model` up to 200 characters, other fields allowed). Forge stores them on the run, `cost` as `cost_usd`. A malformed `usage`, or one on
   a `running` report, is a `400` and the run stays open. A failed or incomplete run's cost counts too.
-- **Job name and times:** any report may send `job_name` (the agent's Job); the first one is kept.
-  Forge's own clock sets the run's `started` when its `running` report is recorded and `finished`
+- **Job name and times:** any report may send `job_name` (the agent's Job, up to 253 characters);
+  the first one is kept, and the run answers it.
+  Forge's own clock, read once the ticket is locked, sets the run's `started` when its `running` report is recorded and `finished`
   when the report that ends it is, or when the sweep times it out.
 - **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
   carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules

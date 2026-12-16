@@ -369,6 +369,7 @@ export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
 // NOTE: a run starts at created, and modified is when its status last moved
 export interface Run extends StationRecord {
+  job_name?: string;
   created: number;
   modified: number;
 }
@@ -488,6 +489,7 @@ export interface RunOutcome {
 // NOTE: a run as PATCH /v1/tickets/{id}/runs/{run_id} answers it (Run in swagger.yaml)
 export interface RunResource extends StationRecord {
   ticket_id: string;
+  job_name?: string;
   error?: string;
   result?: Record<string, unknown>;
   created: string;
@@ -524,7 +526,7 @@ export interface Cutoffs {
 
 export type RunColumns = Pick<
   RunRow,
-  'id' | 'name' | 'status' | 'attempt' | 'cost_usd' | 'created' | 'modified'
+  'id' | 'name' | 'status' | 'attempt' | 'cost_usd' | 'job_name' | 'created' | 'modified'
 >;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy

@@ -372,7 +372,8 @@ paths:
         started (its running report) and finished (the report that ends it, or the timeout).
 
         The response is the run: the fields the report sends under the same names (`status`,
-        `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, left
+        `error`, `result`, `job_name`), its `cost_usd`, and the fields forge sets. `job_name` is the
+        first one any report sent, left out until one did. `error` is the reason stored for the run, left
         out when it has none. `result` is the stored `result`: as sent, except that each item of
         `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); left out while the
         run has no output or when the result is not an object. For a url forge already had, the item is
@@ -1675,7 +1676,7 @@ components:
       type: object
       description: >-
         One run as its report changed it: the fields of RunReport forge keeps (`status`, `error`,
-        `result`), its cost and the fields forge sets.
+        `result`, `job_name`), its cost and the fields forge sets.
       required:
         - id
         - ticket_id
@@ -1730,6 +1731,10 @@ components:
             risk:
               $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
+        job_name:
+          type: string
+          description: The first `job_name` a report of the run sent; left out until one did
+          example: agent-5d0f7a3c
         cost_usd:
           type: number
           minimum: 0
@@ -1841,6 +1846,7 @@ components:
         job_name:
           type: string
           minLength: 1
+          maxLength: 253
           description: The name of the agent's Job; any report may send it, and the first one is kept
           example: agent-5d0f7a3c
         usage:
@@ -1869,6 +1875,7 @@ components:
         model:
           type: string
           minLength: 1
+          maxLength: 200
           example: claude-opus-5-5
         input_tokens:
           type: integer
