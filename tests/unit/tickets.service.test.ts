@@ -667,9 +667,9 @@ describe("When building a run's system prompt", function () {
   const steps: Record<'work' | 'checks' | 'advisors' | 'output', string> = {
     work: 'Do the work your `<worker>` block describes.',
     checks:
-      'Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with a verdict and findings. If any asks for changes, fix them and run again only the checks that asked, each with its findings. Checks run for at most 2 rounds in all.',
+      'Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with a verdict and findings. If any asks for changes, fix them and run again only the checks that asked, each with its findings. Checks run for at most 2 rounds in all.',
     advisors:
-      'Start each advisor as a subagent, once, on your finished work. Give it, word for word, its `<advisor>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with advice: read it and decide what to do with it. It never blocks.',
+      'Start each advisor as a subagent, once, on your finished work. Give it, word for word, its `<advisor>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with advice: read it and decide what to do with it. It never blocks.',
     output: 'Write your output.',
   };
 

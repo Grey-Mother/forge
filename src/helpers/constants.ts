@@ -263,12 +263,12 @@ export const Prompts = {
   STEPS_INTRO: 'The steps of the run:',
   WORK_STEP: 'Do the work your `<worker>` block describes.',
   CHECKS_STEP:
-    'Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with a verdict and findings. If any asks for changes, fix them and run again only the checks that asked, each with its findings. Checks run for at most {max_rounds} rounds in all.',
+    'Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with a verdict and findings. If any asks for changes, fix them and run again only the checks that asked, each with its findings. Checks run for at most {max_rounds} rounds in all.',
   // NOTE: a station with a single round: its checks look once and nothing goes back to the worker
   CHECKS_ONCE_STEP:
-    'Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with a verdict and findings. Checks run once: do not fix or run them again, and include their findings in your report.',
+    'Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with a verdict and findings. Checks run once: do not fix or run them again, and include their findings in your report.',
   ADVISORS_STEP:
-    'Start each advisor as a subagent, once, on your finished work. Give it, word for word, its `<advisor>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with advice: read it and decide what to do with it. It never blocks.',
+    'Start each advisor as a subagent, once, on your finished work. Give it, word for word, its `<advisor>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with advice: read it and decide what to do with it. It never blocks.',
   OUTPUT_STEP: 'Write your output.',
   STEP_SEPARATOR: '. ',
   FIRST_STEP: 1,

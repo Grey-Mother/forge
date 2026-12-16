@@ -390,8 +390,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
   The steps of the run:
   1. Do the work your `<worker>` block describes.
-  2. Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with a verdict and findings. If any asks for changes, fix them and run again only the checks that asked, each with its findings. Checks run for at most {max_rounds} rounds in all.
-  3. Start each advisor as a subagent, once, on your finished work. Give it, word for word, its `<advisor>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then your report and where your work is. It answers with advice: read it and decide what to do with it. It never blocks.
+  2. Start each check as a subagent with your tool for starting subagents, all at once. Give it, word for word, its `<check>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with a verdict and findings. If any asks for changes, fix them and run again only the checks that asked, each with its findings. Checks run for at most {max_rounds} rounds in all.
+  3. Start each advisor as a subagent, once, on your finished work. Give it, word for word, its `<advisor>` block, any `<skill>` block its "Skills:" line names and the ticket as your `<worker>` block gives it, then anything you were given to start from, your report and where your work is. It answers with advice: read it and decide what to do with it. It never blocks.
   4. Write your output.
 
   ## You: the worker
@@ -429,7 +429,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   without the fix-and-run-again part: its checks run once and their findings go in the worker's
   report. Each skill an agent of the run names is written
   once, under "Skills", in name order. The worker starts each check and advisor as its own
-  subagent and hands it its block, its skills, the ticket, its report and where the work is, so a
+  subagent and hands it its block, its skills, the ticket, what the worker started from (the plan,
+  for a build), its report and where the work is, so a
   check sees the work and not the worker's reasoning; the rounds are the worker's to keep, not
   forge's. Headings inside an agent's own text are left as they are: the blocks, not the heading
   levels, mark where a part starts and ends. An agent's `model` is not used: every agent of a run
