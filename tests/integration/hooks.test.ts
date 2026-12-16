@@ -1,9 +1,11 @@
 import {
+  shownPullRequestOf,
   PullRequestRef,
   newPullRequest,
   reviewResultOf,
   decidedGateOf,
   atCodeReview,
+  codeResultOf,
   openGateOf,
   getTicket,
   inReview,
@@ -148,6 +150,12 @@ describe('POST /v1/hooks/github', function () {
       const gate: OpenGate = openGateOf(waiting);
 
       await API.decideGate(gate.id, { status: 'changes_requested' }, headers);
+
+      expect(stateOf(await getTicket(waiting.id))).toEqual({
+        status: 'in_progress',
+        station: 'build',
+      });
+
       await deliver(pullRequestEvent(pull, login));
 
       expect(stateOf(await getTicket(waiting.id))).toEqual({
@@ -161,6 +169,24 @@ describe('POST /v1/hooks/github', function () {
         status: HttpStatusCodes.OK,
         body: decidedGateOf(waiting, gate, 'changes_requested', headers[Headers.X_USER_ID]),
       });
+    });
+
+    it("should keep a done ticket's pull requests when its fix run reports after the merge", async function () {
+      const waiting: Ticket = await atCodeReview([pull]);
+      const gate: OpenGate = openGateOf(waiting);
+
+      await API.decideGate(gate.id, { status: 'changes_requested' }, headers);
+      await deliver(pullRequestEvent(pull, login));
+
+      const done: Ticket = await getTicket(waiting.id);
+      const result: Record<string, unknown> = codeResultOf([pull]);
+      const after: Ticket = await succeed(done, 'code', result);
+
+      expect(stateOf(after)).toEqual({ status: 'done', station: 'deploy' });
+      expect(after.stations.at(-1)).toMatchObject({ name: 'build', status: 'succeeded' });
+      expect(after.pull_requests).toEqual([
+        shownPullRequestOf(pull, { merged: expect.any(String) }),
+      ]);
     });
 
     it('should finish an R0 ticket left waiting after its review failed twice', async function () {

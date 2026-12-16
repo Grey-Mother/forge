@@ -2162,7 +2162,7 @@
     },
     {
       "name": "6. Code review gate",
-      "description": "approve makes forge merge on GitHub: the pull request is fake, so the merge fails and a new code_review gate opens. To reach done, use 7. GitHub instead. changes_requested keeps the ticket waiting with no gate; rejected cancels it and closes the pull requests.",
+      "description": "approve makes forge merge on GitHub: the pull request is fake, so the merge fails and a new code_review gate opens. To reach done, use 7. GitHub instead. changes_requested requests a build run that fixes the pull requests, with the comment in its task; rejected cancels it and closes the pull requests.",
       "item": [
         {
           "name": "Code gate: get",

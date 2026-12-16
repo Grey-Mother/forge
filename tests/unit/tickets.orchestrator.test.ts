@@ -1283,6 +1283,22 @@ describe('TicketsOrchestrator', function () {
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'plan', 4);
     });
 
+    it('should retry a fix run that fails after a succeeded build, as its first failure', async function () {
+      const runs: Run[] = [
+        buildRun({ name: 'build', status: 'failed', attempt: 1 }),
+        buildRun({ name: 'build', status: 'succeeded', attempt: 2 }),
+        buildRun({ name: 'review', status: 'succeeded', attempt: 1 }),
+        buildRun({ name: 'build', status: 'running', attempt: 3 }),
+      ];
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: runs });
+
+      reads(ticket);
+
+      await report(ticket, runs[3], { status: 'failed' });
+
+      expect(model.createRun).toHaveBeenCalledWith(ticket.id, 'build', 4);
+    });
+
     it('should open plan_approval and publish nothing when plan succeeds on R2', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
@@ -1448,6 +1464,26 @@ describe('TicketsOrchestrator', function () {
         expect.objectContaining({ repo: 'grey-mother/forge', number: 88 }),
         'The review left out a pull request of the run; counted as changes requested',
       );
+    });
+
+    it('should merge the rest of an R0 ticket when the review leaves out a pull request merged already', async function () {
+      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = { result: { reviews: [approve] } };
+
+      reads(ticket);
+      model.listPullRequests.mockResolvedValue([
+        buildPullRequest(),
+        buildPullRequest({ number: 88, merged: Date.now() }),
+      ]);
+
+      await report(ticket, run, { ...output, status: 'succeeded' });
+
+      expect(pullRequests.merge).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -2076,9 +2112,9 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
-    // NOTE: unreachable over the API: a ticket with a succeeded build run is always at review
+    // NOTE: unreachable over the API: a ticket with a succeeded build run is never back at plan
     it('should log a merge the ticket cannot take, record the pull request merged and not throw', async function () {
-      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'build' });
+      const ticket: PipelineTicket = delivers({ status: 'in_progress', station: 'plan' });
 
       await expect(orchestrator.mergedOnGitHub(context, merged)).resolves.toBeUndefined();
 
@@ -2091,7 +2127,7 @@ describe('TicketsOrchestrator', function () {
           ticket_id: ticket.id,
           ticket_key: ticket.key,
           status: 'in_progress',
-          station: 'build',
+          station: 'plan',
         },
         'Refused a pull request merged on GitHub that the ticket cannot take',
       );
@@ -2122,22 +2158,6 @@ describe('TicketsOrchestrator', function () {
         { status: 'done', station: 'deploy' },
         [],
         expect.any(Number),
-      );
-    });
-
-    // NOTE: unreachable over the API: a ticket has one succeeded build run until fix rounds exist
-    it('should ignore a pull request of an older build run', async function () {
-      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review' });
-
-      model.listPullRequests.mockResolvedValue([buildPullRequest({ number: 88 })]);
-
-      await orchestrator.mergedOnGitHub(context, merged);
-
-      expect(model.setMerged).not.toHaveBeenCalled();
-      expect(model.updateState).not.toHaveBeenCalled();
-      expect(logger.info).toHaveBeenCalledWith(
-        { context, repo: 'Grey-Mother/Forge', number: 87, ticket_id: ticket.id },
-        'Ignored a merged pull request of an older run',
       );
     });
 
