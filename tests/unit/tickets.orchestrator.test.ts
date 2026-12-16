@@ -1826,6 +1826,87 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it.each([
+      {
+        name: 'a negative cost',
+        sent: { cost: -1, input_tokens: 5 },
+        stored: { input_tokens: 5 },
+        skipped: ['cost'],
+      },
+      {
+        name: 'a cost too large for its column',
+        sent: { cost: 1e9, input_tokens: 5 },
+        stored: { input_tokens: 5 },
+        skipped: ['cost'],
+      },
+      {
+        name: 'a cost that is not a number',
+        sent: { cost: '1.25', input_tokens: 5 },
+        stored: { input_tokens: 5 },
+        skipped: ['cost'],
+      },
+      {
+        name: 'a token count that is not an integer',
+        sent: { input_tokens: 1.5, cost: 1 },
+        stored: { cost_usd: 1 },
+        skipped: ['input_tokens'],
+      },
+      {
+        name: 'a negative token count',
+        sent: { output_tokens: -1, cost: 1 },
+        stored: { cost_usd: 1 },
+        skipped: ['output_tokens'],
+      },
+      {
+        name: 'a model over 200 characters',
+        sent: { model: 'm'.repeat(201), cost: 1 },
+        stored: { cost_usd: 1 },
+        skipped: ['model'],
+      },
+    ])(
+      'should skip $name with a warning and store the other fields',
+      async function ({ sent, stored, skipped }) {
+        const body: RunReportBody = { status: 'succeeded', usage: sent };
+
+        await report(ticket, run, body);
+
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          run.id,
+          { status: 'succeeded', output: body, finished: NOW, ...stored },
+          NOW,
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ run_id: run.id, skipped }),
+          'Skipped usage fields that do not fit',
+        );
+      },
+    );
+
+    it('should skip a usage that is not an object, and still end the run', async function () {
+      const body: RunReportBody = { status: 'succeeded', usage: 'lots' };
+
+      await report(ticket, run, body);
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        { status: 'succeeded', output: body, finished: NOW },
+        NOW,
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ run_id: run.id, skipped: ['usage'] }),
+        'Skipped usage fields that do not fit',
+      );
+    });
+
+    it('should not warn for a usage whose fields all fit', async function () {
+      await report(ticket, run, { status: 'succeeded', usage });
+
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'Skipped usage fields that do not fit',
+      );
+    });
+
     it('should answer the run with its stored job name', async function () {
       model.updateRun.mockResolvedValue({ ...run, status: 'succeeded', job_name: 'agent-1' });
 

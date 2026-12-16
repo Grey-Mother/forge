@@ -188,6 +188,18 @@ export const Runs = {
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
   REPORT_BODY_LIMIT: '10mb',
+  // NOTE: the bounds of a reported usage field; one outside them is skipped (cost_usd is numeric(12, 6))
+  MAX_COST_USD: 999_999.999999,
+  MAX_MODEL_LENGTH: 200,
+  USAGE_FIELDS: [
+    'model',
+    'input_tokens',
+    'output_tokens',
+    'reasoning_tokens',
+    'cache_read_tokens',
+    'cache_write_tokens',
+    'cost',
+  ],
 };
 
 // NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline

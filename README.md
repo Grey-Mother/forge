@@ -257,9 +257,14 @@ plan, build and review stations). The pod only reports on that run:
   that changes nothing answers the run as it is stored.
 - **Usage:** a report that ends the run may carry the agent's `usage`: `model`, `input_tokens`,
   `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens` and `cost` (US
-  dollars), checked by the contract (`cost` a number from 0 to 999,999.999999, the token counts
-  integers from 0 to 2^53 - 1, `model` up to 200 characters, other fields allowed). Forge stores them on the run, `cost` as `cost_usd`. A malformed `usage`, or one on
-  a `running` report, is a `400` and the run stays open. A failed or incomplete run's cost counts too.
+  dollars). Forge stores each field that fits on the run, `cost` as `cost_usd`: `cost` a number
+  from 0 to 999,999.999999, the token counts integers from 0 to 2^53 - 1, `model` 1-200
+  characters; other fields are allowed and only kept in the output. A field that does not fit is
+  skipped with a warning (`Skipped usage fields that do not fit`), and a `usage` that is not an
+  object is skipped whole, so a bad cost never keeps a run from ending. Unlike the `0003_runs`
+  backfill, which drops a past run's whole usage when its cost is bad, a report skips only the
+  field. `usage` on a `running` report is a `400` and the run stays open. A failed or incomplete
+  run's cost counts too.
   A report that comes after the run ended (for example after the sweep timed it out) or repeats its
   status changes nothing else, but fills in each usage field the run has none of, so a late cost
   still counts. A report after the ticket was deleted is a `404`, so its cost is not recorded.

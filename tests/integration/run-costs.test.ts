@@ -283,37 +283,50 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
     });
   });
 
+  describe('a usage field that does not fit', function () {
+    it.each([
+      { name: 'a negative cost', usage: { cost: -1 }, cost: undefined },
+      { name: 'a cost of a million or more', usage: { cost: 1_000_000 }, cost: undefined },
+      { name: 'a cost too large for its column', usage: { cost: 1e9 }, cost: undefined },
+      { name: 'a cost that is not a number', usage: { cost: '1.25' }, cost: undefined },
+      { name: 'a model over 200 characters', usage: { model: 'm'.repeat(201), cost: 1 }, cost: 1 },
+      {
+        name: 'a token count that is not an integer',
+        usage: { input_tokens: 1.5, cost: 0.5 },
+        cost: 0.5,
+      },
+      { name: 'a usage that is not an object', usage: 'lots', cost: undefined },
+    ])(
+      'should skip $name, end the run and keep the fields that fit',
+      async function ({ usage: sent, cost }) {
+        const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
+          ticket.id,
+          run.id,
+          { status: 'succeeded', usage: sent },
+        );
+
+        const after: Ticket = await getTicket();
+        const [record]: StationRecord[] = after.stations;
+
+        expect({ status, ran: body.status, cost: body.cost_usd }).toEqual({
+          status: HttpStatusCodes.OK,
+          ran: 'succeeded',
+          cost,
+        });
+        expect({ record: record.cost_usd, ticket: after.cost_usd }).toEqual({
+          record: cost,
+          ticket: cost ?? 0,
+        });
+      },
+    );
+  });
+
   describe('4xx', function () {
     it.each([
-      {
-        name: 'a negative cost',
-        report: { status: 'succeeded', usage: { cost: -1 } },
-        description: '["body/usage.cost should be >= 0"]',
-      },
       {
         name: 'a job_name over 253 characters',
         report: { status: 'running', job_name: 'j'.repeat(254) },
         description: '["body/job_name should NOT be longer than 253 characters"]',
-      },
-      {
-        name: 'a model over 200 characters',
-        report: { status: 'succeeded', usage: { model: 'm'.repeat(201) } },
-        description: '["body/usage.model should NOT be longer than 200 characters"]',
-      },
-      {
-        name: 'a cost of a million or more',
-        report: { status: 'succeeded', usage: { cost: 1_000_000 } },
-        description: '["body/usage.cost should be <= 999999.999999"]',
-      },
-      {
-        name: 'a token count that is not an integer',
-        report: { status: 'succeeded', usage: { input_tokens: 1.5 } },
-        description: '["body/usage.input_tokens should be integer"]',
-      },
-      {
-        name: 'a usage that is not an object',
-        report: { status: 'succeeded', usage: 'lots' },
-        description: '["body/usage should be object"]',
       },
       {
         name: 'usage on a running report',

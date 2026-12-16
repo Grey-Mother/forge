@@ -438,8 +438,9 @@ paths:
         A run of a done ticket is recorded, so its artifacts are saved too.
 
         A report that ends the run can carry `usage` (see ReportedUsage): forge stores its model,
-        token counts and `cost` as the run's `cost_usd`. 400 for a malformed `usage`, and for a
-        running report that has one; nothing is recorded and the run stays open. `job_name` is
+        token counts and `cost` as the run's `cost_usd`. A usage field that does not fit is skipped
+        with a warning, never a 400, so the run still ends. 400 for a running report that has
+        `usage`; nothing is recorded and the run stays open. `job_name` is
         accepted on any report and the first one sent is kept. Forge's own clock sets when the run
         started (its running report) and finished (the report that ends it, or the timeout). A
         report on a run that already ended, or that repeats its status, changes nothing else but
@@ -2030,7 +2031,10 @@ components:
           description: The name of the agent's Job; any report may send it, and the first one is kept
           example: agent-5d0f7a3c
         usage:
-          $ref: '#/components/schemas/ReportedUsage'
+          description: >-
+            What the run used, read as ReportedUsage. Any shape is accepted: a field that does not
+            fit ReportedUsage is skipped with a warning, and a usage that is not an object is
+            skipped whole, so a run's work is never refused over its cost.
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -2050,7 +2054,8 @@ components:
       description: >-
         What the run used, sent by the report that ends it (400 on a running report). `cost` is in
         US dollars, up to 999,999.999999, and becomes the run's `cost_usd`; a token count is at most
-        2^53 - 1. The agent may add fields.
+        2^53 - 1. The agent may add fields. Not validated as a whole: each field that does not fit
+        is skipped with a warning and the rest are stored.
       properties:
         model:
           type: string

@@ -2234,7 +2234,8 @@ export class TicketsService {
   async reportRun(ctx: Context, body: Types.RunReportBody): Promise<Types.Recorded> {
     const context: RequestContext = ctx.context;
     const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
-    const report: Types.RunReport = this.toReport(body);
+    const log: Record<string, unknown> = { context, ticket_id: ticketId, run_id: runId };
+    const report: Types.RunReport = this.toReport(body, log);
     const artifacts: CreateArtifactInput[] = this.readArtifacts(body);
 
     const recorded: Types.Recorded = await this.ticketsModel.transaction(async (model) => {
@@ -2672,14 +2673,14 @@ export class TicketsService {
   }
 
   // NOTE: an ended report is the output document and its error the reason; a succeeded run has none
-  private toReport(body: Types.RunReportBody): Types.RunReport {
+  private toReport(body: Types.RunReportBody, log: object): Types.RunReport {
     const { status, error, job_name = Constants.Common.EMPTY_STRING }: Types.RunReportBody = body;
     const jobName: string = stripNul(job_name);
     const errorText: string = error ?? Constants.Common.EMPTY_STRING;
     const reason: string = stripNul(errorText).slice(0, Constants.Runs.MAX_REASON_LENGTH);
     const hasEnded: boolean = this.isEnded(status);
     const keepsReason: boolean = hasEnded && !this.isSucceeded(body) && Boolean(reason);
-    const usage: Types.RunUsage = this.readUsage(body);
+    const usage: Types.RunUsage = this.readUsage(body, log);
 
     const report: Types.RunReport = {
       status,
@@ -2703,28 +2704,71 @@ export class TicketsService {
     return times;
   }
 
-  // NOTE: swagger cannot tie usage to status, so a running report with usage is a 400 here
-  private readUsage({ status, usage }: Types.RunReportBody): Types.RunUsage {
-    if (!usage) return {};
+  // NOTE: swagger cannot tie usage to status, so a running report with usage is a 400 here. A field
+  // that does not fit is skipped with a warning instead, so a run's work is never refused over its cost.
+  private readUsage({ status, usage }: Types.RunReportBody, log: object): Types.RunUsage {
+    if (usage === undefined) return {};
 
     if (!this.isEnded(status)) throw new BadRequestError('A running report cannot have usage');
 
-    const { input_tokens, output_tokens, reasoning_tokens }: Types.ReportedUsage = usage;
-    const { cache_read_tokens, cache_write_tokens, cost }: Types.ReportedUsage = usage;
-    const { model: reportedModel = Constants.Common.EMPTY_STRING }: Types.ReportedUsage = usage;
-    const model: string = stripNul(reportedModel);
+    const reported: Record<string, unknown> = isDocument(usage) ? usage : {};
 
     const columns: Types.RunUsage = {
-      ...(model && { model }),
-      input_tokens,
-      output_tokens,
-      reasoning_tokens,
-      cache_read_tokens,
-      cache_write_tokens,
-      cost_usd: cost,
+      ...this.readModel(reported.model),
+      input_tokens: this.readTokenCount(reported.input_tokens),
+      output_tokens: this.readTokenCount(reported.output_tokens),
+      reasoning_tokens: this.readTokenCount(reported.reasoning_tokens),
+      cache_read_tokens: this.readTokenCount(reported.cache_read_tokens),
+      cache_write_tokens: this.readTokenCount(reported.cache_write_tokens),
+      cost_usd: this.readCost(reported.cost),
     };
 
+    this.warnSkippedUsage(log, usage, reported, columns);
+
     return columns;
+  }
+
+  private readModel(value: unknown): Pick<Types.RunUsage, 'model'> {
+    const model: string =
+      typeof value === 'string' ? stripNul(value) : Constants.Common.EMPTY_STRING;
+    const fits: boolean = Boolean(model) && model.length <= Constants.Runs.MAX_MODEL_LENGTH;
+
+    return fits ? { model } : {};
+  }
+
+  // NOTE: a whole number a JavaScript number holds exactly, as the bigint columns are read in number mode
+  private readTokenCount(value: unknown): number | undefined {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return undefined;
+
+    return value;
+  }
+
+  // NOTE: bounded so it fits numeric(12, 6); a larger cost would make the insert fail
+  private readCost(value: unknown): number | undefined {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+
+    if (value < 0 || value > Constants.Runs.MAX_COST_USD) return undefined;
+
+    return value;
+  }
+
+  // NOTE: names the skipped fields only; their values come from the agent and may be large
+  private warnSkippedUsage(
+    log: object,
+    usage: unknown,
+    reported: Record<string, unknown>,
+    columns: Types.RunUsage,
+  ): void {
+    const kept: Record<string, unknown> = { ...columns, cost: columns.cost_usd };
+    const skipped: string[] = isDocument(usage)
+      ? Constants.Runs.USAGE_FIELDS.filter(
+          (field) => reported[field] !== undefined && kept[field] === undefined,
+        )
+      : ['usage'];
+
+    if (isEmpty(skipped)) return;
+
+    logger.warn({ ...log, skipped }, 'Skipped usage fields that do not fit');
   }
 
   // NOTE: swagger cannot tie result to status, so a running report with result.artifacts is a 400 here

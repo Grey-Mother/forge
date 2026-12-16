@@ -302,28 +302,14 @@ export const stationRequestedSchema = z
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
 
-// NOTE: mirrors ReportedUsage in swagger.yaml, which already validated it; parsing only narrows the type
-export const reportedUsageSchema = z
-  .object({
-    model: z.string().optional(),
-    input_tokens: z.number().optional(),
-    output_tokens: z.number().optional(),
-    reasoning_tokens: z.number().optional(),
-    cache_read_tokens: z.number().optional(),
-    cache_write_tokens: z.number().optional(),
-    cost: z.number().optional(),
-  })
-  .loose();
-
-export type ReportedUsage = z.infer<typeof reportedUsageSchema>;
-
 // NOTE: mirrors RunReport in swagger.yaml; stored whole, so the agent can add fields without a change here
 export const runReportSchema = z
   .object({
     status: z.enum(RUN_STATUSES).exclude(['requested']),
     error: z.string().optional(),
     job_name: z.string().optional(),
-    usage: reportedUsageSchema.optional(),
+    // NOTE: any shape: readUsage keeps the fields that fit and skips the rest, so a bad one is never a 400
+    usage: z.unknown().optional(),
   })
   .loose();
 
