@@ -7,7 +7,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
-import { BOT_LOGIN, GitHubFake } from '../utils/github';
+import { BOT_LOGIN, FakeRequest, GitHubFake } from '../utils/github';
 import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -269,6 +269,22 @@ describe('TicketsPullRequests', function () {
       expect(github.requestsTo('PATCH', merged.repo, 8)).toEqual([]);
     });
 
+    it.each([
+      { name: 'a person opened', remote: { author: 'octocat' } },
+      { name: 'from a fork', remote: { headRepo: 'octocat/forge' } },
+    ])('should leave open a pull request $name', async function ({ remote }) {
+      const pull: PullRequestRow = buildPullRequest({ number: 7 });
+
+      lists(pull);
+      github.setPull(pull.repo, pull.number, remote);
+
+      await pullRequests.close(log, ticketId);
+
+      const updates: FakeRequest[] = github.requestsTo('PATCH', pull.repo, 7);
+
+      expect(updates).toEqual([]);
+    });
+
     it('should log a pull request that fails to close, and close the others', async function () {
       const failing: PullRequestRow = buildPullRequest({ number: 7 });
       const closing: PullRequestRow = buildPullRequest({ number: 8 });
@@ -280,7 +296,7 @@ describe('TicketsPullRequests', function () {
 
       expect(github.getPullState(closing.repo, closing.number).state).toBe('closed');
       expect(logger.warn).toHaveBeenCalledWith(
-        { ...log, repo: failing.repo, number: 7, error: 'Server Error' },
+        { ...log, repo: failing.repo, number: 7, url: failing.url, error: 'Server Error' },
         'Failed to close a pull request',
       );
     });

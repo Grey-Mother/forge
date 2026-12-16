@@ -31,6 +31,11 @@ export const TICKET_STATUSES = [
   'rolled_back',
 ] as const;
 
+// NOTE: the statuses a person may set: in_progress starts a backlog ticket, cancelled cancels one
+export const SETTABLE_STATUSES = ['in_progress', 'cancelled'] as const;
+// NOTE: the statuses a ticket can be created at: ready saves it to the backlog, in_progress starts it
+export const CREATE_STATUSES = ['ready', 'in_progress'] as const;
+
 export const riskSchema = z
   .object({
     level: z.enum(RISK_LEVELS),
@@ -147,6 +152,7 @@ export const ticketSchema = z
     artifacts: z.array(artifactSchema),
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
+    rank: z.number(),
     cost_usd: z.number(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
@@ -211,9 +217,61 @@ export const createTicketSchema = ticketSchema
     project_id: true,
   })
   .partial()
-  .required({ title: true, description: true, origin: true, repositories: true, dod: true });
+  .required({ title: true, description: true, origin: true, repositories: true, dod: true })
+  .extend({ status: z.enum(CREATE_STATUSES).optional() });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
+
+// NOTE: mirrors UpdateTicket in swagger.yaml, which already validated the body; parsing only narrows the type
+export const updateTicketSchema = ticketSchema
+  .pick({
+    title: true,
+    description: true,
+    type: true,
+    risk: true,
+    repositories: true,
+    tags: true,
+    priority: true,
+    dod: true,
+    rank: true,
+  })
+  .partial()
+  .extend({ status: z.enum(SETTABLE_STATUSES).optional() });
+
+export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
+
+export type SettableStatus = (typeof SETTABLE_STATUSES)[number];
+
+// NOTE: the fields a PATCH writes, without the status change it asks for
+export type TicketEdit = Omit<UpdateTicketInput, 'status'>;
+
+// NOTE: `applied` is the status change, when the PATCH asked for one
+export interface UpdatedTicket {
+  ticket: Ticket;
+  applied?: Applied;
+  // NOTE: the ticket as it was before the PATCH, for its log line
+  previous: PipelineTicket;
+}
+
+// NOTE: a run a report was ignored on, with its stored output and reason
+export interface IgnoredRun {
+  run: Run;
+  outcome: RunOutcome;
+}
+
+// NOTE: pull requests a run reported after its ticket was cancelled, in the ticket's repositories
+export interface LatePullRequests {
+  ticket: LoggedTicket;
+  pulls: ReportedPullRequest[];
+  // NOTE: the late report's output, kept on the run so a repeat of it is skipped
+  output: Record<string, unknown>;
+}
+
+// NOTE: what names a pull request on GitHub
+export interface PullRequestKey {
+  repo: string;
+  number: number;
+}
 
 // NOTE: mirrors AttachArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
 export const attachArtifactSchema = z.object({ id: z.string() });
@@ -416,12 +474,11 @@ export interface GateDecidedInput {
   decision: GateDecision;
 }
 
+// NOTE: the inputs a person causes: a ticket created or started, and a ticket cancelled
+export type PersonInput = { type: 'created' } | { type: 'cancelled' };
+
 export type PipelineInput =
-  | { type: 'created' }
-  | RunEndedInput
-  | GateDecidedInput
-  | { type: 'merged' }
-  | { type: 'merge_failed' };
+  PersonInput | RunEndedInput | GateDecidedInput | { type: 'merged' } | { type: 'merge_failed' };
 
 export type PipelineAction =
   | { type: 'request_run'; station: AgentStation }
@@ -501,6 +558,7 @@ export interface Recorded {
   // NOTE: false when the report was a no-op: a repeat, an ended run or a cancelled ticket
   changed: boolean;
   applied?: Applied;
+  late?: LatePullRequests;
 }
 
 // NOTE: a report checked against the run's agent type, with what forge reads from a succeeded run

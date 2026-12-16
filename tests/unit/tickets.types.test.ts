@@ -22,6 +22,7 @@ const valid: Ticket = {
   pull_requests: [],
   artifacts: [],
   auto_approve: false,
+  rank: -1797256500000,
   cost_usd: 0,
   created: now,
   modified: now,

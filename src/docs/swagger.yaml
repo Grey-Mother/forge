@@ -101,10 +101,12 @@ paths:
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
         - in: query
           name: sort
-          description: Order by `created` or `modified`. A leading `-` means newest first.
+          description: >-
+            Order by `created` or `modified`, where a leading `-` means newest first, or by `rank`,
+            the board's order, lowest first. Ties are ordered by `id`.
           schema:
             type: string
-            enum: ['-created', created, '-modified', modified]
+            enum: ['-created', created, '-modified', modified, rank]
             default: '-created'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/Limit'
@@ -144,6 +146,7 @@ paths:
                     station: plan
                     pull_requests: []
                     auto_approve: false
+                    rank: -1796724900000
                     created: '2026-12-08T10:15:00.000Z'
                     modified: '2026-12-08T10:15:00.000Z'
         '400':
@@ -158,7 +161,10 @@ paths:
         Saves the ticket at intake, then starts its pipeline. A ticket is saved or not saved at all;
         there are no drafts. The saved ticket is in_progress at plan (build for R0) with one requested
         run, and station.requested is published for that run after the commit. A failed publish still
-        answers 201: the run stays requested until the timeout sweep fails and retries it.
+        answers 201: the run stays requested until the timeout sweep fails and retries it. With
+        `status` ready the ticket is saved to the backlog instead: ready at intake, with no run and
+        nothing published, until `PATCH /v1/tickets/{id}` with `status` in_progress starts it. A
+        `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH.
       tags:
         - Tickets
       parameters:
@@ -206,6 +212,67 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      operationId: updateTicket
+      summary: Edit, start or cancel a ticket
+      description: |
+        Changes the fields sent and leaves the rest, in one transaction under the ticket's lock.
+        `X-User-Id` is the user who makes the change.
+
+        - Fields: `title`, `description`, `dod`, `repositories`, `tags`, `priority`, `type`, `risk`
+          and `rank`. A run already going is not restarted; the next `GET .../prompt` reads the
+          edit. `risk` may be raised freely; lowering it needs `risk.reason`, else 400. An unset
+          risk counts as R3. A `risk` sent without a `reason` clears the stored reason.
+        - `rank` is the ticket's place in its board column, lowest first (`GET /v1/tickets?sort=rank`).
+          Send the midpoint of the two neighbours it was dropped between. A ticket that changes
+          station, by the pipeline or by this request, lands at the top of its new column, unless
+          this request also sends `rank`.
+        - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan,
+          or build for R0, with one requested run, as after `POST /v1/tickets`.
+        - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
+          as rejected, decided by `X-User-Id`; the open run ends as failed with reason `cancelled`,
+          so a late report from its pod changes nothing; after the commit forge closes the
+          unmerged pull requests of the latest build run, best effort: only those still open, not
+          from a fork and opened by the App. If a build the cancel ended
+          still reports succeeded, the pull requests it names are closed too, once and best
+          effort: only those in the ticket's repositories, held by no live ticket, still open and
+          opened by the App. A ticket forge is merging (in_progress at review with no open run) is
+          409: `Ticket '<id>' is merging; it cannot be cancelled until the merge ends`. So is a ticket with a merged
+          pull request (a failed merge merged the others), since a cancel would leave merged code
+          on a cancelled ticket: `Ticket '<id>' has a merged pull request; it cannot be cancelled`.
+
+        A done or cancelled ticket takes only `rank`; any other field is 409. A status change the
+        ticket's state cannot take (in_progress off the backlog, any change on a done or cancelled
+        ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
+        fields, such as `station`, any other `status` and an empty body are 400. Decide a gate with
+        `PATCH /v1/gates/{id}`. 503 when the ticket stays locked or the database is too slow; the
+        request can be sent again.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTicket'
+      responses:
+        '200':
+          $ref: '#/components/responses/UpdatedTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
     delete:
       operationId: deleteTicketById
@@ -342,7 +409,10 @@ paths:
         Called by the agent pod. Only requested -> running, and requested or running -> succeeded |
         incomplete | failed, change anything: a run may end without running first. The run_id is the
         idempotency key: the same status again, a report on a run that already ended and a report for a
-        cancelled ticket answer 200 and change nothing. A run that ends moves the ticket on; 409 when
+        cancelled ticket answer 200 and change nothing, with one exception: a build run the cancel
+        ended that reports succeeded late has its output stored, once, and forge closes the pull
+        requests it names that are still open, in the ticket's repositories and opened by the App
+        (see `PATCH /v1/tickets/{id}`). A run that ends moves the ticket on; 409 when
         the ticket's state cannot take it. A run of a done ticket (someone merged while it was still
         going) is recorded and answers 200, and the ticket stays done. A succeeded review run without a
         known verdict is recorded as failed with reason `invalid review output`,
@@ -379,7 +449,8 @@ paths:
         run has no output or when the result is not an object. For a url forge already had, the item is
         the saved artifact's values, not the report's. The output document the next run reads
         carries the same items. The full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
-        nothing answers the run as it is stored.
+        nothing answers the run as it is stored; a late build report on a cancelled ticket answers it
+        with the output it stored.
       tags:
         - Tickets
       parameters:
@@ -464,7 +535,8 @@ paths:
           cancelled.
         - `code_review` approved: forge merges the run's pull requests, and the response waits for
           GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
-          cancelled and forge closes the run's unmerged pull requests. changes_requested: the
+          cancelled and forge closes the run's unmerged pull requests the App opened.
+          changes_requested: the
           comment is kept on the gate and the ticket stays waiting with no gate; no agent reads the
           comment yet, so a person fixes the pull requests by hand and merges them on GitHub, and
           the GitHub hook finishes the ticket.
@@ -802,6 +874,13 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    UpdatedTicket:
+      description: The ticket after the change, with its station records and its artifacts
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Ticket'
 
     RunConflict:
       description: >-
@@ -1161,6 +1240,24 @@ components:
           example: Copy change only
       additionalProperties: false
 
+    RiskInput:
+      type: object
+      description: The risk a person sends; a stored reason, an agent's too, is not bounded
+      required:
+        - level
+      properties:
+        level:
+          $ref: '#/components/schemas/RiskLevel'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          # NOTE: at least one character that is not whitespace
+          pattern: '\S'
+          description: Why this level was chosen
+          example: Copy change only
+      additionalProperties: false
+
     RiskLevel:
       type: string
       enum: [R0, R1, R2, R3]
@@ -1191,7 +1288,7 @@ components:
         origin:
           $ref: '#/components/schemas/TicketOrigin'
         risk:
-          $ref: '#/components/schemas/Risk'
+          $ref: '#/components/schemas/RiskInput'
         repositories:
           type: array
           minItems: 1
@@ -1219,6 +1316,71 @@ components:
           type: string
           format: uuid
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
+        status:
+          type: string
+          enum: [ready, in_progress]
+          default: in_progress
+          description: >-
+            in_progress starts the pipeline now; ready saves the ticket to the backlog, ready at
+            intake with no run.
+          example: in_progress
+      additionalProperties: false
+
+    UpdateTicket:
+      type: object
+      description: The fields a person can change on a ticket, and the status changes they can ask for
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Remove the legacy checkout flag
+        description:
+          type: string
+          minLength: 1
+          description: Markdown
+          example: The flag has been fully rolled out since March.
+        type:
+          $ref: '#/components/schemas/TicketType'
+        risk:
+          $ref: '#/components/schemas/RiskInput'
+        repositories:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            description: owner/name on GitHub; a name of . or .. is refused
+            pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          example: [Grey-Mother/forge]
+        tags:
+          type: array
+          items:
+            type: string
+            maxLength: 100
+          example: [cleanup]
+        priority:
+          $ref: '#/components/schemas/TicketPriority'
+        dod:
+          type: array
+          minItems: 1
+          description: Definition of done, one pass/fail item per entry
+          items:
+            type: string
+          example: [The flag is removed from the code and the config]
+        rank:
+          type: number
+          format: double
+          # NOTE: ranks are about -1.8e12; the bounds keep a value like 1e999 from being stored as infinity
+          minimum: -1000000000000000
+          maximum: 1000000000000000
+          description: The ticket's place in its board column, lowest first, from -1e15 to 1e15
+          example: -1796724900000
+        status:
+          type: string
+          enum: [in_progress, cancelled]
+          description: in_progress starts a backlog ticket; cancelled cancels the ticket
+          example: cancelled
       additionalProperties: false
 
     TicketType:
@@ -1282,6 +1444,7 @@ components:
         - station
         - pull_requests
         - auto_approve
+        - rank
         - cost_usd
         - created
         - modified
@@ -1314,7 +1477,8 @@ components:
           allOf:
             - $ref: '#/components/schemas/Risk'
           description: >-
-            Absent until assessed, which counts as R3. An agent run may raise it, never lower it.
+            Absent until assessed, which counts as R3. An agent run may raise it, never lower it; a
+            person lowers it with a reason (`PATCH /v1/tickets/{id}`).
         repositories:
           type: array
           items:
@@ -1360,6 +1524,14 @@ components:
           type: boolean
           description: Whether gates can pass without a person
           example: false
+        rank:
+          type: number
+          format: double
+          description: >-
+            The ticket's place in its board column, lowest first, the same for everyone. Set with
+            `PATCH /v1/tickets/{id}`; a ticket that changes station lands at the top of its new
+            column.
+          example: -1796724900000
         cost_usd:
           type: number
           minimum: 0

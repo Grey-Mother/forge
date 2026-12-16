@@ -1,22 +1,20 @@
-import { attachArtifactSchema, ticketFiltersSchema, createTicketSchema } from './tickets.types';
-import { AttachedArtifact, RunReportBody, TicketFilters, Recorded } from './tickets.types';
-import { AttachArtifactInput, CreateTicketInput, runReportSchema } from './tickets.types';
 import { TicketsService } from './tickets.service';
 import HttpStatusCodes from 'http-status-codes';
+import * as Types from './tickets.types';
 import { Context } from 'koa';
 
 export class TicketsController {
   constructor(private readonly ticketsService: TicketsService) {}
 
   async createTicket(ctx: Context): Promise<void> {
-    const input: CreateTicketInput = createTicketSchema.parse(ctx.request.body);
+    const input: Types.CreateTicketInput = Types.createTicketSchema.parse(ctx.request.body);
 
     ctx.body = await this.ticketsService.create(ctx, input);
     ctx.status = HttpStatusCodes.CREATED;
   }
 
   async listTickets(ctx: Context): Promise<void> {
-    const filters: TicketFilters = ticketFiltersSchema.parse(ctx.query);
+    const filters: Types.TicketFilters = Types.ticketFiltersSchema.parse(ctx.query);
 
     ctx.body = await this.ticketsService.listTickets(ctx, filters);
     ctx.status = HttpStatusCodes.OK;
@@ -24,6 +22,13 @@ export class TicketsController {
 
   getTicketById(ctx: Context): void {
     ctx.body = ctx.state.ticket;
+    ctx.status = HttpStatusCodes.OK;
+  }
+
+  async updateTicket(ctx: Context): Promise<void> {
+    const input: Types.UpdateTicketInput = Types.updateTicketSchema.parse(ctx.request.body);
+
+    ctx.body = await this.ticketsService.update(ctx, input);
     ctx.status = HttpStatusCodes.OK;
   }
 
@@ -36,12 +41,12 @@ export class TicketsController {
   }
 
   async attachArtifact(ctx: Context): Promise<void> {
-    const input: AttachArtifactInput = attachArtifactSchema.parse(ctx.request.body);
+    const input: Types.AttachArtifactInput = Types.attachArtifactSchema.parse(ctx.request.body);
 
     ctx.context.ticket_id = ctx.params.id;
     ctx.context.artifact_id = input.id;
 
-    const { artifact, created }: AttachedArtifact = await this.ticketsService.attachArtifact(
+    const { artifact, created }: Types.AttachedArtifact = await this.ticketsService.attachArtifact(
       ctx,
       input,
     );
@@ -65,8 +70,8 @@ export class TicketsController {
   }
 
   async reportRun(ctx: Context): Promise<void> {
-    const body: RunReportBody = runReportSchema.parse(ctx.request.body);
-    const { run }: Recorded = await this.ticketsService.reportRun(ctx, body);
+    const body: Types.RunReportBody = Types.runReportSchema.parse(ctx.request.body);
+    const { run }: Types.Recorded = await this.ticketsService.reportRun(ctx, body);
 
     ctx.body = run;
     ctx.status = HttpStatusCodes.OK;

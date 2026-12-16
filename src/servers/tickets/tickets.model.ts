@@ -57,6 +57,13 @@ const runColumns = {
 const runsCost: string = `select sum("runs"."cost_usd") from "runs" where "runs"."ticket_id" = "tickets"."id"`;
 const ticketCost: SQL<number> = sql<number>`coalesce((${sql.raw(runsCost)}), 0)`.mapWith(Number);
 
+// NOTE: the top of a board column now, as the SQL default too; midpoints collide after about 20 drops in one gap
+export function toTopRank(epochMs: number): number {
+  const rank: number = -epochMs;
+
+  return rank;
+}
+
 export class TicketsModel {
   constructor(private readonly db: Postgres) {}
 
@@ -125,6 +132,7 @@ export class TicketsModel {
       station: 'intake',
       auto_approve: false,
       pipeline,
+      rank: toTopRank(created),
       created,
       modified: created,
     };
@@ -133,19 +141,15 @@ export class TicketsModel {
   }
 
   async getById(ticketId: string): Promise<Types.Ticket | undefined> {
-    const [row]: Pick<Types.CostedTicket, 'ticket' | 'cost_usd'>[] = await this.db
-      .select({ ticket: ticketColumns, cost_usd: ticketCost })
+    const [row]: Types.TicketColumns[] = await this.db
+      .select(ticketColumns)
       .from(tickets)
       .where(eq(tickets.id, ticketId));
 
     if (!row) return undefined;
 
     const runs: Types.Run[] = await this.listRuns(ticketId);
-    const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
-    const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const costed: Types.CostedTicket = { ...row, gate };
-    const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
+    const ticket: Types.Ticket = await this.withRelations(row, runs);
 
     return ticket;
   }
@@ -241,7 +245,7 @@ export class TicketsModel {
     filters: Types.TicketFilters,
     { limit, offset, sort, sortBy }: Pagination,
   ): Promise<Types.TicketPage> {
-    const column: PgColumn = this.isModified(sortBy) ? tickets.modified : tickets.created;
+    const column: PgColumn = this.toSortColumn(sortBy);
     const order: typeof asc = this.isAsc(sort) ? asc : desc;
     const where: SQL | undefined = this.toWhere(filters);
 
@@ -266,6 +270,20 @@ export class TicketsModel {
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
 
     return { data, total };
+  }
+
+  private toSortColumn(sortBy: string): PgColumn {
+    if (this.isRank(sortBy)) return tickets.rank;
+
+    if (this.isModified(sortBy)) return tickets.modified;
+
+    return tickets.created;
+  }
+
+  private isRank(sortBy: string): boolean {
+    const isRank: boolean = sortBy === 'rank';
+
+    return isRank;
   }
 
   private isModified(sortBy: string): boolean {
@@ -313,19 +331,71 @@ export class TicketsModel {
     ticketId: string,
     state: Types.TicketState,
     runs: Types.Run[],
+    rank: number,
   ): Promise<Types.Ticket> {
     const { status, station }: Types.TicketState = state;
 
     const [row]: Types.TicketColumns[] = await this.db
       .update(tickets)
-      .set({ status, station, modified: Date.now() })
+      .set({ status, station, rank, modified: Date.now() })
       .where(eq(tickets.id, ticketId))
       .returning(ticketColumns);
 
-    const gate: GateRow | null = await this.getOpenGate(ticketId);
-    const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
-    const attached: Artifact[] = await this.listArtifacts(ticketId);
-    const cost_usd: number = await this.getCost(ticketId);
+    const ticket: Types.Ticket = await this.withRelations(row, runs);
+
+    return ticket;
+  }
+
+  // NOTE: leaves modified alone: the same request's update already set it
+  async setRank(ticketId: string, rank: number): Promise<Types.Ticket> {
+    const [row]: Types.TicketColumns[] = await this.db
+      .update(tickets)
+      .set({ rank })
+      .where(eq(tickets.id, ticketId))
+      .returning(ticketColumns);
+
+    const runs: Types.Run[] = await this.listRuns(ticketId);
+    const ticket: Types.Ticket = await this.withRelations(row, runs);
+
+    return ticket;
+  }
+
+  // NOTE: the output of a report that came after the run ended, so a repeat of it is skipped
+  async saveLateOutput(runId: string, output: Record<string, unknown>): Promise<void> {
+    const modified: number = Date.now();
+
+    await this.db.update(runs).set({ output, modified }).where(eq(runs.id, runId));
+  }
+
+  // NOTE: a field left out is not changed; a risk sent without a reason clears the stored one.
+  // A rank alone leaves modified alone, like setRank: the merge sweep keys on it
+  async update(ticketId: string, edit: Types.TicketEdit): Promise<Types.Ticket> {
+    const { risk, ...fields }: Types.TicketEdit = edit;
+    const names: string[] = Object.keys(edit);
+    const rankOnly: boolean = names.length === 1 && names[0] === 'rank';
+
+    const [row]: Types.TicketColumns[] = await this.db
+      .update(tickets)
+      .set({
+        ...fields,
+        ...(risk && { risk_level: risk.level, risk_reason: risk.reason ?? null }),
+        ...(!rankOnly && { modified: Date.now() }),
+      })
+      .where(eq(tickets.id, ticketId))
+      .returning(ticketColumns);
+
+    const runs: Types.Run[] = await this.listRuns(ticketId);
+    const ticket: Types.Ticket = await this.withRelations(row, runs);
+
+    return ticket;
+  }
+
+  // NOTE: the ticket with what other tables hold for it
+  private async withRelations(row: Types.TicketColumns, runs: Types.Run[]): Promise<Types.Ticket> {
+    const gate: GateRow | null = await this.getOpenGate(row.id);
+    const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
+    const attached: Artifact[] = await this.listArtifacts(row.id);
+    const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
     const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
 

@@ -161,6 +161,7 @@ export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
   INVALID_CODE_OUTPUT: 'invalid code output',
+  CANCELLED: 'cancelled',
   TICKET_DELETED: 'ticket deleted',
 } as const;
 
@@ -174,6 +175,7 @@ export const CodeOutputProblems = {
 
 // NOTE: the merge_error of a pull request forge refuses to merge
 export const MergeRefusals = {
+  MERGED: 'already merged',
   CLOSED: 'closed without being merged',
   FORK: 'from a fork',
   NOT_THE_APP: 'not opened by the forge App',

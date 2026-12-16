@@ -6,6 +6,7 @@ import { Headers, Pipelines } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
+import githubFake from './github';
 import API from './api';
 
 type EndedStatus = 'succeeded' | 'failed';
@@ -145,14 +146,30 @@ export function instructionsOf(pipeline: Pipeline, key: StationKey): Types.RunIn
   return instructions;
 }
 
-export async function createTicket(level: Types.RiskLevel): Promise<Types.Ticket> {
-  const input: Types.CreateTicketInput = { ...ticketInput, risk: { level } };
-  const { status, data: ticket }: AxiosResponse<Types.Ticket> = await API.createTicket(
+// NOTE: status ready saves it to the backlog instead of starting it
+export async function createTicket(
+  level: Types.RiskLevel,
+  tags: string[] = [],
+  status: Types.CreateTicketInput['status'] = 'in_progress',
+): Promise<Types.Ticket> {
+  const input: Types.CreateTicketInput = { ...ticketInput, risk: { level }, tags, status };
+  const sent: Record<string, string> = headers();
+  const { status: answered, data: ticket }: AxiosResponse<Types.Ticket> = await API.createTicket(
     input,
-    headers(),
+    sent,
   );
 
-  if (!isCreated(status)) throw new Error(`Ticket not created: ${status}`);
+  if (!isCreated(answered)) throw new Error(`Ticket not created: ${answered}`);
+
+  return ticket;
+}
+
+// NOTE: a ticket saved to the backlog: ready at intake, with no run
+export async function createBacklogTicket(
+  level: Types.RiskLevel,
+  tags: string[] = [],
+): Promise<Types.Ticket> {
+  const ticket: Types.Ticket = await createTicket(level, tags, 'ready');
 
   return ticket;
 }
@@ -279,8 +296,9 @@ export async function atPlanApproval(): Promise<Types.Ticket> {
 // NOTE: an R1 ticket whose review approved every pull request, waiting at its code_review gate
 export async function atCodeReview(
   pulls: PullRequestRef[] = [newPullRequest()],
+  tags: string[] = [],
 ): Promise<Types.Ticket> {
-  const created: Types.Ticket = await createTicket('R1');
+  const created: Types.Ticket = await createTicket('R1', tags);
   const planned: Types.Ticket = await succeed(created, 'plan');
   const built: Types.Ticket = await succeed(planned, 'code', codeResultOf(pulls));
   const waiting: Types.Ticket = await succeed(built, 'review', reviewResultOf(pulls));
@@ -294,6 +312,37 @@ export async function inReview(pulls: PullRequestRef[]): Promise<Types.Ticket> {
   const reviewing: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
   return reviewing;
+}
+
+// NOTE: an R0 ticket whose merge failed on `failing` after it merged `merged`, waiting at code_review
+export async function mergeFailed(
+  merged: PullRequestRef,
+  failing: PullRequestRef,
+): Promise<Types.Ticket> {
+  const pulls: PullRequestRef[] = [merged, failing];
+  const created: Types.Ticket = await createTicket('R0');
+  const built: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
+
+  githubFake.setPull(failing.repo, failing.number, {
+    failMerge: { status: HttpStatusCodes.METHOD_NOT_ALLOWED, message: 'Required status check' },
+  });
+
+  const waiting: Types.Ticket = await succeed(built, 'review', reviewResultOf(pulls));
+
+  return waiting;
+}
+
+// NOTE: an R1 ticket whose code_review was approved, so forge merged it: done at deploy
+export async function doneTicket(tags: string[] = []): Promise<Types.Ticket> {
+  const waiting: Types.Ticket = await atCodeReview([newPullRequest()], tags);
+  const gate: Types.OpenGate = openGateOf(waiting);
+  const sent: Record<string, string> = headers();
+
+  await API.decideGate(gate.id, { status: 'approved' }, sent);
+
+  const done: Types.Ticket = await getTicket(waiting.id);
+
+  return done;
 }
 
 const gateTickets: Record<Types.GateKind, () => Promise<Types.Ticket>> = {
@@ -342,6 +391,78 @@ export function decidedGateOf(
   };
 
   return decided;
+}
+
+// NOTE: a backlog ticket as a start answers it: in progress with one requested run, at the top
+export function startedOf(ticket: Types.Ticket, station: Types.AgentStation): Types.Ticket {
+  const started: Types.Ticket = {
+    ...ticket,
+    status: 'in_progress',
+    station,
+    stations: [{ id: expect.any(String), name: station, status: 'requested', attempt: 1 }],
+    rank: expect.any(Number),
+    modified: expect.any(String),
+  };
+
+  return started;
+}
+
+function isOpenRun({ status }: Types.StationRecord): boolean {
+  const open: boolean = status === 'requested' || status === 'running';
+
+  return open;
+}
+
+// NOTE: a ticket as a cancel answers it: its open run failed and its gate gone, at the same station and rank
+export function cancelledOf(before: Types.Ticket): Types.Ticket {
+  const { gate: _gate, ...rest }: Types.Ticket = before;
+  const stations: Types.StationRecord[] = before.stations.map((run): Types.StationRecord =>
+    isOpenRun(run) ? { ...run, status: 'failed' } : run,
+  );
+
+  const cancelled: Types.Ticket = {
+    ...rest,
+    status: 'cancelled',
+    stations,
+    modified: expect.any(String),
+  };
+
+  return cancelled;
+}
+
+// NOTE: an R0 ticket a person cancelled while its build was running; its build run ended cancelled
+export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
+  const ticket: Types.Ticket = await createTicket('R0');
+  const [run]: Types.StationRecord[] = ticket.stations;
+  const sent: Record<string, string> = headers();
+
+  await API.reportRun(ticket.id, run.id, { status: 'running' });
+  await API.updateTicket(ticket.id, { status: 'cancelled' }, sent);
+
+  const cancelled: Types.Ticket = await getTicket(ticket.id);
+
+  return cancelled;
+}
+
+// NOTE: a cancelled build run as a late succeeded report is answered: still failed, with the late result
+export function lateBuildOf(
+  ticket: Types.Ticket,
+  run: Types.StationRecord,
+  result: Record<string, unknown>,
+): Record<string, unknown> {
+  const late: Record<string, unknown> = {
+    id: run.id,
+    ticket_id: ticket.id,
+    name: 'build',
+    attempt: 1,
+    status: 'failed',
+    error: 'cancelled',
+    result,
+    created: expect.any(String),
+    modified: expect.any(String),
+  };
+
+  return late;
 }
 
 export function openGateOf(ticket: Types.Ticket): Types.OpenGate {

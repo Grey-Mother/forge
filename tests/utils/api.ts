@@ -78,6 +78,10 @@ class API {
     return this.client.get(`v1/tickets/${id}`, { headers });
   }
 
+  async updateTicket(id: string, body: any, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.patch(`v1/tickets/${id}`, body, { headers });
+  }
+
   async deleteTicketById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.delete(`v1/tickets/${id}`, { headers });
   }

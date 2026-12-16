@@ -651,6 +651,8 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       stations: [{ ...run, status: 'succeeded' }, review],
       pull_requests: [PipelineUtils.shownPullRequestOf(pull)],
       artifacts: [saved],
+      // NOTE: a ticket that changes station lands at the top of its new column
+      rank: expect.any(Number),
       modified: expect.any(String),
     });
 

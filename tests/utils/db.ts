@@ -14,6 +14,9 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
 
+// NOTE: the key prefix of a ticket copyTicketWithoutRank inserts, so a test can tell it apart
+export const OLD_KEY_PREFIX: string = 'OLD';
+
 // NOTE: direct access to forge's Postgres, only for what no API can do; each method says what
 class DB {
   private readonly pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -48,6 +51,23 @@ class DB {
   // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it
   async succeedRun(runId: string): Promise<void> {
     await this.db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, runId));
+  }
+
+  // NOTE: inserts a copy of a ticket without a rank, as a pod older than the rank default does; answers its id
+  async copyTicketWithoutRank(ticketId: string): Promise<string> {
+    const id: string = randomUUID();
+    const columns: string =
+      'title, description, type, status, origin, risk_level, risk_reason, repositories, tags, ' +
+      'priority, dod, project_id, pipeline_id, user_id, station, auto_approve, pipeline, ' +
+      'created, modified';
+
+    await this.pool.query(
+      `INSERT INTO tickets (id, key, ${columns}) ` +
+        `SELECT $1, $3 || '-' || nextval('tickets_key_seq'), ${columns} FROM tickets WHERE id = $2`,
+      [id, ticketId, OLD_KEY_PREFIX],
+    );
+
+    return id;
   }
 
   async deleteDeliveries(deliveryIds: string[]): Promise<void> {

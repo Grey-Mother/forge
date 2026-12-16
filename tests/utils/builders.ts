@@ -101,6 +101,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     pull_requests: [],
     artifacts: [],
     auto_approve: false,
+    rank: -Date.parse(now),
     cost_usd: 0,
     created: now,
     modified: now,

@@ -1,5 +1,5 @@
 {
-  "id": "44285859-09e4-4fc9-b615-1f19fa80d70d",
+  "id": "fbafd295-1d05-46eb-8e3f-4fa2f5fd6083",
   "prevId": "dc1ad779-ef59-4058-a2d9-56ecc1350cf4",
   "version": "7",
   "dialect": "postgresql",
@@ -315,10 +315,10 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "pull_requests_run_id_runs_id_fk": {
-          "name": "pull_requests_run_id_runs_id_fk",
+        "pull_requests_run_id_stations_id_fk": {
+          "name": "pull_requests_run_id_stations_id_fk",
           "tableFrom": "pull_requests",
-          "tableTo": "runs",
+          "tableTo": "stations",
           "columnsFrom": [
             "run_id"
           ],
@@ -344,8 +344,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.runs": {
-      "name": "runs",
+    "public.stations": {
+      "name": "stations",
       "schema": "",
       "columns": {
         "id": {
@@ -357,12 +357,6 @@
         "ticket_id": {
           "name": "ticket_id",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ticket_key": {
-          "name": "ticket_key",
-          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -384,12 +378,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "job_name": {
-          "name": "job_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "output": {
           "name": "output",
           "type": "jsonb",
@@ -399,60 +387,6 @@
         "reason": {
           "name": "reason",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reasoning_tokens": {
-          "name": "reasoning_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cache_read_tokens": {
-          "name": "cache_read_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cache_write_tokens": {
-          "name": "cache_write_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cost_usd": {
-          "name": "cost_usd",
-          "type": "numeric(12, 6)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "started": {
-          "name": "started",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "finished": {
-          "name": "finished",
-          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -470,8 +404,8 @@
         }
       },
       "indexes": {
-        "runs_open_run_idx": {
-          "name": "runs_open_run_idx",
+        "stations_open_run_idx": {
+          "name": "stations_open_run_idx",
           "columns": [
             {
               "expression": "ticket_id",
@@ -481,31 +415,16 @@
             }
           ],
           "isUnique": true,
-          "where": "\"runs\".\"status\" in ('requested', 'running')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "runs_finished_idx": {
-          "name": "runs_finished_idx",
-          "columns": [
-            {
-              "expression": "finished",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
+          "where": "\"stations\".\"status\" in ('requested', 'running')",
           "concurrently": false,
           "method": "btree",
           "with": {}
         }
       },
       "foreignKeys": {
-        "runs_ticket_id_tickets_id_fk": {
-          "name": "runs_ticket_id_tickets_id_fk",
-          "tableFrom": "runs",
+        "stations_ticket_id_tickets_id_fk": {
+          "name": "stations_ticket_id_tickets_id_fk",
+          "tableFrom": "stations",
           "tableTo": "tickets",
           "columnsFrom": [
             "ticket_id"
@@ -513,14 +432,14 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "runs_ticket_id_name_attempt_unique": {
-          "name": "runs_ticket_id_name_attempt_unique",
+        "stations_ticket_id_name_attempt_unique": {
+          "name": "stations_ticket_id_name_attempt_unique",
           "nullsNotDistinct": false,
           "columns": [
             "ticket_id",
@@ -736,6 +655,12 @@
         "pipeline": {
           "name": "pipeline",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rank": {
+          "name": "rank",
+          "type": "double precision",
           "primaryKey": false,
           "notNull": true
         },
