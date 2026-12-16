@@ -149,7 +149,7 @@ export function toSystemPrompt(
 
   const sections: string[] = [
     fill(Prompts.TITLE, values),
-    toHowSection(checksOn, advisorsOn, values, dataTag),
+    toHowSection(checksOn, advisorsOn, reworks, values, dataTag),
     toWorkerSection(work, workBriefs, values),
     ...toAgentsSection(Prompts.CHECKS_HEADING, Prompts.CHECK_TAG, checksOn, check, values),
     ...toAgentsSection(Prompts.ADVISORS_HEADING, Prompts.ADVISOR_TAG, advisorsOn, advise, values),
@@ -227,23 +227,26 @@ function toNamedBlock(tag: string, name: string, text: string): string {
 function toHowSection(
   checksOn: PipelineCheck[],
   advisorsOn: PipelineCheck[],
+  reworks: boolean,
   values: PromptValues,
   dataTag: string,
 ): string {
   const hasChecks: boolean = !isEmpty(checksOn);
   const hasAdvisors: boolean = !isEmpty(advisorsOn);
+  const checksStep: string = reworks ? Prompts.CHECKS_STEP : Prompts.CHECKS_ONCE_STEP;
   const notes: string[] = [
     Prompts.HOW_HEADING,
     Prompts.HOW_INTRO,
     Prompts.WORKER_NOTE,
     ...(hasChecks ? [Prompts.CHECKS_NOTE] : []),
     ...(hasAdvisors ? [Prompts.ADVISORS_NOTE] : []),
+    Prompts.SKILLS_NOTE,
     `${Prompts.DATA_NOTE_START}${dataTag}${Prompts.DATA_NOTE_END}`,
   ];
 
   const steps: string[] = [
     Prompts.WORK_STEP,
-    ...(hasChecks ? [Prompts.CHECKS_STEP] : []),
+    ...(hasChecks ? [checksStep] : []),
     ...(hasAdvisors ? [Prompts.ADVISORS_STEP] : []),
     Prompts.OUTPUT_STEP,
   ];
