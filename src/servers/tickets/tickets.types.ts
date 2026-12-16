@@ -253,6 +253,9 @@ export interface UpdatedTicket {
   previous: PipelineTicket;
 }
 
+// NOTE: what an ignored report can still fill in on its run (TicketsModel.fillRun)
+export type LateFields = Pick<RunReport, 'job_name'> & RunUsage;
+
 // NOTE: a run a report was ignored on, with its stored output and reason
 export interface IgnoredRun {
   run: Run;

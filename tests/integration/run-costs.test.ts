@@ -178,6 +178,25 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: first });
       expect(after).toEqual(before);
     });
+
+    // NOTE: a run the sweep timed out is ended the same way, so its agent's late cost counts too
+    it('should keep the usage of a report on a run that already ended without one', async function () {
+      await API.reportRun(ticket.id, run.id, { status: 'failed', error: 'crashed' });
+
+      const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
+        ticket.id,
+        run.id,
+        { status: 'succeeded', usage },
+      );
+
+      const after: Ticket = await getTicket();
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: expect.objectContaining({ status: 'failed', error: 'crashed', cost_usd: 1.25 }),
+      });
+      expect(after.cost_usd).toBe(1.25);
+    });
   });
 
   it('should answer the first job_name a run reports, and keep it', async function () {
@@ -209,6 +228,21 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
     }));
 
     expect(answered).toEqual(expected);
+  });
+
+  it('should keep the job_name of a repeated running report', async function () {
+    await API.reportRun(ticket.id, run.id, { status: 'running' });
+
+    const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
+      ticket.id,
+      run.id,
+      { status: 'running', job_name: 'a' },
+    );
+
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: expect.objectContaining({ status: 'running', job_name: 'a' }),
+    });
   });
 
   describe('4xx', function () {

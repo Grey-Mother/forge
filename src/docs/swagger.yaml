@@ -439,7 +439,9 @@ paths:
         token counts and `cost` as the run's `cost_usd`. 400 for a malformed `usage`, and for a
         running report that has one; nothing is recorded and the run stays open. `job_name` is
         accepted on any report and the first one sent is kept. Forge's own clock sets when the run
-        started (its running report) and finished (the report that ends it, or the timeout).
+        started (its running report) and finished (the report that ends it, or the timeout). A
+        report on a run that already ended, or that repeats its status, changes nothing else but
+        fills in the `job_name` and each usage field the run has none of, so a late cost counts.
 
         The response is the run: the fields the report sends under the same names (`status`,
         `error`, `result`, `job_name`), its `cost_usd`, and the fields forge sets. `job_name` is the

@@ -2436,11 +2436,50 @@ export class TicketsService {
       log,
     );
 
+    const filled: Types.Run = await this.fillRun(model, run, reported);
     const outcome: Types.RunOutcome = { ...stored, ...(late && { output: late.output }) };
-    const resource: Types.RunResource = this.toResource(ticket.id, run, outcome);
+    const resource: Types.RunResource = this.toResource(ticket.id, filled, outcome);
     const ignored: Types.Recorded = { run: resource, changed: false, ...(late && { late }) };
 
     return ignored;
+  }
+
+  // NOTE: a report that came too late or repeated its status still keeps its job_name and usage (GM-034)
+  private async fillRun(
+    model: TicketsModel,
+    run: Types.Run,
+    reported: Types.RunReport,
+  ): Promise<Types.Run> {
+    const fields: Types.LateFields = this.toLateFields(reported);
+
+    if (isEmpty(Object.keys(fields))) return run;
+
+    const filled: Types.Run = await model.fillRun(run.id, fields);
+
+    return filled;
+  }
+
+  // NOTE: only the fields the report sent; usage comes only on a report that ends the run
+  private toLateFields(reported: Types.RunReport): Types.LateFields {
+    const { job_name, model, input_tokens, output_tokens }: Types.RunReport = reported;
+    const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunReport =
+      reported;
+    const all: Types.LateFields = {
+      job_name,
+      model,
+      input_tokens,
+      output_tokens,
+      reasoning_tokens,
+      cache_read_tokens,
+      cache_write_tokens,
+      cost_usd,
+    };
+    const sent: [string, unknown][] = Object.entries(all).filter(
+      ([, value]) => value !== undefined,
+    );
+    const fields: Types.LateFields = Object.fromEntries(sent);
+
+    return fields;
   }
 
   // NOTE: saved before the run is updated, so its stored output document carries the artifacts' ids

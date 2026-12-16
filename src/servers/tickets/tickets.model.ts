@@ -485,7 +485,7 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: an ended run is never updated, so modified stays its end time and a repeated report a no-op
+  // NOTE: only an open run moves, so modified stays an ended run's end time and a repeated report a no-op
   // NOTE: job_name keeps the first value a report sent
   async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
     const { job_name, ...columns }: Types.RunReport = report;
@@ -503,6 +503,42 @@ export class TicketsModel {
     const run: Types.Run = this.toRun(row);
 
     return run;
+  }
+
+  // NOTE: what an ignored report still adds: each field the run has none of, so the first value stays.
+  // modified and finished stay, so a repeat neither keeps a run alive for the sweep nor moves its cost's month
+  async fillRun(runId: string, fields: Types.LateFields): Promise<Types.Run> {
+    const { job_name, model, input_tokens, output_tokens }: Types.LateFields = fields;
+    const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.LateFields =
+      fields;
+
+    const [row]: Types.RunColumns[] = await this.db
+      .update(runs)
+      .set({
+        job_name: this.fill(runs.job_name, job_name),
+        model: this.fill(runs.model, model),
+        input_tokens: this.fill(runs.input_tokens, input_tokens),
+        output_tokens: this.fill(runs.output_tokens, output_tokens),
+        reasoning_tokens: this.fill(runs.reasoning_tokens, reasoning_tokens),
+        cache_read_tokens: this.fill(runs.cache_read_tokens, cache_read_tokens),
+        cache_write_tokens: this.fill(runs.cache_write_tokens, cache_write_tokens),
+        cost_usd: this.fill(runs.cost_usd, cost_usd),
+      })
+      .where(eq(runs.id, runId))
+      .returning(runColumns);
+
+    const run: Types.Run = this.toRun(row);
+
+    return run;
+  }
+
+  // NOTE: a value not sent leaves the column out of the update
+  private fill(column: PgColumn, value?: string | number | null): SQL | undefined {
+    if (value === undefined || value === null) return undefined;
+
+    const filled: SQL = sql`coalesce(${column}, ${value})`;
+
+    return filled;
   }
 
   // NOTE: a deleted ticket's open runs end failed, so the runs it leaves behind all have an end

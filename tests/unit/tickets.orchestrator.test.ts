@@ -74,6 +74,7 @@ describe('TicketsOrchestrator', function () {
     updateState: vi.fn(),
     createRun: vi.fn(),
     updateRun: vi.fn(),
+    fillRun: vi.fn(),
     createGate: vi.fn(),
     listOverdueRuns: vi.fn(),
     upsertPullRequests: vi.fn(),
@@ -1835,9 +1836,20 @@ describe('TicketsOrchestrator', function () {
 
       reads(done);
 
+      model.fillRun.mockResolvedValue(ended);
+
       const reported: Recorded = await report(done, ended, { status: 'succeeded', usage });
 
       expect(model.updateRun).not.toHaveBeenCalled();
+      expect(model.fillRun).toHaveBeenCalledExactlyOnceWith(ended.id, {
+        model: 'claude-opus-5-5',
+        input_tokens: 120_000,
+        output_tokens: 4_000,
+        reasoning_tokens: 0,
+        cache_read_tokens: 10,
+        cache_write_tokens: 20,
+        cost_usd: 1.25,
+      });
       expect(reported).toEqual({
         run: {
           id: ended.id,
@@ -1851,6 +1863,57 @@ describe('TicketsOrchestrator', function () {
         },
         changed: false,
       });
+    });
+
+    it('should keep the usage of a report that came after the run timed out, and answer its cost', async function () {
+      const timedOut: Run = buildRun({ status: 'failed' });
+      const done: PipelineTicket = buildPipelineTicket({ status: 'done', stations: [timedOut] });
+
+      reads(done);
+      model.getRunOutcome.mockResolvedValue({ output: null, reason: 'timeout' });
+      model.fillRun.mockResolvedValue({ ...timedOut, cost_usd: 1.25 });
+
+      const reported: Recorded = await report(done, timedOut, { status: 'succeeded', usage });
+
+      expect(model.updateRun).not.toHaveBeenCalled();
+      expect(model.fillRun).toHaveBeenCalledExactlyOnceWith(
+        timedOut.id,
+        expect.objectContaining({ cost_usd: 1.25, input_tokens: 120_000 }),
+      );
+      expect(reported).toEqual({
+        run: {
+          id: timedOut.id,
+          ticket_id: done.id,
+          name: timedOut.name,
+          attempt: timedOut.attempt,
+          status: 'failed',
+          error: 'timeout',
+          cost_usd: 1.25,
+          created: new Date(timedOut.created).toISOString(),
+          modified: new Date(timedOut.modified).toISOString(),
+        },
+        changed: false,
+      });
+    });
+
+    it('should keep the job_name of a repeated running report', async function () {
+      model.fillRun.mockResolvedValue({ ...run, job_name: 'agent-5d0f7a3c' });
+
+      const reported: Recorded = await report(ticket, run, {
+        status: 'running',
+        job_name: 'agent-5d0f7a3c',
+      });
+
+      expect(model.updateRun).not.toHaveBeenCalled();
+      expect(model.fillRun).toHaveBeenCalledExactlyOnceWith(run.id, { job_name: 'agent-5d0f7a3c' });
+      expect(reported.run).toEqual(expect.objectContaining({ job_name: 'agent-5d0f7a3c' }));
+      expect(reported.changed).toBe(false);
+    });
+
+    it('should fill nothing for an ignored report without a job_name or usage', async function () {
+      await report(ticket, run, { status: 'running' });
+
+      expect(model.fillRun).not.toHaveBeenCalled();
     });
 
     it('should leave cost_usd out of the run when it has none, and keep a cost of 0', async function () {

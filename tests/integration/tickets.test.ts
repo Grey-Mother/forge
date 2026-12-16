@@ -150,6 +150,7 @@ describe('POST /v1/tickets', function () {
           stations: [],
           pull_requests: [],
           artifacts: [],
+          cost_usd: 0,
           auto_approve: false,
           rank: -new Date(body.created).getTime(),
           created: expect.any(String),
