@@ -14,9 +14,9 @@ import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/po
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, lt, ne, or } from 'drizzle-orm';
 import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'drizzle-orm';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
+import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifact, isEmpty } from '../../helpers/utils';
 import { Database, Runs } from '../../helpers/constants';
 import { Artifact } from '../artifacts/artifacts.types';
@@ -513,26 +513,58 @@ export class TicketsModel {
       .where(and(eq(stations.id, runId), inArray(stations.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(stationColumns);
 
-    await this.ensureRunRow(runId);
-
-    const [saved]: Pick<Types.RunColumns, 'cost_usd' | 'job_name'>[] = await this.db
-      .update(runs)
-      .set({ ...data, ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }) })
-      .where(eq(runs.id, runId))
-      .returning({ cost_usd: runs.cost_usd, job_name: runs.job_name });
+    const saved: Types.RunRowSaved = await this.setRunRow(runId, {
+      ...data,
+      ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }),
+    });
 
     const run: Types.Run = this.toRun({ ...row, ...saved });
 
     return run;
   }
 
-  // NOTE: a run the previous version created during the rollout has no runs row; it gets one from its station
+  // NOTE: the update first; only a run without a runs row (see ensureRunRow) costs a second try
+  private async setRunRow(
+    runId: string,
+    values: PgUpdateSetSource<typeof runs>,
+  ): Promise<Types.RunRowSaved> {
+    const updated: Types.RunRowSaved | undefined = await this.updateRunRow(runId, values);
+
+    if (updated) return updated;
+
+    await this.ensureRunRow(runId);
+
+    const saved: Types.RunRowSaved | undefined = await this.updateRunRow(runId, values);
+
+    if (!saved) throw new Error(`Run '${runId}' has no station to take its runs row from`);
+
+    return saved;
+  }
+
+  private async updateRunRow(
+    runId: string,
+    values: PgUpdateSetSource<typeof runs>,
+  ): Promise<Types.RunRowSaved | undefined> {
+    const [saved]: Types.RunRowSaved[] = await this.db
+      .update(runs)
+      .set(values)
+      .where(eq(runs.id, runId))
+      .returning({ cost_usd: runs.cost_usd, job_name: runs.job_name });
+
+    return saved;
+  }
+
+  // NOTE: a run the previous version created during the rollout has no runs row; it gets one from its
+  // station, with the times the migration's backfill gives: started while running, finished once ended
   private async ensureRunRow(runId: string): Promise<void> {
     // NOTE: plain SQL, as drizzle's insert from a select must name every column of the table
     await this.db.execute(sql`
-      insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "created")
+      insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "started", "finished", "created")
       select "stations"."id", "stations"."ticket_id", "tickets"."key", "stations"."name",
-        "stations"."attempt", "stations"."created"
+        "stations"."attempt",
+        case when "stations"."status" = 'running' then "stations"."modified" end,
+        case when "stations"."status" in ('succeeded', 'incomplete', 'failed') then "stations"."modified" end,
+        "stations"."created"
       from "stations" join "tickets" on "tickets"."id" = "stations"."ticket_id"
       where "stations"."id" = ${runId}
       on conflict ("id") do nothing`);
@@ -545,20 +577,16 @@ export class TicketsModel {
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.LateFields =
       fields;
 
-    await this.ensureRunRow(runId);
-    await this.db
-      .update(runs)
-      .set({
-        job_name: this.fill(runs.job_name, job_name),
-        model: this.fill(runs.model, model),
-        input_tokens: this.fill(runs.input_tokens, input_tokens),
-        output_tokens: this.fill(runs.output_tokens, output_tokens),
-        reasoning_tokens: this.fill(runs.reasoning_tokens, reasoning_tokens),
-        cache_read_tokens: this.fill(runs.cache_read_tokens, cache_read_tokens),
-        cache_write_tokens: this.fill(runs.cache_write_tokens, cache_write_tokens),
-        cost_usd: this.fill(runs.cost_usd, cost_usd),
-      })
-      .where(eq(runs.id, runId));
+    await this.setRunRow(runId, {
+      job_name: this.fill(runs.job_name, job_name),
+      model: this.fill(runs.model, model),
+      input_tokens: this.fill(runs.input_tokens, input_tokens),
+      output_tokens: this.fill(runs.output_tokens, output_tokens),
+      reasoning_tokens: this.fill(runs.reasoning_tokens, reasoning_tokens),
+      cache_read_tokens: this.fill(runs.cache_read_tokens, cache_read_tokens),
+      cache_write_tokens: this.fill(runs.cache_write_tokens, cache_write_tokens),
+      cost_usd: this.fill(runs.cost_usd, cost_usd),
+    });
 
     const run: Types.Run = await this.getRun(runId);
 

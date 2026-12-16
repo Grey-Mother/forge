@@ -632,6 +632,9 @@ export interface TicketWithGate {
   gate: GateRow | null;
 }
 
+// NOTE: what an update of a runs row answers
+export type RunRowSaved = Pick<RunColumns, 'cost_usd' | 'job_name'>;
+
 // NOTE: cost_usd is the sum over the ticket's runs, 0 when none has a cost
 export interface CostedTicket extends TicketWithGate {
   cost_usd: number;

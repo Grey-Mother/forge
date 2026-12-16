@@ -1,6 +1,6 @@
 import { RunResource, StationRecord, TicketList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { RunRow } from '../../src/integrations/postgres/postgres.types';
+import { RunRow, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
 import { deleteTickets } from '../utils/teardown';
@@ -200,6 +200,20 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
           cost_usd: 1.25,
           finished: expect.any(Number),
         }),
+      );
+    });
+
+    it('should give a run the previous version ended its runs row, finished when its station ended', async function () {
+      await API.reportRun(ticket.id, run.id, { status: 'failed', error: 'crashed' });
+      await DB.deleteRunRow(run.id);
+
+      await API.reportRun(ticket.id, run.id, { status: 'succeeded', usage });
+
+      const station: StationRow = await DB.getRun(run.id);
+      const row: RunRow = await DB.getRunRow(run.id);
+
+      expect(row).toEqual(
+        expect.objectContaining({ cost_usd: 1.25, started: null, finished: station.modified }),
       );
     });
 
