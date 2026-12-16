@@ -804,14 +804,12 @@ One release, one version everywhere. For `1.2.3`:
 
 | What                       | Where                                                                |
 | -------------------------- | -------------------------------------------------------------------- |
-| `package.json` `version`   | commit `chore(release): 1.2.3 [skip ci]`, pushed to `main`           |
-| git tag and GitHub release | `v1.2.3`, on that commit                                             |
+| git tag and GitHub release | `v1.2.3`, on the released commit                                     |
 | image                      | `ghcr.io/<owner>/<repo>/tags:1.2.3`, the `main` image retagged       |
 | Helm chart                 | `oci://ghcr.io/<owner>/charts/forge`, version and appVersion `1.2.3` |
 
-Do not edit the `version` in `package.json` by hand; the release sets it. The version commit starts
-no build, so the release image is the one built from the commit before it: the two differ only in
-that `version`, which nothing in Forge reads. `chart/forge/Chart.yaml` keeps `0.0.0` in git, and the
+A release commits nothing to `main`. The `version` in `package.json` is not the released one and
+nothing in Forge reads it; the git tag is. `chart/forge/Chart.yaml` keeps `0.0.0` in git, and the
 version is set when the chart is packaged.
 
 ### Repository settings
@@ -821,11 +819,6 @@ The workflows expect a few things that live in the GitHub settings, not in this 
 - **Automatically delete head branches** (General), so merged branches trigger `delete:branch`.
 - **Required status checks** on `main` (Rules → Rulesets): `lint`, `tests:unit`, `tests:integration`,
   `build:amd64`, `build:arm64`, `build:merge`.
-- **`release:tag` must be able to push to `main`.** It pushes the version commit with the workflow's
-  own token, as `github-actions[bot]`. A rule on `main` that requires status checks or pull requests
-  rejects that push, and the release then fails before it has tagged anything. With such a rule,
-  run semantic-release in `tags.yaml` with the token of a GitHub App that is on the ruleset's bypass
-  list.
 - **Package visibility** (each package's own settings page): a package is private when a workflow
   first creates it. Make `charts/forge` and `forge/tags` public after the first release, or run
   `helm registry login ghcr.io` before installing and give the cluster a pull secret
