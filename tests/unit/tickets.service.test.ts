@@ -622,7 +622,7 @@ describe('When getting the prompt of a run', function () {
         plan: { status: 'succeeded', result: { plan_md: '# Plan' } },
         build: { status: 'succeeded', result: { branch } },
         pulls: pullRequests,
-        problem: 'no task',
+        problem: 'no readable task or result',
         reads: 2,
       },
     ])(

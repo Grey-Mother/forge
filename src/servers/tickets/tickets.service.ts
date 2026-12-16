@@ -468,7 +468,7 @@ export class TicketsService {
 
     const parsed: ZodSafeParseResult<Types.FixBase> = Types.fixBaseSchema.safeParse(first);
 
-    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no task');
+    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no readable task or result');
 
     const base: Types.FixBase = parsed.data;
 

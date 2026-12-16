@@ -268,13 +268,10 @@ describe('PATCH /v1/gates/:id', function () {
           },
         });
 
-        const fixed: Ticket = await Pipeline.succeed(fixing, 'code', Pipeline.codeResultOf([pull]));
-        const reviewed: Ticket = await Pipeline.succeed(
-          fixed,
-          'review',
-          Pipeline.reviewResultOf([pull]),
-        );
-
+        const codeResult: Record<string, unknown> = Pipeline.codeResultOf([pull]);
+        const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([pull]);
+        const fixed: Ticket = await Pipeline.succeed(fixing, 'code', codeResult);
+        const reviewed: Ticket = await Pipeline.succeed(fixed, 'review', reviewResult);
         const gate: OpenGate = Pipeline.openGateOf(reviewed);
 
         expect(gate.id).not.toBe(decided.id);
@@ -292,18 +289,10 @@ describe('PATCH /v1/gates/:id', function () {
 
       it('should drop an unmerged pull request the fix run replaced, and finish with the new one', async function () {
         const replacement: Pipeline.PullRequestRef = Pipeline.newPullRequest();
-        const fixed: Ticket = await Pipeline.succeed(
-          fixing,
-          'code',
-          Pipeline.codeResultOf([replacement]),
-        );
-
-        const reviewed: Ticket = await Pipeline.succeed(
-          fixed,
-          'review',
-          Pipeline.reviewResultOf([replacement]),
-        );
-
+        const codeResult: Record<string, unknown> = Pipeline.codeResultOf([replacement]);
+        const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([replacement]);
+        const fixed: Ticket = await Pipeline.succeed(fixing, 'code', codeResult);
+        const reviewed: Ticket = await Pipeline.succeed(fixed, 'review', reviewResult);
         const gate: OpenGate = Pipeline.openGateOf(reviewed);
 
         await API.decideGate(gate.id, { status: 'approved' }, headers);
@@ -348,7 +337,9 @@ describe('PATCH /v1/gates/:id', function () {
         const fixing: Ticket = await Pipeline.getTicket(waiting.id);
 
         // NOTE: a fix run reports only the pull requests it was given, the unmerged ones
-        reviewing = await Pipeline.succeed(fixing, 'code', Pipeline.codeResultOf([failing]));
+        const codeResult: Record<string, unknown> = Pipeline.codeResultOf([failing]);
+
+        reviewing = await Pipeline.succeed(fixing, 'code', codeResult);
       });
 
       it('should keep the merged pull request on the ticket and refuse to cancel it', async function () {
@@ -374,11 +365,8 @@ describe('PATCH /v1/gates/:id', function () {
       it('should merge the rest when the review approves only what was fixed', async function () {
         githubFake.setPull(failing.repo, failing.number, { failMerge: undefined });
 
-        const done: Ticket = await Pipeline.succeed(
-          reviewing,
-          'review',
-          Pipeline.reviewResultOf([failing]),
-        );
+        const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([failing]);
+        const done: Ticket = await Pipeline.succeed(reviewing, 'review', reviewResult);
 
         expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
       });

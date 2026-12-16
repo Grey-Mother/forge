@@ -378,9 +378,9 @@ paths:
         when the ticket skipped plan (R0). A build run after a succeeded one is a fix run: it gets the
         same, with the comment of the last code_review changes_requested decision added to its `task`,
         and `result.fix` with the branch of the latest succeeded build run and its unmerged pull
-        requests; 404 when the fix input is missing: no build output, no branch, no task, or every
-        pull request merged. A review run gets the output document of the latest succeeded build run,
-        and 404 when there is none. Every prompt also carries `instructions`: the run's plan compiled
+        requests; 404 when the fix input is missing: no build output, no branch, no readable task or
+        result, or every pull request merged. A review run gets the output document of the latest
+        succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the run's plan compiled
         from the ticket's pipeline, each agent's system prompt followed by its role's brief, without
         the checks and advisors that are off. A run that has ended, or a run of a done or cancelled
         ticket, has no prompt: 404, so a stale pod does not start work.
@@ -531,8 +531,9 @@ paths:
           GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
           cancelled and forge closes the run's unmerged pull requests the App opened. changes_requested: build is
           requested, its task carries the comment, and the build agent pushes its fixes to the same
-          pull requests; it does not count as a failure. Review runs again after it, and a new
-          `code_review` gate opens when it approves.
+          pull requests; it does not count as a failure. Review runs again after it. When it approves, a
+          new `code_review` gate opens if the ticket's pipeline has one for its risk; without one (R0)
+          forge merges.
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can

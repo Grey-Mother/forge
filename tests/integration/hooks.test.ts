@@ -179,7 +179,8 @@ describe('POST /v1/hooks/github', function () {
       await deliver(pullRequestEvent(pull, login));
 
       const done: Ticket = await getTicket(waiting.id);
-      const after: Ticket = await succeed(done, 'code', codeResultOf([pull]));
+      const result: Record<string, unknown> = codeResultOf([pull]);
+      const after: Ticket = await succeed(done, 'code', result);
 
       expect(stateOf(after)).toEqual({ status: 'done', station: 'deploy' });
       expect(after.stations.at(-1)).toMatchObject({ name: 'build', status: 'succeeded' });

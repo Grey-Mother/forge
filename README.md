@@ -367,11 +367,12 @@ requests a build run, a fix run. Its prompt is what the first build run got (on 
 the ticket as it is now), with the comment under `## Changes requested at code review` in its
 `task`, and `result.fix`: the branch of the latest succeeded build run and its unmerged pull
 requests. The code agent pushes its fixes to that branch and opens no new pull request. The prompt
-is `404` when the fix input is missing: no build output, no branch, no task, or every pull request
-merged. A fix run is retried once like any build run. Review then runs again, and when it approves a
-new `code_review` gate opens (`R0` merges). A pull request merged on GitHub during the fix round
-still finishes the ticket. A rejected `code_review` cancels the ticket and closes its unmerged pull
-requests the App opened (best effort: a failure is logged).
+is `404` when the fix input is missing: no build output, no branch, no readable task or result, or
+every pull request merged. A fix run is retried like any build run, up to the pipeline's
+`max_attempts`. Review then runs again. When it approves, a new `code_review` gate opens if the
+ticket's pipeline has one for its risk; without one (`R0`) forge merges. A pull request merged on
+GitHub during the fix round still finishes the ticket. A rejected `code_review` cancels the ticket
+and closes its unmerged pull requests the App opened (best effort: a failure is logged).
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
