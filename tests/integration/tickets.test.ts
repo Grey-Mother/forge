@@ -1,7 +1,8 @@
 import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import { deleteTickets } from '../utils/teardown';
 import { getPipeline } from '../utils/pipeline';
@@ -799,10 +800,13 @@ describe('DELETE /v1/tickets/:id', function () {
 
       const { status } = await API.deleteTicketById(r2.id, headers);
 
+      const [record]: StationRecord[] = r2.stations;
+      const row: RunRow = await DB.getRunRow(record.id);
+
       expect(status).toBe(HttpStatusCodes.NO_CONTENT);
       expect(await DB.listRuns(r2.id)).toEqual([]);
       expect(await DB.listGates(r2.id)).toEqual([]);
-      expect(await DB.getRunRow(r2.stations[0].id)).toMatchObject({
+      expect(row).toMatchObject({
         ticket_id: null,
         ticket_key: r2.key,
         finished: expect.any(Number),

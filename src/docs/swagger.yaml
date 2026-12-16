@@ -404,6 +404,31 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/runs/{run_id}:
+    get:
+      operationId: getRun
+      summary: Get a run
+      description: >-
+        One run of the ticket, open or ended, as the report on it answers it (see Run): its status,
+        error, result and summary, its job name, its usage and cost, and when it was created, started,
+        finished and last moved. A field without a value is left out. 404 when the ticket does not
+        exist or the run is not this ticket's.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: reportRun
       summary: Report a run's progress
@@ -446,8 +471,9 @@ paths:
         report on a run that already ended, or that repeats its status, changes nothing else but
         fills in the `job_name` and each usage field the run has none of, so a late cost counts.
 
-        The response is the run: the fields the report sends under the same names (`status`,
-        `error`, `result`, `job_name`), its `cost_usd`, and the fields forge sets. `job_name` is the
+        The response is the run, as `GET /v1/tickets/{id}/runs/{run_id}` answers it: the fields
+        the report sends under the same names (`status`, `error`, `result`, `summary`, `job_name`,
+        `usage`), its `cost_usd`, and the fields forge sets. `job_name` is the
         first one any report sent, left out until one did. `error` is the reason stored for the run, left
         out when it has none. `result` is the stored `result`: as sent, except that each item of
         `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); left out while the
@@ -911,7 +937,7 @@ components:
             $ref: '#/components/schemas/Gate'
 
     Run:
-      description: The run after the report
+      description: The run, after the report on a PATCH
       content:
         application/json:
           schema:
@@ -1856,8 +1882,9 @@ components:
     Run:
       type: object
       description: >-
-        One run as its report changed it: the fields of RunReport forge keeps (`status`, `error`,
-        `result`, `job_name`), its cost and the fields forge sets.
+        One run: the fields of RunReport forge keeps, under the same names (`status`, `error`,
+        `result`, `summary`, `job_name`, `usage`), its cost and the fields forge sets. A field
+        without a value is left out, never null.
       required:
         - id
         - ticket_id
@@ -1912,10 +1939,16 @@ components:
             risk:
               $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
+        summary:
+          type: string
+          description: The `summary` of the run's output document (the agent's final message), when it is a string
+          example: Added the endpoint and its tests.
         job_name:
           type: string
           description: The first `job_name` a report of the run sent; left out until one did
           example: agent-5d0f7a3c
+        usage:
+          $ref: '#/components/schemas/RunUsage'
         cost_usd:
           type: number
           minimum: 0
@@ -1927,11 +1960,57 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+        started:
+          type: string
+          format: date-time
+          description: When forge recorded its running report; left out until then
+          example: '2026-12-08T10:16:00.000Z'
+        finished:
+          type: string
+          format: date-time
+          description: When forge recorded the report that ended it, or timed it out; left out until then
+          example: '2026-12-08T10:25:00.000Z'
         modified:
           type: string
           format: date-time
           description: When the run's status last moved
           example: '2026-12-08T10:25:00.000Z'
+      additionalProperties: false
+
+    RunUsage:
+      type: object
+      description: >-
+        The usage forge stored for the run, under the names of ReportedUsage: only the fields that
+        fit, each left out when it has none. `cost` is the run's `cost_usd`. Left out of the run
+        when it has no field.
+      properties:
+        model:
+          type: string
+          example: claude-opus-5-5
+        input_tokens:
+          type: integer
+          minimum: 0
+          example: 120000
+        output_tokens:
+          type: integer
+          minimum: 0
+          example: 4000
+        reasoning_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cache_read_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cache_write_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cost:
+          type: number
+          minimum: 0
+          example: 1.25
       additionalProperties: false
 
     RunArtifact:

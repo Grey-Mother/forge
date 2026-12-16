@@ -1947,7 +1947,7 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
-    it('should change nothing for a repeated report with usage', async function () {
+    it('should only fill the job name and usage the run has none of, for a repeated report', async function () {
       const ended: Run = buildRun({ status: 'succeeded', cost_usd: 1.25 });
       const done: PipelineTicket = buildPipelineTicket({ status: 'done', stations: [ended] });
 

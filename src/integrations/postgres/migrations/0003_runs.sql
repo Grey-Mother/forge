@@ -1,5 +1,4 @@
--- NOTE: a lock wait fails the deploy's migration instead of hanging it, as Database.LOCK_TIMEOUT_MS does for requests
--- NOTE: SET LOCAL lasts for the migrator's whole transaction, so later migrations of the same deploy too
+-- NOTE: a lock wait fails the deploy's migration instead of hanging it; it lasts the migrator's whole transaction
 SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 CREATE TABLE "runs" (
 	"id" uuid PRIMARY KEY NOT NULL,
@@ -20,10 +19,7 @@ CREATE TABLE "runs" (
 	"created" bigint NOT NULL
 );
 --> statement-breakpoint
--- NOTE: a row for every run so far. Past usage was never checked, so its cost must be a number in range,
--- or none of its usage is kept, and CASE checks each field before its cast.
--- A running run's modified is when it started; an ended run's is when it finished, except a cancelled
--- build whose late output moved it later
+-- NOTE: past usage was never checked, so CASE checks each field before its cast, and a bad cost keeps none
 INSERT INTO "runs" (
 	"id", "ticket_id", "ticket_key", "name", "attempt", "model", "input_tokens", "output_tokens",
 	"reasoning_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "started", "finished", "created"
@@ -79,8 +75,9 @@ FROM "stations"
 			ELSE false
 		END AS "valid"
 	) AS "checked";--> statement-breakpoint
--- NOTE: after the backfill, as the foreign key locks tickets against writes until the migration commits,
--- and the pods still serving write tickets; a ticket deleted meanwhile fails it, and it can be run again
+ALTER TABLE "runs" ADD CONSTRAINT "runs_cost_usd_check" CHECK ("runs"."cost_usd" >= 0);--> statement-breakpoint
+ALTER TABLE "runs" ADD CONSTRAINT "runs_tokens_check" CHECK ("runs"."input_tokens" >= 0 and "runs"."output_tokens" >= 0 and "runs"."reasoning_tokens" >= 0 and "runs"."cache_read_tokens" >= 0 and "runs"."cache_write_tokens" >= 0);--> statement-breakpoint
+-- NOTE: after the backfill, as the foreign key blocks ticket writes until the migration commits
 ALTER TABLE "runs" ADD CONSTRAINT "runs_ticket_id_tickets_id_fk" FOREIGN KEY ("ticket_id") REFERENCES "public"."tickets"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "runs_ticket_id_idx" ON "runs" USING btree ("ticket_id");--> statement-breakpoint
 CREATE INDEX "runs_finished_idx" ON "runs" USING btree ("finished");

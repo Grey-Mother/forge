@@ -256,8 +256,8 @@ export interface UpdatedTicket {
 // NOTE: what an ignored report can still fill in on its run (TicketsModel.fillRun)
 export type LateFields = Pick<RunReport, 'job_name'> & RunUsage;
 
-// NOTE: a run a report was ignored on, with its stored output and reason
-export interface IgnoredRun {
+// NOTE: a stored run with its output and reason, as toResource reads them
+export interface StoredRun {
   run: Run;
   outcome: RunOutcome;
 }
@@ -346,6 +346,8 @@ export interface RunReport extends RunUsage {
   started?: number;
   finished?: number;
 }
+
+export type RunTimes = Pick<RunReport, 'started' | 'finished'>;
 
 // NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
 export const pullRequestReviewSchema = z.object({
@@ -439,9 +441,23 @@ export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
+// NOTE: a run's usage as the API answers it, under the names the report sends
+export interface RunUsageRecord {
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  reasoning_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost?: number;
+}
+
 // NOTE: a run starts at created, and modified is when its status last moved
 export interface Run extends StationRecord {
   job_name?: string;
+  usage?: RunUsageRecord;
+  started?: number;
+  finished?: number;
   created: number;
   modified: number;
 }
@@ -557,15 +573,23 @@ export interface RunOutcome {
   reason?: string | null;
 }
 
-// NOTE: a run as PATCH /v1/tickets/{id}/runs/{run_id} answers it (Run in swagger.yaml)
+// NOTE: a run as GET and PATCH /v1/tickets/{id}/runs/{run_id} answer it (Run in swagger.yaml)
 export interface RunResource extends StationRecord {
   ticket_id: string;
-  job_name?: string;
   error?: string;
   result?: Record<string, unknown>;
+  summary?: string;
+  job_name?: string;
+  usage?: RunUsageRecord;
+  started?: string;
+  finished?: string;
   created: string;
   modified: string;
 }
+
+export type RunReportedFields = Pick<RunResource, 'error' | 'result' | 'summary'>;
+
+export type RunTimeFields = Pick<RunResource, 'started' | 'finished'>;
 
 export interface Recorded {
   run: RunResource;
@@ -601,8 +625,8 @@ export type StationColumns = Pick<
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
 
-// NOTE: a run's station columns with the cost and job name of its runs row, null when it has none
-export type RunColumns = StationColumns & Pick<RunRow, 'cost_usd' | 'job_name'>;
+// NOTE: a run's station columns with its runs row's, null when it has none
+export type RunColumns = StationColumns & RunRowSaved;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
@@ -619,12 +643,26 @@ export interface TicketWithGate {
 }
 
 // NOTE: what an update of a runs row answers
-export type RunRowSaved = Pick<RunColumns, 'cost_usd' | 'job_name'>;
+export type RunRowSaved = Pick<
+  RunRow,
+  | 'job_name'
+  | 'model'
+  | 'input_tokens'
+  | 'output_tokens'
+  | 'reasoning_tokens'
+  | 'cache_read_tokens'
+  | 'cache_write_tokens'
+  | 'cost_usd'
+  | 'started'
+  | 'finished'
+>;
 
 // NOTE: cost_usd is the sum over the ticket's runs, 0 when none has a cost
 export interface CostedTicket extends TicketWithGate {
   cost_usd: number;
 }
+
+export type TicketCost = Pick<CostedTicket, 'cost_usd'>;
 
 export interface CountedTicket extends CostedTicket {
   total: number;

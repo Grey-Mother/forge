@@ -495,7 +495,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "runs_cost_usd_check": {
+          "name": "runs_cost_usd_check",
+          "value": "\"runs\".\"cost_usd\" >= 0"
+        },
+        "runs_tokens_check": {
+          "name": "runs_tokens_check",
+          "value": "\"runs\".\"input_tokens\" >= 0 and \"runs\".\"output_tokens\" >= 0 and \"runs\".\"reasoning_tokens\" >= 0 and \"runs\".\"cache_read_tokens\" >= 0 and \"runs\".\"cache_write_tokens\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.stations": {

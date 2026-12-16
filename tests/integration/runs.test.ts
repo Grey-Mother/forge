@@ -52,6 +52,15 @@ function isEnded(status: Types.RunStatus): boolean {
   return ended;
 }
 
+// NOTE: forge's clock: a running report sets started, the report that ends the run finished
+function timesOf(status: Types.RunStatus): Record<string, unknown> {
+  const times: Record<string, unknown> = isEnded(status)
+    ? { finished: expect.any(String) }
+    : { started: expect.any(String) };
+
+  return times;
+}
+
 function isSucceeded(status: string): boolean {
   const succeeded: boolean = status === 'succeeded';
 
@@ -99,7 +108,10 @@ function runOf(
     status,
     ...(error && { error }),
     ...(result && { result }),
+    ...(isEnded(status) && { summary: 'The agent is done.' }),
     ...(isEnded(status) && { cost_usd: REPORTED_COST }),
+    ...(isEnded(status) && { usage: { model: 'claude-opus-5-5', cost: REPORTED_COST } }),
+    ...timesOf(status),
     created: expect.any(String),
     modified: expect.any(String),
   };
@@ -199,7 +211,10 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: planEnded.status, body: planEnded.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: runOf(created, planRun, 'succeeded', undefined, planResult),
+      body: {
+        ...runOf(created, planRun, 'succeeded', undefined, planResult),
+        started: running.data.started,
+      },
     });
 
     const atBuild: Types.Ticket = await getTicket(created.id);

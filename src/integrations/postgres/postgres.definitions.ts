@@ -2,8 +2,8 @@ import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'driz
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
+import { numeric, check } from 'drizzle-orm/pg-core';
 import { Database } from '../../helpers/constants';
-import { numeric } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id and pipeline_id until those tables exist
@@ -64,9 +64,7 @@ export const stations = pgTable(
   ],
 );
 
-// NOTE: what a run used and when, one row per stations row with the same id (its run_id). No foreign key
-// to stations: it outlives its ticket and station record (ticket_id set null, ticket_key kept), so a
-// month's spend never drops
+// NOTE: no foreign key to stations, so a run's cost outlives its ticket and the month's spend never drops
 export const runs = pgTable(
   'runs',
   {
@@ -92,6 +90,12 @@ export const runs = pgTable(
     index('runs_ticket_id_idx').on(table.ticket_id),
     // NOTE: the month's spend is summed by when runs finished
     index('runs_finished_idx').on(table.finished),
+    // NOTE: the database refuses a negative cost or count, whatever writes it
+    check('runs_cost_usd_check', sql`${table.cost_usd} >= 0`),
+    check(
+      'runs_tokens_check',
+      sql`${table.input_tokens} >= 0 and ${table.output_tokens} >= 0 and ${table.reasoning_tokens} >= 0 and ${table.cache_read_tokens} >= 0 and ${table.cache_write_tokens} >= 0`,
+    ),
   ],
 );
 

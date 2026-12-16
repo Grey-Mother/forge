@@ -25,7 +25,7 @@ function listTags(): string[] {
   return tags;
 }
 
-// NOTE: the tag of the migration with this name, whatever its number, e.g. runs for 0001_runs
+// NOTE: the tag of the migration with this name, whatever its number, e.g. runs for 0003_runs
 export function findTag(name: string): string {
   const tags: string[] = listTags();
   const tag: string | undefined = tags.find((listed) => isNamed(listed, name));
@@ -135,7 +135,7 @@ export class ScratchDatabase {
     return count;
   }
 
-  // NOTE: r for a table, v for a view; null when there is no such relation
+  // NOTE: r for a table; null when there is no such relation
   async getKind(name: string): Promise<string | null> {
     const { rows }: QueryResult<{ relkind: string }> = await this.query(
       'SELECT relkind FROM pg_class WHERE oid = to_regclass($1)',

@@ -28,6 +28,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its `instructions`: the run's plan compiled from the ticket's pipeline (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
@@ -249,12 +250,14 @@ plan, build and review stations). The pod only reports on that run:
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
   documents, and a failed query is logged without its params.
-- **Response:** the `200` of a report is the run (`Run` in the contract): `id`, `ticket_id`,
-  `name`, `attempt`, `status`, `error` (its stored reason, or `null`), `result` (the `result` of
-  its output document as sent, except that each `result.artifacts` item is the artifact as saved:
-  `id`, `type`, `name`, `url`; for a reused url, the saved artifact's values, not the report's; or
-  `null` while it has none), `cost_usd` when the run has a cost, and `created`/`modified`. A report
-  that changes nothing answers the run as it is stored.
+- **Response:** the `200` of a report, and of `GET /v1/tickets/:id/runs/:run_id`, is the run
+  (`Run` in the contract): `id`, `ticket_id`, `name`, `attempt`, `status`, `error` (its stored
+  reason), `result` (the `result` of its output document as sent, except that each
+  `result.artifacts` item is the artifact as saved: `id`, `type`, `name`, `url`; for a reused url,
+  the saved artifact's values, not the report's), `summary` (its output document's, the agent's
+  final message), `job_name`, `usage` (the usage fields forge stored, under the report's names),
+  `cost_usd`, and `created`, `started`, `finished` and `modified`. A field without a value is left
+  out, never `null`. A report that changes nothing answers the run as it is stored.
 - **Usage:** a report that ends the run may carry the agent's `usage`: `model`, `input_tokens`,
   `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens` and `cost` (US
   dollars). Forge stores each field that fits on the run, `cost` as `cost_usd`: `cost` a number

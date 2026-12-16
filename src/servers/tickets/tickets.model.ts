@@ -42,18 +42,6 @@ const ticketColumns = {
   pipeline_version: sql<number>`(${tickets.pipeline}->>'version')::int`,
 };
 
-// NOTE: the station columns a run carries; `output` is read only where it is needed
-const runColumns = {
-  id: stations.id,
-  name: stations.name,
-  status: stations.status,
-  attempt: stations.attempt,
-  cost_usd: runs.cost_usd,
-  job_name: runs.job_name,
-  created: stations.created,
-  modified: stations.modified,
-};
-
 // NOTE: a run's station columns, as an insert or update of the station returns them
 const stationColumns = {
   id: stations.id,
@@ -64,9 +52,42 @@ const stationColumns = {
   modified: stations.modified,
 };
 
+// NOTE: a run's runs row columns, as an update of the row returns them
+const runRowColumns = {
+  job_name: runs.job_name,
+  model: runs.model,
+  input_tokens: runs.input_tokens,
+  output_tokens: runs.output_tokens,
+  reasoning_tokens: runs.reasoning_tokens,
+  cache_read_tokens: runs.cache_read_tokens,
+  cache_write_tokens: runs.cache_write_tokens,
+  cost_usd: runs.cost_usd,
+  started: runs.started,
+  finished: runs.finished,
+};
+
+// NOTE: `output` is read only where it is needed, so a ticket's runs never load their documents
+const runColumns = { ...stationColumns, ...runRowColumns };
+
+// NOTE: a run with no runs row yet: what createRun inserts, and every column it leaves unset
+const EMPTY_RUN_ROW: Types.RunRowSaved = {
+  job_name: null,
+  model: null,
+  input_tokens: null,
+  output_tokens: null,
+  reasoning_tokens: null,
+  cache_read_tokens: null,
+  cache_write_tokens: null,
+  cost_usd: null,
+  started: null,
+  finished: null,
+};
+
 // NOTE: plain SQL, so the subquery keeps its qualified columns; numeric, so money is never a float in SQL
-const runsCost: string = `select sum("runs"."cost_usd") from "runs" where "runs"."ticket_id" = "tickets"."id"`;
-const ticketCost: SQL<number> = sql<number>`coalesce((${sql.raw(runsCost)}), 0)`.mapWith(Number);
+const sumOfTicketRuns: string = `select sum("runs"."cost_usd") from "runs" where "runs"."ticket_id" = "tickets"."id"`;
+const ticketCost: SQL<number> = sql<number>`coalesce((${sql.raw(sumOfTicketRuns)}), 0)`.mapWith(
+  Number,
+);
 
 // NOTE: the top of a board column now, as the SQL default too; midpoints collide after about 20 drops in one gap
 export function toTopRank(epochMs: number): number {
@@ -195,7 +216,7 @@ export class TicketsModel {
 
   // NOTE: its own query after the update, so the cost counts the run this transaction just ended
   private async getCost(ticketId: string): Promise<number> {
-    const [{ cost_usd }]: Pick<Types.CostedTicket, 'cost_usd'>[] = await this.db
+    const [{ cost_usd }]: Types.TicketCost[] = await this.db
       .select({ cost_usd: ticketCost })
       .from(tickets)
       .where(eq(tickets.id, ticketId));
@@ -497,34 +518,36 @@ export class TicketsModel {
       .insert(runs)
       .values({ id, ticket_id: ticketId, ticket_key: ticketKey, name, attempt, created });
 
-    const run: Types.Run = this.toRun({ ...row, cost_usd: null, job_name: null });
+    const run: Types.Run = this.toRun({ ...row, ...EMPTY_RUN_ROW });
 
     return run;
   }
 
-  // NOTE: only an open run moves, so modified stays an ended run's end time and a repeated report a no-op.
-  // The station takes status, output and reason; its runs row the usage, times and the first job_name.
-  // The runs row goes first, so a missing one is copied from the station before this update moves it
+  // NOTE: the runs row first, so a missing one (ensureRunRow) is copied from the station before it moves
   async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
     const { status, output, reason, job_name, ...data }: Types.RunReport = report;
-
-    const saved: Types.RunRowSaved = await this.setRunRow(runId, {
+    const values: PgUpdateSetSource<typeof runs> = {
       ...data,
-      ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }),
-    });
+      job_name: this.keepFirst(runs.job_name, job_name),
+    };
 
-    const [row]: Types.StationColumns[] = await this.db
+    const saved: Types.RunRowSaved = await this.setRunRow(runId, values);
+
+    const [row]: (Types.StationColumns | undefined)[] = await this.db
       .update(stations)
       .set({ status, output, reason, modified })
       .where(and(eq(stations.id, runId), inArray(stations.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(stationColumns);
+
+    // NOTE: callers move only open runs under the ticket's lock; this throw rolls the runs row back too
+    if (!row) throw new Error(`Run '${runId}' is not open`);
 
     const run: Types.Run = this.toRun({ ...row, ...saved });
 
     return run;
   }
 
-  // NOTE: the update first; only a run without a runs row (see ensureRunRow) costs a second try
+  // NOTE: the update first; only a run without a runs row costs a second try (ensureRunRow, GM-044)
   private async setRunRow(
     runId: string,
     values: PgUpdateSetSource<typeof runs>,
@@ -550,45 +573,46 @@ export class TicketsModel {
       .update(runs)
       .set(values)
       .where(eq(runs.id, runId))
-      .returning({ cost_usd: runs.cost_usd, job_name: runs.job_name });
+      .returning(runRowColumns);
 
     return saved;
   }
 
-  // NOTE: a run the previous version created during the rollout has no runs row; it gets one from its
-  // station as it stands, with the times the migration's backfill gives: started while running, finished
-  // once ended. Runs that version ends with no later report are left to a reconcile after the rollout
+  // NOTE: rollout bridge for runs the previous version created; GM-044 removes it with setRunRow's retry
   private async ensureRunRow(runId: string): Promise<void> {
+    const isRunning: SQL | undefined = eq(stations.status, 'running');
+    const hasEnded: SQL | undefined = inArray(stations.status, [...Types.ENDED_RUN_STATUSES]);
+
     // NOTE: plain SQL, as drizzle's insert from a select must name every column of the table
     await this.db.execute(sql`
       insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "started", "finished", "created")
       select "stations"."id", "stations"."ticket_id", "tickets"."key", "stations"."name",
         "stations"."attempt",
-        case when "stations"."status" = 'running' then "stations"."modified" end,
-        case when "stations"."status" in ('succeeded', 'incomplete', 'failed') then "stations"."modified" end,
+        case when ${isRunning} then "stations"."modified" end,
+        case when ${hasEnded} then "stations"."modified" end,
         "stations"."created"
       from "stations" join "tickets" on "tickets"."id" = "stations"."ticket_id"
       where "stations"."id" = ${runId}
       on conflict ("id") do nothing`);
   }
 
-  // NOTE: what an ignored report still adds: each field the run has none of, so the first value stays.
-  // modified and finished stay, so a repeat neither keeps a run alive for the sweep nor moves its cost's month
+  // NOTE: an ignored report fills only empty fields and never the times, so its cost's month stays
   async fillRun(runId: string, fields: Types.LateFields): Promise<Types.Run> {
     const { job_name, model, input_tokens, output_tokens }: Types.LateFields = fields;
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.LateFields =
       fields;
+    const values: PgUpdateSetSource<typeof runs> = {
+      job_name: this.keepFirst(runs.job_name, job_name),
+      model: this.keepFirst(runs.model, model),
+      input_tokens: this.keepFirst(runs.input_tokens, input_tokens),
+      output_tokens: this.keepFirst(runs.output_tokens, output_tokens),
+      reasoning_tokens: this.keepFirst(runs.reasoning_tokens, reasoning_tokens),
+      cache_read_tokens: this.keepFirst(runs.cache_read_tokens, cache_read_tokens),
+      cache_write_tokens: this.keepFirst(runs.cache_write_tokens, cache_write_tokens),
+      cost_usd: this.keepFirst(runs.cost_usd, cost_usd),
+    };
 
-    await this.setRunRow(runId, {
-      job_name: this.fill(runs.job_name, job_name),
-      model: this.fill(runs.model, model),
-      input_tokens: this.fill(runs.input_tokens, input_tokens),
-      output_tokens: this.fill(runs.output_tokens, output_tokens),
-      reasoning_tokens: this.fill(runs.reasoning_tokens, reasoning_tokens),
-      cache_read_tokens: this.fill(runs.cache_read_tokens, cache_read_tokens),
-      cache_write_tokens: this.fill(runs.cache_write_tokens, cache_write_tokens),
-      cost_usd: this.fill(runs.cost_usd, cost_usd),
-    });
+    await this.setRunRow(runId, values);
 
     const run: Types.Run = await this.getRun(runId);
 
@@ -607,8 +631,25 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: a value not sent leaves the column out of the update
-  private fill(column: PgColumn, value?: string | number | null): SQL | undefined {
+  // NOTE: GET /v1/tickets/{id}/runs/{run_id}: one of the ticket's runs, with its output and reason
+  async getStoredRun(ticketId: string, runId: string): Promise<Types.StoredRun | undefined> {
+    const [row]: (Types.RunColumns & Types.RunOutcome)[] = await this.db
+      .select({ ...runColumns, output: stations.output, reason: stations.reason })
+      .from(stations)
+      .leftJoin(runs, eq(runs.id, stations.id))
+      .where(and(eq(stations.id, runId), eq(stations.ticket_id, ticketId)));
+
+    if (!row) return undefined;
+
+    const { output, reason }: Types.RunOutcome = row;
+    const run: Types.Run = this.toRun(row);
+    const stored: Types.StoredRun = { run, outcome: { output, reason } };
+
+    return stored;
+  }
+
+  // NOTE: coalesce keeps the first value; a value not sent leaves the column out of the update
+  private keepFirst(column: PgColumn, value?: string | number | null): SQL | undefined {
     if (value === undefined || value === null) return undefined;
 
     const filled: SQL = sql`coalesce(${column}, ${value})`;
@@ -962,15 +1003,39 @@ export class TicketsModel {
   }
 
   private toRun(row: Types.RunColumns): Types.Run {
-    const { job_name, created, modified }: Types.RunColumns = row;
+    const { job_name, started, finished, created, modified }: Types.RunColumns = row;
+    const record: Types.StationRecord = this.toStationRecord(row);
+    const usage: Types.RunUsageRecord = this.toUsage(row);
+    const usageFields: string[] = Object.keys(usage);
+    const hasUsage: boolean = !isEmpty(usageFields);
     const run: Types.Run = {
-      ...this.toStationRecord(row),
+      ...record,
       ...(job_name && { job_name }),
+      ...(hasUsage && { usage }),
+      ...(started !== null && { started }),
+      ...(finished !== null && { finished }),
       created,
       modified,
     };
 
     return run;
+  }
+
+  // NOTE: the report's names for the runs row's usage columns, each left out when it is null
+  private toUsage(row: Types.RunRowSaved): Types.RunUsageRecord {
+    const { model, input_tokens, output_tokens, reasoning_tokens }: Types.RunRowSaved = row;
+    const { cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunRowSaved = row;
+    const usage: Types.RunUsageRecord = {
+      ...(model !== null && { model }),
+      ...(input_tokens !== null && { input_tokens }),
+      ...(output_tokens !== null && { output_tokens }),
+      ...(reasoning_tokens !== null && { reasoning_tokens }),
+      ...(cache_read_tokens !== null && { cache_read_tokens }),
+      ...(cache_write_tokens !== null && { cache_write_tokens }),
+      ...(cost_usd !== null && { cost: cost_usd }),
+    };
+
+    return usage;
   }
 
   // NOTE: cost_usd is left out while the run has none (GM-033)

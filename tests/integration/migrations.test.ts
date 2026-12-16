@@ -5,8 +5,6 @@ import { randomUUID as uuid } from 'crypto';
 describe('The runs migration on a database with stations', function () {
   const NOW: number = 1_797_000_000_000;
   const KEY: string = 'GM-1';
-  const scratch: ScratchDatabase = new ScratchDatabase();
-  const runsTag: string = findTag('runs');
   const usage: Record<string, unknown> = {
     model: 'claude-opus-5-5',
     steps: 12,
@@ -31,6 +29,8 @@ describe('The runs migration on a database with stations', function () {
     started: null,
   };
 
+  let scratch: ScratchDatabase;
+  let runsTag: string;
   let ticketId: string;
   let ended: SeededStation;
   let malformed: SeededStation;
@@ -76,6 +76,8 @@ describe('The runs migration on a database with stations', function () {
   }
 
   beforeAll(async function () {
+    scratch = new ScratchDatabase();
+    runsTag = findTag('runs');
     ticketId = uuid();
     ended = buildStation(1, { status: 'failed', usage });
     malformed = buildStation(2, { usage: { cost: 0.5, input_tokens: 1.5, output_tokens: 4000.0 } });

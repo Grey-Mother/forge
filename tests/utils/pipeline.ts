@@ -462,6 +462,8 @@ export function lateBuildOf(
     status: 'failed',
     error: 'cancelled',
     result,
+    started: expect.any(String),
+    finished: expect.any(String),
     created: expect.any(String),
     modified: expect.any(String),
   };

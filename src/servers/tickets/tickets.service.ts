@@ -1,7 +1,7 @@
+import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { PipelineBriefs, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { PipelineStation, PipelineAgent, PipelineCheck } from '../pipeline/pipeline.types';
-import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
@@ -61,6 +61,23 @@ export class TicketsService {
     const prompt: Types.RunPrompt = { ...start, instructions };
 
     return prompt;
+  }
+
+  // NOTE: an ended run too, as the same Run its report answers
+  async getRun(ctx: Context): Promise<Types.RunResource> {
+    const ticket: Types.Ticket = ctx.state.ticket;
+    const runId: string = ctx.params.run_id;
+    const stored: Types.StoredRun | undefined = await this.ticketsModel.getStoredRun(
+      ticket.id,
+      runId,
+    );
+
+    if (!stored) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+    const { run, outcome }: Types.StoredRun = stored;
+    const resource: Types.RunResource = this.toResource(ticket.id, run, outcome);
+
+    return resource;
   }
 
   // NOTE: the copy stamped on the ticket at submit; the ticket may be deleted since ticketById read it
@@ -2030,6 +2047,7 @@ export class TicketsService {
       artifacts: [],
       cost_usd: 0,
     };
+
     const saved: Types.Applied = { ticket, requested: [], actions: [] };
     const log: Types.LogFields = this.logFields(context, ticket);
 
@@ -2436,7 +2454,7 @@ export class TicketsService {
   private async findLate(
     model: TicketsModel,
     ticket: Types.PipelineTicket,
-    { run, outcome }: Types.IgnoredRun,
+    { run, outcome }: Types.StoredRun,
     reported: Types.RunReport,
     log: object,
   ): Promise<Types.LatePullRequests | undefined> {
@@ -2584,20 +2602,22 @@ export class TicketsService {
     reported: Types.RunReport,
   ): Promise<Types.Run> {
     const fields: Types.LateFields = this.toLateFields(reported);
+    const sent: unknown[] = Object.values(fields).filter((value) => value !== undefined);
 
-    if (isEmpty(Object.keys(fields))) return run;
+    if (isEmpty(sent)) return run;
 
     const filled: Types.Run = await model.fillRun(run.id, fields);
 
     return filled;
   }
 
-  // NOTE: only the fields the report sent; usage comes only on a report that ends the run
+  // NOTE: a field the report did not send stays undefined, which the model leaves out of the update
   private toLateFields(reported: Types.RunReport): Types.LateFields {
     const { job_name, model, input_tokens, output_tokens }: Types.RunReport = reported;
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunReport =
       reported;
-    const all: Types.LateFields = {
+
+    const fields: Types.LateFields = {
       job_name,
       model,
       input_tokens,
@@ -2607,10 +2627,6 @@ export class TicketsService {
       cache_write_tokens,
       cost_usd,
     };
-    const sent: [string, unknown][] = Object.entries(all).filter(
-      ([, value]) => value !== undefined,
-    );
-    const fields: Types.LateFields = Object.fromEntries(sent);
 
     return fields;
   }
@@ -2693,19 +2709,13 @@ export class TicketsService {
   }
 
   // NOTE: forge's clock: a recorded running report is always the run's first, as a repeat is ignored
-  private toTimes(
-    status: Types.RunReport['status'],
-    now: number,
-  ): Pick<Types.RunReport, 'started' | 'finished'> {
-    const times: Pick<Types.RunReport, 'started' | 'finished'> = this.isEnded(status)
-      ? { finished: now }
-      : { started: now };
+  private toTimes(status: Types.RunReport['status'], now: number): Types.RunTimes {
+    const times: Types.RunTimes = this.isEnded(status) ? { finished: now } : { started: now };
 
     return times;
   }
 
-  // NOTE: swagger cannot tie usage to status, so a running report with usage is a 400 here. A field
-  // that does not fit is skipped with a warning instead, so a run's work is never refused over its cost.
+  // NOTE: a bad field is skipped, never a 400, so a run's work is not lost over its cost (running: 400)
   private readUsage({ status, usage }: Types.RunReportBody, log: object): Types.RunUsage {
     if (usage === undefined) return {};
 
@@ -2760,11 +2770,10 @@ export class TicketsService {
     columns: Types.RunUsage,
   ): void {
     const kept: Record<string, unknown> = { ...columns, cost: columns.cost_usd };
-    const skipped: string[] = isDocument(usage)
-      ? Constants.Runs.USAGE_FIELDS.filter(
-          (field) => reported[field] !== undefined && kept[field] === undefined,
-        )
-      : ['usage'];
+    const badFields: string[] = Constants.Runs.USAGE_FIELDS.filter(
+      (field) => reported[field] !== undefined && kept[field] === undefined,
+    );
+    const skipped: string[] = isDocument(usage) ? badFields : ['usage'];
 
     if (isEmpty(skipped)) return;
 
@@ -2838,26 +2847,56 @@ export class TicketsService {
     return current;
   }
 
-  // NOTE: the run with what its reports left: `error` is its reason, `result` that of its output document
+  // NOTE: each field listed, so a field added to Run reaches the API only when chosen here
   private toResource(
     ticketId: string,
     run: Types.Run,
-    { output, reason }: Types.RunOutcome,
+    outcome: Types.RunOutcome,
   ): Types.RunResource {
-    // NOTE: the run's cost_usd and job_name come with it, as the model leaves them out when unset
-    const { created, modified, ...record }: Types.Run = run;
-    const result: unknown = output?.result;
+    const { id, name, attempt, status, cost_usd, job_name, usage }: Types.Run = run;
+    const { created, modified }: Types.Run = run;
+    const reported: Types.RunReportedFields = this.toReportedFields(outcome);
+    const times: Types.RunTimeFields = this.toTimeFields(run);
 
     const resource: Types.RunResource = {
-      ...record,
+      id,
       ticket_id: ticketId,
-      ...(reason && { error: reason }),
-      ...(isDocument(result) && { result }),
+      name,
+      attempt,
+      status,
+      ...reported,
+      ...(job_name && { job_name }),
+      ...(cost_usd !== undefined && { cost_usd }),
+      ...(usage && { usage }),
+      ...times,
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     };
 
     return resource;
+  }
+
+  // NOTE: `error` is the stored reason; `result` and `summary` come from the output document
+  private toReportedFields({ output, reason }: Types.RunOutcome): Types.RunReportedFields {
+    const result: unknown = output?.result;
+    const summary: unknown = output?.summary;
+
+    const fields: Types.RunReportedFields = {
+      ...(reason && { error: reason }),
+      ...(isDocument(result) && { result }),
+      ...(isString(summary) && summary && { summary }),
+    };
+
+    return fields;
+  }
+
+  private toTimeFields({ started, finished }: Types.Run): Types.RunTimeFields {
+    const times: Types.RunTimeFields = {
+      ...(started !== undefined && { started: new Date(started).toISOString() }),
+      ...(finished !== undefined && { finished: new Date(finished).toISOString() }),
+    };
+
+    return times;
   }
 
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended
