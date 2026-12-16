@@ -217,6 +217,26 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
       );
     });
 
+    it('should keep when a run the previous version started began, once a report ends it', async function () {
+      await API.reportRun(ticket.id, run.id, { status: 'running' });
+      await DB.deleteRunRow(run.id);
+
+      const started: StationRow = await DB.getRun(run.id);
+
+      await API.reportRun(ticket.id, run.id, { status: 'succeeded', usage });
+
+      const ended: StationRow = await DB.getRun(run.id);
+      const row: RunRow = await DB.getRunRow(run.id);
+
+      expect(row).toEqual(
+        expect.objectContaining({
+          cost_usd: 1.25,
+          started: started.modified,
+          finished: ended.modified,
+        }),
+      );
+    });
+
     // NOTE: a run the sweep timed out is ended the same way, so its agent's late cost counts too
     it('should keep the usage of a report on a run that already ended without one', async function () {
       await API.reportRun(ticket.id, run.id, { status: 'failed', error: 'crashed' });

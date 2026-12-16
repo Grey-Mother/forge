@@ -891,8 +891,12 @@ never drops: an open run's gets its `finished` first, then `runs.ticket_id` is `
 and `runs.ticket_key` keeps its key. A deleted ticket's key number is not reused.
 
 `0003_runs` only adds the `runs` table, with a row for every station so far, so the previous
-version's pods, which serve until the rollout ends, work unchanged. A run they create has no `runs`
-row; forge adds it from the station when the run's report comes.
+version's pods, which serve until the rollout ends, work unchanged. Those pods write only `stations`:
+a run they create has no `runs` row until a report on it reaches the new version, which copies the
+station first. A run they end, time out, cancel or delete keeps the `runs` row as it was, so its
+`finished` and usage can be missing; a reconcile migration in a later deploy fills them in from
+`stations`. The migration adds the foreign key to `tickets` after the backfill, so ticket writes wait
+only for its last steps.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
 and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.

@@ -503,20 +503,21 @@ export class TicketsModel {
   }
 
   // NOTE: only an open run moves, so modified stays an ended run's end time and a repeated report a no-op.
-  // The station takes status, output and reason; its runs row the usage, times and the first job_name
+  // The station takes status, output and reason; its runs row the usage, times and the first job_name.
+  // The runs row goes first, so a missing one is copied from the station before this update moves it
   async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
     const { status, output, reason, job_name, ...data }: Types.RunReport = report;
+
+    const saved: Types.RunRowSaved = await this.setRunRow(runId, {
+      ...data,
+      ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }),
+    });
 
     const [row]: Types.StationColumns[] = await this.db
       .update(stations)
       .set({ status, output, reason, modified })
       .where(and(eq(stations.id, runId), inArray(stations.status, [...Types.OPEN_RUN_STATUSES])))
       .returning(stationColumns);
-
-    const saved: Types.RunRowSaved = await this.setRunRow(runId, {
-      ...data,
-      ...(job_name && { job_name: sql`coalesce(${runs.job_name}, ${job_name})` }),
-    });
 
     const run: Types.Run = this.toRun({ ...row, ...saved });
 
@@ -555,7 +556,8 @@ export class TicketsModel {
   }
 
   // NOTE: a run the previous version created during the rollout has no runs row; it gets one from its
-  // station, with the times the migration's backfill gives: started while running, finished once ended
+  // station as it stands, with the times the migration's backfill gives: started while running, finished
+  // once ended. Runs that version ends with no later report are left to a reconcile after the rollout
   private async ensureRunRow(runId: string): Promise<void> {
     // NOTE: plain SQL, as drizzle's insert from a select must name every column of the table
     await this.db.execute(sql`

@@ -106,7 +106,7 @@ describe('The runs migration on a database with stations', function () {
     expect({ stations, runs, kept }).toEqual({ stations: 'r', runs: 'r', kept: 5 });
   });
 
-  it('should give every station a runs row with its ticket key, a valid cost from its output and finished once ended', async function () {
+  it('should give every station a runs row with its ticket key, a valid cost from its output, started while running and finished once ended', async function () {
     const rows: Record<string, unknown>[] = await scratch.listRuns();
 
     expect(rows).toEqual([
@@ -122,7 +122,7 @@ describe('The runs migration on a database with stations', function () {
       expectedRow(malformed, { cost_usd: '0.500000', output_tokens: '4000' }),
       expectedRow(textCost),
       expectedRow(negativeCost),
-      expectedRow(open, { finished: null }),
+      expectedRow(open, { started: String(open.modified), finished: null }),
     ]);
   });
 });
