@@ -1,12 +1,13 @@
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
 import { PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
+import { PromptValues, TicketValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
-import { TicketValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
+import { randomBytes } from 'crypto';
 
 export function exit(code: number): void {
   process.exitCode = code;
@@ -117,30 +118,41 @@ export function toArtifact(row: ArtifactRow): Artifact {
   return artifact;
 }
 
+// NOTE: the random end of the tag of a prompt's data blocks, new for every prompt
+export function toDataSuffix(): string {
+  const bytes: Buffer = randomBytes(Prompts.DATA_SUFFIX_BYTES);
+  const suffix: string = bytes.toString(Prompts.DATA_SUFFIX_ENCODING);
+
+  return suffix;
+}
+
 // NOTE: in helpers because the tickets service renders a run with it and the pipeline service sizes a station
 export function toSystemPrompt(
   briefs: PipelineBriefs,
   station: PipelineStation,
   ticket: TicketValues,
+  suffix: string,
 ): string {
   const { key, max_rounds, work, checks = [], advisors = [] }: PipelineStation = station;
+  const { check, advise }: PipelineBriefs = briefs;
   const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
   const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
   const reworks: boolean = !isEmpty(checksOn) && hasRework(max_rounds);
   const workBriefs: string[] = reworks ? [briefs.work, briefs.rework] : [briefs.work];
-  const values: Record<string, string> = {
-    ...toTicketData(ticket),
+  const dataTag: string = `${Prompts.DATA_TAG}${suffix}`;
+  const values: PromptValues = {
+    ...toTicketData(ticket, dataTag),
     station: key,
     max_rounds: String(max_rounds),
     check_count: String(checksOn.length),
   };
 
   const sections: string[] = [
-    fill(Prompts.TITLE, { station: key, key: ticket.key }),
-    toHowSection(checksOn, advisorsOn, values),
-    `${Prompts.WORKER_HEADING}${Prompts.NEWLINE}${toAgentText(work, workBriefs, values)}`,
-    ...toAgentsSection(Prompts.CHECKS_HEADING, checksOn, briefs.check, values),
-    ...toAgentsSection(Prompts.ADVISORS_HEADING, advisorsOn, briefs.advise, values),
+    fill(Prompts.TITLE, values),
+    toHowSection(checksOn, advisorsOn, values, dataTag),
+    toWorkerSection(work, workBriefs, values),
+    ...toAgentsSection(Prompts.CHECKS_HEADING, Prompts.CHECK_TAG, checksOn, check, values),
+    ...toAgentsSection(Prompts.ADVISORS_HEADING, Prompts.ADVISOR_TAG, advisorsOn, advise, values),
     ...toSkillsSection([work, ...checksOn, ...advisorsOn]),
   ];
 
@@ -157,71 +169,110 @@ function hasRework(maxRounds: number): boolean {
 }
 
 // NOTE: one pass, so a placeholder inside a filled value stays as literal text
-function fill(text: string, values: Record<string, string>): string {
-  const filled: string = text.replace(
-    Pipelines.PLACEHOLDER,
-    (placeholder: string, name: string) => values[name] ?? placeholder,
+function fill(text: string, values: PromptValues): string {
+  const filled: string = text.replace(Pipelines.PLACEHOLDER, (placeholder: string, name: string) =>
+    isFilled(values, name) ? values[name] : placeholder,
   );
 
   return filled;
 }
 
-// NOTE: every ticket value inside forge's data block; an empty one stays empty
-function toTicketData(ticket: TicketValues): Record<string, string> {
-  const entries: [string, string][] = Object.entries(ticket).map(([name, value]) => [
-    name,
-    toDataBlock(value),
-  ]);
+function isFilled(values: PromptValues, name: string): name is keyof PromptValues {
+  const filled: boolean = Object.hasOwn(values, name);
 
-  const data: Record<string, string> = Object.fromEntries(entries);
+  return filled;
+}
+
+// NOTE: what people wrote goes inside a data block; what forge makes stays bare, so it can sit mid-sentence
+function toTicketData(ticket: TicketValues, dataTag: string): TicketValues {
+  const data: TicketValues = {
+    key: ticket.key,
+    type: ticket.type,
+    priority: ticket.priority,
+    risk: ticket.risk,
+    title: toDataBlock(ticket.title, dataTag),
+    description: toDataBlock(ticket.description, dataTag),
+    dod: toDataBlock(ticket.dod, dataTag),
+    repositories: toDataBlock(ticket.repositories, dataTag),
+    tags: toDataBlock(ticket.tags, dataTag),
+    changes_requested: toDataBlock(ticket.changes_requested, dataTag),
+  };
 
   return data;
 }
 
-function toDataBlock(value: string): string {
-  const escaped: string = value.replaceAll(
-    Prompts.TICKET_DATA_END,
-    Prompts.TICKET_DATA_END_ESCAPED,
-  );
-
-  const block: string = value
-    ? `${Prompts.TICKET_DATA_OPEN}${escaped}${Prompts.TICKET_DATA_CLOSE}`
-    : value;
+function toDataBlock(value: string, dataTag: string): string {
+  const block: string = value ? toBlock(dataTag, value, Prompts.DATA_NOTE) : Prompts.NONE;
 
   return block;
 }
 
-// NOTE: the steps of the checks and of the advisors are left out when none is on
+// NOTE: a part of the plan between its own tags, so its reader can tell where it starts and ends
+function toBlock(tag: string, text: string, attribute: string = Common.EMPTY_STRING): string {
+  const open: string = `${Prompts.TAG_OPEN}${tag}${attribute}${Prompts.TAG_CLOSE}`;
+  const close: string = `${Prompts.TAG_END}${tag}${Prompts.TAG_CLOSE}`;
+  const block: string = [open, text, close].join(Prompts.NEWLINE);
+
+  return block;
+}
+
+function toNamedBlock(tag: string, name: string, text: string): string {
+  const attribute: string = `${Prompts.NAME_OPEN}${name}${Prompts.NAME_CLOSE}`;
+  const block: string = toBlock(tag, text, attribute);
+
+  return block;
+}
+
+// NOTE: the note and the step of the checks, and of the advisors, are left out when none is on
 function toHowSection(
   checksOn: PipelineCheck[],
   advisorsOn: PipelineCheck[],
-  values: Record<string, string>,
+  values: PromptValues,
+  dataTag: string,
 ): string {
+  const hasChecks: boolean = !isEmpty(checksOn);
+  const hasAdvisors: boolean = !isEmpty(advisorsOn);
+  const notes: string[] = [
+    Prompts.HOW_HEADING,
+    Prompts.HOW_INTRO,
+    Prompts.WORKER_NOTE,
+    ...(hasChecks ? [Prompts.CHECKS_NOTE] : []),
+    ...(hasAdvisors ? [Prompts.ADVISORS_NOTE] : []),
+    `${Prompts.DATA_NOTE_START}${dataTag}${Prompts.DATA_NOTE_END}`,
+  ];
+
   const steps: string[] = [
     Prompts.WORK_STEP,
-    ...(isEmpty(checksOn) ? [] : [Prompts.CHECKS_STEP]),
-    ...(isEmpty(advisorsOn) ? [] : [Prompts.ADVISORS_STEP]),
+    ...(hasChecks ? [Prompts.CHECKS_STEP] : []),
+    ...(hasAdvisors ? [Prompts.ADVISORS_STEP] : []),
     Prompts.OUTPUT_STEP,
   ];
 
-  const lines: string[] = [
-    Prompts.HOW_HEADING,
-    ...steps.map(
-      (step, i) => `${i + Prompts.FIRST_STEP}${Prompts.STEP_SEPARATOR}${fill(step, values)}`,
-    ),
-  ];
+  const numbered: string[] = [Prompts.STEPS_INTRO, ...toNumbered(steps, values)];
+  const lists: string[] = [notes.join(Prompts.NEWLINE), numbered.join(Prompts.NEWLINE)];
+  const section: string = lists.join(Prompts.SECTION_SEPARATOR);
 
-  const section: string = lines.join(Prompts.NEWLINE);
+  return section;
+}
+
+function toNumbered(steps: string[], values: PromptValues): string[] {
+  const numbered: string[] = steps.map(
+    (step, i) => `${i + Prompts.FIRST_STEP}${Prompts.STEP_SEPARATOR}${fill(step, values)}`,
+  );
+
+  return numbered;
+}
+
+// NOTE: the worker's own instructions, in the one block the plan addresses to its reader
+function toWorkerSection(work: PipelineAgent, briefs: string[], values: PromptValues): string {
+  const text: string = toAgentText(work, briefs, values);
+  const section: string = `${Prompts.WORKER_HEADING}${Prompts.NEWLINE}${toBlock(Prompts.WORKER_TAG, text)}`;
 
   return section;
 }
 
 // NOTE: the agent's own system prompt, then its role's briefs, then the names of its skills
-function toAgentText(
-  agent: PipelineAgent,
-  briefs: string[],
-  values: Record<string, string>,
-): string {
+function toAgentText(agent: PipelineAgent, briefs: string[], values: PromptValues): string {
   const names: string[] = agent.skills.map(({ name }) => name);
   const skills: string = `${Prompts.SKILLS_PREFIX}${names.join(Prompts.SKILL_SEPARATOR)}`;
   const texts: string[] = [
@@ -234,19 +285,21 @@ function toAgentText(
   return text;
 }
 
-// NOTE: no section without an agent that is on
+// NOTE: no section without an agent that is on; each agent's prompt is one block a subagent gets whole
 function toAgentsSection(
   heading: string,
+  tag: string,
   agents: PipelineCheck[],
   brief: string,
-  values: Record<string, string>,
+  values: PromptValues,
 ): string[] {
   const texts: string[] = agents.map((agent) => {
     const { name, title, description }: PipelineCheck = agent;
+    const prompt: string = toAgentText(agent, [brief], values);
     const lines: string[] = [
       `${Prompts.NAME_PREFIX}${name}${Prompts.NAME_SEPARATOR}${title}`,
       description,
-      toAgentText(agent, [brief], values),
+      toNamedBlock(tag, name, prompt),
     ];
 
     const text: string = lines.join(Prompts.NEWLINE);
@@ -268,10 +321,13 @@ function toSkillsSection(agents: PipelineAgent[]): string[] {
     a.name.localeCompare(b.name),
   );
 
-  const texts: string[] = skills.map(
-    ({ name, description, content }) =>
-      `${Prompts.NAME_PREFIX}${name}${Prompts.NAME_SEPARATOR}${description}${Prompts.NEWLINE}${content}`,
-  );
+  const texts: string[] = skills.map(({ name, description, content }) => {
+    const heading: string = `${Prompts.NAME_PREFIX}${name}${Prompts.NAME_SEPARATOR}${description}`;
+    const block: string = toNamedBlock(Prompts.SKILL_TAG, name, content);
+    const text: string = `${heading}${Prompts.NEWLINE}${block}`;
+
+    return text;
+  });
 
   const section: string[] = isEmpty(skills) ? [] : [Prompts.SKILLS_HEADING, ...texts];
 

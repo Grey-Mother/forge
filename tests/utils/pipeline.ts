@@ -69,14 +69,23 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
-// NOTE: the system prompt a run of this station gets for this ticket from the loaded pipeline
+// NOTE: the random end of the data tag of the system prompt forge sent, which the expected prompt takes
+export function suffixOf(sent: string): string {
+  const [, suffix = '']: string[] = sent.match(/<ticket_data_([0-9a-f]+)>/) ?? [];
+
+  return suffix;
+}
+
+// NOTE: the system prompt a run of this station gets for this ticket from the loaded pipeline, with the data tag of the one forge sent
 export async function getSystemPrompt(
   key: StationKey,
   ticket: Types.Ticket,
+  sent: string,
   changes?: string,
 ): Promise<string> {
   const pipeline: Pipeline = await getPipeline();
-  const prompt: string = buildSystemPrompt(pipeline, key, ticket, changes);
+  const suffix: string = suffixOf(sent);
+  const prompt: string = buildSystemPrompt(pipeline, key, ticket, suffix, changes);
 
   return prompt;
 }

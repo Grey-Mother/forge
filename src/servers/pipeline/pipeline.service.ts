@@ -1,6 +1,6 @@
+import { toSystemPrompt, toDataSuffix, isEmpty } from '../../helpers/utils';
 import { RISK_LEVELS, RiskLevel } from '../tickets/tickets.types';
 import { NO_TICKET, Pipelines } from '../../helpers/constants';
-import { toSystemPrompt, isEmpty } from '../../helpers/utils';
 import { ZodSafeParseResult, core } from 'zod';
 import * as Types from './pipeline.types';
 import { readFile } from 'fs/promises';
@@ -159,8 +159,9 @@ export class PipelineService {
 
   // NOTE: the station's system prompt as a run gets it, without a ticket, so a prompt too long never fails inside a pod
   private checkSize(briefs: Types.PipelineBriefs, station: Types.PipelineStation): string[] {
-    const prompt: string = toSystemPrompt(briefs, station, NO_TICKET);
-    const fits: boolean = Buffer.byteLength(prompt) <= Pipelines.MAX_PROMPT_BYTES;
+    const suffix: string = toDataSuffix();
+    const prompt: string = toSystemPrompt(briefs, station, NO_TICKET, suffix);
+    const fits: boolean = this.fitsPrompt(prompt);
     const limit: number = Pipelines.MAX_PROMPT_BYTES / Pipelines.BYTES_PER_KB;
     const problems: string[] = fits
       ? []
@@ -190,6 +191,13 @@ export class PipelineService {
   private fitsSkill(text: string): boolean {
     const bytes: number = Buffer.byteLength(text);
     const fits: boolean = bytes <= Pipelines.MAX_SKILL_BYTES;
+
+    return fits;
+  }
+
+  private fitsPrompt(text: string): boolean {
+    const bytes: number = Buffer.byteLength(text);
+    const fits: boolean = bytes <= Pipelines.MAX_PROMPT_BYTES;
 
     return fits;
   }

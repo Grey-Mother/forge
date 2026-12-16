@@ -2,8 +2,8 @@ import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tick
 import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
+import { RunPrompt, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
-import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { buildAgentArtifact } from '../utils/builders';
 import * as PipelineUtils from '../utils/pipeline';
@@ -676,15 +676,20 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     const { stations, artifacts }: Ticket = await PipelineUtils.getTicket(created.id);
     const [, review]: StationRecord[] = stations;
     const [artifact]: Artifact[] = artifacts;
-    const systemPrompt: string = await PipelineUtils.getSystemPrompt('review', created);
     const result: Record<string, unknown> = {
       ...PipelineUtils.codeResultOf([pull]),
       artifacts: [itemOf(artifact)],
     };
 
-    const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+    const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
       created.id,
       review.id,
+    );
+
+    const systemPrompt: string = await PipelineUtils.getSystemPrompt(
+      'review',
+      created,
+      body.system_prompt,
     );
 
     expect({ status, body }).toEqual({
@@ -825,8 +830,13 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
-    const systemPrompt: string = await PipelineUtils.getSystemPrompt('plan', ticket);
-    const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
+    const prompt: AxiosResponse<RunPrompt> = await API.getRunPrompt(ticket.id, run.id, sent);
+    const systemPrompt: string = await PipelineUtils.getSystemPrompt(
+      'plan',
+      ticket,
+      prompt.data.system_prompt,
+    );
+
     const reported: AxiosResponse<RunResource> = await API.reportRun(
       ticket.id,
       run.id,

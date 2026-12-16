@@ -6,11 +6,11 @@ import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.ty
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { toSystemPrompt, toDataSuffix } from '../../helpers/utils';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { Pagination } from '../../middlewares/paginate';
-import { toSystemPrompt } from '../../helpers/utils';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import * as Types from './tickets.types';
@@ -282,7 +282,8 @@ export class TicketsService {
     );
 
     const values: Types.TicketValues = this.ticketValuesOf(ticket, changes);
-    const prompt: string = toSystemPrompt(pipeline.briefs, station, values);
+    const suffix: string = toDataSuffix();
+    const prompt: string = toSystemPrompt(pipeline.briefs, station, values, suffix);
 
     return prompt;
   }

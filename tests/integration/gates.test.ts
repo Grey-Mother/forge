@@ -1,5 +1,5 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { TicketPullRequest } from '../../src/servers/tickets/tickets.types';
+import { TicketPullRequest, RunPrompt } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -209,10 +209,16 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
       const replan: Ticket = await Pipeline.getTicket(waiting.id);
-      const systemPrompt: string = await Pipeline.getSystemPrompt('plan', replan, comment);
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+      const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
         replan.id,
         replan.stations[1].id,
+      );
+
+      const systemPrompt: string = await Pipeline.getSystemPrompt(
+        'plan',
+        replan,
+        body.system_prompt,
+        comment,
       );
 
       expect({ status, body }).toEqual({
@@ -239,10 +245,15 @@ describe('PATCH /v1/gates/:id', function () {
 
       it('should give the fix run the plan, the comment and result.fix, then review and gate it again', async function () {
         const { repo, url }: TicketPullRequest = Pipeline.shownPullRequestOf(pull);
-        const systemPrompt: string = await Pipeline.getSystemPrompt('build', fixing);
-        const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+        const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
           fixing.id,
           fixing.stations[3].id,
+        );
+
+        const systemPrompt: string = await Pipeline.getSystemPrompt(
+          'build',
+          fixing,
+          body.system_prompt,
         );
 
         expect({ status, body }).toEqual({

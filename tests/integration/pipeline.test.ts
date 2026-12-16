@@ -1,12 +1,13 @@
 import { TicketSummary, StationRecord, RunPrompt } from '../../src/servers/tickets/tickets.types';
-import { createTicket, getPipeline, getSystemPrompt, getTicket } from '../utils/pipeline';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { getSystemPrompt, getPipeline, createTicket } from '../utils/pipeline';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineConfig, buildSystemPrompt } from '../utils/builders';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getTicket, suffixOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -111,12 +112,12 @@ describe("A ticket's pipeline copy", function () {
     it("should give the plan run the system prompt of its station of the ticket's pipeline, and no results", async function () {
       const ticket: Ticket = await createTicket('R2');
       const [planRun]: StationRecord[] = ticket.stations;
-      const expected: string = await getSystemPrompt('plan', ticket);
-
       const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
         ticket.id,
         planRun.id,
       );
+
+      const expected: string = await getSystemPrompt('plan', ticket, body.system_prompt);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -129,7 +130,6 @@ describe("A ticket's pipeline copy", function () {
   describe('When the ticket has a copy that differs from the loaded pipeline', function () {
     let ticket: Ticket;
     let copy: Pipeline;
-    let planWithoutOff: string;
 
     // NOTE: the loaded pipeline with another config, R2 with no gates and every plan check off
     function alter(pipeline: Pipeline): Pipeline {
@@ -154,7 +154,6 @@ describe("A ticket's pipeline copy", function () {
       await DB.setTicketPipeline(created.id, copy);
 
       ticket = await getTicket(created.id);
-      planWithoutOff = buildSystemPrompt(copy, 'plan', ticket);
     });
 
     it("should answer the copy's config and version on the ticket, not the loaded pipeline's", async function () {
@@ -179,6 +178,9 @@ describe("A ticket's pipeline copy", function () {
         ticket.id,
         planRun.id,
       );
+
+      const suffix: string = suffixOf(body.system_prompt);
+      const planWithoutOff: string = buildSystemPrompt(copy, 'plan', ticket, suffix);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,

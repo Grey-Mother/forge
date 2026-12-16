@@ -160,8 +160,16 @@ describe('When a ticket goes through its pipeline', function () {
     expect(created).toMatchObject({ status: 'in_progress', station: 'plan' });
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
-    const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
-    const planSystemPrompt: string = await getSystemPrompt('plan', created);
+    const planPrompt: AxiosResponse<Types.RunPrompt> = await API.getRunPrompt(
+      created.id,
+      planRun.id,
+    );
+
+    const planSystemPrompt: string = await getSystemPrompt(
+      'plan',
+      created,
+      planPrompt.data.system_prompt,
+    );
 
     expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -194,8 +202,16 @@ describe('When a ticket goes through its pipeline', function () {
     ]);
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
-    const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
-    const buildSystemPrompt: string = await getSystemPrompt('build', created);
+    const codePrompt: AxiosResponse<Types.RunPrompt> = await API.getRunPrompt(
+      created.id,
+      buildRun.id,
+    );
+
+    const buildSystemPrompt: string = await getSystemPrompt(
+      'build',
+      created,
+      codePrompt.data.system_prompt,
+    );
 
     expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -224,8 +240,16 @@ describe('When a ticket goes through its pipeline', function () {
     });
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
-    const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
-    const reviewSystemPrompt: string = await getSystemPrompt('review', created);
+    const reviewPrompt: AxiosResponse<Types.RunPrompt> = await API.getRunPrompt(
+      created.id,
+      reviewRun.id,
+    );
+
+    const reviewSystemPrompt: string = await getSystemPrompt(
+      'review',
+      created,
+      reviewPrompt.data.system_prompt,
+    );
 
     expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
@@ -694,11 +718,12 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
     it('should give the build run of an R0 ticket, which skipped plan, its system prompt and no results', async function () {
       const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
-      const systemPrompt: string = await getSystemPrompt('build', ticket);
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+      const { status, data: body }: AxiosResponse<Types.RunPrompt> = await API.getRunPrompt(
         ticket.id,
         buildRun.id,
       );
+
+      const systemPrompt: string = await getSystemPrompt('build', ticket, body.system_prompt);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,

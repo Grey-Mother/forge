@@ -83,11 +83,12 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
-// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values are mirrored here
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values are mirrored here, with the suffix of the prompt it is compared with
 export function buildSystemPrompt(
   pipeline: Pipeline,
   key: StationKey,
   ticket: Ticket,
+  suffix: string,
   changes: string = '',
 ): string {
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
@@ -104,7 +105,7 @@ export function buildSystemPrompt(
     changes_requested: changes,
   };
 
-  const prompt: string = toSystemPrompt(pipeline.briefs, station, values);
+  const prompt: string = toSystemPrompt(pipeline.briefs, station, values, suffix);
 
   return prompt;
 }
