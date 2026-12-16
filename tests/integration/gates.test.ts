@@ -1,10 +1,10 @@
-import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
-import { getRunInstructions } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
+import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
 import githubFake from '../utils/github';
@@ -26,8 +26,8 @@ describe('GET /v1/gates/:id', function () {
   let gate: OpenGate;
 
   beforeAll(async function () {
-    ticket = await atPlanApproval();
-    gate = openGateOf(ticket);
+    ticket = await Pipeline.atPlanApproval();
+    gate = Pipeline.openGateOf(ticket);
   });
 
   beforeEach(function () {
@@ -146,11 +146,11 @@ describe('PATCH /v1/gates/:id', function () {
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
       {
-        name: 'a code_review with changes requested keeps the ticket waiting, with no gate',
+        name: 'a code_review with changes requested requests a fix build',
         kind: 'code_review',
         decision: 'changes_requested',
-        moved: { status: 'waiting', station: 'review' },
-        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
+        moved: { status: 'in_progress', station: 'build' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1', 'build:requested:2'],
       },
       {
         name: 'a rejected code_review cancels the ticket',
@@ -160,8 +160,8 @@ describe('PATCH /v1/gates/:id', function () {
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
     ] as const)('$name', async function ({ kind, decision, moved, runs }) {
-      const waiting: Ticket = await atGate(kind);
-      const gate: OpenGate = openGateOf(waiting);
+      const waiting: Ticket = await Pipeline.atGate(kind);
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
 
       expect(gate).toEqual({ id: expect.any(String), kind, created: expect.any(String) });
 
@@ -193,7 +193,7 @@ describe('PATCH /v1/gates/:id', function () {
         body: decided,
       });
 
-      const after: Ticket = await getTicket(waiting.id);
+      const after: Ticket = await Pipeline.getTicket(waiting.id);
 
       expect(after).not.toHaveProperty('gate');
       expect({ status: after.status, station: after.station }).toEqual(moved);
@@ -204,13 +204,13 @@ describe('PATCH /v1/gates/:id', function () {
     });
 
     it("should give the plan run requested by changes requested the gate's comment", async function () {
-      const waiting: Ticket = await atPlanApproval();
-      const gate: OpenGate = openGateOf(waiting);
+      const waiting: Ticket = await Pipeline.atPlanApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
 
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
-      const replan: Ticket = await getTicket(waiting.id);
-      const planStation: RunInstructions = await getRunInstructions('plan');
+      const replan: Ticket = await Pipeline.getTicket(waiting.id);
+      const planStation: RunInstructions = await Pipeline.getRunInstructions('plan');
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         replan.id,
         replan.stations[1].id,
@@ -225,9 +225,156 @@ describe('PATCH /v1/gates/:id', function () {
       });
     });
 
+    describe('When a code_review asks for changes on an R1 ticket', function () {
+      let pull: Pipeline.PullRequestRef;
+      let waiting: Ticket;
+      let decided: OpenGate;
+      let fixing: Ticket;
+
+      beforeEach(async function () {
+        pull = Pipeline.newPullRequest();
+        waiting = await Pipeline.atCodeReview([pull]);
+        decided = Pipeline.openGateOf(waiting);
+
+        await API.decideGate(decided.id, { status: 'changes_requested', comment }, headers);
+
+        fixing = await Pipeline.getTicket(waiting.id);
+      });
+
+      it('should give the fix run the plan, the comment and result.fix, then review and gate it again', async function () {
+        const { repo, url }: TicketPullRequest = Pipeline.shownPullRequestOf(pull);
+        const buildStation: RunInstructions = await Pipeline.getRunInstructions('build');
+        const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+          fixing.id,
+          fixing.stations[3].id,
+        );
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: {
+            version: 1,
+            run_id: fixing.stations[0].id,
+            ticket_id: fixing.id,
+            agent_type: 'plan',
+            status: 'succeeded',
+            task: `${Pipeline.runTask}\n\n## Changes requested at code review\n\n${comment}`,
+            result: {
+              title: 'Remove the flag',
+              repos: [],
+              plan_md: '## Goal',
+              fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
+            },
+            instructions: buildStation,
+          },
+        });
+
+        const codeResult: Record<string, unknown> = Pipeline.codeResultOf([pull]);
+        const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([pull]);
+        const fixed: Ticket = await Pipeline.succeed(fixing, 'code', codeResult);
+        const reviewed: Ticket = await Pipeline.succeed(fixed, 'review', reviewResult);
+        const gate: OpenGate = Pipeline.openGateOf(reviewed);
+
+        expect(gate.id).not.toBe(decided.id);
+        expect(Pipeline.stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate });
+
+        await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+        const done: Ticket = await Pipeline.getTicket(waiting.id);
+
+        expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
+        expect(done.pull_requests).toEqual([
+          Pipeline.shownPullRequestOf(pull, { merged: expect.any(String) }),
+        ]);
+      });
+
+      it('should drop an unmerged pull request the fix run replaced, and finish with the new one', async function () {
+        const replacement: Pipeline.PullRequestRef = Pipeline.newPullRequest();
+        const codeResult: Record<string, unknown> = Pipeline.codeResultOf([replacement]);
+        const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([replacement]);
+        const fixed: Ticket = await Pipeline.succeed(fixing, 'code', codeResult);
+        const reviewed: Ticket = await Pipeline.succeed(fixed, 'review', reviewResult);
+        const gate: OpenGate = Pipeline.openGateOf(reviewed);
+
+        await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+        const done: Ticket = await Pipeline.getTicket(waiting.id);
+
+        expect(fixed.pull_requests).toEqual([Pipeline.shownPullRequestOf(replacement)]);
+        expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
+      });
+
+      it('should leave the ticket waiting at build when the fix run fails twice', async function () {
+        const retried: Ticket = await Pipeline.fail(fixing, 'code');
+        const failed: Ticket = await Pipeline.fail(retried, 'code');
+
+        expect(Pipeline.stateOf(failed)).toEqual({ status: 'waiting', station: 'build' });
+        expect(
+          failed.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
+        ).toEqual([
+          'plan:succeeded:1',
+          'build:succeeded:1',
+          'review:succeeded:1',
+          'build:failed:2',
+          'build:failed:3',
+        ]);
+      });
+    });
+
+    describe('When a fix round follows a merge that stopped halfway on an R0 ticket', function () {
+      let merged: Pipeline.PullRequestRef;
+      let failing: Pipeline.PullRequestRef;
+      let reviewing: Ticket;
+
+      beforeEach(async function () {
+        merged = Pipeline.newPullRequest();
+        failing = Pipeline.newPullRequest();
+
+        const waiting: Ticket = await Pipeline.mergeFailed(merged, failing);
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
+
+        await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
+
+        const fixing: Ticket = await Pipeline.getTicket(waiting.id);
+
+        // NOTE: a fix run reports only the pull requests it was given, the unmerged ones
+        const codeResult: Record<string, unknown> = Pipeline.codeResultOf([failing]);
+
+        reviewing = await Pipeline.succeed(fixing, 'code', codeResult);
+      });
+
+      it('should keep the merged pull request on the ticket and refuse to cancel it', async function () {
+        const { status }: AxiosResponse<unknown> = await API.updateTicket(
+          reviewing.id,
+          { status: 'cancelled' },
+          headers,
+        );
+
+        const after: Ticket = await Pipeline.getTicket(reviewing.id);
+
+        expect(status).toBe(HttpStatusCodes.CONFLICT);
+        expect(after).toEqual(reviewing);
+        expect(after.pull_requests).toHaveLength(2);
+        expect(after.pull_requests).toEqual(
+          expect.arrayContaining([
+            Pipeline.shownPullRequestOf(merged, { merged: expect.any(String) }),
+            Pipeline.shownPullRequestOf(failing),
+          ]),
+        );
+      });
+
+      it('should merge the rest when the review approves only what was fixed', async function () {
+        githubFake.setPull(failing.repo, failing.number, { failMerge: undefined });
+
+        const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([failing]);
+        const done: Ticket = await Pipeline.succeed(reviewing, 'review', reviewResult);
+
+        expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
+      });
+    });
+
     it('should decide a gate without a comment', async function () {
-      const waiting: Ticket = await atPlanApproval();
-      const gate: OpenGate = openGateOf(waiting);
+      const waiting: Ticket = await Pipeline.atPlanApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
       const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
         gate.id,
         { status: 'approved' },
@@ -248,15 +395,15 @@ describe('PATCH /v1/gates/:id', function () {
     });
 
     it('should show the open gate on the ticket and in the list while it waits, and leave it out after', async function () {
-      const waiting: Ticket = await atPlanApproval();
-      const gate: OpenGate = openGateOf(waiting);
+      const waiting: Ticket = await Pipeline.atPlanApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
       // NOTE: checks the list answers the ticket as GET does, and gives back its gate
       const listed: () => Promise<unknown> = async (): Promise<unknown> => {
         const {
           stations: _stations,
           artifacts: _artifacts,
           ...summary
-        }: Ticket = await getTicket(waiting.id);
+        }: Ticket = await Pipeline.getTicket(waiting.id);
         const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
           { user_id: waiting.user_id },
           headers,
@@ -283,13 +430,13 @@ describe('PATCH /v1/gates/:id', function () {
 
       await API.decideGate(gate.id, { status: 'approved' }, headers);
 
-      expect(await getTicket(waiting.id)).not.toHaveProperty('gate');
+      expect(await Pipeline.getTicket(waiting.id)).not.toHaveProperty('gate');
       expect(await listed()).toBeUndefined();
     });
 
     it('should take one of two decisions sent at the same time: one 200, one 409', async function () {
-      const waiting: Ticket = await atPlanApproval();
-      const gate: OpenGate = openGateOf(waiting);
+      const waiting: Ticket = await Pipeline.atPlanApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
 
       const responses: AxiosResponse<unknown>[] = await Promise.all([
         API.decideGate(gate.id, { status: 'approved' }, headers),
@@ -301,14 +448,17 @@ describe('PATCH /v1/gates/:id', function () {
         .toSorted((a, b) => a.status - b.status);
 
       expect(answers).toEqual([
-        { status: HttpStatusCodes.OK, body: decidedGateOf(waiting, gate, 'approved', userId) },
+        {
+          status: HttpStatusCodes.OK,
+          body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
+        },
         {
           status: HttpStatusCodes.CONFLICT,
           body: { description: `Gate '${gate.id}' was already decided` },
         },
       ]);
 
-      const after: Ticket = await getTicket(waiting.id);
+      const after: Ticket = await Pipeline.getTicket(waiting.id);
 
       expect(after.stations.map(({ name, attempt }) => `${name}:${attempt}`)).toEqual([
         'plan:1',
@@ -319,12 +469,12 @@ describe('PATCH /v1/gates/:id', function () {
 
   describe('4xx', function () {
     it('should return 409 for a gate that was already decided, and change nothing', async function () {
-      const waiting: Ticket = await atPlanApproval();
-      const gate: OpenGate = openGateOf(waiting);
+      const waiting: Ticket = await Pipeline.atPlanApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
 
       await API.decideGate(gate.id, { status: 'approved' }, headers);
 
-      const before: Ticket = await getTicket(waiting.id);
+      const before: Ticket = await Pipeline.getTicket(waiting.id);
       const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
         gate.id,
         { status: 'rejected' },
@@ -336,13 +486,13 @@ describe('PATCH /v1/gates/:id', function () {
         body: { description: `Gate '${gate.id}' was already decided` },
       });
 
-      expect(await getTicket(waiting.id)).toEqual(before);
+      expect(await Pipeline.getTicket(waiting.id)).toEqual(before);
 
       const read: AxiosResponse<unknown> = await API.getGateById(gate.id, headers);
 
       expect({ status: read.status, body: read.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: decidedGateOf(waiting, gate, 'approved', userId),
+        body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
       });
     });
 
@@ -411,8 +561,8 @@ describe('PATCH /v1/gates/:id', function () {
     ])(
       'should reject $name with 400 and leave the gate open',
       async function ({ headers: toSend, body: sent, description }) {
-        const waiting: Ticket = await atPlanApproval();
-        const gate: OpenGate = openGateOf(waiting);
+        const waiting: Ticket = await Pipeline.atPlanApproval();
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
         const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
           gate.id,
           sent,
@@ -424,7 +574,7 @@ describe('PATCH /v1/gates/:id', function () {
           body: { description },
         });
 
-        expect((await getTicket(waiting.id)).gate).toEqual(gate);
+        expect((await Pipeline.getTicket(waiting.id)).gate).toEqual(gate);
       },
     );
   });
@@ -435,7 +585,7 @@ describe('The gates table', function () {
   it.each<{ kind: GateKind }>([{ kind: 'plan_approval' }, { kind: 'code_review' }])(
     'should refuse a second open $kind gate on a ticket',
     async function ({ kind }) {
-      const waiting: Ticket = await atGate(kind);
+      const waiting: Ticket = await Pipeline.atGate(kind);
 
       await expect(DB.insertOpenGate(waiting.id, kind)).rejects.toMatchObject({
         cause: expect.objectContaining({ code: '23505', constraint: 'gates_open_idx' }),

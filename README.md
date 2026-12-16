@@ -105,9 +105,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
   the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
   `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
-  `code_review` with changes requested keeps its comment on the gate only: no agent reads it yet,
-  so a person fixes the pull requests by hand and merges them, and the GitHub hook finishes the
-  ticket. At most one gate of a kind is open per ticket (a partial unique index).
+  `code_review` with changes requested keeps its comment on the gate and requests a build run whose
+  task carries it. At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
   and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
@@ -134,18 +133,19 @@ two parts:
 
 The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
-| When                                     | Then                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------ |
-| Created, or a backlog ticket started     | Request plan; `R0` skips plan and requests build                         |
-| Plan succeeded                           | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
-| Build succeeded                          | Request review                                                           |
-| Review succeeded, every PR approved      | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
-| Review succeeded, changes requested      | Wait for a person (`comment` counts as changes requested)                |
-| A run incomplete, failed, timed out      | Retry once; then wait, except a plan the agent failed twice fails it     |
-| Merged, in progress or waiting at review | Done, at station `deploy`                                                |
-| Merge failed                             | Open a `code_review` gate and wait, `R0` too                             |
-| `code_review` rejected                   | Cancel, and close the run's unmerged pull requests                       |
-| Cancelled by a person, unless done       | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
+| When                                              | Then                                                                     |
+| ------------------------------------------------- | ------------------------------------------------------------------------ |
+| Created, or a backlog ticket started              | Request plan; `R0` skips plan and requests build                         |
+| Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
+| Build succeeded                                   | Request review                                                           |
+| Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
+| Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                |
+| A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it     |
+| Merged, in progress or waiting at build or review | Done, at station `deploy`                                                |
+| Merge failed                                      | Open a `code_review` gate and wait, `R0` too                             |
+| `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task     |
+| `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                       |
+| Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
 
 Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
 (see [Merging](#merging-and-the-github-hook)).
@@ -195,12 +195,13 @@ stateDiagram-v2
     review --> person: second miss
 
     reviewGate --> merging: approved (GM-025)
-    reviewGate --> person: changes requested (GM-025)
+    reviewGate --> build: changes requested, fix the PRs, comment goes in the task (GM-039)
     reviewGate --> cancelled: rejected, PRs closed (GM-025)
 
     merging --> done: PRs merged, at deploy (GM-025)
     merging --> reviewGate: merge failed (GM-025)
     reviewGate --> done: merged on GitHub (GM-025)
+    build --> done: merged on GitHub during a fix (GM-039)
 
     done --> [*]
     failed --> [*]
@@ -218,8 +219,10 @@ plan, build and review stations). The pod only reports on that run:
 - `GET .../runs/:run_id/prompt`: a plan run gets a task built from the ticket's title, description
   and done criteria (plus the comment of a plan approval that asked for changes); a build run the
   latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a review run the latest succeeded build run's output document. A run that ended, or a run
-  of a cancelled ticket, is `404`.
+  (`R0`); a build run after a succeeded one (a fix run) the same, with the code review's comment in
+  its `task` and `result.fix`, and `404` when the fix input is missing; a review run the latest
+  succeeded build run's output document. A run that ended, or a run of a done or cancelled ticket,
+  is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
@@ -232,7 +235,7 @@ plan, build and review stations). The pod only reports on that run:
   `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
   `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
-  as `failed` with reason `invalid review output`; a pull request of the run the review leaves out
+  as `failed` with reason `invalid review output`; an unmerged pull request the review leaves out
   counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
   `failed` with reason `invalid code output` when its pull requests are missing, name a repo
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
@@ -354,29 +357,37 @@ system_prompt }`, where `system_prompt` is the agent's own system prompt, a blan
 ## Merging and the GitHub hook
 
 **Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
-forge squash-merges each pull request of the latest succeeded build run that is not merged yet, after
-the commit: a draft is marked ready first, and the PR title is the commit title. One already merged
-is only recorded. When every one is merged, the ticket is done at `deploy`. When one fails (branch
-protection, a required check still pending, a conflict), its `merge_error` is saved and the ticket
-waits at a new `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to
-cancel the ticket, or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one
-of its pull requests merged. A merge cut short (a pod stopped mid-merge) is merged
-again by the sweep after `RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too:
-the ticket waits at a `code_review` gate for a person, it is not retried on its own.
+forge squash-merges each of its pull requests that is not merged yet, after the commit: a draft is
+marked ready first, and the PR title is the commit title. One already merged is only recorded. When
+every one is merged, the ticket is done at `deploy`. When one fails (branch protection, a required
+check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
+`code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to cancel the ticket,
+or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one of its pull
+requests merged. A merge cut short (a pod stopped mid-merge) is merged again by the sweep after
+`RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too: the ticket waits at a
+`code_review` gate for a person, it is not retried on its own.
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
-`pull_requests`: those of its latest succeeded build run, each with `repo` (lower-cased), `number`,
-`url`, `merged` (when Forge or the hook first saw it merged, or null) and `merge_error` (GitHub's
-answer to the last failed merge, or null), ordered by repo, then number; `[]` before any.
+`pull_requests`: those of its latest succeeded build run and those merged before it, each with
+`repo` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged, or
+null) and `merge_error` (GitHub's answer to the last failed merge, or null), ordered by repo, then
+number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
 approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it
 again changes nothing: the report or decision was already applied, and the merge goes on.
 
-**Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment, and the
-ticket waits with no gate. No agent reads the comment yet: a person fixes the pull requests by hand
-and merges them on GitHub, and the hook finishes the ticket. A rejected `code_review` cancels the
-ticket and closes its unmerged pull requests the App opened (best effort: a failure is logged).
+**Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment and
+requests a build run, a fix run. Its prompt is what the first build run got (on `R0`, the task of
+the ticket as it is now), with the comment under `## Changes requested at code review` in its
+`task`, and `result.fix`: the branch of the latest succeeded build run and its unmerged pull
+requests. The code agent pushes its fixes to that branch and opens no new pull request. The prompt
+is `404` when the fix input is missing: no build output, no branch, no readable task or result, or
+every pull request merged. A fix run is retried like any build run, up to the pipeline's
+`max_attempts`. Review then runs again. When it approves, a new `code_review` gate opens if the
+ticket's pipeline has one for its risk; without one (`R0`) forge merges. A pull request merged on
+GitHub during the fix round still finishes the ticket. A rejected `code_review` cancels the ticket
+and closes its unmerged pull requests the App opened (best effort: a failure is logged).
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
@@ -390,8 +401,8 @@ ticket and closes its unmerged pull requests the App opened (best effort: a fail
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
   ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` gate
   closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
-  no run opened or of an older run, and one of a done or cancelled ticket answer `200` and change
-  nothing.
+  no run opened, and one of a done or cancelled ticket answer `200` and change nothing. One a fix run
+  replaced is only recorded as merged.
 - Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
   own: redeliver from the App's **Advanced > Recent deliveries** page.
 
@@ -819,14 +830,12 @@ One release, one version everywhere. For `1.2.3`:
 
 | What                       | Where                                                                |
 | -------------------------- | -------------------------------------------------------------------- |
-| `package.json` `version`   | commit `chore(release): 1.2.3 [skip ci]`, pushed to `main`           |
-| git tag and GitHub release | `v1.2.3`, on that commit                                             |
+| git tag and GitHub release | `v1.2.3`, on the released commit                                     |
 | image                      | `ghcr.io/<owner>/<repo>/tags:1.2.3`, the `main` image retagged       |
 | Helm chart                 | `oci://ghcr.io/<owner>/charts/forge`, version and appVersion `1.2.3` |
 
-Do not edit the `version` in `package.json` by hand; the release sets it. The version commit starts
-no build, so the release image is the one built from the commit before it: the two differ only in
-that `version`, which nothing in Forge reads. `chart/forge/Chart.yaml` keeps `0.0.0` in git, and the
+A release commits nothing to `main`. The `version` in `package.json` is not the released one and
+nothing in Forge reads it; the git tag is. `chart/forge/Chart.yaml` keeps `0.0.0` in git, and the
 version is set when the chart is packaged.
 
 ### Repository settings
@@ -836,11 +845,6 @@ The workflows expect a few things that live in the GitHub settings, not in this 
 - **Automatically delete head branches** (General), so merged branches trigger `delete:branch`.
 - **Required status checks** on `main` (Rules → Rulesets): `lint`, `tests:unit`, `tests:integration`,
   `build:amd64`, `build:arm64`, `build:merge`.
-- **`release:tag` must be able to push to `main`.** It pushes the version commit with the workflow's
-  own token, as `github-actions[bot]`. A rule on `main` that requires status checks or pull requests
-  rejects that push, and the release then fails before it has tagged anything. With such a rule,
-  run semantic-release in `tags.yaml` with the token of a GitHub App that is on the ruleset's bypass
-  list.
 - **Package visibility** (each package's own settings page): a package is private when a workflow
   first creates it. Make `charts/forge` and `forge/tags` public after the first release, or run
   `helm registry login ghcr.io` before installing and give the cluster a pull secret

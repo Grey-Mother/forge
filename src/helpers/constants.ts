@@ -145,6 +145,7 @@ export const Tickets = {
   TITLE_PREFIX: '# ',
   DOD_HEADING: '## Done when',
   CHANGES_HEADING: '## Changes requested on the last plan',
+  REVIEW_CHANGES_HEADING: '## Changes requested at code review',
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
   NEWLINE: '\n',
@@ -236,7 +237,7 @@ export const GATE_STATIONS: Record<GateKind, Station> = {
   code_review: 'review',
 };
 
-// NOTE: the verdict of a pull request of the run the review left out: not approved
+// NOTE: the verdict of an unmerged pull request the review left out: not approved
 export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
 
 // NOTE: how bad a verdict is; a pull request reviewed twice takes its worst

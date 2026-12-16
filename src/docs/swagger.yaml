@@ -376,12 +376,15 @@ paths:
       description: >-
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
         A build run gets the output document of the ticket's latest succeeded plan run, or the same task
-        when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the
-        run's plan compiled from the ticket's pipeline, each agent's system prompt followed by its
-        role's brief, without the checks and advisors that are off. A run
-        that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not
-        start work.
+        when the ticket skipped plan (R0). A build run after a succeeded one is a fix run: it gets the
+        same, with the comment of the last code_review changes_requested decision added to its `task`,
+        and `result.fix` with the branch of the latest succeeded build run and its unmerged pull
+        requests; 404 when the fix input is missing: no build output, no branch, no readable task or
+        result, or every pull request merged. A review run gets the output document of the latest
+        succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the run's plan compiled
+        from the ticket's pipeline, each agent's system prompt followed by its role's brief, without
+        the checks and advisors that are off. A run that has ended, or a run of a done or cancelled
+        ticket, has no prompt: 404, so a stale pod does not start work.
       tags:
         - Tickets
       parameters:
@@ -536,11 +539,11 @@ paths:
           cancelled.
         - `code_review` approved: forge merges the run's pull requests, and the response waits for
           GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
-          cancelled and forge closes the run's unmerged pull requests the App opened.
-          changes_requested: the
-          comment is kept on the gate and the ticket stays waiting with no gate; no agent reads the
-          comment yet, so a person fixes the pull requests by hand and merges them on GitHub, and
-          the GitHub hook finishes the ticket.
+          cancelled and forge closes the run's unmerged pull requests the App opened. changes_requested: build is
+          requested, its task carries the comment, and the build agent pushes its fixes to the same
+          pull requests; it does not count as a failure. Review runs again after it. When it approves, a
+          new `code_review` gate opens if the ticket's pipeline has one for its risk; without one (R0)
+          forge merges.
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
@@ -585,8 +588,8 @@ paths:
         body is validated. `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id.
 
         A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
-        request of no run, of an older build run, or of a done or cancelled ticket is ignored. Once
-        every pull request of the ticket's latest build run is merged, the ticket is done at deploy;
+        request of no run, or of a done or cancelled ticket, is ignored. Once every pull request of the
+        ticket's latest build run is merged, the ticket is done at deploy;
         an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged
         (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
         A ticket whose state cannot take the merge is logged and answers 200. Any error saves
@@ -914,7 +917,9 @@ components:
             $ref: '#/components/schemas/Run'
 
     RunPrompt:
-      description: The run's prompt
+      description: >-
+        The run's prompt. A fix run's also has `result.fix`: the `branch` to push to and the
+        `pull_requests` (`repo`, `url`) to fix
       content:
         application/json:
           schema:
@@ -1517,8 +1522,9 @@ components:
         pull_requests:
           type: array
           description: >-
-            The PRs of the latest succeeded build run; merged and merge_error follow Forge's merge
-            and the GitHub hook. Empty before any, ordered by repo, then number.
+            The PRs of the latest succeeded build run, and those merged before it; merged and
+            merge_error follow Forge's merge and the GitHub hook. Empty before any, ordered by repo,
+            then number.
           items:
             $ref: '#/components/schemas/PullRequest'
         auto_approve:
@@ -1549,7 +1555,7 @@ components:
 
     PullRequest:
       type: object
-      description: A pull request of the ticket's latest succeeded build run
+      description: A pull request of the ticket's latest succeeded build run, or merged before it
       required:
         - repo
         - number
@@ -1669,7 +1675,8 @@ components:
           minLength: 1
           maxLength: 10000
           description: >-
-            Why. On a plan_approval with changes_requested, the next plan run's task carries it.
+            Why. On a plan_approval with changes_requested, the next plan run's task carries it. On
+            a code_review, the next build run's task carries it.
           example: Split the migration into two steps
       additionalProperties: false
 
@@ -1968,7 +1975,7 @@ components:
         result.artifacts, result.reviews, result.pull_requests and result.risk are checked here
         (400 when one is malformed). What the contract cannot check, forge checks for a succeeded
         run, and records the run as failed (and retries it) when it does not hold: a review run needs
-        at least one review (a pull request of the run without one counts as request_changes); a code
+        at least one review (an unmerged pull request without one counts as request_changes); a code
         run needs at least one pull request, each repo one of the ticket's repositories, none listed
         twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
         run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
@@ -2145,9 +2152,12 @@ components:
       description: >-
         A task built from the ticket (plan runs, and build runs of a ticket that skipped plan), or the
         output document of the run this run continues from, as that run reported it, with the `id` of
-        each artifact on its `result.artifacts` item. Both carry `instructions`.
+        each artifact on its `result.artifacts` item. A fix run (a build run after a succeeded one)
+        gets the first build run's prompt with the code review's comment in its `task` and
+        `result.fix`. All carry `instructions`.
       anyOf:
         - $ref: '#/components/schemas/PlanRunPrompt'
+        - $ref: '#/components/schemas/FixRunPrompt'
         - type: object
           description: An output document, plus `instructions`
           required:
@@ -2156,6 +2166,58 @@ components:
             instructions:
               $ref: '#/components/schemas/RunInstructions'
           additionalProperties: true
+
+    FixRunPrompt:
+      type: object
+      required:
+        - task
+        - result
+        - instructions
+      properties:
+        instructions:
+          $ref: '#/components/schemas/RunInstructions'
+        task:
+          type: string
+          description: >-
+            The first build run's task (on R0, the ticket as it is now), then the comment of the last
+            code_review changes_requested decision under `## Changes requested at code review`; no
+            section without a comment
+        result:
+          type: object
+          description: The first build run's `result` (the plan's), with `fix` added
+          required:
+            - fix
+          properties:
+            fix:
+              type: object
+              required:
+                - branch
+                - pull_requests
+              properties:
+                branch:
+                  type: string
+                  description: The branch of the latest succeeded build run, to push the fixes to
+                  example: agent/5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+                pull_requests:
+                  type: array
+                  description: That run's pull requests not merged yet
+                  items:
+                    type: object
+                    required:
+                      - repo
+                      - url
+                    properties:
+                      repo:
+                        type: string
+                        example: grey-mother/checkout
+                      url:
+                        type: string
+                        format: uri
+                        example: https://github.com/Grey-Mother/checkout/pull/87
+                    additionalProperties: false
+              additionalProperties: false
+          additionalProperties: true
+      additionalProperties: true
 
     PlanRunPrompt:
       type: object

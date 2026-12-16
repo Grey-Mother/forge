@@ -431,6 +431,16 @@ describe('When getting the prompt of a run', function () {
     expect(model.getLatestGate).not.toHaveBeenCalled();
   });
 
+  it('should answer not found for a requested run of a done ticket', async function () {
+    const run: StationRecord = buildRun({ name: 'review', status: 'requested' });
+
+    await expect(promptOf(run, { status: 'done', station: 'deploy' })).rejects.toEqual(
+      new NotFoundError(`Ticket '${ticket.id}' is done`),
+    );
+
+    expect(model.getLatestSucceededOutput).not.toHaveBeenCalled();
+  });
+
   it('should answer not found for a run of another ticket', async function () {
     const runId: string = randomUUID();
     const read: Ticket = { ...ticket, stations: [buildRun()] };
@@ -438,6 +448,198 @@ describe('When getting the prompt of a run', function () {
 
     await expect(ticketsService.getRunPrompt(ctx)).rejects.toEqual(
       new NotFoundError(`Run '${runId}' does not exist`),
+    );
+  });
+
+  describe('When the build run follows a succeeded one (a fix run)', function () {
+    const branch: string = 'agent/1f0c';
+    const repo: string = 'Grey-Mother/forge';
+    const url: string = `https://github.com/${repo}/pull/7`;
+    const comment: string = 'Keep the flag in the admin panel.';
+    const merged: string = '2026-12-15T00:00:00Z';
+    const planOutput: Record<string, unknown> = {
+      status: 'succeeded',
+      task: 'The plan task',
+      result: { repos: [{ repo, access: 'write' }], plan_md: '# Plan' },
+    };
+
+    const pullRequests: Ticket['pull_requests'] = [
+      { repo, number: 7, url },
+      { repo: 'Grey-Mother/agent', number: 3, url: 'https://x/3', merged },
+    ];
+
+    let built: StationRecord;
+    let run: StationRecord;
+
+    // NOTE: the outputs the model answers by station; build's carries the pull requests' branch
+    function outputs(plan?: Record<string, unknown>, build?: Record<string, unknown>): void {
+      const byStation: Record<string, Record<string, unknown> | undefined> = { plan, build };
+
+      model.getLatestSucceededOutput.mockImplementation((_id: string, name: string) =>
+        Promise.resolve(byStation[name]),
+      );
+    }
+
+    function fixPromptOf(changes: Partial<Ticket> = {}): Promise<RunPrompt> {
+      const read: Ticket = {
+        ...ticket,
+        pull_requests: pullRequests,
+        stations: [built, run],
+        ...changes,
+      };
+
+      const ctx: Context = requestFor(read, run.id);
+      const prompt: Promise<RunPrompt> = ticketsService.getRunPrompt(ctx);
+
+      return prompt;
+    }
+
+    beforeEach(function () {
+      built = buildRun({ name: 'build', status: 'succeeded', attempt: 1 });
+      run = buildRun({ name: 'build', status: 'requested', attempt: 2 });
+    });
+
+    it('should give the plan output with the comment in its task and result.fix', async function () {
+      const expected: RunPrompt = {
+        ...planOutput,
+        task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
+        result: {
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+        },
+        instructions: loadedInstructions.build,
+      };
+
+      outputs(planOutput, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockResolvedValue({ comment });
+
+      const prompt: RunPrompt = await fixPromptOf();
+
+      expect(prompt).toEqual(expected);
+      expect(model.getLatestGate).toHaveBeenCalledWith(
+        ticket.id,
+        'code_review',
+        'changes_requested',
+      );
+    });
+
+    it('should give a retry of a fix run the same prompt and fix', async function () {
+      const failed: StationRecord = buildRun({ name: 'build', status: 'failed', attempt: 2 });
+      const expected: RunPrompt = {
+        ...planOutput,
+        task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
+        result: {
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+        },
+        instructions: loadedInstructions.build,
+      };
+
+      run = buildRun({ name: 'build', status: 'requested', attempt: 3 });
+      outputs(planOutput, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockResolvedValue({ comment });
+
+      const prompt: RunPrompt = await fixPromptOf({ stations: [built, failed, run] });
+
+      expect(prompt).toEqual(expected);
+    });
+
+    it('should answer not found, and log no error, for a fix run whose ticket was merged on GitHub', async function () {
+      const mergedPulls: Ticket['pull_requests'] = [{ repo, number: 7, url, merged }];
+
+      await expect(
+        fixPromptOf({ status: 'done', station: 'deploy', pull_requests: mergedPulls }),
+      ).rejects.toEqual(new NotFoundError(`Ticket '${ticket.id}' is done`));
+
+      expect(model.getLatestSucceededOutput).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it('should keep the task when the code review has no comment', async function () {
+      const expected: RunPrompt = {
+        ...planOutput,
+        result: {
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+        },
+        instructions: loadedInstructions.build,
+      };
+
+      outputs(planOutput, { status: 'succeeded', result: { branch } });
+      model.getLatestGate.mockResolvedValue({});
+
+      const prompt: RunPrompt = await fixPromptOf();
+
+      expect(prompt).toEqual(expected);
+    });
+
+    it('should give an R0 ticket, which skipped plan, the task and result.fix', async function () {
+      const expected: RunPrompt = {
+        task: `${task}\n\n## Changes requested at code review\n\n${comment}`,
+        result: { fix: { branch, pull_requests: [{ repo, url }] } },
+        instructions: loadedInstructions.build,
+      };
+
+      outputs(undefined, { status: 'succeeded', result: { branch } });
+      // NOTE: the plan_approval read of the planless task comes first, then the code_review one
+      model.getLatestGate.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ comment });
+
+      const prompt: RunPrompt = await fixPromptOf({ risk: { level: 'R0' } });
+
+      expect(prompt).toEqual(expected);
+    });
+
+    it.each([
+      {
+        name: 'the build run has no output',
+        plan: planOutput,
+        build: undefined,
+        pulls: pullRequests,
+        problem: 'no build output',
+        reads: 1,
+      },
+      {
+        name: 'the build output has no branch',
+        plan: planOutput,
+        build: { status: 'succeeded', result: {} },
+        pulls: pullRequests,
+        problem: 'no branch',
+        reads: 1,
+      },
+      {
+        name: 'every pull request is merged',
+        plan: planOutput,
+        build: { status: 'succeeded', result: { branch } },
+        pulls: [{ repo, number: 7, url, merged }],
+        problem: 'no unmerged pull request',
+        reads: 0,
+      },
+      {
+        name: 'the plan output has no task',
+        plan: { status: 'succeeded', result: { plan_md: '# Plan' } },
+        build: { status: 'succeeded', result: { branch } },
+        pulls: pullRequests,
+        problem: 'no readable task or result',
+        reads: 2,
+      },
+    ])(
+      'should answer not found and log when $name',
+      async function ({ plan, build, pulls, problem, reads }) {
+        outputs(plan, build);
+
+        await expect(fixPromptOf({ pull_requests: pulls })).rejects.toEqual(
+          new NotFoundError(`Run '${run.id}' has no fix input: ${problem}`),
+        );
+
+        expect(logger.error).toHaveBeenCalledWith(
+          { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, problem },
+          'A fix run has no input',
+        );
+        expect(model.getLatestSucceededOutput).toHaveBeenCalledTimes(reads);
+      },
     );
   });
 });

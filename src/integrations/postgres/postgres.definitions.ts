@@ -144,7 +144,7 @@ export const pullRequests = pgTable(
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  // NOTE: run_id for listPullRequests (every merge, hook and close), ticket_id for cascade deletes
+  // NOTE: both for listPullRequests (every merge, hook and close) and cascade deletes
   (table) => [
     unique().on(table.repo, table.number),
     index('pull_requests_run_id_idx').on(table.run_id),
