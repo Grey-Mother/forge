@@ -290,6 +290,30 @@ describe('PATCH /v1/gates/:id', function () {
         ]);
       });
 
+      it('should drop an unmerged pull request the fix run replaced, and finish with the new one', async function () {
+        const replacement: Pipeline.PullRequestRef = Pipeline.newPullRequest();
+        const fixed: Ticket = await Pipeline.succeed(
+          fixing,
+          'code',
+          Pipeline.codeResultOf([replacement]),
+        );
+
+        const reviewed: Ticket = await Pipeline.succeed(
+          fixed,
+          'review',
+          Pipeline.reviewResultOf([replacement]),
+        );
+
+        const gate: OpenGate = Pipeline.openGateOf(reviewed);
+
+        await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+        const done: Ticket = await Pipeline.getTicket(waiting.id);
+
+        expect(fixed.pull_requests).toEqual([Pipeline.shownPullRequestOf(replacement)]);
+        expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
+      });
+
       it('should leave the ticket waiting at build when the fix run fails twice', async function () {
         const retried: Ticket = await Pipeline.fail(fixing, 'code');
         const failed: Ticket = await Pipeline.fail(retried, 'code');
@@ -304,6 +328,59 @@ describe('PATCH /v1/gates/:id', function () {
           'build:failed:2',
           'build:failed:3',
         ]);
+      });
+    });
+
+    describe('When a fix round follows a merge that stopped halfway on an R0 ticket', function () {
+      let merged: Pipeline.PullRequestRef;
+      let failing: Pipeline.PullRequestRef;
+      let reviewing: Ticket;
+
+      beforeEach(async function () {
+        merged = Pipeline.newPullRequest();
+        failing = Pipeline.newPullRequest();
+
+        const waiting: Ticket = await Pipeline.mergeFailed(merged, failing);
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
+
+        await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
+
+        const fixing: Ticket = await Pipeline.getTicket(waiting.id);
+
+        // NOTE: a fix run reports only the pull requests it was given, the unmerged ones
+        reviewing = await Pipeline.succeed(fixing, 'code', Pipeline.codeResultOf([failing]));
+      });
+
+      it('should keep the merged pull request on the ticket and refuse to cancel it', async function () {
+        const { status }: AxiosResponse<unknown> = await API.updateTicket(
+          reviewing.id,
+          { status: 'cancelled' },
+          headers,
+        );
+
+        const after: Ticket = await Pipeline.getTicket(reviewing.id);
+
+        expect(status).toBe(HttpStatusCodes.CONFLICT);
+        expect(after).toEqual(reviewing);
+        expect(after.pull_requests).toHaveLength(2);
+        expect(after.pull_requests).toEqual(
+          expect.arrayContaining([
+            Pipeline.shownPullRequestOf(merged, { merged: expect.any(String) }),
+            Pipeline.shownPullRequestOf(failing),
+          ]),
+        );
+      });
+
+      it('should merge the rest when the review approves only what was fixed', async function () {
+        githubFake.setPull(failing.repo, failing.number, { failMerge: undefined });
+
+        const done: Ticket = await Pipeline.succeed(
+          reviewing,
+          'review',
+          Pipeline.reviewResultOf([failing]),
+        );
+
+        expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
       });
     });
 

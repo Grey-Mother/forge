@@ -8,11 +8,11 @@ import {
   tickets,
   gates,
 } from '../../integrations/postgres/postgres.definitions';
-import { arrayContains, notExists, inArray, desc, and, asc, eq, lt, ne, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { arrayContains, isNotNull, notExists, inArray, desc, and, asc } from 'drizzle-orm';
+import { getTableColumns, SQLWrapper, sql, SQL, eq, lt, ne, or } from 'drizzle-orm';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
-import { getTableColumns, SQLWrapper, sql, SQL } from 'drizzle-orm';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
@@ -247,7 +247,7 @@ export class TicketsModel {
       .offset(offset);
 
     const ids: string[] = rows.map(({ ticket }) => ticket.id);
-    const pulls: PullRequestRow[] = await this.listLatestPullRequests(ids);
+    const pulls: PullRequestRow[] = await this.listPullRequestsOf(ids);
     const data: Types.TicketSummary[] = rows.map((row) => this.toSummary(row, pulls));
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
@@ -601,15 +601,16 @@ export class TicketsModel {
     return held;
   }
 
-  // NOTE: those of the ticket's latest succeeded build run, the ones its merge waits for
+  // NOTE: those of its latest succeeded build run, and those merged before it; its merge waits for them
   async listPullRequests(ticketId: string): Promise<PullRequestRow[]> {
-    const rows: PullRequestRow[] = await this.listLatestPullRequests([ticketId]);
+    const rows: PullRequestRow[] = await this.listPullRequestsOf([ticketId]);
 
     return rows;
   }
 
-  // NOTE: those of each ticket's latest succeeded build run, in one query, by repo then number
-  private async listLatestPullRequests(ticketIds: string[]): Promise<PullRequestRow[]> {
+  // NOTE: in one query, by repo then number. A fix run reports only what was unmerged, so one merged before it
+  // is kept; an unmerged one it did not report was replaced, and is dropped
+  private async listPullRequestsOf(ticketIds: string[]): Promise<PullRequestRow[]> {
     if (isEmpty(ticketIds)) return [];
 
     const builds: SQLWrapper = this.db
@@ -627,7 +628,12 @@ export class TicketsModel {
     const rows: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(inArray(pullRequests.run_id, builds))
+      .where(
+        and(
+          inArray(pullRequests.ticket_id, ticketIds),
+          or(isNotNull(pullRequests.merged), inArray(pullRequests.run_id, builds)),
+        ),
+      )
       .orderBy(pullRequests.repo, pullRequests.number);
 
     return rows;

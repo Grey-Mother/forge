@@ -818,7 +818,7 @@ export class TicketsService {
     return next;
   }
 
-  // NOTE: comment counts as changes requested, which waits for a person until fix rounds exist
+  // NOTE: comment counts as changes requested, which waits for a person: only a code_review gate starts a fix run
   private onReviewed(
     state: Types.PipelineState,
     verdicts: readonly Types.ReviewVerdict[],
@@ -1226,7 +1226,7 @@ export class TicketsService {
     return pullRequests;
   }
 
-  // NOTE: one verdict per pull request of the run: one the review left out counts as changes requested
+  // NOTE: one verdict per pull request: an unmerged one the review left out counts as changes requested
   private async checkReview(
     model: TicketsModel,
     ticket: Types.PipelineTicket,
@@ -1249,10 +1249,24 @@ export class TicketsService {
     }
 
     const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
-    const verdicts: Types.ReviewVerdict[] = pulls.map((pull) => this.verdictOf(reviews, pull, log));
+    // NOTE: the review after a fix run is not given those merged before it, so they need no verdict
+    const judged: PullRequestRow[] = pulls.filter(
+      (pull) => !this.isMerged(pull) || this.isReviewed(reviews, pull),
+    );
+
+    const verdicts: Types.ReviewVerdict[] = judged.map((pull) =>
+      this.verdictOf(reviews, pull, log),
+    );
+
     const checked: Types.CheckedReport = { report, verdicts };
 
     return checked;
+  }
+
+  private isReviewed(reviews: Types.PullRequestReview[], pull: PullRequestRow): boolean {
+    const reviewed: boolean = reviews.some((review) => this.isOf(review, pull));
+
+    return reviewed;
   }
 
   private verdictOf(
@@ -1817,7 +1831,7 @@ export class TicketsService {
     if (applied) await this.afterCommit(context, applied);
   }
 
-  // NOTE: only a pull request of the latest succeeded build run of a ticket still open counts
+  // NOTE: only a pull request of a ticket still open counts
   private async recordPullRequest(
     model: TicketsModel,
     context: RequestContext,
@@ -1832,18 +1846,7 @@ export class TicketsService {
       return undefined;
     }
 
-    const { ticket, pull }: Types.HeldPullRequest = held;
-    const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
-
-    if (!this.isOfRun(pull, pulls)) {
-      logger.info(
-        { ...log, ticket_id: ticket.id },
-        'Ignored a merged pull request of an older run',
-      );
-
-      return undefined;
-    }
-
+    const pulls: PullRequestRow[] = await model.listPullRequests(held.ticket.id);
     const applied: Types.Applied | undefined = await this.finishWhenAllMerged(
       model,
       context,
@@ -1855,13 +1858,7 @@ export class TicketsService {
     return applied;
   }
 
-  private isOfRun(pull: PullRequestRow, pulls: PullRequestRow[]): boolean {
-    const ofRun: boolean = pulls.some(({ id }) => id === pull.id);
-
-    return ofRun;
-  }
-
-  // NOTE: records the merge; the ticket waits until every pull request of its run is merged
+  // NOTE: records the merge; the ticket waits until every pull request it has is merged
   private async finishWhenAllMerged(
     model: TicketsModel,
     context: RequestContext,
@@ -1876,7 +1873,7 @@ export class TicketsService {
     if (!isEmpty(unmerged)) {
       logger.info(
         { ...this.logFields(context, ticket), unmerged: unmerged.length, of: pulls.length },
-        'Merged a pull request; the run has more to merge',
+        'Merged a pull request; the ticket has more to merge',
       );
 
       return undefined;

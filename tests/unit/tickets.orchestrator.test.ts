@@ -1466,6 +1466,26 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it('should merge the rest of an R0 ticket when the review leaves out a pull request merged already', async function () {
+      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'review',
+        risk: { level: 'R0' },
+        stations: [run],
+      });
+      const output: Record<string, unknown> = { result: { reviews: [approve] } };
+
+      reads(ticket);
+      model.listPullRequests.mockResolvedValue([
+        buildPullRequest(),
+        buildPullRequest({ number: 88, merged: Date.now() }),
+      ]);
+
+      await report(ticket, run, { ...output, status: 'succeeded' });
+
+      expect(pullRequests.merge).toHaveBeenCalledOnce();
+    });
+
     it.each([
       { name: 'approves it, then asks for changes', verdicts: ['approve', 'request_changes'] },
       { name: 'asks for changes, then approves it', verdicts: ['request_changes', 'approve'] },
@@ -2138,22 +2158,6 @@ describe('TicketsOrchestrator', function () {
         { status: 'done', station: 'deploy' },
         [],
         expect.any(Number),
-      );
-    });
-
-    // NOTE: unreachable over the API: a ticket has one succeeded build run until fix rounds exist
-    it('should ignore a pull request of an older build run', async function () {
-      const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'review' });
-
-      model.listPullRequests.mockResolvedValue([buildPullRequest({ number: 88 })]);
-
-      await orchestrator.mergedOnGitHub(context, merged);
-
-      expect(model.setMerged).not.toHaveBeenCalled();
-      expect(model.updateState).not.toHaveBeenCalled();
-      expect(logger.info).toHaveBeenCalledWith(
-        { context, repo: 'Grey-Mother/Forge', number: 87, ticket_id: ticket.id },
-        'Ignored a merged pull request of an older run',
       );
     });
 

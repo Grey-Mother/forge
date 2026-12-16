@@ -577,8 +577,8 @@ paths:
         body is validated. `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id.
 
         A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
-        request of no run, of an older build run, or of a done or cancelled ticket is ignored. Once
-        every pull request of the ticket's latest build run is merged, the ticket is done at deploy;
+        request of no run, or of a done or cancelled ticket, is ignored. Once every pull request of the
+        ticket's latest build run is merged, the ticket is done at deploy;
         an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged
         (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
         A ticket whose state cannot take the merge is logged and answers 200. Any error saves
@@ -1510,8 +1510,9 @@ components:
         pull_requests:
           type: array
           description: >-
-            The PRs of the latest succeeded build run; merged and merge_error follow Forge's merge
-            and the GitHub hook. Empty before any, ordered by repo, then number.
+            The PRs of the latest succeeded build run, and those merged before it; merged and
+            merge_error follow Forge's merge and the GitHub hook. Empty before any, ordered by repo,
+            then number.
           items:
             $ref: '#/components/schemas/PullRequest'
         auto_approve:
@@ -1537,7 +1538,7 @@ components:
 
     PullRequest:
       type: object
-      description: A pull request of the ticket's latest succeeded build run
+      description: A pull request of the ticket's latest succeeded build run, or merged before it
       required:
         - repo
         - number
@@ -1941,7 +1942,7 @@ components:
         result.artifacts, result.reviews, result.pull_requests and result.risk are checked here
         (400 when one is malformed). What the contract cannot check, forge checks for a succeeded
         run, and records the run as failed (and retries it) when it does not hold: a review run needs
-        at least one review (a pull request of the run without one counts as request_changes); a code
+        at least one review (an unmerged pull request without one counts as request_changes); a code
         run needs at least one pull request, each repo one of the ticket's repositories, none listed
         twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
         run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
@@ -2093,8 +2094,9 @@ components:
         task:
           type: string
           description: >-
-            The first build run's task, then the comment of the last code_review changes_requested
-            decision under `## Changes requested at code review`; no section without a comment
+            The first build run's task (on R0, the ticket as it is now), then the comment of the last
+            code_review changes_requested decision under `## Changes requested at code review`; no
+            section without a comment
         result:
           type: object
           description: The first build run's `result` (the plan's), with `fix` added

@@ -232,7 +232,7 @@ plan, build and review stations). The pod only reports on that run:
   `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
   `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
-  as `failed` with reason `invalid review output`; a pull request of the run the review leaves out
+  as `failed` with reason `invalid review output`; an unmerged pull request the review leaves out
   counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
   `failed` with reason `invalid code output` when its pull requests are missing, name a repo
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
@@ -342,35 +342,36 @@ system_prompt }`, where `system_prompt` is the agent's own system prompt, a blan
 ## Merging and the GitHub hook
 
 **Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
-forge squash-merges each pull request of the latest succeeded build run that is not merged yet, after
-the commit: a draft is marked ready first, and the PR title is the commit title. One already merged
-is only recorded. When every one is merged, the ticket is done at `deploy`. When one fails (branch
-protection, a required check still pending, a conflict), its `merge_error` is saved and the ticket
-waits at a new `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to
-cancel the ticket, or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one
-of its pull requests merged. A merge cut short (a pod stopped mid-merge) is merged
-again by the sweep after `RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too:
-the ticket waits at a `code_review` gate for a person, it is not retried on its own.
+forge squash-merges each of its pull requests that is not merged yet, after the commit: a draft is
+marked ready first, and the PR title is the commit title. One already merged is only recorded. When
+every one is merged, the ticket is done at `deploy`. When one fails (branch protection, a required
+check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
+`code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to cancel the ticket,
+or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one of its pull
+requests merged. A merge cut short (a pod stopped mid-merge) is merged again by the sweep after
+`RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too: the ticket waits at a
+`code_review` gate for a person, it is not retried on its own.
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
-`pull_requests`: those of its latest succeeded build run, each with `repo` (lower-cased), `number`,
-`url`, `merged` (when Forge or the hook first saw it merged, or null) and `merge_error` (GitHub's
-answer to the last failed merge, or null), ordered by repo, then number; `[]` before any.
+`pull_requests`: those of its latest succeeded build run and those merged before it, each with
+`repo` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged, or
+null) and `merge_error` (GitHub's answer to the last failed merge, or null), ordered by repo, then
+number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
 approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it
 again changes nothing: the report or decision was already applied, and the merge goes on.
 
 **Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment and
-requests a build run, a fix run. Its prompt is what the first build run got, with the comment under
-`## Changes requested at code review` in its `task`, and `result.fix`: the branch of the latest
-succeeded build run and its unmerged pull requests. The code agent pushes its fixes to that branch
-and opens no new pull request. The prompt is `404` when the fix input is missing: no build output,
-no branch, no task, or every pull request merged. A fix run is retried once like any build run.
-Review then runs again, and when it approves a new `code_review` gate opens (`R0` merges). A pull
-request merged on GitHub during the fix round still finishes the ticket. A rejected `code_review`
-cancels the ticket and closes its unmerged pull requests the App opened (best effort: a failure is
-logged).
+requests a build run, a fix run. Its prompt is what the first build run got (on `R0`, the task of
+the ticket as it is now), with the comment under `## Changes requested at code review` in its
+`task`, and `result.fix`: the branch of the latest succeeded build run and its unmerged pull
+requests. The code agent pushes its fixes to that branch and opens no new pull request. The prompt
+is `404` when the fix input is missing: no build output, no branch, no task, or every pull request
+merged. A fix run is retried once like any build run. Review then runs again, and when it approves a
+new `code_review` gate opens (`R0` merges). A pull request merged on GitHub during the fix round
+still finishes the ticket. A rejected `code_review` cancels the ticket and closes its unmerged pull
+requests the App opened (best effort: a failure is logged).
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
@@ -384,8 +385,8 @@ logged).
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
   ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` gate
   closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
-  no run opened or of an older run, and one of a done or cancelled ticket answer `200` and change
-  nothing.
+  no run opened, and one of a done or cancelled ticket answer `200` and change nothing. One a fix run
+  replaced is only recorded as merged.
 - Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
   own: redeliver from the App's **Advanced > Recent deliveries** page.
 

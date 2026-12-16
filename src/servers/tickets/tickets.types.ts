@@ -107,7 +107,7 @@ export const decideGateSchema = z.object({
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
 
-// NOTE: a pull request of the ticket's latest succeeded build run, as the ticket shows it
+// NOTE: a pull request of the ticket's latest succeeded build run, or merged before it, as the ticket shows it
 export const ticketPullRequestSchema = z
   .object({
     repo: z.string(),
