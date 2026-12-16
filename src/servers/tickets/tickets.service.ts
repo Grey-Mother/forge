@@ -254,8 +254,13 @@ export class TicketsService {
 
     if (this.isFixRun(ticket, run)) {
       const fix: Types.FixRunPrompt = await this.getFixRunPrompt(context, ticket, run, pipeline);
+      // NOTE: the code review's comment is in the task, outside the result, so a fix run's results carry it too
+      const fixResults: Record<string, unknown> = {
+        ...fix.result,
+        ...(fix.task && { task: fix.task }),
+      };
 
-      return fix;
+      return fixResults;
     }
 
     const output: Record<string, unknown> | undefined = await this.getContinuedResults(
@@ -265,7 +270,17 @@ export class TicketsService {
       pipeline,
     );
 
-    return output;
+    const results: Record<string, unknown> | undefined = this.resultOf(output);
+
+    return results;
+  }
+
+  // NOTE: the earlier run's result itself, not its whole output document
+  private resultOf(output?: Record<string, unknown>): Record<string, unknown> | undefined {
+    const result: unknown = output?.result;
+    const found: Record<string, unknown> | undefined = isDocument(result) ? result : undefined;
+
+    return found;
   }
 
   // NOTE: the run's whole plan from the ticket's copy, with the ticket as it is now, so a retry sees an edit

@@ -218,9 +218,10 @@ plan, build and review stations). The pod only reports on that run:
   earlier runs produced, and the key is left out when there is none: a plan run has none (a re-plan
   too: it writes a new plan from the ticket, and the comment of the plan approval that asked for
   changes is in its system prompt), and so has the build run of a ticket that skipped plan (`R0`); a
-  build run gets the latest succeeded plan run's output document; a build run after a succeeded one
-  (a fix run) the same, with the code review's comment in its `task` and `result.fix`, and `404`
-  when the fix input is missing; a review run the latest succeeded build run's output document. A
+  build run gets the `result` of the latest succeeded plan run's output document; a build run after
+  a succeeded one (a fix run) the same, with `fix` and the code review's comment in `task`, and
+  `404` when the fix input is missing; a review run the `result` of the latest succeeded build
+  run's output document. A
   run that ended, or a run of a done or cancelled ticket, is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
@@ -469,8 +470,8 @@ again changes nothing: the report or decision was already applied, and the merge
 
 **Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment and
 requests a build run, a fix run. Its `results` are what the first build run got (on `R0`, which has
-no plan, nothing), with the comment under `## Changes requested at code review` in their
-`task`, and `result.fix`: the branch of the latest succeeded build run and its unmerged pull
+no plan, nothing), with `task` (the plan run's task, then the comment under `## Changes
+requested at code review`) and `fix`: the branch of the latest succeeded build run and its unmerged pull
 requests. The code agent pushes its fixes to that branch and opens no new pull request. The prompt
 is `404` when the fix input is missing: no build output, no branch, no readable task or result, or
 every pull request merged. A fix run is retried like any build run, up to the pipeline's

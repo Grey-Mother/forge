@@ -694,7 +694,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { system_prompt: systemPrompt, results: { status: 'succeeded', result } },
+      body: { system_prompt: systemPrompt, results: result },
     });
   });
 

@@ -215,7 +215,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { system_prompt: buildSystemPrompt, results: planOutput },
+      body: { system_prompt: buildSystemPrompt, results: planOutput.result },
     });
 
     // NOTE: build finished: review requested, and its prompt is the build run's output
@@ -253,7 +253,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { system_prompt: reviewSystemPrompt, results: codeOutput },
+      body: { system_prompt: reviewSystemPrompt, results: codeOutput.result },
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits

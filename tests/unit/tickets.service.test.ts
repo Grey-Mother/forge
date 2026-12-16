@@ -231,13 +231,13 @@ describe('When getting the prompt of a run', function () {
     { name: 'code', station: 'build', from: 'plan' },
     { name: 'review', station: 'review', from: 'build' },
   ] as const)(
-    'should give a $name run the latest succeeded $from output as its results',
+    'should give a $name run the result of the latest succeeded $from output as its results',
     async function ({ station, from }) {
       const run: StationRecord = buildRun({ name: station });
       const output: Record<string, unknown> = { status: 'succeeded', result: { from } };
       const expected: RunPrompt = {
         system_prompt: buildSystemPrompt(loaded, station, ticket, suffix),
-        results: output,
+        results: { from },
       };
 
       model.getLatestSucceededOutput.mockResolvedValue(output);
@@ -297,7 +297,8 @@ describe('When getting the prompt of a run', function () {
 
   it("should build the system prompt from the ticket's copy, not the loaded pipeline, without the agents that are off", async function () {
     const run: StationRecord = buildRun({ name: 'build' });
-    const output: Record<string, unknown> = { status: 'succeeded' };
+    const result: Record<string, unknown> = { plan_md: '# Plan' };
+    const output: Record<string, unknown> = { status: 'succeeded', result };
     const work: PipelineAgent = buildPipelineAgent('builder');
     const checkOn: PipelineCheck = buildPipelineCheck('standards');
     const checkOff: PipelineCheck = buildPipelineCheck('simplifier', false);
@@ -320,7 +321,7 @@ describe('When getting the prompt of a run', function () {
 
     const expected: RunPrompt = {
       system_prompt: buildSystemPrompt(copy, 'build', ticket, suffix),
-      results: output,
+      results: result,
     };
 
     model.getPipeline.mockResolvedValue(copy);
@@ -462,17 +463,14 @@ describe('When getting the prompt of a run', function () {
       run = buildRun({ name: 'build', status: 'requested', attempt: 2 });
     });
 
-    it('should give the plan output with the comment in its task and result.fix', async function () {
+    it("should give the plan's result with the fix, and the comment as its task", async function () {
       const expected: RunPrompt = {
         system_prompt: buildSystemPrompt(loaded, 'build', ticket, suffix),
         results: {
-          ...planOutput,
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
           task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
-          result: {
-            repos: [{ repo, access: 'write' }],
-            plan_md: '# Plan',
-            fix: { branch, pull_requests: [{ repo, url }] },
-          },
         },
       };
 
@@ -494,13 +492,10 @@ describe('When getting the prompt of a run', function () {
       const expected: RunPrompt = {
         system_prompt: buildSystemPrompt(loaded, 'build', ticket, suffix),
         results: {
-          ...planOutput,
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
           task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
-          result: {
-            repos: [{ repo, access: 'write' }],
-            plan_md: '# Plan',
-            fix: { branch, pull_requests: [{ repo, url }] },
-          },
         },
       };
 
@@ -528,12 +523,10 @@ describe('When getting the prompt of a run', function () {
       const expected: RunPrompt = {
         system_prompt: buildSystemPrompt(loaded, 'build', ticket, suffix),
         results: {
-          ...planOutput,
-          result: {
-            repos: [{ repo, access: 'write' }],
-            plan_md: '# Plan',
-            fix: { branch, pull_requests: [{ repo, url }] },
-          },
+          repos: [{ repo, access: 'write' }],
+          plan_md: '# Plan',
+          fix: { branch, pull_requests: [{ repo, url }] },
+          task: 'The plan task',
         },
       };
 
@@ -545,14 +538,14 @@ describe('When getting the prompt of a run', function () {
       expect(prompt).toEqual(expected);
     });
 
-    it('should give an R0 ticket, which skipped plan, only the comment as its task, and result.fix', async function () {
+    it('should give an R0 ticket, which skipped plan, only the fix, and the comment as its task', async function () {
       const risk: Ticket['risk'] = { level: 'R0' };
       const read: Ticket = { ...ticket, risk };
       const expected: RunPrompt = {
         system_prompt: buildSystemPrompt(loaded, 'build', read, suffix),
         results: {
+          fix: { branch, pull_requests: [{ repo, url }] },
           task: `## Changes requested at code review\n\n${comment}`,
-          result: { fix: { branch, pull_requests: [{ repo, url }] } },
         },
       };
 

@@ -378,13 +378,13 @@ paths:
         only what earlier runs produced, and is left out when there is none: a plan run has none (a
         re-plan too: the comment of the plan approval that asked for changes is in its system prompt,
         through `{changes_requested}`), and so has the build run of a ticket that skipped plan (R0). A
-        build run gets the output document of the ticket's latest succeeded plan run. A build run
-        after a succeeded one is a fix run: it gets the same, with the comment of the last
-        code_review changes_requested decision added to its `task`, and `result.fix` with the branch
-        of the latest succeeded build run and its unmerged pull requests; 404 when the fix input is
-        missing: no build output, no branch, no readable task or result, or every pull request
-        merged. A review run gets the output document of the latest succeeded build run, and 404 when
-        there is none. A run that has ended, or a run of a done or cancelled ticket, has no prompt:
+        build run gets the `result` of the ticket's latest succeeded plan run's output document. A
+        build run after a succeeded one is a fix run: it gets the same, with `fix` (the branch of the
+        latest succeeded build run and its unmerged pull requests) and `task` (the plan run's task,
+        then the comment of the last code_review changes_requested decision); 404 when the fix input
+        is missing: no build output, no branch, no readable task or result, or every pull request
+        merged. A review run gets the `result` of the latest succeeded build run's output document,
+        and 404 when there is none. A run that has ended, or a run of a done or cancelled ticket, has no prompt:
         404, so a stale pod does not start work.
       tags:
         - Tickets
@@ -912,8 +912,8 @@ components:
     RunPrompt:
       description: >-
         The run's system prompt, and the results of earlier runs when there are any. A fix run's
-        `results` also has `result.fix`: the `branch` to push to and the `pull_requests` (`repo`,
-        `url`) to fix
+        `results` also has `fix`: the `branch` to push to and the `pull_requests` (`repo`, `url`) to
+        fix
       content:
         application/json:
           schema:
@@ -971,9 +971,8 @@ components:
                   </check>
             buildRun:
               summary: >-
-                A build run: `results` is the plan run's output document, passed through as that run
-                reported it. The response has no field but `system_prompt` and `results`; what is
-                under `results` is the agent's own document, shown here in part
+                A build run: `results` is the `result` of the plan run's output document, as that run
+                reported it. The response has no field but `system_prompt` and `results`
               value:
                 system_prompt: |-
                   # Run plan: the build station of GM-042
@@ -1015,16 +1014,13 @@ components:
                   They apply to new and changed lines only.
                   </skill>
                 results:
-                  status: succeeded
-                  task: ''
-                  result:
-                    title: Remove the legacy checkout flag
-                    repos:
-                      - repo: Grey-Mother/checkout
-                        access: write
-                        base: main
-                        changes: Delete the flag and its config
-                    plan_md: "## Goal\n\nRemove the flag and its config."
+                  title: Remove the legacy checkout flag
+                  repos:
+                    - repo: Grey-Mother/checkout
+                      access: write
+                      base: main
+                      changes: Delete the flag and its config
+                  plan_md: "## Goal\n\nRemove the flag and its config."
 
     Pipeline:
       description: The pipeline, resolved
@@ -2146,66 +2142,60 @@ components:
         results:
           description: >-
             Only what earlier runs produced, left out when there is none (a plan run, and the build
-            run of a ticket that skipped plan): the output document of the run this run continues
-            from, passed through unchanged as that run reported it, so it carries whatever fields
-            the agent wrote (forge adds only the `id` of each artifact on its `result.artifacts`
-            item). A fix run (a build run after a succeeded one) gets the first build run's results
-            with the code review's comment in its `task` and `result.fix`
+            run of a ticket that skipped plan): the `result` of the output document of the run this
+            run continues from, as that run reported it, so it carries whatever fields the agent
+            wrote (forge adds only the `id` of each item of its `artifacts`). A fix run (a build run
+            after a succeeded one) gets the first build run's results with `fix`, and the code
+            review's comment in `task`
           anyOf:
             - $ref: '#/components/schemas/FixRunPrompt'
             - type: object
-              description: An output document
+              description: The `result` of an output document
               additionalProperties: true
       additionalProperties: false
 
     FixRunPrompt:
       type: object
-      description: The `results` of a fix run
+      description: >-
+        The `results` of a fix run: the `result` of the first build run's results (the plan's;
+        nothing on R0, which has no plan), with `fix` and `task` added
       required:
-        - task
-        - result
+        - fix
       properties:
         task:
           type: string
           description: >-
-            The task of the first build run's results (nothing on R0, which has no plan), then the
-            comment of the last code_review changes_requested decision under `## Changes requested
-            at code review`; no section without a comment
-        result:
+            The plan run's task, then the comment of the last code_review changes_requested decision
+            under `## Changes requested at code review`. No section without a comment, and left out
+            when both are empty
+        fix:
           type: object
-          description: The `result` of the first build run's results (the plan's), with `fix` added
           required:
-            - fix
+            - branch
+            - pull_requests
           properties:
-            fix:
-              type: object
-              required:
-                - branch
-                - pull_requests
-              properties:
-                branch:
-                  type: string
-                  description: The branch of the latest succeeded build run, to push the fixes to
-                  example: agent/5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
-                pull_requests:
-                  type: array
-                  description: That run's pull requests not merged yet
-                  items:
-                    type: object
-                    required:
-                      - repo
-                      - url
-                    properties:
-                      repo:
-                        type: string
-                        example: grey-mother/checkout
-                      url:
-                        type: string
-                        format: uri
-                        example: https://github.com/Grey-Mother/checkout/pull/87
-                    additionalProperties: false
-              additionalProperties: false
-          additionalProperties: true
+            branch:
+              type: string
+              description: The branch of the latest succeeded build run, to push the fixes to
+              example: agent/5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
+            pull_requests:
+              type: array
+              description: That run's pull requests not merged yet
+              items:
+                type: object
+                required:
+                  - repo
+                  - url
+                properties:
+                  repo:
+                    type: string
+                    example: grey-mother/checkout
+                  url:
+                    type: string
+                    format: uri
+                    example: https://github.com/Grey-Mother/checkout/pull/87
+                additionalProperties: false
+          additionalProperties: false
       additionalProperties: true
 
     TicketPipeline:

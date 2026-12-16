@@ -261,18 +261,11 @@ describe('PATCH /v1/gates/:id', function () {
           body: {
             system_prompt: systemPrompt,
             results: {
-              version: 1,
-              run_id: fixing.stations[0].id,
-              ticket_id: fixing.id,
-              agent_type: 'plan',
-              status: 'succeeded',
+              title: 'Remove the flag',
+              repos: [],
+              plan_md: '## Goal',
+              fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
               task: `${Pipeline.runTask}\n\n## Changes requested at code review\n\n${comment}`,
-              result: {
-                title: 'Remove the flag',
-                repos: [],
-                plan_md: '## Goal',
-                fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
-              },
             },
           },
         });
