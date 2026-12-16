@@ -33,6 +33,10 @@ export function ticketsRouter(
     ticketsController.getTicketById(ctx),
   );
 
+  router.patch('/:id', context, validate, (ctx: Context): Promise<void> =>
+    ticketsController.updateTicket(ctx),
+  );
+
   router.delete('/:id', validate, (ctx: Context): Promise<void> =>
     ticketsController.deleteTicketById(ctx),
   );
