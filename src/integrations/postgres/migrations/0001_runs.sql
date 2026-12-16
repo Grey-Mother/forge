@@ -1,4 +1,5 @@
 -- NOTE: a lock wait fails the deploy's migration instead of hanging it, as Database.LOCK_TIMEOUT_MS does for requests
+-- NOTE: SET LOCAL lasts for the migrator's whole transaction, so later migrations of the same deploy too
 SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 ALTER TABLE "stations" RENAME TO "runs";--> statement-breakpoint
 ALTER TABLE "runs" RENAME CONSTRAINT "stations_pkey" TO "runs_pkey";--> statement-breakpoint

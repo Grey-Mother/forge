@@ -17,6 +17,7 @@ describe('The runs migration on a database with runs', function () {
     cache_write_tokens: 20,
     cost: 1.25,
   };
+
   // NOTE: the columns 0001 adds, as a run without usage has them
   const empty: Record<string, unknown> = {
     job_name: null,

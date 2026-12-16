@@ -185,6 +185,7 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
       status: 'running',
       job_name: 'a',
     });
+
     const ended: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',
       job_name: 'b',
@@ -195,19 +196,19 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
       body,
     }));
 
-    expect(answered).toEqual(
-      ['running', 'succeeded'].map((reported) => ({
-        status: HttpStatusCodes.OK,
-        body: {
-          ...run,
-          ticket_id: ticket.id,
-          status: reported,
-          job_name: 'a',
-          created: expect.any(String),
-          modified: expect.any(String),
-        },
-      })),
-    );
+    const expected: Record<string, unknown>[] = ['running', 'succeeded'].map((reported) => ({
+      status: HttpStatusCodes.OK,
+      body: {
+        ...run,
+        ticket_id: ticket.id,
+        status: reported,
+        job_name: 'a',
+        created: expect.any(String),
+        modified: expect.any(String),
+      },
+    }));
+
+    expect(answered).toEqual(expected);
   });
 
   describe('4xx', function () {

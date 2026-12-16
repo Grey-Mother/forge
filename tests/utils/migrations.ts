@@ -88,11 +88,17 @@ export class ScratchDatabase {
 
     await this.query('BEGIN');
 
-    for (const statement of statements) {
-      await this.query(statement);
-    }
+    try {
+      for (const statement of statements) {
+        await this.query(statement);
+      }
 
-    await this.query('COMMIT');
+      await this.query('COMMIT');
+    } catch (error) {
+      await this.query('ROLLBACK');
+
+      throw error;
+    }
   }
 
   // NOTE: a ticket as the migrations before runs store it; its pipeline copy is never read here
