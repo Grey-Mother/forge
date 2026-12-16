@@ -72,6 +72,10 @@ class API {
     return this.client.delete(`v1/tickets/${id}`, { headers });
   }
 
+  async getPipeline(headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get('v1/pipeline', { headers });
+  }
+
   // NOTE: sends a new X-Request-Id, as the agent pod does, unless the test sets its own headers
   async getRunPrompt(
     id: string,

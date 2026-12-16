@@ -142,6 +142,7 @@ setv GITHUB_ORG=forge-local
 setv GITHUB_APP_PRIVATE_KEY="$github_app_private_key"
 setv GITHUB_API_URL="http://$HOST_IP:4510" # Fake GitHub, never the real one; the integration tests serve it (tests/utils/github.ts)
 setv GITHUB_WEBHOOK_SECRET=local-webhook-secret
+setv PIPELINE_CONFIG_PATH=chart/forge/pipeline.yaml # The repo's pipeline file; pnpm devstack mounts it into the app container
 
 # At their defaults, but pnpm devstack or the integration tests read them from .env
 setv APP_NAME=forge

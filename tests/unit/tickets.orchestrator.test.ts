@@ -27,9 +27,10 @@ import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { RequestContext } from '../../src/middlewares/context';
 import { buildArtifactInput } from '../utils/builders';
-import { buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -93,6 +94,8 @@ describe('TicketsOrchestrator', function () {
     verdict: 'approve',
   };
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
+  // NOTE: the pipeline forge loaded, which a new ticket is stamped with
+  const loaded: Pipeline = buildPipeline();
   let orchestrator: TicketsService;
 
   // NOTE: the orchestrator's code now lives in TicketsService; the name keeps the cases unchanged
@@ -133,6 +136,7 @@ describe('TicketsOrchestrator', function () {
       {} as ArtifactsModel,
       {} as KafkaProducer,
       {} as GitHubClient,
+      loaded,
     );
 
     wired.publishStationRequested = publishStationRequested;
@@ -196,7 +200,7 @@ describe('TicketsOrchestrator', function () {
       const ticket: Ticket = await orchestrator.create(requestFor(), input);
 
       expect(ticket).toEqual(started);
-      expect(model.create).toHaveBeenCalledWith(input, userId);
+      expect(model.create).toHaveBeenCalledWith(input, userId, loaded);
       expect(model.createRun).toHaveBeenCalledWith(saved.id, 'plan', 1);
       expect(model.updateState).toHaveBeenCalledWith(
         saved.id,
@@ -901,6 +905,59 @@ describe('TicketsOrchestrator', function () {
       );
       expect(model.createRun).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it("should follow the gates of the ticket's own copy, not of the loaded pipeline", async function () {
+      const copy: Pipeline = buildPipeline({
+        risks: {
+          R0: { skip: ['plan'], gates: [] },
+          R1: { gates: ['plan_approval'] },
+          R2: { gates: [] },
+          R3: { gates: [] },
+        },
+      });
+
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R1' },
+        stations: [run],
+        copy,
+      });
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded' });
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'plan', risk: 'R1' },
+        expect.any(Array),
+      );
+      expect(model.createRun).not.toHaveBeenCalled();
+    });
+
+    it("should not retry a failed run when the ticket's own copy allows one attempt", async function () {
+      const copy: Pipeline = buildPipeline({ defaults: { max_attempts: 1, max_rounds: 2 } });
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        risk: { level: 'R1' },
+        stations: [run],
+        copy,
+      });
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'failed', error: 'tests failed' });
+
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledWith(
+        ticket.id,
+        { status: 'waiting', station: 'build', risk: 'R1' },
+        expect.any(Array),
+      );
     });
 
     it('should open a code_review gate when every PR is approved on R1', async function () {

@@ -1,8 +1,10 @@
 import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
+import type { Pipelines } from '../../helpers/constants';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -113,6 +115,13 @@ export const ticketPullRequestSchema = z
 
 export type TicketPullRequest = z.infer<typeof ticketPullRequestSchema>;
 
+// NOTE: the ticket's pipeline: its id, and the sha256 and schema version of the file its copy came from
+export const ticketPipelineSchema = z
+  .object({ id: z.uuid(), config: z.string(), version: z.number() })
+  .strict();
+
+export type TicketPipeline = z.infer<typeof ticketPipelineSchema>;
+
 // NOTE: not typed as ZodObject, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
@@ -129,7 +138,7 @@ export const ticketSchema = z
     priority: z.enum(TICKET_PRIORITIES).optional(),
     dod: z.array(z.string()),
     project_id: z.uuid().optional(),
-    pipeline_id: z.uuid(),
+    pipeline: ticketPipelineSchema,
     user_id: z.string(),
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
@@ -137,7 +146,6 @@ export const ticketSchema = z
     artifacts: z.array(artifactSchema),
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
-    config_version: z.number().int().optional(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -302,8 +310,22 @@ export interface PlanRunPrompt {
   task: string;
 }
 
+// NOTE: the run's plan, from the ticket's pipeline: its station's agents that are on, each system prompt followed by its brief
+export interface RunInstructions {
+  station: StationKey;
+  max_rounds: number;
+  work: PipelineAgent;
+  checks?: PipelineAgent[];
+  advisors?: PipelineAgent[];
+}
+
+// NOTE: what forge fills in a brief; a brief holds no other placeholder
+export type BriefValues = Record<(typeof Pipelines.BRIEF_PLACEHOLDERS)[number], string>;
+
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
-export type RunPrompt = PlanRunPrompt | Record<string, unknown>;
+export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {
+  instructions: RunInstructions;
+};
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
@@ -316,6 +338,8 @@ export interface Run extends StationRecord {
 // NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
   stations: Run[];
+  // NOTE: the pipeline stamped at submit
+  copy: Pipeline;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
@@ -327,16 +351,13 @@ export interface RiskPipeline {
   codeReview: boolean;
 }
 
-export interface PipelineDefaults {
-  MAX_ATTEMPTS: number;
-  UNSET_RISK: RiskLevel;
-  RISKS: Record<RiskLevel, RiskPipeline>;
-}
-
+// NOTE: pipeline and maxAttempts are read from the ticket's own pipeline, for its risk
 export interface PipelineState {
   status: TicketStatus;
   station: Station;
   risk?: RiskLevel;
+  pipeline: RiskPipeline;
+  maxAttempts: number;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -468,8 +489,17 @@ export type RunColumns = Pick<
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
 
+// NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
+export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
+  pipeline_config: string;
+  pipeline_version: number;
+};
+
+// NOTE: a ticket's row as the locked read takes it, with its pipeline copy
+export type LockedTicketColumns = TicketColumns & Pick<TicketRow, 'pipeline'>;
+
 export interface TicketWithGate {
-  ticket: TicketRow;
+  ticket: TicketColumns;
   gate: GateRow | null;
 }
 

@@ -1,8 +1,9 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
+import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { sql } from 'drizzle-orm';
 
-// NOTE: no foreign keys on project_id, pipeline_id, config_version until those tables exist
+// NOTE: no foreign keys on project_id and pipeline_id until those tables exist
 export const tickets = pgTable('tickets', {
   id: uuid('id').primaryKey(),
   key: text('key').notNull().unique(),
@@ -22,7 +23,8 @@ export const tickets = pgTable('tickets', {
   user_id: text('user_id').notNull(),
   station: text('station').notNull(),
   auto_approve: boolean('auto_approve').notNull(),
-  config_version: integer('config_version'),
+  // NOTE: the resolved pipeline the ticket was created under
+  pipeline: jsonb('pipeline').$type<Pipeline>().notNull(),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });

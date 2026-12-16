@@ -1,5 +1,5 @@
 {
-  "id": "6ef7ad1b-7098-4c8a-8a41-d2eb8657055c",
+  "id": "dc1ad779-ef59-4058-a2d9-56ecc1350cf4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -652,11 +652,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "config_version": {
-          "name": "config_version",
-          "type": "integer",
+        "pipeline": {
+          "name": "pipeline",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created": {
           "name": "created",

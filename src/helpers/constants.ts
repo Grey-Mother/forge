@@ -1,5 +1,5 @@
-import type { PipelineDefaults, ReviewVerdict } from '../servers/tickets/tickets.types';
-import type { AgentStation, GateKind, Station } from '../servers/tickets/tickets.types';
+import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.types';
+import type { ReviewVerdict, AgentStation } from '../servers/tickets/tickets.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 
 export const Headers = {
@@ -40,6 +40,8 @@ export const Common = {
     '/v1/tickets/:id/runs/:run_id',
     '/v1/tickets/:id/runs/:run_id/prompt',
     '/v1/hooks/github',
+    // NOTE: a pipeline carries every prompt, tens of KB
+    '/v1/pipeline',
   ],
   JSON_TYPE: 'application/json',
   PROCESS_ERROR_EVENTS: ['unhandledRejection', 'uncaughtException'],
@@ -137,8 +139,6 @@ export const Kafka = {
 };
 
 export const Tickets = {
-  // NOTE: config_version of every ticket until config_versions exists
-  CONFIG_VERSION: 1,
   // NOTE: the markdown of a plan run's task
   TITLE_PREFIX: '# ',
   DOD_HEADING: '## Done when',
@@ -185,19 +185,37 @@ export const Runs = {
   REPORT_BODY_LIMIT: '10mb',
 };
 
-// NOTE: built-in pipeline defaults, until config_versions exists
-export const PIPELINE_DEFAULTS: PipelineDefaults = {
-  // NOTE: a run and one retry
-  MAX_ATTEMPTS: 2,
-  // NOTE: a ticket whose risk has not been assessed yet gets the most careful pipeline
-  UNSET_RISK: 'R3',
-  RISKS: {
-    R0: { skipPlan: true, planApproval: false, codeReview: false },
-    R1: { skipPlan: false, planApproval: false, codeReview: true },
-    R2: { skipPlan: false, planApproval: true, codeReview: true },
-    R3: { skipPlan: false, planApproval: true, codeReview: true },
-  },
-};
+// NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline
+export const UNSET_RISK: RiskLevel = 'R3';
+
+// NOTE: the rules of the pipeline file (pipeline.yaml) that forge loads at boot
+export const Pipelines = {
+  VERSION: 1,
+  // NOTE: the names of agents, skills and gates
+  NAME: /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/,
+  // NOTE: the agent's own rule for a model name
+  MODEL: /^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/,
+  // NOTE: the bounds of max_attempts and max_rounds
+  MIN_LIMIT: 1,
+  // NOTE: a station with this many rounds has the checks look once: nothing goes back to the worker
+  SINGLE_ROUND: 1,
+  MAX_LIMIT: 5,
+  MAX_SKILL_BYTES: 65_536,
+  BYTES_PER_KB: 1024,
+  // NOTE: joins the problems of a refused file into one error message
+  NEWLINE: '\n',
+  ENCODING: 'utf8',
+  // NOTE: a pipeline's config is the hex sha256 of its file
+  CONFIG_ALGORITHM: 'sha256',
+  CONFIG_ENCODING: 'hex',
+  PATH_SEPARATOR: '.',
+  PROBLEM_PREFIX: '- ',
+  // NOTE: between an agent's system prompt and its role's brief in a run's instructions
+  BRIEF_SEPARATOR: '\n\n',
+  // NOTE: a placeholder in a brief; forge fills only BRIEF_PLACEHOLDERS, so no other may reach an agent
+  PLACEHOLDER: /\{([A-Za-z0-9_]+)\}/g,
+  BRIEF_PLACEHOLDERS: ['station', 'max_rounds', 'check_count'],
+} as const;
 
 // NOTE: the station whose latest succeeded output a run of this station starts from
 export const PREVIOUS_STATIONS: Record<Station, AgentStation | undefined> = {

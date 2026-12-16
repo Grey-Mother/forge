@@ -66,6 +66,16 @@ kafka:
   # 1: the partition's leader confirms a message. -1: all in-sync replicas confirm it.
   acks: 1
 
+# The pipeline: the agents with their prompts and skills, what runs at each station, and the gates
+# each risk level opens. Forge reads it once at startup, and does not start when it is missing or
+# invalid. A ticket keeps the pipeline it was created under.
+pipeline:
+  # Default: the chart's own pipeline.yaml, rendered into a ConfigMap; a change of it restarts
+  # the pods. To run your own, set the name of a ConfigMap in the release's namespace that holds
+  # the file under the key pipeline.yaml. The chart cannot see that one change: restart the pods
+  # yourself after you change it (kubectl rollout restart).
+  existingConfigMap: ''
+
 # Ticket keys are <prefix>-<number>, such as GM-123.
 ticketKeyPrefix: GM
 

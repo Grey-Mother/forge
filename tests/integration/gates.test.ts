@@ -1,7 +1,9 @@
 import { atGate, atPlanApproval, getTicket, openGateOf, decidedGateOf } from '../utils/pipeline';
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getRunInstructions } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
@@ -208,6 +210,7 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
       const replan: Ticket = await getTicket(waiting.id);
+      const planStation: RunInstructions = await getRunInstructions('plan');
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         replan.id,
         replan.stations[1].id,
@@ -217,6 +220,7 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.OK,
         body: {
           task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
+          instructions: planStation,
         },
       });
     });

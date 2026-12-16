@@ -12,6 +12,7 @@ describe('When loading the environment', function () {
     GITHUB_APP_ID: '1',
     GITHUB_ORG: 'forge-local',
     GITHUB_APP_PRIVATE_KEY: 'local-placeholder-not-a-key',
+    PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml',
   };
 
   const optional: Record<string, undefined> = {
@@ -57,6 +58,7 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: '300000',
     GITHUB_API_URL: 'http://localhost:4501',
     GITHUB_WEBHOOK_SECRET: 'local-webhook-secret',
+    PIPELINE_CONFIG_PATH: 'chart/forge/pipeline.yaml',
   };
 
   const defaults: Record<string, unknown> = {
@@ -128,6 +130,7 @@ describe('When loading the environment', function () {
     { name: 'GITHUB_APP_ID' },
     { name: 'GITHUB_ORG' },
     { name: 'GITHUB_APP_PRIVATE_KEY' },
+    { name: 'PIPELINE_CONFIG_PATH' },
   ])('should exit with a report naming $name when it is missing', async function ({ name }) {
     const report: string = missingReport(name);
     const loading: Promise<Record<string, unknown>> = loadEnv({ [name]: undefined }, required);

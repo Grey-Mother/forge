@@ -1,13 +1,17 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { PlanRunPrompt, RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
+import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
+import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
@@ -20,6 +24,7 @@ import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { Context } from 'koa';
+import { join } from 'path';
 
 // env.ts hard-exits when a var is missing (no .env in CI).
 vi.mock('../../src/helpers/env', () => ({
@@ -46,6 +51,7 @@ describe('When publishing station.requested', function () {
     {} as ArtifactsModel,
     producer,
     {} as GitHubClient,
+    buildPipeline(),
   );
 
   let requestId: string;
@@ -136,13 +142,56 @@ describe('When publishing station.requested', function () {
 });
 
 describe('When getting the prompt of a run', function () {
-  const model = { getLatestGate: vi.fn(), getLatestSucceededOutput: vi.fn() };
+  const model = {
+    getLatestGate: vi.fn(),
+    getLatestSucceededOutput: vi.fn(),
+    getPipeline: vi.fn(),
+  };
+
+  // NOTE: the ticket's copy, which is also the loaded pipeline unless a test stamps another
+  const loaded: Pipeline = buildPipeline();
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
+    loaded,
   );
+
+  // NOTE: an agent of buildPipeline as a run gets it: its system prompt, then its brief filled in
+  function runAgentOf(name: string, brief: string): PipelineAgent {
+    const agent: PipelineAgent = {
+      name,
+      title: `The ${name}`,
+      description: `What the ${name} does`,
+      skills: [],
+      system_prompt: `You are the ${name}.\n\n${brief}`,
+    };
+
+    return agent;
+  }
+
+  // NOTE: the instructions of the loaded pipeline's stations, which have no agent off
+  const loadedInstructions: Record<'plan' | 'build' | 'review', RunInstructions> = {
+    plan: {
+      station: 'plan',
+      max_rounds: 2,
+      work: runAgentOf('planner', 'You work at plan.\n\nFix what checks find, up to 2 rounds.'),
+      checks: [runAgentOf('dod_scope_checker', 'You are one of 1 checks at plan.')],
+      advisors: [runAgentOf('cost_estimator', 'You advise plan.')],
+    },
+    build: {
+      station: 'build',
+      max_rounds: 2,
+      work: runAgentOf('builder', 'You work at build.\n\nFix what checks find, up to 2 rounds.'),
+      checks: [runAgentOf('simplifier', 'You are one of 1 checks at build.')],
+    },
+    review: {
+      station: 'review',
+      max_rounds: 1,
+      work: runAgentOf('reviewer', 'You work at review.'),
+    },
+  };
 
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
   const ticket: Ticket = buildTicket({
@@ -173,15 +222,17 @@ describe('When getting the prompt of a run', function () {
 
   beforeEach(function () {
     vi.resetAllMocks();
+    model.getPipeline.mockResolvedValue(loaded);
   });
 
   it('should build a plan run task from the ticket', async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
-    const expected: PlanRunPrompt = { task };
+    const expected: RunPrompt = { task, instructions: loadedInstructions.plan };
 
     const prompt: RunPrompt = await promptOf(run);
 
     expect(prompt).toEqual(expected);
+    expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
     expect(model.getLatestGate).toHaveBeenCalledWith(
       ticket.id,
       'plan_approval',
@@ -192,8 +243,9 @@ describe('When getting the prompt of a run', function () {
   it('should add the comment of a plan approval that asked for changes', async function () {
     const run: StationRecord = buildRun({ name: 'plan', attempt: 2 });
     const comment: string = 'Keep the flag in the admin panel.';
-    const expected: PlanRunPrompt = {
+    const expected: RunPrompt = {
       task: `${task}\n\n## Changes requested on the last plan\n\n${comment}`,
+      instructions: loadedInstructions.plan,
     };
 
     model.getLatestGate.mockResolvedValue({ comment });
@@ -211,19 +263,20 @@ describe('When getting the prompt of a run', function () {
     async function ({ station, from }) {
       const run: StationRecord = buildRun({ name: station });
       const output: Record<string, unknown> = { status: 'succeeded', result: { from } };
+      const expected: RunPrompt = { ...output, instructions: loadedInstructions[station] };
 
       model.getLatestSucceededOutput.mockResolvedValue(output);
 
       const prompt: RunPrompt = await promptOf(run);
 
-      expect(prompt).toEqual(output);
+      expect(prompt).toEqual(expected);
       expect(model.getLatestSucceededOutput).toHaveBeenCalledWith(ticket.id, from);
     },
   );
 
   it('should quietly give the build run of an R0 ticket, which skipped plan, the task', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
-    const expected: PlanRunPrompt = { task };
+    const expected: RunPrompt = { task, instructions: loadedInstructions.build };
 
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
@@ -241,7 +294,7 @@ describe('When getting the prompt of a run', function () {
     'should give a build run on $name without a succeeded plan the task, and warn',
     async function ({ changes }) {
       const run: StationRecord = buildRun({ name: 'build' });
-      const expected: PlanRunPrompt = { task };
+      const expected: RunPrompt = { task, instructions: loadedInstructions.build };
 
       model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
@@ -261,6 +314,95 @@ describe('When getting the prompt of a run', function () {
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
     await expect(promptOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no prompt`));
+  });
+
+  it("should give the run its station of the ticket's copy, without the agents that are off", async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const output: Record<string, unknown> = { status: 'succeeded' };
+    const work: PipelineAgent = buildPipelineAgent('builder');
+    const checkOn: PipelineCheck = buildPipelineCheck('standards');
+    const checkOff: PipelineCheck = buildPipelineCheck('simplifier', false);
+    const advisor: PipelineCheck = buildPipelineCheck('cost_estimator');
+    const advisorOff: PipelineCheck = buildPipelineCheck('doc_advisor', false);
+    const copy: Pipeline = buildPipeline({
+      stations: [
+        { key: 'plan', max_rounds: 2, work: buildPipelineAgent('planner') },
+        {
+          key: 'build',
+          max_rounds: 3,
+          work,
+          checks: [checkOn, checkOff],
+          advisors: [advisorOff, advisor],
+        },
+        { key: 'review', max_rounds: 1, work: buildPipelineAgent('reviewer') },
+        { key: 'deploy', max_rounds: 2, work: buildPipelineAgent('promoter') },
+      ],
+    });
+
+    const expected: RunPrompt = {
+      ...output,
+      instructions: {
+        station: 'build',
+        max_rounds: 3,
+        work: runAgentOf('builder', 'You work at build.\n\nFix what checks find, up to 3 rounds.'),
+        checks: [runAgentOf('standards', 'You are one of 1 checks at build.')],
+        advisors: [runAgentOf('cost_estimator', 'You advise build.')],
+      },
+    };
+
+    model.getPipeline.mockResolvedValue(copy);
+    model.getLatestSucceededOutput.mockResolvedValue(output);
+
+    const prompt: RunPrompt = await promptOf(run);
+
+    expect(prompt).toEqual(expected);
+  });
+
+  it('should leave out the checks of a station whose checks are all off', async function () {
+    const run: StationRecord = buildRun({ name: 'plan' });
+    const work: PipelineAgent = buildPipelineAgent('planner');
+    const copy: Pipeline = buildPipeline({
+      stations: [
+        { key: 'plan', max_rounds: 2, work, checks: [buildPipelineCheck('dod', false)] },
+        { key: 'build', max_rounds: 2, work: buildPipelineAgent('builder') },
+        { key: 'review', max_rounds: 1, work: buildPipelineAgent('reviewer') },
+        { key: 'deploy', max_rounds: 2, work: buildPipelineAgent('promoter') },
+      ],
+    });
+
+    const expected: RunPrompt = {
+      task,
+      instructions: {
+        station: 'plan',
+        max_rounds: 2,
+        work: runAgentOf('planner', 'You work at plan.'),
+      },
+    };
+
+    model.getPipeline.mockResolvedValue(copy);
+
+    const prompt: RunPrompt = await promptOf(run);
+
+    expect(prompt).toEqual(expected);
+  });
+
+  it("should warn about a missing plan by the ticket's copy, not the loaded pipeline", async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const copy: Pipeline = buildPipeline({
+      risks: {
+        R0: { gates: [] },
+        R1: { skip: ['plan'], gates: [] },
+        R2: { gates: [] },
+        R3: { gates: [] },
+      },
+    });
+
+    model.getPipeline.mockResolvedValue(copy);
+    model.getLatestSucceededOutput.mockResolvedValue(undefined);
+
+    await promptOf(run, { risk: { level: 'R1' } });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('should answer not found for a station no agent runs', async function () {
@@ -300,6 +442,58 @@ describe('When getting the prompt of a run', function () {
   });
 });
 
+describe("When compiling a run's instructions from the chart's pipeline.yaml", function () {
+  const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
+  let seed: Pipeline;
+  let ticketsService: TicketsService;
+
+  beforeAll(async function () {
+    seed = await new PipelineService().load(seedPath);
+    ticketsService = new TicketsService(
+      {} as TicketsModel,
+      {} as ArtifactsModel,
+      {} as KafkaProducer,
+      {} as GitHubClient,
+      seed,
+    );
+  });
+
+  function instructionsOf(key: StationRecord['name']): RunInstructions {
+    const run: StationRecord = buildRun({ name: key });
+    const instructions: RunInstructions = ticketsService['getRunInstructions'](seed, run);
+
+    return instructions;
+  }
+
+  it('should leave no placeholder in the system prompt of any agent of any station', function () {
+    const prompts: string[] = seed.stations.flatMap(({ key }) => {
+      const { work, checks = [], advisors = [] }: RunInstructions = instructionsOf(key);
+      const texts: string[] = [work, ...checks, ...advisors].map(
+        ({ system_prompt }) => system_prompt,
+      );
+
+      return texts;
+    });
+
+    expect(prompts).toHaveLength(14);
+    expect(prompts.filter((prompt) => /\{[A-Za-z0-9_]+\}/.test(prompt))).toEqual([]);
+  });
+
+  it.each([
+    { station: 'plan', rework: true },
+    { station: 'build', rework: true },
+    { station: 'review', rework: false },
+    { station: 'deploy', rework: false },
+  ] as const)(
+    'should give the $station worker the rework brief: $rework (a check on and more than one round)',
+    function ({ station, rework }) {
+      const { work }: RunInstructions = instructionsOf(station);
+
+      expect(work.system_prompt.includes('## When checks ask for changes')).toBe(rework);
+    },
+  );
+});
+
 describe('When listing tickets', function () {
   const list = vi.fn();
   const ticketsModel = { list } as unknown as TicketsModel;
@@ -308,6 +502,7 @@ describe('When listing tickets', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
+    buildPipeline(),
   );
 
   let pagination: Pagination;
@@ -362,6 +557,7 @@ describe('When deleting a ticket', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
+    buildPipeline(),
   );
 
   let ticketId: string;
@@ -415,6 +611,7 @@ describe('When attaching an artifact to a ticket', function () {
     artifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
+    buildPipeline(),
   );
 
   let ticket: PipelineTicket;
@@ -524,6 +721,7 @@ describe('When removing an artifact from a ticket', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
+    buildPipeline(),
   );
 
   let artifactId: string;
@@ -579,6 +777,7 @@ describe('When saving the artifacts of a run report', function () {
     {} as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
+    buildPipeline(),
   );
 
   let item: CreateArtifactInput;
