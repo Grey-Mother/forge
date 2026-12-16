@@ -959,6 +959,29 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(new Set(named)).toEqual(new Set(['team_standards', 'review_threads']));
   });
 
+  it.each([
+    {
+      agent: 'planner',
+      placeholders: ['changes_requested', 'description', 'dod', 'repositories', 'title'],
+    },
+    { agent: 'builder', placeholders: ['description', 'repositories', 'title'] },
+    { agent: 'reviewer', placeholders: ['description', 'title'] },
+  ])(
+    'should give the $agent the ticket through exactly $placeholders',
+    function ({ agent, placeholders }) {
+      const names: string[] = [...file.agents[agent].system_prompt.matchAll(Pipelines.PLACEHOLDER)]
+        .map(([, name]) => name)
+        .toSorted();
+
+      expect(names).toEqual(placeholders);
+    },
+  );
+
+  it('should send the reviewer to the ticket, and no worker to a first message', function () {
+    expect(file.agents.reviewer.system_prompt).toContain('1. Read the ticket.');
+    expect(file.briefs.work).not.toContain('first message');
+  });
+
   it('should give the reviewer the review_threads skill', function () {
     const [reviewer]: PipelineAgent[] = agents().filter(isReviewer);
 

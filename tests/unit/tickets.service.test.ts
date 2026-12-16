@@ -979,6 +979,22 @@ describe("When building a run's system prompt from the chart's pipeline.yaml", f
     },
   );
 
+  it('should give the planner the ticket and the plan approval comment, each in its data block', async function () {
+    const comment: string = 'Keep the flag in the admin panel.';
+    const ticket: Ticket = buildTicket({ dod: ['It works'], repositories: ['Grey-Mother/forge'] });
+    const run: StationRecord = buildRun({ name: 'plan' });
+
+    model.getLatestGate.mockResolvedValue({ comment });
+
+    const prompt: string = await ticketsService['getSystemPrompt'](seed, run, ticket);
+
+    expect(prompt).toContain(`\n${ticket.title}\n</ticket_data>`);
+    expect(prompt).toContain(`\n${ticket.description}\n</ticket_data>`);
+    expect(prompt).toContain('\n- It works\n</ticket_data>');
+    expect(prompt).toContain('\nGrey-Mother/forge\n</ticket_data>');
+    expect(prompt).toContain(`\n${comment}\n</ticket_data>`);
+  });
+
   it.each([
     { station: 'plan', rework: true },
     { station: 'build', rework: true },
