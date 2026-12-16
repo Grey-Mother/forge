@@ -81,7 +81,7 @@ export class TicketsService {
     return list;
   }
 
-  // NOTE: under the ticket's lock, so no run opens between failing its open runs and the delete
+  // NOTE: under the ticket's lock, so no run opens between finishing its runs and the delete
   async deleteTicketById(ticketId: string): Promise<void> {
     const deleted: boolean = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket | undefined = await model.getByIdForUpdate(
@@ -91,7 +91,7 @@ export class TicketsService {
 
       if (!ticket) return false;
 
-      await model.failOpenRuns(ticketId, Constants.RunReasons.TICKET_DELETED);
+      await model.finishRuns(ticketId);
 
       const isDeleted: boolean = await model.deleteById(ticketId);
 

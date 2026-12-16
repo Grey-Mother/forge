@@ -40,7 +40,33 @@ export const tickets = pgTable('tickets', {
 export const ticketsKeySeq = pgSequence('tickets_key_seq');
 
 // NOTE: a run ends at modified once terminal, so nothing updates a finished row (a repeated report no-ops)
-// NOTE: a run outlives its ticket (ticket_id set null, ticket_key kept), so a month's spend never drops
+export const stations = pgTable(
+  'stations',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    status: text('status').notNull(),
+    attempt: integer('attempt').notNull(),
+    output: jsonb('output').$type<Record<string, unknown>>(),
+    reason: text('reason'),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    unique().on(table.ticket_id, table.name, table.attempt),
+    // NOTE: one open run per ticket; a prepared statement (.prepare) would not use this partial index
+    uniqueIndex('stations_open_run_idx')
+      .on(table.ticket_id)
+      .where(sql`${table.status} in ('requested', 'running')`),
+  ],
+);
+
+// NOTE: what a run used and when, one row per stations row with the same id (its run_id). No foreign key
+// to stations: it outlives its ticket and station record (ticket_id set null, ticket_key kept), so a
+// month's spend never drops
 export const runs = pgTable(
   'runs',
   {
@@ -48,11 +74,8 @@ export const runs = pgTable(
     ticket_id: uuid('ticket_id').references(() => tickets.id, { onDelete: 'set null' }),
     ticket_key: text('ticket_key').notNull(),
     name: text('name').notNull(),
-    status: text('status').notNull(),
     attempt: integer('attempt').notNull(),
     job_name: text('job_name'),
-    output: jsonb('output').$type<Record<string, unknown>>(),
-    reason: text('reason'),
     model: text('model'),
     input_tokens: bigint('input_tokens', { mode: 'number' }),
     output_tokens: bigint('output_tokens', { mode: 'number' }),
@@ -63,14 +86,10 @@ export const runs = pgTable(
     started: bigint('started', { mode: 'number' }),
     finished: bigint('finished', { mode: 'number' }),
     created: bigint('created', { mode: 'number' }).notNull(),
-    modified: bigint('modified', { mode: 'number' }).notNull(),
   },
   (table) => [
-    unique().on(table.ticket_id, table.name, table.attempt),
-    // NOTE: one open run per ticket; a prepared statement (.prepare) would not use this partial index
-    uniqueIndex('runs_open_run_idx')
-      .on(table.ticket_id)
-      .where(sql`${table.status} in ('requested', 'running')`),
+    // NOTE: a ticket's cost sums its runs
+    index('runs_ticket_id_idx').on(table.ticket_id),
     // NOTE: the month's spend is summed by when runs finished
     index('runs_finished_idx').on(table.finished),
   ],
@@ -116,7 +135,7 @@ export const pullRequests = pgTable(
       .references(() => tickets.id, { onDelete: 'cascade' }),
     run_id: uuid('run_id')
       .notNull()
-      .references(() => runs.id, { onDelete: 'cascade' }),
+      .references(() => stations.id, { onDelete: 'cascade' }),
     repo: text('repo').notNull(),
     number: integer('number').notNull(),
     url: text('url').notNull(),

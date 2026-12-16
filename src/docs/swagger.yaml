@@ -278,10 +278,9 @@ paths:
       operationId: deleteTicketById
       summary: Delete a ticket by ID
       description: >-
-        Hard delete. Its runs are kept, so their cost still counts: a run that was still `requested`
-        or `running` ends `failed` with reason `ticket deleted`, and every run loses its link to the
-        ticket but keeps its key. Its gates, pull requests and links to artifacts are deleted with
-        it. The artifacts themselves are kept.
+        Hard delete. The ticket's station and gate records are deleted with it, and so are its pull
+        requests and its links to artifacts. The artifacts themselves are kept, and so are its runs'
+        cost records, so their cost still counts.
       tags:
         - Tickets
       parameters:

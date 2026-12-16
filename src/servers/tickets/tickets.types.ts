@@ -1,6 +1,6 @@
+import { StationRow, TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
@@ -585,10 +585,13 @@ export interface Cutoffs {
   running: number;
 }
 
-export type RunColumns = Pick<
-  RunRow,
-  'id' | 'name' | 'status' | 'attempt' | 'cost_usd' | 'job_name' | 'created' | 'modified'
+export type StationColumns = Pick<
+  StationRow,
+  'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
+
+// NOTE: a run's station columns with the cost and job name of its runs row, null when it has none
+export type RunColumns = StationColumns & Pick<RunRow, 'cost_usd' | 'job_name'>;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
@@ -628,4 +631,4 @@ export interface SavedDelivery {
   id: string;
 }
 
-export type LatestRun = Pick<RunRow, 'id' | 'output'>;
+export type LatestRun = Pick<StationRow, 'id' | 'output'>;

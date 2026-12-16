@@ -11,7 +11,7 @@ import {
   headers,
 } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
-import { RunRow } from '../../src/integrations/postgres/postgres.types';
+import { StationRow } from '../../src/integrations/postgres/postgres.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { setTimeout as sleep } from 'timers/promises';
 import { Common } from '../../src/helpers/constants';
@@ -124,10 +124,10 @@ function event(
 }
 
 // NOTE: waits for the running app's sweep to give the run this status
-async function waitForRun(runId: string, status: string): Promise<RunRow> {
+async function waitForRun(runId: string, status: string): Promise<StationRow> {
   return vi.waitFor(
-    async (): Promise<RunRow> => {
-      const run: RunRow = await DB.getRun(runId);
+    async (): Promise<StationRow> => {
+      const run: StationRow = await DB.getRun(runId);
 
       if (run.status !== status) throw new Error(`Run is ${run.status}, not ${status} yet`);
 

@@ -1,12 +1,13 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
-import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
+import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
+import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { runs } from '../../src/integrations/postgres/postgres.definitions';
+import { stations, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { PullRequestRef } from './pipeline';
 import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
@@ -29,10 +30,10 @@ class DB {
     columns: ('created' | 'modified')[] = ['created', 'modified'],
   ): Promise<void> {
     const changes = Object.fromEntries(
-      columns.map((column) => [column, sql`${runs[column]} - ${ms}`]),
+      columns.map((column) => [column, sql`${stations[column]} - ${ms}`]),
     );
 
-    await this.db.update(runs).set(changes).where(eq(runs.id, runId));
+    await this.db.update(stations).set(changes).where(eq(stations.id, runId));
   }
 
   // NOTE: moves a ticket's `modified`, when it last moved, `ms` back, as if it had waited that long
@@ -50,7 +51,7 @@ class DB {
 
   // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it
   async succeedRun(runId: string): Promise<void> {
-    await this.db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, runId));
+    await this.db.update(stations).set({ status: 'succeeded' }).where(eq(stations.id, runId));
   }
 
   // NOTE: inserts a copy of a ticket without a rank, as a pod older than the rank default does; answers its id
@@ -76,19 +77,34 @@ class DB {
       .where(inArray(webhookDeliveries.delivery_id, deliveryIds));
   }
 
-  async getRun(runId: string): Promise<RunRow> {
+  async getRun(runId: string): Promise<StationRow> {
+    const [row]: StationRow[] = await this.db.select().from(stations).where(eq(stations.id, runId));
+
+    return row;
+  }
+
+  async listRuns(ticketId: string): Promise<StationRow[]> {
+    const rows: StationRow[] = await this.db
+      .select()
+      .from(stations)
+      .where(eq(stations.ticket_id, ticketId));
+
+    return rows;
+  }
+
+  // NOTE: what a run used and when; it stays after its ticket is deleted
+  async getRunRow(runId: string): Promise<RunRow> {
     const [row]: RunRow[] = await this.db.select().from(runs).where(eq(runs.id, runId));
 
     return row;
   }
 
-  async listRuns(ticketId: string): Promise<RunRow[]> {
-    const rows: RunRow[] = await this.db.select().from(runs).where(eq(runs.ticket_id, ticketId));
-
-    return rows;
+  // NOTE: leaves a run as the previous version creates it during a rollout: a station with no runs row
+  async deleteRunRow(runId: string): Promise<void> {
+    await this.db.delete(runs).where(eq(runs.id, runId));
   }
 
-  // NOTE: a deleted ticket keeps its runs (GM-034) and no API deletes a run, so tests delete them here
+  // NOTE: a deleted ticket keeps its runs rows (GM-034) and no API deletes one, so tests delete them here
   async deleteRuns(ticketKeys: string[]): Promise<void> {
     await this.db
       .delete(runs)

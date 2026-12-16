@@ -1,7 +1,7 @@
 import { RunResource, StationRecord, TicketList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
-import { RunReasons, Headers } from '../../src/helpers/constants';
+import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
 import { deleteTickets } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
@@ -179,6 +179,30 @@ describe('The cost of runs, through PATCH /v1/tickets/:id/runs/:run_id', functio
       expect(after).toEqual(before);
     });
 
+    it('should give a run the previous version created its runs row and its cost', async function () {
+      await DB.deleteRunRow(run.id);
+
+      const { data: body }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
+        status: 'succeeded',
+        job_name: 'agent-1',
+        usage,
+      });
+
+      const row: RunRow = await DB.getRunRow(run.id);
+
+      expect(body).toEqual(expect.objectContaining({ cost_usd: 1.25, job_name: 'agent-1' }));
+      expect(row).toEqual(
+        expect.objectContaining({
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          name: run.name,
+          attempt: run.attempt,
+          cost_usd: 1.25,
+          finished: expect.any(Number),
+        }),
+      );
+    });
+
     // NOTE: a run the sweep timed out is ended the same way, so its agent's late cost counts too
     it('should keep the usage of a report on a run that already ended without one', async function () {
       await API.reportRun(ticket.id, run.id, { status: 'failed', error: 'crashed' });
@@ -315,13 +339,13 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
   });
 
   // NOTE: the run's row is read from the database, as no API reads the runs of a deleted ticket
-  it('should keep its runs, unlinked with their ticket key, and fail the open one', async function () {
+  it('should keep its runs rows, unlinked with their ticket key, and finish the open one', async function () {
     const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
     const reported: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',
     });
 
-    const row: RunRow = await DB.getRun(run.id);
+    const row: RunRow = await DB.getRunRow(run.id);
 
     expect(deleted.status).toBe(HttpStatusCodes.NO_CONTENT);
     expect({ status: reported.status, body: reported.data }).toEqual({
@@ -332,9 +356,9 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
       expect.objectContaining({
         ticket_id: null,
         ticket_key: ticket.key,
-        status: 'failed',
-        reason: RunReasons.TICKET_DELETED,
-        finished: row.modified,
+        name: run.name,
+        attempt: run.attempt,
+        finished: expect.any(Number),
       }),
     );
   });

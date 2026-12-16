@@ -551,9 +551,9 @@ describe('When listing tickets', function () {
 
 describe('When deleting a ticket', function () {
   const getByIdForUpdate: Mock = vi.fn();
-  const failOpenRuns: Mock = vi.fn();
+  const finishRuns: Mock = vi.fn();
   const deleteById: Mock = vi.fn();
-  const locked: object = { getByIdForUpdate, failOpenRuns, deleteById };
+  const locked: object = { getByIdForUpdate, finishRuns, deleteById };
 
   // NOTE: runs the work with the mocks, as the model bound to the transaction
   const transaction: Mock = vi.fn((work: (model: TicketsModel) => unknown) =>
@@ -580,19 +580,19 @@ describe('When deleting a ticket', function () {
     deleteById.mockResolvedValue(true);
   });
 
-  it('should lock the ticket, fail its open runs with reason ticket deleted, then delete it', async function () {
+  it('should lock the ticket, finish its runs, then delete it', async function () {
     await expect(ticketsService.deleteTicketById(ticket.id)).resolves.toBeUndefined();
 
     const [lockOrder]: number[] = getByIdForUpdate.mock.invocationCallOrder;
-    const [failOrder]: number[] = failOpenRuns.mock.invocationCallOrder;
+    const [finishOrder]: number[] = finishRuns.mock.invocationCallOrder;
     const [deleteOrder]: number[] = deleteById.mock.invocationCallOrder;
 
     expect(transaction).toHaveBeenCalledOnce();
     expect(getByIdForUpdate).toHaveBeenCalledExactlyOnceWith(ticket.id, false);
-    expect(failOpenRuns).toHaveBeenCalledExactlyOnceWith(ticket.id, 'ticket deleted');
+    expect(finishRuns).toHaveBeenCalledExactlyOnceWith(ticket.id);
     expect(deleteById).toHaveBeenCalledExactlyOnceWith(ticket.id);
-    expect(lockOrder).toBeLessThan(failOrder);
-    expect(failOrder).toBeLessThan(deleteOrder);
+    expect(lockOrder).toBeLessThan(finishOrder);
+    expect(finishOrder).toBeLessThan(deleteOrder);
   });
 
   it('should let a database error reach the caller', async function () {
@@ -611,7 +611,7 @@ describe('When deleting a ticket', function () {
       new NotFoundError(`Ticket '${ticket.id}' does not exist`),
     );
 
-    expect(failOpenRuns).not.toHaveBeenCalled();
+    expect(finishRuns).not.toHaveBeenCalled();
     expect(deleteById).not.toHaveBeenCalled();
   });
 });

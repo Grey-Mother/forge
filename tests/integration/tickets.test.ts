@@ -787,7 +787,7 @@ describe('DELETE /v1/tickets/:id', function () {
       });
     });
 
-    it('should delete the gate rows of a ticket that has runs, and keep its ended run unlinked', async function () {
+    it('should delete the station and gate rows of a ticket that has runs, and keep its runs row unlinked', async function () {
       // R2: a succeeded plan opens a plan_approval gate, so the ticket has a run and a gate.
       const { data: r2 } = await API.createTicket(
         { ...ticketInput, risk: { level: 'R2' } },
@@ -800,13 +800,13 @@ describe('DELETE /v1/tickets/:id', function () {
       const { status } = await API.deleteTicketById(r2.id, headers);
 
       expect(status).toBe(HttpStatusCodes.NO_CONTENT);
-      expect(await DB.getRun(r2.stations[0].id)).toMatchObject({
+      expect(await DB.listRuns(r2.id)).toEqual([]);
+      expect(await DB.listGates(r2.id)).toEqual([]);
+      expect(await DB.getRunRow(r2.stations[0].id)).toMatchObject({
         ticket_id: null,
         ticket_key: r2.key,
-        status: 'succeeded',
-        reason: null,
+        finished: expect.any(Number),
       });
-      expect(await DB.listGates(r2.id)).toEqual([]);
     });
 
     it('should not reuse the key number of a deleted ticket', async function () {
