@@ -419,13 +419,13 @@ describe('When getting the prompt of a run', function () {
       );
     }
 
-    // NOTE: the code review asked for changes with this comment; no plan approval did
     function isCodeReview(kind: string): boolean {
       const codeReview: boolean = kind === 'code_review';
 
       return codeReview;
     }
 
+    // NOTE: the code review asked for changes with this comment; no plan approval did
     function reviewed(gate: object): void {
       model.getLatestGate.mockImplementation((_id: string, kind: string) =>
         Promise.resolve(isCodeReview(kind) ? gate : undefined),
