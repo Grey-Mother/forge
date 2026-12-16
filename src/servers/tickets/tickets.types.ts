@@ -372,7 +372,7 @@ export type FixSource = z.infer<typeof fixSourceSchema>;
 
 // NOTE: what a fix run starts from, as the first build run got it: the plan's output, or an empty task on R0
 export const fixBaseSchema = z
-  .object({ task: z.string().default(''), result: z.record(z.string(), z.unknown()).optional() })
+  .object({ task: z.string().optional(), result: z.record(z.string(), z.unknown()).optional() })
   .loose();
 
 export type FixBase = z.infer<typeof fixBaseSchema>;
@@ -386,7 +386,7 @@ export interface FixInput {
 }
 
 // NOTE: what a build run after a succeeded one starts from: its base, the review's changes, and result.fix
-export type FixRunPrompt = FixBase & { result: { fix: FixInput } };
+export type FixRunPrompt = FixBase & { task: string; result: { fix: FixInput } };
 
 // NOTE: the ticket as a run's system prompt takes it: one text per ticket placeholder, empty when it has none
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;

@@ -350,7 +350,8 @@ export class TicketsService {
   ): Promise<Types.FixRunPrompt> {
     const fix: Types.FixInput = await this.getFixInput(context, ticket, run);
     const base: Types.FixBase = await this.getFixBase(context, ticket, run, pipeline);
-    const task: string = await this.getFixTask(ticket.id, base.task);
+    const { task: firstTask = Constants.Common.EMPTY_STRING }: Types.FixBase = base;
+    const task: string = await this.getFixTask(ticket.id, firstTask);
     const prompt: Types.FixRunPrompt = { ...base, task, result: { ...base.result, fix } };
 
     return prompt;
