@@ -147,6 +147,8 @@ export const Tickets = {
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
   NEWLINE: '\n',
+  // NOTE: between the tags of a ticket in a run's system prompt
+  TAG_SEPARATOR: ', ',
 };
 
 export const Artifacts = {

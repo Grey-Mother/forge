@@ -11,6 +11,7 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { Pagination } from '../../middlewares/paginate';
+import { toSystemPrompt } from '../../helpers/utils';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import * as Types from './tickets.types';
@@ -305,6 +306,48 @@ export class TicketsService {
     };
 
     return instructions;
+  }
+
+  // NOTE: the run's whole plan from the ticket's copy, with the ticket as it is now, so a retry sees an edit
+  private async getSystemPrompt(
+    pipeline: Pipeline,
+    run: Types.StationRecord,
+    ticket: Types.Ticket,
+  ): Promise<string> {
+    const station: PipelineStation = this.getRunStation(pipeline, run);
+    const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
+      ticket.id,
+      'plan_approval',
+      'changes_requested',
+    );
+
+    const values: Types.TicketValues = this.ticketValuesOf(ticket, changes);
+    const prompt: string = toSystemPrompt(pipeline.briefs, station, values);
+
+    return prompt;
+  }
+
+  // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and a value the ticket lacks is empty
+  private ticketValuesOf(ticket: Types.Ticket, changes?: GateRow): Types.TicketValues {
+    const { key, title, description, type, priority, dod, repositories, risk, tags }: Types.Ticket =
+      ticket;
+
+    const values: Types.TicketValues = {
+      key,
+      title,
+      description,
+      type,
+      priority: priority ?? Constants.Common.EMPTY_STRING,
+      dod: dod
+        .map((item) => `${Constants.Tickets.LIST_ITEM_PREFIX}${item}`)
+        .join(Constants.Tickets.NEWLINE),
+      repositories: repositories.join(Constants.Tickets.NEWLINE),
+      risk: risk?.level ?? Constants.UNSET_RISK,
+      tags: tags.join(Constants.Tickets.TAG_SEPARATOR),
+      changes_requested: changes?.comment ?? Constants.Common.EMPTY_STRING,
+    };
+
+    return values;
   }
 
   // NOTE: the worker hears about rework only when a check can send work back to it
