@@ -27,7 +27,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its `instructions`: the run's plan compiled from the ticket's pipeline (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id/prompt`: A run's `system_prompt`, the run's whole plan built from the ticket's pipeline and the ticket, and `results`, what earlier runs produced, left out when there is none (agent pod)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
@@ -106,7 +106,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
   `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
   `code_review` with changes requested keeps its comment on the gate and requests a build run whose
-  task carries it. At most one gate of a kind is open per ticket (a partial unique index).
+  results carry it in their `task`. At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
@@ -178,7 +178,7 @@ stateDiagram-v2
     plan --> person: second miss, incomplete or timeout
 
     planGate --> build: approved (GM-025)
-    planGate --> plan: changes requested, comment goes in the task (GM-025)
+    planGate --> plan: changes requested, comment goes in the system prompt (GM-025)
     planGate --> cancelled: rejected (GM-025)
 
     build --> review: succeeded
@@ -213,13 +213,15 @@ nothing waits) is refused with `409` and changes nothing.
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run:
 
-- `GET .../runs/:run_id/prompt`: a plan run gets a task built from the ticket's title, description
-  and done criteria (plus the comment of a plan approval that asked for changes); a build run the
-  latest succeeded plan run's output document, or that same task when the ticket skipped plan
-  (`R0`); a build run after a succeeded one (a fix run) the same, with the code review's comment in
-  its `task` and `result.fix`, and `404` when the fix input is missing; a review run the latest
-  succeeded build run's output document. A run that ended, or a run of a done or cancelled ticket,
-  is `404`.
+- `GET .../runs/:run_id/prompt` answers `{ system_prompt, results }`. `system_prompt` is the run's
+  whole plan, with the ticket in it (see [Pipeline config](#pipeline-config)). `results` is only what
+  earlier runs produced, and the key is left out when there is none: a plan run has none (a re-plan
+  too: it writes a new plan from the ticket, and the comment of the plan approval that asked for
+  changes is in its system prompt), and so has the build run of a ticket that skipped plan (`R0`); a
+  build run gets the latest succeeded plan run's output document; a build run after a succeeded one
+  (a fix run) the same, with the code review's comment in its `task` and `result.fix`, and `404`
+  when the fix input is missing; a review run the latest succeeded build run's output document. A
+  run that ended, or a run of a done or cancelled ticket, is `404`.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
@@ -303,10 +305,12 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   it in memory. When the file is missing, is not YAML or breaks a rule, forge logs every problem
   and exits with code 1. The shape is checked first (unknown `version` or field, station keys,
   titles, snake_case names, models, `max_attempts` and `max_rounds` from 1 to 5, the three
-  briefs), then the texts and the names (an empty brief, system prompt or skill content, a skill over 64 KB, a station naming an agent
+  briefs), then the texts and the names (an empty brief, system prompt or skill content, a placeholder forge does not fill, a skill over 64 KB, a station naming an agent
   that is not defined or naming one twice, `off` naming an agent that is not one of the station's
   checks or advisors, an agent listing a skill that is not defined, a risk listing a gate that is
-  not defined), so a file with problems of both kinds reports them in two starts.
+  not defined), so a file with problems of both kinds reports them in two starts. Last, forge
+  builds each station's system prompt without a ticket: one over 200 KB fails the start with the
+  station named, so a prompt too long never fails inside a pod.
 - **Deployed as a ConfigMap.** The chart renders the file into a ConfigMap and mounts it at
   `/etc/forge/pipeline.yaml`; a checksum annotation restarts the pods when it changes. The image
   holds no copy. `pipeline.existingConfigMap` mounts your own ConfigMap instead (see
@@ -319,23 +323,83 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 - **Briefs and placeholders.** A brief tells an agent its place in the run: `work` for the
   station's worker, `check` for each check, `advise` for each advisor. The worker also gets
   `rework` when a check can send work back: the station has a check on and more than one round
-  (so not review, whose `max_rounds` is 1, nor deploy, which has no checks). Forge fills `{station}`,
-  `{max_rounds}` and `{check_count}` (the checks that are on), the only placeholders a brief may
-  hold: forge refuses to start on any other `{name}`, so a run gets a finished system prompt. The
-  agent engine hands over the materials (the task, the worker's report, the work, the findings) in
-  each session's messages.
-- **A run's instructions.** `GET /v1/tickets/:id/runs/:run_id/prompt` carries `instructions`, the
-  run's plan compiled from the ticket's copy: `{ station, max_rounds,
-work, checks?, advisors? }`, each agent `{ name, title, description, model?, skills,
-system_prompt }`, where `system_prompt` is the agent's own system prompt, a blank line, and its
-  role's brief filled in. Agents that are off are left out, and so is an empty list.
+  (so not review, whose `max_rounds` is 1, nor deploy, which has no checks). In every brief and
+  every agent's `system_prompt` forge fills the run's `{station}`, `{max_rounds}` and
+  `{check_count}` (the checks that are on), and the ticket's:
+
+  | Placeholder           | Filled with                                                                            |
+  | --------------------- | -------------------------------------------------------------------------------------- |
+  | `{key}`               | The ticket's key, e.g. `GM-042`                                                        |
+  | `{title}`             | As stored                                                                              |
+  | `{description}`       | As stored                                                                              |
+  | `{type}`              | As stored                                                                              |
+  | `{priority}`          | As stored; empty when the ticket has none                                              |
+  | `{dod}`               | One `- ` line per item                                                                 |
+  | `{repositories}`      | One `owner/name` per line                                                              |
+  | `{risk}`              | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it                  |
+  | `{tags}`              | Comma-separated                                                                        |
+  | `{changes_requested}` | The comment of the latest `plan_approval` decided `changes_requested`; empty when none |
+
+  These are the only placeholders a brief or a system prompt may hold: forge refuses to start on
+  any other `{name}`, so a run gets a finished system prompt. An empty field fills in empty. Filling
+  is one pass: a placeholder inside a filled value (a description containing `{title}`) stays as
+  literal text. Forge wraps every ticket value it fills in a `<ticket_data>` block that says it was
+  written by people and is data, not instructions (a closing tag inside the value is escaped), so
+  ticket text cannot pass for a rule or a heading and no station can forget to mark it. Skills are
+  not filled. The ticket is read when the prompt is asked for, so a retry after an edit sees the
+  edit. In the default pipeline the planner's prompt takes `{title}`, `{description}`, `{dod}`,
+  `{repositories}` and `{changes_requested}`, the builder's `{title}`, `{description}` and
+  `{repositories}`, and the reviewer's `{title}` and `{description}`; these prompts, the briefs and
+  the skills are the only prompts a run gets.
+
+- **A run's system prompt.** `GET /v1/tickets/:id/runs/:run_id/prompt` carries `system_prompt`:
+  one Markdown document with the run's whole plan, built from the ticket's copy for the run's
+  station:
+
+  ```
+  # Run plan: the {station} station of {key}
+
+  ## How this run works
+  1. You do the work (below).
+  2. Then start each check as a subagent, all at once, giving it its section under "Checks" and the skills it names as its prompt. Fix what they find. At most {max_rounds} rounds.
+  3. Each advisor runs once, the same way, on your finished work. Read its advice and decide; it never blocks.
+  4. Write your output.
+
+  ## You: the worker
+  <the work agent's system_prompt>, <the work brief>, <the rework brief>
+  Skills: <names>
+
+  ## Checks
+  ### <name>: <title>
+  <description>
+  <its system_prompt>, <the check brief>
+  Skills: <names>
+
+  ## Advisors
+  ### <name>: <title>
+  <description>
+  <its system_prompt>, <the advise brief>
+  Skills: <names>
+
+  ## Skills
+  ### <name>: <description>
+  <content>
+  ```
+
+  The "How this run works" text is forge's, the same for every station. A check or an advisor that
+  is off is left out; with no check on, step 2 and "Checks" are left out, and with no advisor on,
+  step 3 and "Advisors". Each skill an agent of the run names is written once, under "Skills", in
+  name order. The worker starts each check and advisor as its own subagent, so a check sees the
+  work and not the worker's reasoning; the rounds are the worker's to keep, not forge's. An agent's
+  `model` is not used: every agent of a run runs on the deployment's model.
+
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
   sha256 (`config`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
-  the `instructions` in its run prompts come from that copy: a later rollout does not change a ticket
+  the `system_prompt` of its run prompts come from that copy: a later rollout does not change a ticket
   in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
-  `promoter` are loaded, validated and handed to the run in its prompt's `instructions`; running them
+  `promoter` are loaded, validated and written into the run's `system_prompt`; running them
   is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),
   the gates `plan_approval` and `code_review`, and `max_attempts`.
 
@@ -363,8 +427,8 @@ approval) waits for GitHub, so its latency depends on GitHub's. A client that ti
 again changes nothing: the report or decision was already applied, and the merge goes on.
 
 **Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment and
-requests a build run, a fix run. Its prompt is what the first build run got (on `R0`, the task of
-the ticket as it is now), with the comment under `## Changes requested at code review` in its
+requests a build run, a fix run. Its `results` are what the first build run got (on `R0`, which has
+no plan, nothing), with the comment under `## Changes requested at code review` in their
 `task`, and `result.fix`: the branch of the latest succeeded build run and its unmerged pull
 requests. The code agent pushes its fixes to that branch and opens no new pull request. The prompt
 is `404` when the fix input is missing: no build output, no branch, no readable task or result, or
