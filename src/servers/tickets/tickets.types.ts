@@ -391,7 +391,7 @@ export type FixRunPrompt = FixBase & { result: { fix: FixInput } };
 // NOTE: the ticket as a run's system prompt takes it: one text per ticket placeholder, empty when it has none
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 
-// NOTE: the run's whole plan as one system prompt, and what earlier runs produced: the output document of the run it continues from, or a fix's; left out when there is none
+// NOTE: results is only what earlier runs produced, and is left out when there is none
 export interface RunPrompt {
   system_prompt: string;
   results?: Record<string, unknown>;

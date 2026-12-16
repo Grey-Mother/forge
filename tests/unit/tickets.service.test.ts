@@ -1,25 +1,25 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
-import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
 import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
-import { buildSystemPrompt } from '../utils/builders';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Artifacts, Headers } from '../../src/helpers/constants';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
+import { buildSystemPrompt } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { env } from '../../src/helpers/env';
 import { randomUUID } from 'crypto';
@@ -420,9 +420,15 @@ describe('When getting the prompt of a run', function () {
     }
 
     // NOTE: the code review asked for changes with this comment; no plan approval did
+    function isCodeReview(kind: string): boolean {
+      const codeReview: boolean = kind === 'code_review';
+
+      return codeReview;
+    }
+
     function reviewed(gate: object): void {
       model.getLatestGate.mockImplementation((_id: string, kind: string) =>
-        Promise.resolve(kind === 'code_review' ? gate : undefined),
+        Promise.resolve(isCodeReview(kind) ? gate : undefined),
       );
     }
 
@@ -661,6 +667,12 @@ describe("When building a run's system prompt", function () {
     return block;
   }
 
+  function isBuild({ key }: PipelineStation): boolean {
+    const build: boolean = key === 'build';
+
+    return build;
+  }
+
   // NOTE: a copy whose build station is the given one; the other stations are buildPipeline's
   function copyWith(
     build: Partial<PipelineStation>,
@@ -671,7 +683,7 @@ describe("When building a run's system prompt", function () {
       ...base,
       briefs: { ...base.briefs, ...briefs },
       stations: base.stations.map((station) =>
-        station.key === 'build' ? { ...station, checks: undefined, ...build } : station,
+        isBuild(station) ? { ...station, checks: undefined, ...build } : station,
       ),
     };
 
@@ -741,7 +753,8 @@ describe("When building a run's system prompt", function () {
       'You work at review.',
     ].join('\n\n');
 
-    const prompt: string = await promptOf(buildPipeline(), 'review');
+    const loaded: Pipeline = buildPipeline();
+    const prompt: string = await promptOf(loaded, 'review');
 
     expect(prompt).toBe(expected);
   });
@@ -808,7 +821,8 @@ describe("When building a run's system prompt", function () {
   ])(
     'should give the worker the rework brief: $rework, and the checks: $checks, with $name',
     async function ({ station, rework, checks }) {
-      const prompt: string = await promptOf(copyWith(station));
+      const copy: Pipeline = copyWith(station);
+      const prompt: string = await promptOf(copy);
 
       expect(prompt.includes('Fix what checks find, up to')).toBe(rework);
       expect(prompt.includes('## Checks')).toBe(checks);
@@ -960,7 +974,8 @@ describe("When building a run's system prompt from the chart's pipeline.yaml", f
 
   function promptOf(key: StationRecord['name']): Promise<string> {
     const run: StationRecord = buildRun({ name: key });
-    const prompt: Promise<string> = ticketsService['getSystemPrompt'](seed, run, buildTicket());
+    const ticket: Ticket = buildTicket();
+    const prompt: Promise<string> = ticketsService['getSystemPrompt'](seed, run, ticket);
 
     return prompt;
   }

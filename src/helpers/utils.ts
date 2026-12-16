@@ -117,7 +117,7 @@ export function toArtifact(row: ArtifactRow): Artifact {
   return artifact;
 }
 
-// NOTE: a run's system prompt: its station's whole plan in forge's layout, without the agents that are off; used by the tickets service for a run and by the pipeline service to size a station at load
+// NOTE: in helpers because the tickets service renders a run with it and the pipeline service sizes a station
 export function toSystemPrompt(
   briefs: PipelineBriefs,
   station: PipelineStation,
@@ -206,7 +206,9 @@ function toHowSection(
 
   const lines: string[] = [
     Prompts.HOW_HEADING,
-    ...steps.map((step, i) => `${i + 1}${Prompts.STEP_SEPARATOR}${fill(step, values)}`),
+    ...steps.map(
+      (step, i) => `${i + Prompts.FIRST_STEP}${Prompts.STEP_SEPARATOR}${fill(step, values)}`,
+    ),
   ];
 
   const section: string = lines.join(Prompts.NEWLINE);
@@ -260,7 +262,8 @@ function toAgentsSection(
 // NOTE: each skill an agent of the run names, written once, in name order
 function toSkillsSection(agents: PipelineAgent[]): string[] {
   const named: PipelineSkill[] = agents.flatMap(({ skills }) => skills);
-  const byName: Map<string, PipelineSkill> = new Map(named.map((skill) => [skill.name, skill]));
+  const entries: [string, PipelineSkill][] = named.map((skill) => [skill.name, skill]);
+  const byName: Map<string, PipelineSkill> = new Map(entries);
   const skills: PipelineSkill[] = [...byName.values()].toSorted((a, b) =>
     a.name.localeCompare(b.name),
   );

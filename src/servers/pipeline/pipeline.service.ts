@@ -117,8 +117,10 @@ export class PipelineService {
   // NOTE: what the schema cannot see: texts that are empty or too long, and names that are not defined
   private check(file: Types.PipelineFile): string[] {
     const problems: string[] = [
-      ...Types.BRIEF_KEYS.flatMap((key) => this.checkBrief(file, key)),
-      ...Object.entries(file.agents).flatMap(([name, agent]) => this.checkPrompt(name, agent)),
+      ...Types.BRIEF_KEYS.flatMap((key) => this.checkText(`briefs.${key}`, file.briefs[key])),
+      ...Object.entries(file.agents).flatMap(([name, { system_prompt }]) =>
+        this.checkText(`agents.${name}.system_prompt`, system_prompt),
+      ),
       ...Object.entries(file.skills).flatMap(([name, skill]) => this.checkContent(name, skill)),
       ...Types.STATION_KEYS.flatMap((key) => this.checkStation(file, key)),
       ...Object.entries(file.agents).flatMap(([name, agent]) =>
@@ -126,12 +128,6 @@ export class PipelineService {
       ),
       ...RISK_LEVELS.flatMap((level) => this.checkGates(file, level)),
     ];
-
-    return problems;
-  }
-
-  private checkBrief(file: Types.PipelineFile, key: Types.BriefKey): string[] {
-    const problems: string[] = this.checkText(`briefs.${key}`, file.briefs[key]);
 
     return problems;
   }
@@ -159,12 +155,6 @@ export class PipelineService {
     const once: string[] = this.unique(unknown);
 
     return once;
-  }
-
-  private checkPrompt(name: string, { system_prompt }: Types.FileAgent): string[] {
-    const problems: string[] = this.checkText(`agents.${name}.system_prompt`, system_prompt);
-
-    return problems;
   }
 
   // NOTE: the station's system prompt as a run gets it, without a ticket, so a prompt too long never fails inside a pod

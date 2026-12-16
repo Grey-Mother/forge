@@ -320,10 +320,12 @@ export class TicketsService {
     return found;
   }
 
-  // NOTE: the comment of a gate that asked for changes, under its heading; none without a comment
-  private toChangesSection(heading: string, changes?: GateRow): string[] {
+  // NOTE: the comment of a code review that asked for changes, under its heading; none without a comment
+  private toChangesSection(changes?: GateRow): string[] {
     const section: string[] = changes?.comment
-      ? [`${heading}${Constants.Tickets.SECTION_SEPARATOR}${changes.comment}`]
+      ? [
+          `${Constants.Tickets.REVIEW_CHANGES_HEADING}${Constants.Tickets.SECTION_SEPARATOR}${changes.comment}`,
+        ]
       : [];
 
     return section;
@@ -412,10 +414,9 @@ export class TicketsService {
     );
 
     // NOTE: an empty task (no plan, or a plan run that had none) leaves only the changes
-    const sections: string[] = [
-      task,
-      ...this.toChangesSection(Constants.Tickets.REVIEW_CHANGES_HEADING, changes),
-    ].filter((section) => section);
+    const sections: string[] = [task, ...this.toChangesSection(changes)].filter(
+      (section) => section,
+    );
 
     const fixTask: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
 

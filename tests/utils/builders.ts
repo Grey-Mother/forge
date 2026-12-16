@@ -1,14 +1,11 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import {
-  CreateTicketInput,
-  TicketValues,
-  RunReport,
-} from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
-import { toSystemPrompt } from '../../src/helpers/utils';
+import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { TicketValues } from '../../src/servers/tickets/tickets.types';
+import { toSystemPrompt } from '../../src/helpers/utils';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 
@@ -86,7 +83,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
-// NOTE: the system prompt a run of this station gets for this ticket from this pipeline. The layout is the service's own, which its unit tests pin down; the ticket's values are mirrored here, with `changes` as the last plan_approval comment
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values are mirrored here
 export function buildSystemPrompt(
   pipeline: Pipeline,
   key: StationKey,

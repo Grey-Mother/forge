@@ -255,6 +255,8 @@ export const Prompts = {
     'Each advisor runs once, the same way, on your finished work. Read its advice and decide; it never blocks.',
   OUTPUT_STEP: 'Write your output.',
   STEP_SEPARATOR: '. ',
+  // NOTE: the number of the first step
+  FIRST_STEP: 1,
   WORKER_HEADING: '## You: the worker',
   CHECKS_HEADING: '## Checks',
   ADVISORS_HEADING: '## Advisors',

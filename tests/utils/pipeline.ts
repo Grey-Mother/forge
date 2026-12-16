@@ -1,8 +1,8 @@
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
-import { buildSystemPrompt } from './builders';
 import HttpStatusCodes from 'http-status-codes';
+import { buildSystemPrompt } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
 import githubFake from './github';

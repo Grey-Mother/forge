@@ -1,6 +1,6 @@
 import githubFake, { FakePullRequest, BOT_LOGIN, FakeBody, FakeRequest } from '../utils/github';
-import { Common, Headers } from '../../src/helpers/constants';
 import * as Types from '../../src/servers/tickets/tickets.types';
+import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';

@@ -3,10 +3,10 @@ import { createTicket, getPipeline, getSystemPrompt, getTicket } from '../utils/
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
+import { buildPipelineConfig, buildSystemPrompt } from '../utils/builders';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
-import { buildPipelineConfig, buildSystemPrompt } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
