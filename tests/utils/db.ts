@@ -104,6 +104,11 @@ class DB {
     await this.db.delete(runs).where(eq(runs.id, runId));
   }
 
+  // NOTE: leaves a run as the previous version ends it during a rollout: its runs row still open
+  async reopenRunRow(runId: string): Promise<void> {
+    await this.db.update(runs).set({ status: 'running', finished: null }).where(eq(runs.id, runId));
+  }
+
   // NOTE: a deleted ticket keeps its runs rows (GM-034) and no API deletes one, so tests delete them here
   async deleteRuns(ticketKeys: string[]): Promise<void> {
     await this.db

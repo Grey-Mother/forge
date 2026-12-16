@@ -540,4 +540,42 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
       created: expect.any(Number),
     });
   });
+
+  // NOTE: the previous version of forge ends a run without its runs row, which only the database can stage
+  it('should keep the status and end of a run its station ended, though its runs row was left open', async function () {
+    const { data: ended }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
+      status: 'succeeded',
+    });
+
+    await DB.reopenRunRow(run.id);
+
+    const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
+
+    const row: RunRow = await DB.getRunRow(run.id);
+    const modified: number = Date.parse(ended.modified);
+
+    expect({ status: deleted.status, body: deleted.data }).toEqual({
+      status: HttpStatusCodes.NO_CONTENT,
+      body: '',
+    });
+    expect(row).toEqual({
+      id: run.id,
+      ticket_id: null,
+      ticket_key: ticket.key,
+      name: run.name,
+      attempt: run.attempt,
+      status: 'succeeded',
+      job_name: null,
+      model: null,
+      input_tokens: null,
+      output_tokens: null,
+      reasoning_tokens: null,
+      cache_read_tokens: null,
+      cache_write_tokens: null,
+      cost_usd: null,
+      started: null,
+      finished: modified,
+      created: expect.any(Number),
+    });
+  });
 });

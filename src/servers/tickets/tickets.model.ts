@@ -664,14 +664,18 @@ export class TicketsModel {
     return filled;
   }
 
-  // NOTE: before a ticket is deleted: its open runs end failed now, so every runs row it leaves has an end
+  // NOTE: before a ticket is deleted, so every runs row it leaves has an end; an ended station keeps its own
   async finishRuns(ticketId: string): Promise<void> {
     const now: number = Date.now();
+    const hasEnded: SQL | undefined = inArray(stations.status, [...Types.ENDED_RUN_STATUSES]);
+    const status: SQL<string> = sql<string>`case when ${hasEnded} then ${stations.status} else 'failed' end`;
+    const finished: SQL<number> = sql<number>`case when ${hasEnded} then ${stations.modified} else ${now} end`;
 
     await this.db
       .update(runs)
-      .set({ status: 'failed', finished: now })
-      .where(and(eq(runs.ticket_id, ticketId), isNull(runs.finished)));
+      .set({ status, finished })
+      .from(stations)
+      .where(and(eq(stations.id, runs.id), eq(runs.ticket_id, ticketId), isNull(runs.finished)));
   }
 
   // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
