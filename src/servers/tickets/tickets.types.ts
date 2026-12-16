@@ -403,7 +403,10 @@ export interface RunInstructions {
 }
 
 // NOTE: what forge fills in a brief; a brief holds no other placeholder
-export type BriefValues = Record<(typeof Pipelines.BRIEF_PLACEHOLDERS)[number], string>;
+export type BriefValues = Record<(typeof Pipelines.RUN_PLACEHOLDERS)[number], string>;
+
+// NOTE: the ticket as a run's system prompt takes it: one text per ticket placeholder, empty when it has none
+export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 
 // NOTE: what a run starts from: a task, or the output document of the run it continues from
 export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {

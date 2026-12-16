@@ -382,6 +382,20 @@ describe('When loading the pipeline file', function () {
         config: expect.any(String),
       });
     });
+
+    it('should accept every placeholder forge fills, in a brief and in an agent prompt', async function () {
+      const text: string = [...Pipelines.RUN_PLACEHOLDERS, ...Pipelines.TICKET_PLACEHOLDERS]
+        .map((name) => `{${name}}`)
+        .join(' ');
+
+      const withPrompt: PipelineFile = { ...valid, briefs: { ...valid.briefs, work: text } };
+      const file: unknown = withAgent(withPrompt, 'planner', { system_prompt: text });
+      const path: string = await write(file);
+
+      await expect(pipelineService.load(path)).resolves.toMatchObject({
+        config: expect.any(String),
+      });
+    });
   });
 
   describe('When the file cannot be used', function () {
@@ -585,6 +599,12 @@ describe('When loading the pipeline file', function () {
         problem: 'agents.planner.system_prompt: is empty',
       },
       {
+        name: 'an agent whose prompt has a placeholder forge does not fill',
+        file: (valid) =>
+          withAgent(valid, 'planner', { system_prompt: 'Plan {title} into {plan_file}.' }),
+        problem: "agents.planner.system_prompt: placeholder '{plan_file}' is not one forge fills",
+      },
+      {
         name: 'a prompt that is a list of lines, not one text',
         file: (valid) => withAgent(valid, 'planner', { system_prompt: ['Plan it.'] }),
         problem: 'agents.planner.system_prompt: Invalid input: expected string, received array',
@@ -678,6 +698,21 @@ describe('When loading the pipeline file', function () {
             content: 'x'.repeat(Pipelines.MAX_SKILL_BYTES + 1),
           }),
         problem: 'skills.team_standards.content: is over 64 KB',
+      },
+      {
+        name: 'a station whose system prompt is over 200 KB, naming the station',
+        file: (valid) => {
+          const system_prompt: string = 'x'.repeat(Pipelines.MAX_PROMPT_BYTES / 3);
+          const agents: object = {
+            ...valid.agents,
+            builder: { ...valid.agents.builder, system_prompt },
+            simplifier: { ...valid.agents.simplifier, system_prompt },
+            standards: { ...valid.agents.standards, system_prompt },
+          };
+
+          return { ...valid, agents };
+        },
+        problem: 'stations.build: its prompt is over 200 KB',
       },
     ])('should refuse $name, naming the problem', async function ({ file, problem }) {
       const invalidFile: unknown = file(valid);

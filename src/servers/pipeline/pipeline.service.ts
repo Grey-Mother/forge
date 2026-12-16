@@ -1,7 +1,7 @@
 import { RISK_LEVELS, RiskLevel } from '../tickets/tickets.types';
-import { Pipelines } from '../../helpers/constants';
+import { NO_TICKET, Pipelines } from '../../helpers/constants';
+import { toSystemPrompt, isEmpty } from '../../helpers/utils';
 import { ZodSafeParseResult, core } from 'zod';
-import { isEmpty } from '../../helpers/utils';
 import * as Types from './pipeline.types';
 import { readFile } from 'fs/promises';
 import { createHash } from 'crypto';
@@ -24,6 +24,11 @@ export class PipelineService {
       .digest(Pipelines.CONFIG_ENCODING);
 
     const pipeline: Types.Pipeline = this.resolve(file, config);
+    const tooLong: string[] = pipeline.stations.flatMap((station) =>
+      this.checkSize(pipeline.briefs, station),
+    );
+
+    if (!isEmpty(tooLong)) this.fail(path, tooLong);
 
     this.pipeline = pipeline;
 
@@ -126,20 +131,30 @@ export class PipelineService {
   }
 
   private checkBrief(file: Types.PipelineFile, key: Types.BriefKey): string[] {
-    const brief: string = file.briefs[key];
-    const filled: boolean = this.hasText(brief);
-    const unknown: string[] = this.unknownPlaceholders(brief);
+    const problems: string[] = this.checkText(`briefs.${key}`, file.briefs[key]);
+
+    return problems;
+  }
+
+  // NOTE: a text forge fills: not empty, and no placeholder but the ones forge fills
+  private checkText(where: string, text: string): string[] {
+    const filled: boolean = this.hasText(text);
+    const unknown: string[] = this.unknownPlaceholders(text);
     const problems: string[] = [
-      ...(filled ? [] : [`briefs.${key}: is empty`]),
-      ...unknown.map((name) => `briefs.${key}: placeholder '{${name}}' is not one forge fills`),
+      ...(filled ? [] : [`${where}: is empty`]),
+      ...unknown.map((name) => `${where}: placeholder '{${name}}' is not one forge fills`),
     ];
 
     return problems;
   }
 
-  private unknownPlaceholders(brief: string): string[] {
-    const filled: Set<string> = new Set(Pipelines.BRIEF_PLACEHOLDERS);
-    const names: string[] = [...brief.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
+  private unknownPlaceholders(text: string): string[] {
+    const filled: Set<string> = new Set([
+      ...Pipelines.RUN_PLACEHOLDERS,
+      ...Pipelines.TICKET_PLACEHOLDERS,
+    ]);
+
+    const names: string[] = [...text.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
     const unknown: string[] = names.filter((name) => !filled.has(name));
     const once: string[] = this.unique(unknown);
 
@@ -147,8 +162,19 @@ export class PipelineService {
   }
 
   private checkPrompt(name: string, { system_prompt }: Types.FileAgent): string[] {
-    const filled: boolean = this.hasText(system_prompt);
-    const problems: string[] = filled ? [] : [`agents.${name}.system_prompt: is empty`];
+    const problems: string[] = this.checkText(`agents.${name}.system_prompt`, system_prompt);
+
+    return problems;
+  }
+
+  // NOTE: the station's system prompt as a run gets it, without a ticket, so a prompt too long never fails inside a pod
+  private checkSize(briefs: Types.PipelineBriefs, station: Types.PipelineStation): string[] {
+    const prompt: string = toSystemPrompt(briefs, station, NO_TICKET);
+    const fits: boolean = Buffer.byteLength(prompt) <= Pipelines.MAX_PROMPT_BYTES;
+    const limit: number = Pipelines.MAX_PROMPT_BYTES / Pipelines.BYTES_PER_KB;
+    const problems: string[] = fits
+      ? []
+      : [`stations.${station.key}: its prompt is over ${limit} KB`];
 
     return problems;
   }
