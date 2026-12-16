@@ -130,10 +130,16 @@ run_app_if_needed() {
 
   echo "ℹ️  Running container with .env file..."
 
+  # The image holds no pipeline file: the repo's one is mounted at a fixed path, which overrides
+  # .env's PIPELINE_CONFIG_PATH (a path on the host, or missing from an older .env).
+  local pipeline_path="/etc/forge/pipeline.yaml"
+
   docker run -d \
     --name "$APP_NAME" \
     --env-file "$ENV_FILE" \
+    --env PIPELINE_CONFIG_PATH="$pipeline_path" \
     --network host \
+    --volume "$BASE_DIR/../chart/forge/pipeline.yaml:$pipeline_path:ro" \
     "$DOCKER_IMAGE"
 
   if [ $? -eq 0 ]; then

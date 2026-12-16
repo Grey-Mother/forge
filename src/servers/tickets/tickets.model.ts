@@ -10,16 +10,17 @@ import {
 } from '../../integrations/postgres/postgres.definitions';
 import { arrayContains, notExists, inArray, desc, and, asc, eq, lt, ne, or } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
+import { getTableColumns, SQLWrapper, sql, SQL } from 'drizzle-orm';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { Database, Tickets, Runs } from '../../helpers/constants';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifact, isEmpty } from '../../helpers/utils';
+import { Database, Runs } from '../../helpers/constants';
 import { Artifact } from '../artifacts/artifacts.types';
 import { Postgres } from '../../integrations/postgres';
-import { SQLWrapper, sql, SQL } from 'drizzle-orm';
+import { Pipeline } from '../pipeline/pipeline.types';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
@@ -30,6 +31,15 @@ function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
 
   return where;
 }
+
+const { pipeline: _pipeline, ...ownColumns } = getTableColumns(tickets);
+
+// NOTE: a ticket without its pipeline copy, which is tens of KB: only the copy's config and version are read
+const ticketColumns = {
+  ...ownColumns,
+  pipeline_config: sql<string>`${tickets.pipeline}->>'config'`,
+  pipeline_version: sql<number>`(${tickets.pipeline}->>'version')::int`,
+};
 
 // NOTE: the station columns a run carries; `output` is read only where it is needed
 const runColumns = {
@@ -70,51 +80,60 @@ export class TicketsModel {
   }
 
   // NOTE: the key number comes from the sequence inside the insert, so a failed insert only leaves a gap
-  async create(input: Types.CreateTicketInput, user_id: string): Promise<Types.PipelineTicket> {
-    const { title, description, origin, risk }: Types.CreateTicketInput = input;
-    const { repositories, priority, dod, project_id }: Types.CreateTicketInput = input;
-    const { type = 'triage', tags = [] }: Types.CreateTicketInput = input;
-    const created: number = Date.now();
-    const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
+  async create(
+    input: Types.CreateTicketInput,
+    user_id: string,
+    pipeline: Pipeline,
+  ): Promise<Types.PipelineTicket> {
+    const values: NewTicketRow = this.toNewRow(input, user_id, pipeline);
 
-    const [row]: TicketRow[] = await this.db
+    const [row]: Types.TicketColumns[] = await this.db
       .insert(tickets)
-      .values({
-        id: randomUUID(),
-        key,
-        title,
-        description,
-        type,
-        status: 'ready',
-        origin,
-        risk_level: risk?.level,
-        risk_reason: risk?.reason,
-        repositories,
-        tags,
-        priority,
-        dod,
-        project_id,
-        pipeline_id: randomUUID(),
-        user_id,
-        station: 'intake',
-        auto_approve: false,
-        config_version: Tickets.CONFIG_VERSION,
-        created,
-        modified: created,
-      })
-      .returning();
+      .values(values)
+      .returning(ticketColumns);
 
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate: null }),
       stations: [],
+      copy: pipeline,
     };
 
     return ticket;
   }
 
+  // NOTE: a new ticket is ready at intake, stamped with the pipeline it will run
+  private toNewRow(
+    input: Types.CreateTicketInput,
+    user_id: string,
+    pipeline: Pipeline,
+  ): NewTicketRow {
+    const { risk, type = 'triage', tags = [], ...fields }: Types.CreateTicketInput = input;
+    const created: number = Date.now();
+    const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
+    const values: NewTicketRow = {
+      ...fields,
+      id: randomUUID(),
+      key,
+      type,
+      status: 'ready',
+      risk_level: risk?.level,
+      risk_reason: risk?.reason,
+      tags,
+      pipeline_id: randomUUID(),
+      user_id,
+      station: 'intake',
+      auto_approve: false,
+      pipeline,
+      created,
+      modified: created,
+    };
+
+    return values;
+  }
+
   async getById(ticketId: string): Promise<Types.Ticket | undefined> {
     const [row]: Pick<Types.CostedTicket, 'ticket' | 'cost_usd'>[] = await this.db
-      .select({ ticket: tickets, cost_usd: ticketCost })
+      .select({ ticket: ticketColumns, cost_usd: ticketCost })
       .from(tickets)
       .where(eq(tickets.id, ticketId));
 
@@ -137,20 +156,22 @@ export class TicketsModel {
   ): Promise<Types.PipelineTicket | undefined> {
     const lock: LockConfig = skipLocked ? { skipLocked } : {};
 
-    const [row]: TicketRow[] = await this.db
-      .select()
+    const [locked]: Types.LockedTicketColumns[] = await this.db
+      .select({ ...ticketColumns, pipeline: tickets.pipeline })
       .from(tickets)
       .where(eq(tickets.id, ticketId))
       .for('update', lock);
 
-    if (!row) return undefined;
+    if (!locked) return undefined;
 
+    const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate }),
       stations: runs,
+      copy,
     };
 
     return ticket;
@@ -163,6 +184,18 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
 
     return cost_usd;
+  }
+
+  // NOTE: the copy stamped on the ticket at submit; undefined when the ticket is gone
+  async getPipeline(ticketId: string): Promise<Pipeline | undefined> {
+    const [row]: Pick<TicketRow, 'pipeline'>[] = await this.db
+      .select({ pipeline: tickets.pipeline })
+      .from(tickets)
+      .where(eq(tickets.id, ticketId));
+
+    const pipeline: Pipeline | undefined = row?.pipeline;
+
+    return pipeline;
   }
 
   private async getOpenGate(ticketId: string): Promise<GateRow | null> {
@@ -212,7 +245,7 @@ export class TicketsModel {
 
     const rows: Types.CountedTicket[] = await this.db
       .select({
-        ticket: tickets,
+        ticket: ticketColumns,
         gate: gates,
         cost_usd: ticketCost,
         total: sql<number>`count(*) over()`.mapWith(Number),
@@ -281,11 +314,11 @@ export class TicketsModel {
   ): Promise<Types.Ticket> {
     const { status, station }: Types.TicketState = state;
 
-    const [row]: TicketRow[] = await this.db
+    const [row]: Types.TicketColumns[] = await this.db
       .update(tickets)
       .set({ status, station, modified: Date.now() })
       .where(eq(tickets.id, ticketId))
-      .returning();
+      .returning(ticketColumns);
 
     const gate: GateRow | null = await this.getOpenGate(ticketId);
     const pulls: PullRequestRow[] = await this.listPullRequests(ticketId);
@@ -790,6 +823,21 @@ export class TicketsModel {
     return gate;
   }
 
+  // NOTE: the ticket's pipeline id, with the config and version of its copy
+  private toPipelineRef({
+    pipeline_id,
+    pipeline_config,
+    pipeline_version,
+  }: Types.TicketColumns): Types.TicketPipeline {
+    const pipeline: Types.TicketPipeline = {
+      id: pipeline_id,
+      config: pipeline_config,
+      version: pipeline_version,
+    };
+
+    return pipeline;
+  }
+
   private toTicket(
     row: Types.CostedTicket,
     runs: Types.Run[],
@@ -844,7 +892,9 @@ export class TicketsModel {
 
   private toFields({ ticket, gate }: Types.TicketWithGate): Types.TicketFields {
     const {
-      config_version,
+      pipeline_version: _version,
+      pipeline_config: _config,
+      pipeline_id: _id,
       risk_reason,
       project_id,
       risk_level,
@@ -852,14 +902,15 @@ export class TicketsModel {
       modified,
       created,
       ...rest
-    }: TicketRow = ticket;
+    }: Types.TicketColumns = ticket;
 
     const openGate: Types.OpenGate | undefined = this.toOpenGate(gate);
+    const pipeline: Types.TicketPipeline = this.toPipelineRef(ticket);
 
     const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({
       ...rest,
       ...(openGate && { gate: openGate }),
-      ...(config_version && { config_version }),
+      pipeline,
       ...(risk_level && {
         risk: { level: risk_level, ...(risk_reason && { reason: risk_reason }) },
       }),

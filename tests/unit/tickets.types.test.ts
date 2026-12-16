@@ -1,5 +1,6 @@
 import { StationRequested, stationRequestedSchema } from '../../src/servers/tickets/tickets.types';
 import { Ticket, createTicketSchema, ticketSchema } from '../../src/servers/tickets/tickets.types';
+import { buildPipelineConfig } from '../utils/builders';
 import { randomUUID } from 'crypto';
 
 const now: string = '2026-12-08T10:15:00.000Z';
@@ -14,7 +15,7 @@ const valid: Ticket = {
   repositories: [],
   tags: [],
   dod: [],
-  pipeline_id: randomUUID(),
+  pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
   user_id: 'user-123',
   station: 'plan',
   stations: [],
@@ -56,7 +57,7 @@ describe('ticketSchema', function () {
           modified: now,
         },
       ],
-      config_version: 3,
+      pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
     };
 
     expect(ticketSchema.parse(full)).toEqual(full);
@@ -103,7 +104,7 @@ describe('createTicketSchema', function () {
     ['a missing origin', { ...input, origin: undefined }],
     ['missing repositories', { ...input, repositories: undefined }],
     ['a missing dod', { ...input, dod: undefined }],
-    ['a read-only field', { ...input, pipeline_id: valid.pipeline_id }],
+    ['a read-only field', { ...input, pipeline: valid.pipeline }],
     ['a user_id', { ...input, user_id: valid.user_id }],
   ])('should reject %s', function (_label, input) {
     expect(createTicketSchema.safeParse(input).success).toBe(false);

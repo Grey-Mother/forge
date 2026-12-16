@@ -2,13 +2,12 @@ import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tick
 import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
-import { codeResultOf, createTicket, getTicket, inReview } from '../utils/pipeline';
-import { newPullRequest, PullRequestRef, reviewResultOf } from '../utils/pipeline';
-import { atPlanApproval, openGateOf, shownPullRequestOf } from '../utils/pipeline';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { buildAgentArtifact } from '../utils/builders';
+import * as PipelineUtils from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { randomUUID as uuid } from 'crypto';
@@ -567,12 +566,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 describe('When a run reports artifacts as the pipeline moves its ticket', function () {
   let headers: Record<string, string>;
   let input: CreateArtifactInput;
-  let pull: PullRequestRef;
+  let pull: PipelineUtils.PullRequestRef;
   let saved: Artifact;
 
   // NOTE: a succeeded build run's report that opened the pull request and made the artifact
-  function codeReportOf(opened: PullRequestRef, made: CreateArtifactInput): object {
-    const result: Record<string, unknown> = { ...codeResultOf([opened]), artifacts: [made] };
+  function codeReportOf(opened: PipelineUtils.PullRequestRef, made: CreateArtifactInput): object {
+    const result: Record<string, unknown> = {
+      ...PipelineUtils.codeResultOf([opened]),
+      artifacts: [made],
+    };
+
     const report: object = { status: 'succeeded', result };
 
     return report;
@@ -620,11 +623,11 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     input = buildArtifactInput();
     saved = buildAgentArtifact(input);
-    pull = newPullRequest();
+    pull = PipelineUtils.newPullRequest();
   });
 
   it('should save the artifacts and the pull requests of a build run, and move the ticket on', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await PipelineUtils.createTicket('R0');
     const [run]: StationRecord[] = created.stations;
     const report: object = codeReportOf(pull, input);
     const review: StationRecord = {
@@ -646,13 +649,13 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       ...created,
       station: 'review',
       stations: [{ ...run, status: 'succeeded' }, review],
-      pull_requests: [shownPullRequestOf(pull)],
+      pull_requests: [PipelineUtils.shownPullRequestOf(pull)],
       artifacts: [saved],
       modified: expect.any(String),
     });
 
     const result: Record<string, unknown> = {
-      ...codeResultOf([pull]),
+      ...PipelineUtils.codeResultOf([pull]),
       artifacts: [itemOf(artifact)],
     };
 
@@ -663,19 +666,21 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
   });
 
   it('should keep result.artifacts, each with its id, in the output document the next run reads', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await PipelineUtils.createTicket('R0');
     const [run]: StationRecord[] = created.stations;
     const report: object = codeReportOf(pull, input);
 
     await API.reportRun(created.id, run.id, report);
 
-    const { stations, artifacts }: Ticket = await getTicket(created.id);
+    const { stations, artifacts }: Ticket = await PipelineUtils.getTicket(created.id);
     const [, review]: StationRecord[] = stations;
     const [artifact]: Artifact[] = artifacts;
+    const reviewStation: RunInstructions = await PipelineUtils.getRunInstructions('review');
     const result: Record<string, unknown> = {
-      ...codeResultOf([pull]),
+      ...PipelineUtils.codeResultOf([pull]),
       artifacts: [itemOf(artifact)],
     };
+
     const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
       created.id,
       review.id,
@@ -683,13 +688,13 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 
     expect({ status, body }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { status: 'succeeded', result },
+      body: { status: 'succeeded', result, instructions: reviewStation },
     });
   });
 
   it('should save no artifact and no link for a report on a cancelled ticket', async function () {
-    const waiting: Ticket = await atPlanApproval();
-    const gate: OpenGate = openGateOf(waiting);
+    const waiting: Ticket = await PipelineUtils.atPlanApproval();
+    const gate: OpenGate = PipelineUtils.openGateOf(waiting);
     const [run]: StationRecord[] = waiting.stations;
     const report: Record<string, unknown> = buildRunReport('failed', [input]);
 
@@ -725,14 +730,14 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
   });
 
   it('should save the artifacts of a run that ends after its ticket is done, and keep the ticket done', async function () {
-    const reviewing: Ticket = await inReview([pull]);
+    const reviewing: Ticket = await PipelineUtils.inReview([pull]);
     const event: string = pullRequestEvent(pull, 'octocat');
 
     await deliver(event);
 
-    const done: Ticket = await getTicket(reviewing.id);
+    const done: Ticket = await PipelineUtils.getTicket(reviewing.id);
     const run: StationRecord = done.stations[done.stations.length - 1];
-    const reviews: Record<string, unknown> = reviewResultOf([pull]);
+    const reviews: Record<string, unknown> = PipelineUtils.reviewResultOf([pull]);
     const report: object = { status: 'succeeded', result: { ...reviews, artifacts: [input] } };
     const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
       done.id,
@@ -819,6 +824,7 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
+    const planStation: RunInstructions = await PipelineUtils.getRunInstructions('plan');
     const prompt: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id, sent);
     const reported: AxiosResponse<RunResource> = await API.reportRun(
       ticket.id,
@@ -829,7 +835,7 @@ describe('When a run route is called without a request id', function () {
 
     expect({ status: prompt.status, body: prompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task: expect.any(String) },
+      body: { task: expect.any(String), instructions: planStation },
     });
 
     expect({ status: reported.status, body: reported.data }).toEqual({

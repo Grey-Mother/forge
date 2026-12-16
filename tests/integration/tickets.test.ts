@@ -1,8 +1,10 @@
 import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import { deleteTickets } from '../utils/teardown';
+import { getPipeline } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
@@ -22,6 +24,7 @@ describe('POST /v1/tickets', function () {
   let ticketInput: CreateTicketInput;
   let headers: Record<string, string>;
   let userId: string;
+  let pipeline: Pipeline;
 
   beforeAll(async function () {
     ticketInput = {
@@ -31,6 +34,8 @@ describe('POST /v1/tickets', function () {
       repositories: ['Grey-Mother/forge'],
       dod: ['The flag is removed from the code and the config'],
     };
+
+    pipeline = await getPipeline();
 
     await listener.start();
   });
@@ -62,7 +67,11 @@ describe('POST /v1/tickets', function () {
         type: 'triage',
         status: 'in_progress',
         tags: [],
-        pipeline_id: expect.stringMatching(UUID_PATTERN),
+        pipeline: {
+          id: expect.stringMatching(UUID_PATTERN),
+          config: pipeline.config,
+          version: pipeline.version,
+        },
         user_id: userId,
         station: 'plan',
         stations: [
@@ -76,7 +85,6 @@ describe('POST /v1/tickets', function () {
         pull_requests: [],
         artifacts: [],
         auto_approve: false,
-        config_version: 1,
         cost_usd: 0,
         created: expect.any(String),
         modified: expect.any(String),
@@ -234,8 +242,8 @@ describe('POST /v1/tickets', function () {
       },
       {
         name: 'a read-only field',
-        change: { pipeline_id: uuid() },
-        description: `["body should NOT have additional properties 'pipeline_id'"]`,
+        change: { pipeline: { id: uuid() } },
+        description: `["body should NOT have additional properties 'pipeline'"]`,
       },
       {
         name: 'a user_id in the body',

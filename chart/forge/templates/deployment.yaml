@@ -17,9 +17,15 @@ spec:
         {{- with omit .Values.podLabels "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations (not .Values.pipeline.existingConfigMap) }}
       annotations:
+        {{- /* Restarts the pods when the chart's pipeline.yaml changes: Forge reads it only at startup. */}}
+        {{- if not .Values.pipeline.existingConfigMap }}
+        checksum/pipeline: {{ .Files.Get "pipeline.yaml" | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -59,6 +65,16 @@ spec:
             timeoutSeconds: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+          # One file, not the folder, so nothing else of /etc/forge is hidden.
+          volumeMounts:
+            - name: pipeline
+              mountPath: {{ include "forge.pipelinePath" . }}
+              subPath: pipeline.yaml
+              readOnly: true
+      volumes:
+        - name: pipeline
+          configMap:
+            name: {{ include "forge.pipelineConfigMap" . }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -10,8 +10,13 @@ info:
     done. An artifact is a reference to a resource, such as a plan or a design: Forge stores its URL,
     not its content. Use this API to manage tickets and artifacts.
 
-    Every ticket, gate and artifact request needs an `X-Request-Id` header, which is used to follow
-    the request in the logs. Ticket and artifact requests and a gate decision also need `X-User-Id`,
+    The pipeline is what runs at each station and where a person decides: the agents with their
+    prompts and skills, the checks and advisors of every station, and the gates each risk level
+    opens. Forge loads it from one file at startup and never changes it. A ticket keeps the pipeline
+    it was created under.
+
+    Every ticket, pipeline, gate and artifact request needs an `X-Request-Id` header, which is used to follow
+    the request in the logs. Ticket, pipeline and artifact requests and a gate decision also need `X-User-Id`,
     the user who makes the request: any non-empty string; an agent sends `*`. Reading a gate needs no
     `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too,
     and take no `X-User-Id`. The GitHub hook uses `X-GitHub-Delivery` as its request id and is
@@ -131,12 +136,14 @@ paths:
                     priority: medium
                     dod: [The flag is removed from the code and the config]
                     project_id: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
-                    pipeline_id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+                    pipeline:
+                      id: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+                      config: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
+                      version: 1
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
                     pull_requests: []
                     auto_approve: false
-                    config_version: 1
                     created: '2026-12-08T10:15:00.000Z'
                     modified: '2026-12-08T10:15:00.000Z'
         '400':
@@ -304,8 +311,11 @@ paths:
         Called by the agent pod before the agent starts. A plan run gets a task built from the ticket.
         A build run gets the output document of the ticket's latest succeeded plan run, or the same task
         when the ticket skipped plan (R0). A review run gets the output document of the latest
-        succeeded build run, and 404 when there is none. A run that has ended, or a run of a cancelled
-        ticket, has no prompt: 404, so a stale pod does not start work.
+        succeeded build run, and 404 when there is none. Every prompt also carries `instructions`: the
+        run's plan compiled from the ticket's pipeline, each agent's system prompt followed by its
+        role's brief, without the checks and advisors that are off. A run
+        that has ended, or a run of a cancelled ticket, has no prompt: 404, so a stale pod does not
+        start work.
       tags:
         - Tickets
       parameters:
@@ -396,6 +406,27 @@ paths:
           $ref: '#/components/responses/InternalServerError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/pipeline:
+    get:
+      operationId: getPipeline
+      summary: Get the pipeline
+      description: >-
+        The pipeline Forge loaded at startup, resolved: the stations in the order a ticket goes
+        through them, each with its worker, checks and advisors, and the gates between them. Read
+        only: the pipeline changes through its file and a rollout. New tickets are created under it.
+      tags:
+        - Pipeline
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Pipeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
   /v1/gates/{id}:
     get:
@@ -812,6 +843,21 @@ components:
               summary: A plan run, or the build run of an R0 ticket that skipped plan, gets a task built from the ticket
               value:
                 task: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
+                instructions:
+                  station: plan
+                  max_rounds: 2
+                  work:
+                    name: planner
+                    title: Plan agent
+                    description: Turns the ticket into an implementation plan
+                    skills: []
+                    system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization.\n\n## Your place in this run\nYou are the worker of the plan station. Your task is in your first message."
+                  checks:
+                    - name: dod_scope_checker
+                      title: DoD & scope checker
+                      description: Checks the plan against the ticket's done criteria and scope
+                      skills: []
+                      system_prompt: "You check an implementation plan against its ticket on two things only.\n\n## Your place in this run\nThe plan station runs 1 check(s) at the same time, each on its own concern: stay on yours."
             buildRun:
               summary: >-
                 The plan run's output document, given to the build run; each `result.artifacts` item
@@ -849,6 +895,110 @@ components:
                   errors: 0
                 started_at: '2026-12-08T10:15:00Z'
                 finished_at: '2026-12-08T10:21:34Z'
+                instructions:
+                  station: build
+                  max_rounds: 2
+                  work:
+                    name: builder
+                    title: Build agent
+                    description: Implements the approved plan and opens the pull requests
+                    skills:
+                      - name: team_standards
+                        description: The team's 23 coding rules
+                        content: "## Team standards\n\nThey apply to new and changed lines only."
+                    system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent.\n\n## Your place in this run\nYou are the worker of the build station. Your task is in your first message."
+
+    Pipeline:
+      description: The pipeline, resolved
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Pipeline'
+          example:
+            version: 1
+            defaults:
+              max_attempts: 2
+              max_rounds: 2
+            briefs:
+              work: "## Your place in this run\nYou are the worker of the {station} station."
+              rework: "## When checks ask for changes\nChecks review your work, for up to {max_rounds} rounds."
+              check: "## Your place in this run\nThe {station} station runs {check_count} check(s) at the same time, each on its own concern: stay on yours."
+              advise: "## Your place in this run\nYou advise the {station} station."
+            stations:
+              - key: plan
+                max_rounds: 2
+                work:
+                  name: planner
+                  title: Plan agent
+                  description: Turns the ticket into an implementation plan
+                  system_prompt: "# Planning agent: standing instructions\n\nYou are a software architect for our organization."
+                  skills: []
+                checks:
+                  - name: dod_scope_checker
+                    title: DoD & scope checker
+                    description: Checks the plan against the ticket's done criteria and scope
+                    system_prompt: You check an implementation plan against its ticket on two things only.
+                    skills: []
+                    enabled: true
+                advisors:
+                  - name: cost_estimator
+                    title: Cost estimator
+                    description: Estimates what the plan costs the factory to deliver
+                    system_prompt: You estimate what it will cost the factory to deliver this plan.
+                    skills: []
+                    enabled: true
+              - key: build
+                max_rounds: 2
+                work:
+                  name: builder
+                  title: Build agent
+                  description: Implements the approved plan and opens the pull requests
+                  system_prompt: "# Coding agent: standing instructions\n\nYou are an autonomous coding agent."
+                  skills:
+                    - name: team_standards
+                      description: The team's 23 coding rules
+                      content: "## Team standards\n\nThey apply to new and changed lines only."
+                checks:
+                  - name: simplifier
+                    title: Simplifier
+                    description: Finds what can be deleted or made simpler without changing behaviour
+                    system_prompt: You are the simplifier. The change works and its tests pass.
+                    skills: []
+                    enabled: false
+              - key: review
+                max_rounds: 1
+                work:
+                  name: reviewer
+                  title: Review agent
+                  description: Reviews the pull requests and posts the review on GitHub
+                  system_prompt: "# Review agent: standing instructions\n\nYou are a code reviewer for our organization."
+                  skills: []
+              - key: deploy
+                max_rounds: 2
+                work:
+                  name: promoter
+                  title: Deploy agent
+                  description: Placeholder until forge runs the deploy station
+                  system_prompt: You are the deploy agent.
+                  skills: []
+            gates:
+              - name: plan_approval
+                title: Approve plan
+                after: plan
+              - name: code_review
+                title: Check and merge
+                after: review
+            risks:
+              R0:
+                skip: [plan]
+                gates: []
+              R1:
+                gates: [code_review]
+              R2:
+                gates: [plan_approval, code_review]
+              R3:
+                gates: [plan_approval, code_review]
+            config: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
 
     DecidedGate:
       description: The gate with its decision; its ticket has moved on
@@ -1126,7 +1276,7 @@ components:
         - repositories
         - tags
         - dod
-        - pipeline_id
+        - pipeline
         - user_id
         - station
         - pull_requests
@@ -1186,11 +1336,8 @@ components:
           type: string
           format: uuid
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
-        pipeline_id:
-          type: string
-          format: uuid
-          description: The ticket's pipeline, created with the ticket
-          example: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+        pipeline:
+          $ref: '#/components/schemas/TicketPipeline'
         user_id:
           type: string
           description: The ticket owner
@@ -1212,10 +1359,6 @@ components:
           type: boolean
           description: Whether gates can pass without a person
           example: false
-        config_version:
-          type: integer
-          description: The config version pinned at submit; left out until the factory starts
-          example: 3
         cost_usd:
           type: number
           minimum: 0
@@ -1822,24 +1965,378 @@ components:
       description: >-
         A task built from the ticket (plan runs, and build runs of a ticket that skipped plan), or the
         output document of the run this run continues from, as that run reported it, with the `id` of
-        each artifact on its `result.artifacts` item.
+        each artifact on its `result.artifacts` item. Both carry `instructions`.
       anyOf:
         - $ref: '#/components/schemas/PlanRunPrompt'
         - type: object
-          description: An output document
+          description: An output document, plus `instructions`
+          required:
+            - instructions
+          properties:
+            instructions:
+              $ref: '#/components/schemas/RunInstructions'
           additionalProperties: true
 
     PlanRunPrompt:
       type: object
       required:
         - task
+        - instructions
       properties:
+        instructions:
+          $ref: '#/components/schemas/RunInstructions'
         task:
           type: string
           description: >-
             Markdown built from the ticket's title, description and done criteria, and the comment of
             the last plan's changes_requested decision
           example: "# Remove the legacy checkout flag\n\nThe flag has been fully rolled out since March.\n\n## Done when\n\n- The flag is removed"
+      additionalProperties: false
+
+    RunInstructions:
+      type: object
+      description: >-
+        The run's plan, compiled from the ticket's pipeline: its station's worker, and the checks and
+        advisors that are on (one that is off is left out, and so is an empty list). Each agent's
+        `system_prompt` is its own system prompt, a blank line, then its role's brief with
+        `{station}`, `{max_rounds}` and `{check_count}` (the checks that are on) filled in; the
+        worker's also gets the `rework` brief when the station has a check on and more than one
+        round. It is finished: no placeholder is left for the agent.
+      required:
+        - station
+        - max_rounds
+        - work
+      properties:
+        station:
+          $ref: '#/components/schemas/PipelineStationKey'
+        max_rounds:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: The check-and-fix rounds of the run
+          example: 2
+        work:
+          $ref: '#/components/schemas/PipelineAgent'
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineAgent'
+        advisors:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineAgent'
+      additionalProperties: false
+
+    TicketPipeline:
+      type: object
+      description: >-
+        The ticket's pipeline. `config` and `version` are those of the pipeline file the ticket was
+        created under, read from the copy stamped on it.
+      required:
+        - id
+        - config
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The ticket's pipeline, created with the ticket
+          example: 0b8e3a52-6f1d-4c58-8a0e-5b7c2a9d1e44
+        config:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: The sha256 of the pipeline file
+          example: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
+        version:
+          type: integer
+          description: The version of the pipeline file's shape
+          example: 1
+      additionalProperties: false
+
+    Pipeline:
+      type: object
+      description: >-
+        A pipeline in its resolved form: every station carries its agents whole, and each station's
+        `max_rounds` is set.
+      required:
+        - version
+        - defaults
+        - briefs
+        - stations
+        - gates
+        - risks
+        - config
+      properties:
+        version:
+          type: integer
+          enum: [1]
+          description: The version of the pipeline file's shape
+          example: 1
+        defaults:
+          $ref: '#/components/schemas/PipelineDefaults'
+        briefs:
+          $ref: '#/components/schemas/PipelineBriefs'
+        stations:
+          type: array
+          description: The stations in the order a ticket goes through them
+          minItems: 4
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/PipelineStation'
+        gates:
+          type: array
+          description: Where a person decides
+          items:
+            $ref: '#/components/schemas/PipelineGate'
+        risks:
+          type: object
+          description: The path of each risk level; a ticket with no risk takes R3's
+          required: [R0, R1, R2, R3]
+          properties:
+            R0:
+              $ref: '#/components/schemas/PipelineRisk'
+            R1:
+              $ref: '#/components/schemas/PipelineRisk'
+            R2:
+              $ref: '#/components/schemas/PipelineRisk'
+            R3:
+              $ref: '#/components/schemas/PipelineRisk'
+          additionalProperties: false
+        config:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: The sha256 of the pipeline file this was resolved from
+          example: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
+      additionalProperties: false
+
+    PipelineDefaults:
+      type: object
+      required:
+        - max_attempts
+        - max_rounds
+      properties:
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: The runs of a station before Forge stops retrying it
+          example: 2
+        max_rounds:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: The check-and-fix rounds inside one run, unless the station sets its own
+          example: 2
+        model:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
+          description: The model of an agent that names none; left out, the deployment's default runs
+          example: claude-sonnet-5-5
+      additionalProperties: false
+
+    PipelineStationKey:
+      type: string
+      enum: [plan, build, review, deploy]
+      example: build
+
+    PipelineStation:
+      type: object
+      description: >-
+        One loop: the worker produces the station's output, every check examines it and its
+        findings go back to the worker, at most `max_rounds` rounds. Advisors examine it too and
+        never block.
+      required:
+        - key
+        - max_rounds
+        - work
+      properties:
+        key:
+          $ref: '#/components/schemas/PipelineStationKey'
+        max_rounds:
+          type: integer
+          minimum: 1
+          maximum: 5
+          example: 2
+        work:
+          $ref: '#/components/schemas/PipelineAgent'
+        checks:
+          type: array
+          description: In the order the file lists them; left out when the station has none
+          items:
+            $ref: '#/components/schemas/PipelineCheck'
+        advisors:
+          type: array
+          description: In the order the file lists them; left out when the station has none
+          items:
+            $ref: '#/components/schemas/PipelineCheck'
+      additionalProperties: false
+
+    PipelineBriefs:
+      type: object
+      description: >-
+        What tells an agent its role in a run, added after its `system_prompt` in a run's
+        `instructions`: `work` for the worker, and `rework` after it when the station has a check on
+        and more than one round; `check` for a check; `advise` for an advisor. Forge
+        fills `{station}`, `{max_rounds}` and `{check_count}`, the only placeholders a brief may hold:
+        forge refuses to start on any other, so a run's system prompt is finished. The agent engine
+        hands over the task, the report, the work and the findings in each session's messages.
+      required:
+        - work
+        - rework
+        - check
+        - advise
+      properties:
+        work:
+          type: string
+          example: "## Your place in this run\nYou are the worker of the {station} station."
+        rework:
+          type: string
+          example: "## When checks ask for changes\nChecks review your work, for up to {max_rounds} rounds."
+        check:
+          type: string
+          example: "## Your place in this run\nThe {station} station runs {check_count} check(s) at the same time, each on its own concern: stay on yours."
+        advise:
+          type: string
+          example: "## Your place in this run\nYou advise the {station} station."
+      additionalProperties: false
+
+    PipelineAgent:
+      type: object
+      required:
+        - name
+        - title
+        - description
+        - system_prompt
+        - skills
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+          example: standards
+        title:
+          type: string
+          description: The name a person sees
+          example: Standards checker
+        description:
+          type: string
+          example: Checks the diff against the team standards
+        model:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
+          description: >-
+            The agent's model, or the pipeline's default; left out when neither is set, and the
+            deployment's default runs
+          example: claude-haiku-5-5
+        system_prompt:
+          type: string
+          example: You check the diff against the team standards, and nothing else.
+        skills:
+          type: array
+          description: The skills the agent can install and call
+          items:
+            $ref: '#/components/schemas/PipelineSkill'
+      additionalProperties: false
+
+    PipelineCheck:
+      type: object
+      description: An agent as a station's check or advisor, with whether it runs
+      required:
+        - name
+        - title
+        - description
+        - system_prompt
+        - skills
+        - enabled
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+          example: standards
+        title:
+          type: string
+          description: The name a person sees
+          example: Standards checker
+        description:
+          type: string
+          example: Checks the diff against the team standards
+        model:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
+          description: >-
+            The agent's model, or the pipeline's default; left out when neither is set, and the
+            deployment's default runs
+          example: claude-haiku-5-5
+        system_prompt:
+          type: string
+          example: You check the diff against the team standards, and nothing else.
+        skills:
+          type: array
+          description: The skills the agent can install and call
+          items:
+            $ref: '#/components/schemas/PipelineSkill'
+        enabled:
+          type: boolean
+          description: false when the station switched it off; it keeps its place and does not run
+          example: true
+      additionalProperties: false
+
+    PipelineSkill:
+      type: object
+      required:
+        - name
+        - description
+        - content
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+          example: team_standards
+        description:
+          type: string
+          example: The team's 23 coding rules
+        content:
+          type: string
+          description: At most 64 KB
+          example: "## Team standards\n\nThey apply to new and changed lines only."
+      additionalProperties: false
+
+    PipelineGate:
+      type: object
+      description: A gate opens after its station succeeds, when the ticket's risk lists it
+      required:
+        - name
+        - title
+        - after
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
+          example: plan_approval
+        title:
+          type: string
+          description: The name a person sees
+          example: Approve plan
+        after:
+          $ref: '#/components/schemas/PipelineStationKey'
+      additionalProperties: false
+
+    PipelineRisk:
+      type: object
+      required:
+        - gates
+      properties:
+        skip:
+          type: array
+          description: The stations a ticket of this risk skips; left out when it skips none
+          items:
+            $ref: '#/components/schemas/PipelineStationKey'
+          example: [plan]
+        gates:
+          type: array
+          description: The names of the gates that open for a ticket of this risk
+          items:
+            type: string
+          example: [code_review]
       additionalProperties: false
 
     GitHubEvent:

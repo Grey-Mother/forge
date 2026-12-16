@@ -1,4 +1,5 @@
 import { closeClients, register } from '../../src/helpers/graceful-shutdown';
+import { logger } from '../../src/helpers/logger';
 import { exit } from '../../src/helpers/utils';
 import { vi } from 'vitest';
 
@@ -6,6 +7,7 @@ const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };
 const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
 const server = { on: vi.fn(), listen: vi.fn() };
 const orchestrator = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
+const pipelineService = { load: vi.fn() };
 
 // function, not an arrow: index.ts calls it with `new`.
 vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
@@ -22,13 +24,20 @@ vi.mock('../../src/servers/tickets/tickets.service', () => ({
     return orchestrator;
   }),
 }));
+vi.mock('../../src/servers/pipeline/pipeline.service', () => ({
+  PipelineService: vi.fn(function () {
+    return pipelineService;
+  }),
+}));
 vi.mock('../../src/app', () => ({ createApplication: vi.fn(() => ({ callback: vi.fn() })) }));
 vi.mock('../../src/helpers/graceful-shutdown', () => ({
   register: vi.fn(),
   closeClients: vi.fn(),
 }));
 vi.mock('../../src/helpers/utils', () => ({ exit: vi.fn() }));
-vi.mock('../../src/helpers/env', () => ({ env: { PORT: 4500 } }));
+vi.mock('../../src/helpers/env', () => ({
+  env: { PORT: 4500, PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml' },
+}));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -51,6 +60,7 @@ describe('When booting the server', function () {
 
     await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
 
+    expect(pipelineService.load).toHaveBeenCalledExactlyOnceWith('/etc/forge/pipeline.yaml');
     expect(producer.connect).toHaveBeenCalledTimes(1);
     expect(orchestrator.startSweep).toHaveBeenCalledTimes(1);
     expect(register).toHaveBeenCalledWith(
@@ -69,5 +79,22 @@ describe('When booting the server', function () {
     expect(closeClients).toHaveBeenCalledWith([Pg, producer]);
     expect(server.listen).not.toHaveBeenCalled();
     expect(orchestrator.startSweep).not.toHaveBeenCalled();
+  });
+
+  it('should log the problems and exit with code 1 when the pipeline file is invalid, before connecting', async function () {
+    const err: Error = new Error(
+      "Invalid pipeline config '/etc/forge/pipeline.yaml':\n- version: Invalid input: expected 1\n- stations.build: agent 'ghost' is not defined",
+    );
+
+    pipelineService.load.mockRejectedValueOnce(err);
+
+    await boot();
+
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+    expect(logger.error).toHaveBeenCalledWith({ err }, expect.any(String));
+    expect(Pg.init).not.toHaveBeenCalled();
+    expect(producer.connect).not.toHaveBeenCalled();
+    expect(server.listen).not.toHaveBeenCalled();
   });
 });

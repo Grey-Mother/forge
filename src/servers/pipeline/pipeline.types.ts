@@ -1,0 +1,127 @@
+import { RISK_LEVELS, RiskLevel } from '../tickets/tickets.types';
+import { Pipelines } from '../../helpers/constants';
+import { z } from 'zod';
+
+// NOTE: the stations of a pipeline, in the order a ticket goes through them; the order is forge's code
+export const STATION_KEYS = ['plan', 'build', 'review', 'deploy'] as const;
+
+export type StationKey = (typeof STATION_KEYS)[number];
+
+// NOTE: the briefs that tell an agent its role in the run: the worker's (and its rework, when checks can send work back), a check's and an advisor's
+export const BRIEF_KEYS = ['work', 'rework', 'check', 'advise'] as const;
+
+export type BriefKey = (typeof BRIEF_KEYS)[number];
+
+// NOTE: no OpenAPI contract covers the file, so its rules are here; every object is strict
+const nameSchema = z.string().regex(Pipelines.NAME, 'is not snake_case');
+const modelSchema = z.string().regex(Pipelines.MODEL, 'is not a model name');
+const limitSchema = z.number().int().min(Pipelines.MIN_LIMIT).max(Pipelines.MAX_LIMIT);
+
+const fileAgentSchema = z
+  .object({
+    title: z.string().min(1),
+    description: z.string(),
+    model: modelSchema.optional(),
+    skills: z.array(z.string()).optional(),
+    system_prompt: z.string(),
+  })
+  .strict();
+
+const fileSkillSchema = z
+  .object({
+    description: z.string(),
+    content: z.string(),
+  })
+  .strict();
+
+const fileStationSchema = z
+  .object({
+    work: z.string(),
+    checks: z.array(z.string()).optional(),
+    advisors: z.array(z.string()).optional(),
+    off: z.array(z.string()).optional(),
+    max_rounds: limitSchema.optional(),
+  })
+  .strict();
+
+const fileGateSchema = z.object({ title: z.string().min(1), after: z.enum(STATION_KEYS) }).strict();
+
+const riskSchema = z
+  .object({ skip: z.array(z.enum(STATION_KEYS)).optional(), gates: z.array(z.string()) })
+  .strict();
+
+const briefsSchema = z
+  .object({ work: z.string(), rework: z.string(), check: z.string(), advise: z.string() })
+  .strict();
+
+const defaultsSchema = z
+  .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
+  .strict();
+
+// NOTE: pipeline.yaml as it is written; its texts and what its names point at are checked after it parses
+export const pipelineFileSchema = z
+  .object({
+    version: z.literal(Pipelines.VERSION),
+    defaults: defaultsSchema,
+    briefs: briefsSchema,
+    agents: z.record(nameSchema, fileAgentSchema),
+    skills: z.record(nameSchema, fileSkillSchema),
+    stations: z.record(z.enum(STATION_KEYS), fileStationSchema),
+    gates: z.record(nameSchema, fileGateSchema),
+    risks: z.record(z.enum(RISK_LEVELS), riskSchema),
+  })
+  .strict();
+
+export type PipelineFile = z.infer<typeof pipelineFileSchema>;
+export type FileAgent = z.infer<typeof fileAgentSchema>;
+export type FileSkill = z.infer<typeof fileSkillSchema>;
+export type FileStation = z.infer<typeof fileStationSchema>;
+export type PipelineRisk = z.infer<typeof riskSchema>;
+export type PipelineDefaults = z.infer<typeof defaultsSchema>;
+export type PipelineBriefs = z.infer<typeof briefsSchema>;
+
+export interface PipelineSkill {
+  name: string;
+  description: string;
+  content: string;
+}
+
+// NOTE: an agent in the resolved form: its skills whole, its model resolved
+export interface PipelineAgent {
+  name: string;
+  title: string;
+  description: string;
+  model?: string;
+  system_prompt: string;
+  skills: PipelineSkill[];
+}
+
+// NOTE: an agent as a station's check or advisor; enabled is false when the station's `off` names it
+export interface PipelineCheck extends PipelineAgent {
+  enabled: boolean;
+}
+
+export interface PipelineStation {
+  key: StationKey;
+  max_rounds: number;
+  work: PipelineAgent;
+  checks?: PipelineCheck[];
+  advisors?: PipelineCheck[];
+}
+
+export interface PipelineGate {
+  name: string;
+  title: string;
+  after: StationKey;
+}
+
+// NOTE: the resolved form (Pipeline in swagger.yaml): what forge answers and stamps on a ticket
+export interface Pipeline {
+  version: typeof Pipelines.VERSION;
+  defaults: PipelineDefaults;
+  briefs: PipelineBriefs;
+  stations: PipelineStation[];
+  gates: PipelineGate[];
+  risks: Record<RiskLevel, PipelineRisk>;
+  config: string;
+}

@@ -3,6 +3,7 @@ import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postg
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { runs } from '../../src/integrations/postgres/postgres.definitions';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -37,6 +38,11 @@ class DB {
       .update(tickets)
       .set({ modified: sql`${tickets.modified} - ${ms}` })
       .where(eq(tickets.id, ticketId));
+  }
+
+  // NOTE: no API writes a ticket's pipeline copy: forge stamps it once at submit
+  async setTicketPipeline(ticketId: string, pipeline: Pipeline): Promise<void> {
+    await this.db.update(tickets).set({ pipeline }).where(eq(tickets.id, ticketId));
   }
 
   // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it

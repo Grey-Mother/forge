@@ -3,10 +3,13 @@ import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
 import { ticketArtifacts } from './postgres.definitions';
 import { PgDatabase } from 'drizzle-orm/pg-core';
 import type { migrateEnv } from './migrate.env';
+import type { SQL } from 'drizzle-orm';
 
 // NOTE: the client or a transaction, so a model can run inside one
 export type Postgres = PgDatabase<NodePgQueryResultHKT>;
 export type TicketRow = typeof tickets.$inferSelect;
+// NOTE: key is SQL: the insert takes its number from the sequence
+export type NewTicketRow = Omit<typeof tickets.$inferInsert, 'key'> & { key: SQL };
 export type RunRow = typeof runs.$inferSelect;
 export type GateRow = typeof gates.$inferSelect;
 export type ArtifactRow = typeof artifacts.$inferSelect;

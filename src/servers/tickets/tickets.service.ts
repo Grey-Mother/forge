@@ -1,4 +1,6 @@
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
+import { PipelineBriefs, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
+import { PipelineStation, PipelineAgent, PipelineCheck } from '../pipeline/pipeline.types';
 import { stripNulFromDocument, isDocument, stripNul, isEmpty } from '../../helpers/utils';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
@@ -30,28 +32,35 @@ export class TicketsService {
     private readonly artifactsModel: ArtifactsModel,
     private readonly producer: KafkaProducer,
     private readonly github: GitHubClient,
+    // NOTE: the loaded pipeline, stamped on every new ticket
+    private readonly pipeline: Pipeline,
   ) {}
 
-  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0); a review the build's
+  // NOTE: what the run starts from, and its station in the ticket's pipeline as its instructions
   async getRunPrompt(ctx: Context): Promise<Types.RunPrompt> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
+    const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
+    const instructions: Types.RunInstructions = this.getRunInstructions(pipeline, run);
+    const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getRunStart(
+      ctx.context,
+      ticket,
+      run,
+      pipeline,
+    );
 
-    if (this.isPlan(run.name)) {
-      const prompt: Types.PlanRunPrompt = await this.getPlanRunPrompt(ticket);
+    const prompt: Types.RunPrompt = { ...start, instructions };
 
-      return prompt;
-    }
+    return prompt;
+  }
 
-    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
+  // NOTE: the copy stamped on the ticket at submit; the ticket may be deleted since ticketById read it
+  private async getTicketPipeline(ticketId: string): Promise<Pipeline> {
+    const copy: Pipeline | undefined = await this.ticketsModel.getPipeline(ticketId);
 
-    if (output) return output;
+    if (!copy) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
 
-    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
-
-    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(ctx.context, ticket, run);
-
-    return task;
+    return copy;
   }
 
   async listTickets(ctx: Context, filters: Types.TicketFilters): Promise<Types.TicketList> {
@@ -239,6 +248,130 @@ export class TicketsService {
     return sorted;
   }
 
+  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0); a review the build's
+  private async getRunStart(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+  ): Promise<Types.PlanRunPrompt | Record<string, unknown>> {
+    if (this.isPlan(run.name)) {
+      const prompt: Types.PlanRunPrompt = await this.getPlanRunPrompt(ticket);
+
+      return prompt;
+    }
+
+    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
+
+    if (output) return output;
+
+    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
+
+    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(
+      context,
+      ticket,
+      run,
+      pipeline,
+    );
+
+    return task;
+  }
+
+  // NOTE: a check or an advisor that is off does not run, so the run is not told about it
+  private getRunInstructions(pipeline: Pipeline, run: Types.StationRecord): Types.RunInstructions {
+    const {
+      key,
+      max_rounds,
+      work,
+      checks = [],
+      advisors = [],
+    }: PipelineStation = this.getRunStation(pipeline, run);
+
+    const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
+    const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
+    const values: Types.BriefValues = {
+      station: key,
+      max_rounds: String(max_rounds),
+      check_count: String(checksOn.length),
+    };
+
+    const { briefs }: Pipeline = pipeline;
+    const workBrief: string = this.workBriefOf(briefs, checksOn, max_rounds);
+    const instructions: Types.RunInstructions = {
+      station: key,
+      max_rounds,
+      work: this.toRunAgent(work, workBrief, values),
+      ...(!isEmpty(checksOn) && {
+        checks: checksOn.map((check) => this.toRunAgent(check, briefs.check, values)),
+      }),
+      ...(!isEmpty(advisorsOn) && {
+        advisors: advisorsOn.map((advisor) => this.toRunAgent(advisor, briefs.advise, values)),
+      }),
+    };
+
+    return instructions;
+  }
+
+  // NOTE: the worker hears about rework only when a check can send work back to it
+  private workBriefOf(
+    briefs: PipelineBriefs,
+    checksOn: PipelineCheck[],
+    maxRounds: number,
+  ): string {
+    const reworks: boolean = !isEmpty(checksOn) && this.hasRework(maxRounds);
+    const brief: string = reworks
+      ? `${briefs.work}${Constants.Pipelines.BRIEF_SEPARATOR}${briefs.rework}`
+      : briefs.work;
+
+    return brief;
+  }
+
+  // NOTE: a single round is the checks' one look: nothing goes back to the worker
+  private hasRework(maxRounds: number): boolean {
+    const rework: boolean = maxRounds > Constants.Pipelines.SINGLE_ROUND;
+
+    return rework;
+  }
+
+  private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
+    const found: PipelineStation | undefined = pipeline.stations.find(
+      ({ key }) => key === run.name,
+    );
+
+    if (!found) throw new NotFoundError(`Run '${run.id}' has no station in the pipeline`);
+
+    return found;
+  }
+
+  // NOTE: the agent's own system prompt, then its role's brief with the run's values filled in
+  private toRunAgent(
+    agent: PipelineAgent,
+    brief: string,
+    values: Types.BriefValues,
+  ): PipelineAgent {
+    const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
+    const filled: string = this.fillBrief(brief, values);
+    const runAgent: PipelineAgent = {
+      name,
+      title,
+      description,
+      ...(model && { model }),
+      skills,
+      system_prompt: `${system_prompt}${Constants.Pipelines.BRIEF_SEPARATOR}${filled}`,
+    };
+
+    return runAgent;
+  }
+
+  private fillBrief(brief: string, values: Types.BriefValues): string {
+    const filled: string = Object.entries(values).reduce(
+      (text, [name, value]) => text.replaceAll(`{${name}}`, value),
+      brief,
+    );
+
+    return filled;
+  }
+
   // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan
   private async getPlanRunPrompt(ticket: Types.Ticket): Promise<Types.PlanRunPrompt> {
     const { id, title, description, dod }: Types.Ticket = ticket;
@@ -302,8 +435,9 @@ export class TicketsService {
     context: RequestContext,
     ticket: Types.Ticket,
     run: Types.StationRecord,
+    pipeline: Pipeline,
   ): Promise<Types.PlanRunPrompt> {
-    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(ticket.risk?.level);
+    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
 
     if (!skipPlan) {
       logger.warn(
@@ -317,12 +451,16 @@ export class TicketsService {
     return prompt;
   }
 
-  // NOTE: no risk counts as UNSET_RISK
-  private pipelineOf(risk?: Types.RiskLevel): Types.RiskPipeline {
-    const pipeline: Types.RiskPipeline =
-      Constants.PIPELINE_DEFAULTS.RISKS[risk ?? Constants.PIPELINE_DEFAULTS.UNSET_RISK];
+  // NOTE: what a pipeline turns on for a risk; no risk counts as UNSET_RISK
+  private pipelineOf(pipeline: Pipeline, risk?: Types.RiskLevel): Types.RiskPipeline {
+    const { skip = [], gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
+    const riskPipeline: Types.RiskPipeline = {
+      skipPlan: this.skipsPlan(skip),
+      planApproval: this.hasPlanApproval(gates),
+      codeReview: this.hasCodeReview(gates),
+    };
 
-    return pipeline;
+    return riskPipeline;
   }
 
   // NOTE: pure, so it is tested as a table; undefined for an input that does not fit the state
@@ -423,7 +561,7 @@ export class TicketsService {
 
     if (!isNew) return undefined;
 
-    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(state.risk);
+    const { skipPlan }: Types.RiskPipeline = state.pipeline;
     const first: Types.AgentStation = skipPlan ? 'build' : 'plan';
     const next: Types.Transition = this.requestRun(state, first);
 
@@ -472,7 +610,7 @@ export class TicketsService {
   }
 
   private onPlanned(state: Types.PipelineState): Types.Transition {
-    const { planApproval }: Types.RiskPipeline = this.pipelineOf(state.risk);
+    const { planApproval }: Types.RiskPipeline = state.pipeline;
 
     if (planApproval) {
       const next: Types.Transition = this.wait(state, 'plan_approval');
@@ -491,7 +629,7 @@ export class TicketsService {
     station: Types.AgentStation,
     { status, failures }: Types.RunEndedInput,
   ): Types.Transition {
-    if (this.canRetry(failures)) {
+    if (this.canRetry(state, failures)) {
       const next: Types.Transition = this.requestRun(state, station);
 
       return next;
@@ -524,7 +662,7 @@ export class TicketsService {
       return next;
     }
 
-    const { codeReview }: Types.RiskPipeline = this.pipelineOf(state.risk);
+    const { codeReview }: Types.RiskPipeline = state.pipeline;
 
     if (codeReview) {
       const next: Types.Transition = this.wait(state, 'code_review');
@@ -670,18 +808,29 @@ export class TicketsService {
 
     const requested: Types.RequestedRun[] = await this.performAll(model, ticket, next.actions);
     const runs: Types.Run[] = [...ticket.stations, ...requested];
-    const updated: Types.Ticket = await model.updateState(ticket.id, next.state, runs);
+    // NOTE: the move is saved without the pipeline rules it was decided by
+    const {
+      pipeline: _pipeline,
+      maxAttempts: _maxAttempts,
+      ...moved
+    }: Types.PipelineState = next.state;
+
+    const updated: Types.Ticket = await model.updateState(ticket.id, moved, runs);
 
     this.logMove(log, ticket, next);
 
     return { ticket: updated, requested, actions: next.actions };
   }
 
+  // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
+    const { copy: pipeline }: Types.PipelineTicket = ticket;
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,
       ...(ticket.risk && { risk: ticket.risk.level }),
+      pipeline: this.pipelineOf(pipeline, ticket.risk?.level),
+      maxAttempts: pipeline.defaults.max_attempts,
     };
 
     return state;
@@ -1614,7 +1763,7 @@ export class TicketsService {
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
 
     const applied: Types.Applied = await this.ticketsModel.transaction(async (model) => {
-      const created: Types.PipelineTicket = await model.create(input, userId);
+      const created: Types.PipelineTicket = await model.create(input, userId, this.pipeline);
       const outcome: Types.Applied = await this.apply(model, context, created, { type: 'created' });
 
       return outcome;
@@ -2125,6 +2274,24 @@ export class TicketsService {
     return plan;
   }
 
+  private skipsPlan(skip: StationKey[]): boolean {
+    const skips: boolean = skip.includes('plan');
+
+    return skips;
+  }
+
+  private hasPlanApproval(gates: string[]): boolean {
+    const has: boolean = gates.includes('plan_approval');
+
+    return has;
+  }
+
+  private hasCodeReview(gates: string[]): boolean {
+    const has: boolean = gates.includes('code_review');
+
+    return has;
+  }
+
   private isBuild(station: Types.Station): boolean {
     const build: boolean = station === 'build';
 
@@ -2186,8 +2353,8 @@ export class TicketsService {
     return atStation;
   }
 
-  private canRetry(failures: number): boolean {
-    const retries: boolean = failures < Constants.PIPELINE_DEFAULTS.MAX_ATTEMPTS;
+  private canRetry(state: Types.PipelineState, failures: number): boolean {
+    const retries: boolean = failures < state.maxAttempts;
 
     return retries;
   }

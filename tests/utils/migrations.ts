@@ -9,6 +9,37 @@ dotenv.config({ path: `.env`, quiet: true });
 
 const MIGRATIONS: string = join(__dirname, '../../src/integrations/postgres/migrations');
 const BREAKPOINT: string = '--> statement-breakpoint';
+const JOURNAL: string = join(MIGRATIONS, 'meta', '_journal.json');
+const TAG_SEPARATOR: string = '_';
+
+interface Journal {
+  entries: { tag: string }[];
+}
+
+// NOTE: every migration's tag, in the order drizzle's migrator runs them
+function listTags(): string[] {
+  const text: string = readFileSync(JOURNAL, 'utf8');
+  const journal: Journal = JSON.parse(text);
+  const tags: string[] = journal.entries.map(({ tag }) => tag);
+
+  return tags;
+}
+
+// NOTE: the tag of the migration with this name, whatever its number, e.g. runs for 0001_runs
+export function findTag(name: string): string {
+  const tags: string[] = listTags();
+  const tag: string | undefined = tags.find((listed) => isNamed(listed, name));
+
+  if (!tag) throw new Error(`No migration is named ${name}`);
+
+  return tag;
+}
+
+function isNamed(tag: string, name: string): boolean {
+  const named: boolean = tag.endsWith(`${TAG_SEPARATOR}${name}`);
+
+  return named;
+}
 
 export interface SeededStation {
   id: string;
@@ -38,6 +69,16 @@ export class ScratchDatabase {
     await this.client.connect();
   }
 
+  // NOTE: runs every migration before this one, in order
+  async migrateBefore(tag: string): Promise<void> {
+    const tags: string[] = listTags();
+    const earlier: string[] = tags.slice(0, tags.indexOf(tag));
+
+    for (const listed of earlier) {
+      await this.migrate(listed);
+    }
+  }
+
   // NOTE: runs one migration file, statement by statement, as drizzle's migrator splits it
   async migrate(tag: string): Promise<void> {
     const path: string = join(MIGRATIONS, `${tag}.sql`);
@@ -49,20 +90,20 @@ export class ScratchDatabase {
     }
   }
 
-  // NOTE: a ticket as 0000 stores it
+  // NOTE: a ticket as the migrations before runs store it; its pipeline copy is never read here
   async insertTicket(id: string, key: string, now: number): Promise<void> {
     const pipelineId: string = randomUUID();
 
     await this.query(
       `INSERT INTO tickets (id, key, title, description, type, status, origin, repositories, tags,
-        dod, pipeline_id, user_id, station, auto_approve, created, modified)
+        dod, pipeline_id, user_id, station, auto_approve, pipeline, created, modified)
       VALUES ($1, $2, 'Title', '', 'chore', 'in_progress', 'api', '{}', '{}', '{}', $3, 'user',
-        'plan', false, $4, $4)`,
+        'plan', false, '{}', $4, $4)`,
       [id, key, pipelineId, now],
     );
   }
 
-  // NOTE: a run as 0000 stores it, in the stations table
+  // NOTE: a run as the migrations before runs store it, in the stations table
   async insertStation(station: SeededStation): Promise<void> {
     const { id, ticket_id, status, attempt, output, created, modified }: SeededStation = station;
 

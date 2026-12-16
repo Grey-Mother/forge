@@ -1,9 +1,11 @@
 import { closeClients, register, Client } from './helpers/graceful-shutdown';
+import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
+import { Pipeline } from './servers/pipeline/pipeline.types';
 import { Postgres, Pg } from './integrations/postgres';
 import { Callback, exit } from './helpers/utils';
 import { Common } from './helpers/constants';
@@ -21,12 +23,21 @@ interface Wired {
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
+  // NOTE: first, so a missing or invalid pipeline file stops forge before it connects to anything
+  const pipelineService: PipelineService = new PipelineService();
+  const pipeline: Pipeline = await pipelineService.load(env.PIPELINE_CONFIG_PATH);
   const pg: Postgres = await Pg.init();
 
   await producer.connect();
 
-  const { ticketsModel, artifactsModel, ticketsService }: Wired = wire(pg, producer);
-  const app: Koa = await createApplication(ticketsModel, ticketsService, artifactsModel);
+  const { ticketsModel, artifactsModel, ticketsService }: Wired = wire(pg, producer, pipeline);
+  const app: Koa = await createApplication(
+    ticketsModel,
+    ticketsService,
+    artifactsModel,
+    pipelineService,
+  );
+
   const server: Server = serve(app.callback());
 
   ticketsService.startSweep();
@@ -44,7 +55,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   logger.info(`Server listening on port: ${env.PORT}`);
 }
 
-function wire(pg: Postgres, producer: KafkaProducer): Wired {
+function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired {
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
   const github: GitHubClient = new GitHubClient();
@@ -53,6 +64,7 @@ function wire(pg: Postgres, producer: KafkaProducer): Wired {
     artifactsModel,
     producer,
     github,
+    pipeline,
   );
 
   const wired: Wired = { ticketsModel, artifactsModel, ticketsService };

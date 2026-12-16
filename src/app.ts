@@ -1,5 +1,7 @@
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
+import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
+import { pipelineRouter } from './servers/pipeline/pipeline.routes';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { ticketsRouter } from './servers/tickets/tickets.routes';
@@ -35,6 +37,7 @@ async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
   artifactsModel: ArtifactsModel,
+  pipelineService: PipelineService,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
@@ -52,6 +55,7 @@ async function createApplication(
   app.use(gatesRouter(ticketsModel, ticketsService));
   app.use(hooksRouter(ticketsService));
   app.use(artifactsRouter(artifactsModel));
+  app.use(pipelineRouter(pipelineService));
 
   return app;
 }

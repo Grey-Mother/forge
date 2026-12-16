@@ -1,6 +1,6 @@
 {
   "id": "44285859-09e4-4fc9-b615-1f19fa80d70d",
-  "prevId": "6ef7ad1b-7098-4c8a-8a41-d2eb8657055c",
+  "prevId": "dc1ad779-ef59-4058-a2d9-56ecc1350cf4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -733,11 +733,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "config_version": {
-          "name": "config_version",
-          "type": "integer",
+        "pipeline": {
+          "name": "pipeline",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created": {
           "name": "created",

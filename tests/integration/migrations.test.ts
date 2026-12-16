@@ -1,10 +1,11 @@
-import { ScratchDatabase, SeededStation } from '../utils/migrations';
+import { ScratchDatabase, SeededStation, findTag } from '../utils/migrations';
 import { randomUUID as uuid } from 'crypto';
 
 // NOTE: straight to Postgres, as no API runs a migration; the database is the test's own and dropped
-describe('Migration 0001_runs on a database with runs', function () {
+describe('The runs migration on a database with runs', function () {
   const NOW: number = 1_797_000_000_000;
   const scratch: ScratchDatabase = new ScratchDatabase();
+  const runsTag: string = findTag('runs');
   const usage: Record<string, unknown> = {
     model: 'claude-opus-5-5',
     steps: 12,
@@ -72,14 +73,14 @@ describe('Migration 0001_runs on a database with runs', function () {
     };
 
     await scratch.create();
-    await scratch.migrate('0000_init');
+    await scratch.migrateBefore(runsTag);
     await scratch.insertTicket(ticketId, 'GM-1', NOW);
     await scratch.insertStation(ended);
     await scratch.insertStation(malformed);
     await scratch.insertStation(textCost);
     await scratch.insertStation(negativeCost);
     await scratch.insertStation(open);
-    await scratch.migrate('0001_runs');
+    await scratch.migrate(runsTag);
   });
 
   afterAll(async function () {
