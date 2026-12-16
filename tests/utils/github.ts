@@ -36,6 +36,7 @@ export interface FakePullRequest {
   // NOTE: the merge call fails, yet the pull request is merged (another replica or a person)
   mergedAnyway?: boolean;
   failClose?: boolean;
+  failRead?: boolean;
 }
 
 // NOTE: a JSON body forge sends; only the fields the fake reads are named
@@ -263,6 +264,9 @@ export class GitHubFake {
   private getPull([, repo, number]: RegExpMatchArray): Reply {
     const pull: FakePullRequest = this.getPullState(repo, Number(number));
     const node_id: string = `PR_${repo}#${number}`;
+
+    if (pull.failRead)
+      return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
 
     this.nodes.set(node_id, [repo, Number(number)]);
 
