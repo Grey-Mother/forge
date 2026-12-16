@@ -876,28 +876,28 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                                                                                                                            | Notes                                                                                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                                                                                                               | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.                                          |
-| `stations`         | One row per run (attempt of a station)                                                                                                           | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                               |
-| `runs`             | One row per run, with the `id` of its `stations` row: its job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`. |
-| `gates`            | One row per human decision point on a ticket                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                     |
-| `artifacts`        | One row per artifact                                                                                                                             | `url` is unique.                                                                                                                                                     |
-| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                |
+| Table              | Holds                                                                                                                                                                                                           | Notes                                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                                                                                                                                                                              | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.                                          |
+| `stations`         | One row per run (attempt of a station)                                                                                                                                                                          | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                               |
+| `runs`             | One row per run, with the `id` of its `stations` row: its `status` (kept in step with the station's, so it outlives it), job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`. |
+| `gates`            | One row per human decision point on a ticket                                                                                                                                                                    | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                     |
+| `artifacts`        | One row per artifact                                                                                                                                                                                            | `url` is unique.                                                                                                                                                     |
+| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                               | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
 Deleting a ticket is a hard delete of its row, under its lock; `stations.ticket_id`, `gates.ticket_id`,
 `pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its station,
 gate, pull request and link rows go in the same statement. Its `runs` rows stay, so the month's spend
-never drops: an open run's gets its `finished` first, then `runs.ticket_id` is `ON DELETE SET NULL`
+never drops: an open run's ends `failed` with its `finished` set first, then `runs.ticket_id` is `ON DELETE SET NULL`
 and `runs.ticket_key` keeps its key. A deleted ticket's key number is not reused.
 
 `0003_runs` only adds the `runs` table, with a row for every station so far, so the previous
 version's pods, which serve until the rollout ends, work unchanged. Those pods write only `stations`:
 a run they create has no `runs` row until a report on it reaches the new version, which copies the
 station first. A run they end, time out, cancel or delete keeps the `runs` row as it was, so its
-`finished` and usage can be missing; a reconcile migration in a later deploy fills them in from
+`status`, `finished` and usage can be stale or missing; a reconcile migration in a later deploy fills them in from
 `stations`. The migration adds the foreign key to `tickets` after the backfill, so ticket writes wait
 only for its last steps.
 

@@ -378,6 +378,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "job_name": {
           "name": "job_name",
           "type": "text",

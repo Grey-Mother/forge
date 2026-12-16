@@ -6,6 +6,7 @@ CREATE TABLE "runs" (
 	"ticket_key" text NOT NULL,
 	"name" text NOT NULL,
 	"attempt" integer NOT NULL,
+	"status" text NOT NULL,
 	"job_name" text,
 	"model" text,
 	"input_tokens" bigint,
@@ -21,7 +22,7 @@ CREATE TABLE "runs" (
 --> statement-breakpoint
 -- NOTE: past usage was never checked, so CASE checks each field before its cast, and a bad cost keeps none
 INSERT INTO "runs" (
-	"id", "ticket_id", "ticket_key", "name", "attempt", "model", "input_tokens", "output_tokens",
+	"id", "ticket_id", "ticket_key", "name", "attempt", "status", "model", "input_tokens", "output_tokens",
 	"reasoning_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "started", "finished", "created"
 )
 SELECT
@@ -30,6 +31,7 @@ SELECT
 	"tickets"."key",
 	"stations"."name",
 	"stations"."attempt",
+	"stations"."status",
 	CASE WHEN "checked"."valid" AND jsonb_typeof("usage"."u"->'model') = 'string' THEN "usage"."u"->>'model' END,
 	CASE
 		WHEN NOT "checked"."valid" OR jsonb_typeof("usage"."u"->'input_tokens') <> 'number' THEN NULL

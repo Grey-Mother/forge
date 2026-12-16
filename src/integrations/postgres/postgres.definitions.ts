@@ -73,6 +73,7 @@ export const runs = pgTable(
     ticket_key: text('ticket_key').notNull(),
     name: text('name').notNull(),
     attempt: integer('attempt').notNull(),
+    status: text('status').notNull(),
     job_name: text('job_name'),
     model: text('model'),
     input_tokens: bigint('input_tokens', { mode: 'number' }),

@@ -809,6 +809,7 @@ describe('DELETE /v1/tickets/:id', function () {
       expect(row).toMatchObject({
         ticket_id: null,
         ticket_key: r2.key,
+        status: 'succeeded',
         finished: expect.any(Number),
       });
     });

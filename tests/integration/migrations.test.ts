@@ -66,6 +66,7 @@ describe('The runs migration on a database with stations', function () {
       ticket_key: KEY,
       name: 'plan',
       attempt: seeded.attempt,
+      status: seeded.status,
       ...empty,
       created: String(seeded.created),
       finished: String(seeded.modified),

@@ -514,9 +514,15 @@ export class TicketsModel {
       })
       .returning(stationColumns);
 
-    await this.db
-      .insert(runs)
-      .values({ id, ticket_id: ticketId, ticket_key: ticketKey, name, attempt, created });
+    await this.db.insert(runs).values({
+      id,
+      ticket_id: ticketId,
+      ticket_key: ticketKey,
+      name,
+      attempt,
+      status: 'requested',
+      created,
+    });
 
     const run: Types.Run = this.toRun({ ...row, ...EMPTY_RUN_ROW });
 
@@ -528,6 +534,7 @@ export class TicketsModel {
     const { status, output, reason, job_name, ...data }: Types.RunReport = report;
     const values: PgUpdateSetSource<typeof runs> = {
       ...data,
+      status,
       job_name: this.keepFirst(runs.job_name, job_name),
     };
 
@@ -585,9 +592,9 @@ export class TicketsModel {
 
     // NOTE: plain SQL, as drizzle's insert from a select must name every column of the table
     await this.db.execute(sql`
-      insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "started", "finished", "created")
+      insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "status", "started", "finished", "created")
       select "stations"."id", "stations"."ticket_id", "tickets"."key", "stations"."name",
-        "stations"."attempt",
+        "stations"."attempt", "stations"."status",
         case when ${isRunning} then "stations"."modified" end,
         case when ${hasEnded} then "stations"."modified" end,
         "stations"."created"
@@ -657,13 +664,13 @@ export class TicketsModel {
     return filled;
   }
 
-  // NOTE: before a ticket is deleted: its open runs finish now, so the runs rows it leaves all have an end
+  // NOTE: before a ticket is deleted: its open runs end failed now, so every runs row it leaves has an end
   async finishRuns(ticketId: string): Promise<void> {
     const now: number = Date.now();
 
     await this.db
       .update(runs)
-      .set({ finished: now })
+      .set({ status: 'failed', finished: now })
       .where(and(eq(runs.ticket_id, ticketId), isNull(runs.finished)));
   }
 

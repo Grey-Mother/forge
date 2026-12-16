@@ -504,7 +504,7 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
   });
 
   // NOTE: the run's row is read from the database, as no API reads the runs of a deleted ticket
-  it('should keep its runs rows, unlinked with their ticket key, and finish the open one', async function () {
+  it('should keep its runs rows, unlinked with their ticket key, and end the open one failed', async function () {
     const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
     const reported: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',
@@ -526,6 +526,7 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
       ticket_key: ticket.key,
       name: run.name,
       attempt: run.attempt,
+      status: 'failed',
       job_name: null,
       model: null,
       input_tokens: null,
