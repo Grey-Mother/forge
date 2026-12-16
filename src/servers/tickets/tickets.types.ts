@@ -1,10 +1,10 @@
 import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import type { Pipelines } from '../../helpers/constants';
+import { Pipeline } from '../pipeline/pipeline.types';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -363,11 +363,6 @@ export const riskOutputSchema = z
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
 
-// NOTE: the prompt of a plan run: what to do, built from the ticket
-export interface PlanRunPrompt {
-  task: string;
-}
-
 // NOTE: the part of a build run's output a fix run reads: the branch its pull requests are on
 export const fixSourceSchema = z
   .object({ result: z.object({ branch: z.string() }).loose() })
@@ -375,7 +370,7 @@ export const fixSourceSchema = z
 
 export type FixSource = z.infer<typeof fixSourceSchema>;
 
-// NOTE: what a fix run starts from, as the first build run got it: the plan's output, or the task on R0
+// NOTE: what a fix run starts from, as the first build run got it: the plan's output, or an empty task on R0
 export const fixBaseSchema = z
   .object({ task: z.string(), result: z.record(z.string(), z.unknown()).optional() })
   .loose();
@@ -393,25 +388,14 @@ export interface FixInput {
 // NOTE: what a build run after a succeeded one starts from: its base, the review's changes, and result.fix
 export type FixRunPrompt = FixBase & { result: { fix: FixInput } };
 
-// NOTE: the run's plan, from the ticket's pipeline: its station's agents that are on, each system prompt followed by its brief
-export interface RunInstructions {
-  station: StationKey;
-  max_rounds: number;
-  work: PipelineAgent;
-  checks?: PipelineAgent[];
-  advisors?: PipelineAgent[];
-}
-
-// NOTE: what forge fills in a brief; a brief holds no other placeholder
-export type BriefValues = Record<(typeof Pipelines.RUN_PLACEHOLDERS)[number], string>;
-
 // NOTE: the ticket as a run's system prompt takes it: one text per ticket placeholder, empty when it has none
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 
-// NOTE: what a run starts from: a task, or the output document of the run it continues from
-export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {
-  instructions: RunInstructions;
-};
+// NOTE: the run's whole plan as one system prompt, and what earlier runs produced: the output document of the run it continues from, or a fix's; left out when there is none
+export interface RunPrompt {
+  system_prompt: string;
+  results?: Record<string, unknown>;
+}
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 

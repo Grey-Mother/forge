@@ -8,12 +8,12 @@ import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tick
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
 import { RunPrompt, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import { buildSystemPrompt } from '../utils/builders';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
@@ -160,53 +160,12 @@ describe('When getting the prompt of a run', function () {
     loaded,
   );
 
-  // NOTE: an agent of buildPipeline as a run gets it: its system prompt, then its brief filled in
-  function runAgentOf(name: string, brief: string): PipelineAgent {
-    const agent: PipelineAgent = {
-      name,
-      title: `The ${name}`,
-      description: `What the ${name} does`,
-      skills: [],
-      system_prompt: `You are the ${name}.\n\n${brief}`,
-    };
-
-    return agent;
-  }
-
-  // NOTE: the instructions of the loaded pipeline's stations, which have no agent off
-  const loadedInstructions: Record<'plan' | 'build' | 'review', RunInstructions> = {
-    plan: {
-      station: 'plan',
-      max_rounds: 2,
-      work: runAgentOf('planner', 'You work at plan.\n\nFix what checks find, up to 2 rounds.'),
-      checks: [runAgentOf('dod_scope_checker', 'You are one of 1 checks at plan.')],
-      advisors: [runAgentOf('cost_estimator', 'You advise plan.')],
-    },
-    build: {
-      station: 'build',
-      max_rounds: 2,
-      work: runAgentOf('builder', 'You work at build.\n\nFix what checks find, up to 2 rounds.'),
-      checks: [runAgentOf('simplifier', 'You are one of 1 checks at build.')],
-    },
-    review: {
-      station: 'review',
-      max_rounds: 1,
-      work: runAgentOf('reviewer', 'You work at review.'),
-    },
-  };
-
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
   const ticket: Ticket = buildTicket({
     title: 'Remove the legacy checkout flag',
     description: 'The flag has been fully rolled out since March.',
     dod: ['The flag is removed', 'The config is cleaned up'],
   });
-  const task: string = [
-    '# Remove the legacy checkout flag',
-    'The flag has been fully rolled out since March.',
-    '## Done when\n\n- The flag is removed\n- The config is cleaned up',
-  ].join('\n\n');
-
   // NOTE: the agent pod's request for `runId`, with the ticket ticketById read
   function requestFor(read: Ticket, runId: string): Context {
     const ctx = { context, state: { ticket: read }, params: { id: read.id, run_id: runId } };
@@ -227,13 +186,13 @@ describe('When getting the prompt of a run', function () {
     model.getPipeline.mockResolvedValue(loaded);
   });
 
-  it('should build a plan run task from the ticket', async function () {
+  it('should give a plan run the system prompt of its station, and no results', async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
-    const expected: RunPrompt = { task, instructions: loadedInstructions.plan };
+    const expected: RunPrompt = { system_prompt: buildSystemPrompt(loaded, 'plan', ticket) };
 
     const prompt: RunPrompt = await promptOf(run);
 
-    expect(prompt).toEqual(expected);
+    expect(prompt).toStrictEqual(expected);
     expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
     expect(model.getLatestGate).toHaveBeenCalledWith(
       ticket.id,
@@ -242,49 +201,57 @@ describe('When getting the prompt of a run', function () {
     );
   });
 
-  it('should add the comment of a plan approval that asked for changes', async function () {
+  it('should give a re-plan the comment of the plan approval in its system prompt, and no results: not the previous plan', async function () {
     const run: StationRecord = buildRun({ name: 'plan', attempt: 2 });
     const comment: string = 'Keep the flag in the admin panel.';
-    const expected: RunPrompt = {
-      task: `${task}\n\n## Changes requested on the last plan\n\n${comment}`,
-      instructions: loadedInstructions.plan,
-    };
+    const copy: Pipeline = buildPipeline({
+      briefs: { ...loaded.briefs, work: 'Plan {title}. Asked: {changes_requested}' },
+    });
 
+    const expected: RunPrompt = { system_prompt: buildSystemPrompt(copy, 'plan', ticket, comment) };
+
+    model.getPipeline.mockResolvedValue(copy);
     model.getLatestGate.mockResolvedValue({ comment });
 
     const prompt: RunPrompt = await promptOf(run);
 
-    expect(prompt).toEqual(expected);
+    expect(prompt).toStrictEqual(expected);
+    expect(prompt.system_prompt).toContain(`\n${comment}\n</ticket_data>`);
+    expect(model.getLatestSucceededOutput).not.toHaveBeenCalled();
   });
 
   it.each([
     { name: 'code', station: 'build', from: 'plan' },
     { name: 'review', station: 'review', from: 'build' },
   ] as const)(
-    'should give a $name run the latest succeeded $from output',
+    'should give a $name run the latest succeeded $from output as its results',
     async function ({ station, from }) {
       const run: StationRecord = buildRun({ name: station });
       const output: Record<string, unknown> = { status: 'succeeded', result: { from } };
-      const expected: RunPrompt = { ...output, instructions: loadedInstructions[station] };
+      const expected: RunPrompt = {
+        system_prompt: buildSystemPrompt(loaded, station, ticket),
+        results: output,
+      };
 
       model.getLatestSucceededOutput.mockResolvedValue(output);
 
       const prompt: RunPrompt = await promptOf(run);
 
-      expect(prompt).toEqual(expected);
+      expect(prompt).toStrictEqual(expected);
       expect(model.getLatestSucceededOutput).toHaveBeenCalledWith(ticket.id, from);
     },
   );
 
-  it('should quietly give the build run of an R0 ticket, which skipped plan, the task', async function () {
+  it('should quietly give the build run of an R0 ticket, which skipped plan, no results', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
-    const expected: RunPrompt = { task, instructions: loadedInstructions.build };
+    const read: Ticket = { ...ticket, risk: { level: 'R0' } };
+    const expected: RunPrompt = { system_prompt: buildSystemPrompt(loaded, 'build', read) };
 
     model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
-    const prompt: RunPrompt = await promptOf(run, { risk: { level: 'R0' } });
+    const prompt: RunPrompt = await promptOf(run, { risk: read.risk });
 
-    expect(prompt).toEqual(expected);
+    expect(prompt).toStrictEqual(expected);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -293,16 +260,17 @@ describe('When getting the prompt of a run', function () {
     { name: 'R3', changes: { risk: { level: 'R3' } } },
     { name: 'no risk', changes: {} },
   ] as const)(
-    'should give a build run on $name without a succeeded plan the task, and warn',
+    'should give a build run on $name without a succeeded plan no results, and warn',
     async function ({ changes }) {
       const run: StationRecord = buildRun({ name: 'build' });
-      const expected: RunPrompt = { task, instructions: loadedInstructions.build };
+      const read: Ticket = { ...ticket, ...changes };
+      const expected: RunPrompt = { system_prompt: buildSystemPrompt(loaded, 'build', read) };
 
       model.getLatestSucceededOutput.mockResolvedValue(undefined);
 
       const prompt: RunPrompt = await promptOf(run, changes);
 
-      expect(prompt).toEqual(expected);
+      expect(prompt).toStrictEqual(expected);
       expect(logger.warn).toHaveBeenCalledWith(
         { context, ticket_id: ticket.id, run_id: run.id },
         expect.any(String),
@@ -318,7 +286,7 @@ describe('When getting the prompt of a run', function () {
     await expect(promptOf(run)).rejects.toEqual(new NotFoundError(`Run '${run.id}' has no prompt`));
   });
 
-  it("should give the run its station of the ticket's copy, without the agents that are off", async function () {
+  it("should build the system prompt from the ticket's copy, not the loaded pipeline, without the agents that are off", async function () {
     const run: StationRecord = buildRun({ name: 'build' });
     const output: Record<string, unknown> = { status: 'succeeded' };
     const work: PipelineAgent = buildPipelineAgent('builder');
@@ -342,14 +310,8 @@ describe('When getting the prompt of a run', function () {
     });
 
     const expected: RunPrompt = {
-      ...output,
-      instructions: {
-        station: 'build',
-        max_rounds: 3,
-        work: runAgentOf('builder', 'You work at build.\n\nFix what checks find, up to 3 rounds.'),
-        checks: [runAgentOf('standards', 'You are one of 1 checks at build.')],
-        advisors: [runAgentOf('cost_estimator', 'You advise build.')],
-      },
+      system_prompt: buildSystemPrompt(copy, 'build', ticket),
+      results: output,
     };
 
     model.getPipeline.mockResolvedValue(copy);
@@ -357,35 +319,10 @@ describe('When getting the prompt of a run', function () {
 
     const prompt: RunPrompt = await promptOf(run);
 
-    expect(prompt).toEqual(expected);
-  });
-
-  it('should leave out the checks of a station whose checks are all off', async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
-    const work: PipelineAgent = buildPipelineAgent('planner');
-    const copy: Pipeline = buildPipeline({
-      stations: [
-        { key: 'plan', max_rounds: 2, work, checks: [buildPipelineCheck('dod', false)] },
-        { key: 'build', max_rounds: 2, work: buildPipelineAgent('builder') },
-        { key: 'review', max_rounds: 1, work: buildPipelineAgent('reviewer') },
-        { key: 'deploy', max_rounds: 2, work: buildPipelineAgent('promoter') },
-      ],
-    });
-
-    const expected: RunPrompt = {
-      task,
-      instructions: {
-        station: 'plan',
-        max_rounds: 2,
-        work: runAgentOf('planner', 'You work at plan.'),
-      },
-    };
-
-    model.getPipeline.mockResolvedValue(copy);
-
-    const prompt: RunPrompt = await promptOf(run);
-
-    expect(prompt).toEqual(expected);
+    expect(prompt).toStrictEqual(expected);
+    expect(prompt.system_prompt).toContain('### standards: The standards');
+    expect(prompt.system_prompt).not.toContain('simplifier');
+    expect(prompt.system_prompt).not.toContain('doc_advisor');
   });
 
   it("should warn about a missing plan by the ticket's copy, not the loaded pipeline", async function () {
@@ -482,6 +419,13 @@ describe('When getting the prompt of a run', function () {
       );
     }
 
+    // NOTE: the code review asked for changes with this comment; no plan approval did
+    function reviewed(gate: object): void {
+      model.getLatestGate.mockImplementation((_id: string, kind: string) =>
+        Promise.resolve(kind === 'code_review' ? gate : undefined),
+      );
+    }
+
     function fixPromptOf(changes: Partial<Ticket> = {}): Promise<RunPrompt> {
       const read: Ticket = {
         ...ticket,
@@ -503,22 +447,24 @@ describe('When getting the prompt of a run', function () {
 
     it('should give the plan output with the comment in its task and result.fix', async function () {
       const expected: RunPrompt = {
-        ...planOutput,
-        task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
-        result: {
-          repos: [{ repo, access: 'write' }],
-          plan_md: '# Plan',
-          fix: { branch, pull_requests: [{ repo, url }] },
+        system_prompt: buildSystemPrompt(loaded, 'build', ticket),
+        results: {
+          ...planOutput,
+          task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
+          result: {
+            repos: [{ repo, access: 'write' }],
+            plan_md: '# Plan',
+            fix: { branch, pull_requests: [{ repo, url }] },
+          },
         },
-        instructions: loadedInstructions.build,
       };
 
       outputs(planOutput, { status: 'succeeded', result: { branch } });
-      model.getLatestGate.mockResolvedValue({ comment });
+      reviewed({ comment });
 
       const prompt: RunPrompt = await fixPromptOf();
 
-      expect(prompt).toEqual(expected);
+      expect(prompt).toStrictEqual(expected);
       expect(model.getLatestGate).toHaveBeenCalledWith(
         ticket.id,
         'code_review',
@@ -529,19 +475,21 @@ describe('When getting the prompt of a run', function () {
     it('should give a retry of a fix run the same prompt and fix', async function () {
       const failed: StationRecord = buildRun({ name: 'build', status: 'failed', attempt: 2 });
       const expected: RunPrompt = {
-        ...planOutput,
-        task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
-        result: {
-          repos: [{ repo, access: 'write' }],
-          plan_md: '# Plan',
-          fix: { branch, pull_requests: [{ repo, url }] },
+        system_prompt: buildSystemPrompt(loaded, 'build', ticket),
+        results: {
+          ...planOutput,
+          task: `The plan task\n\n## Changes requested at code review\n\n${comment}`,
+          result: {
+            repos: [{ repo, access: 'write' }],
+            plan_md: '# Plan',
+            fix: { branch, pull_requests: [{ repo, url }] },
+          },
         },
-        instructions: loadedInstructions.build,
       };
 
       run = buildRun({ name: 'build', status: 'requested', attempt: 3 });
       outputs(planOutput, { status: 'succeeded', result: { branch } });
-      model.getLatestGate.mockResolvedValue({ comment });
+      reviewed({ comment });
 
       const prompt: RunPrompt = await fixPromptOf({ stations: [built, failed, run] });
 
@@ -561,37 +509,54 @@ describe('When getting the prompt of a run', function () {
 
     it('should keep the task when the code review has no comment', async function () {
       const expected: RunPrompt = {
-        ...planOutput,
-        result: {
-          repos: [{ repo, access: 'write' }],
-          plan_md: '# Plan',
-          fix: { branch, pull_requests: [{ repo, url }] },
+        system_prompt: buildSystemPrompt(loaded, 'build', ticket),
+        results: {
+          ...planOutput,
+          result: {
+            repos: [{ repo, access: 'write' }],
+            plan_md: '# Plan',
+            fix: { branch, pull_requests: [{ repo, url }] },
+          },
         },
-        instructions: loadedInstructions.build,
       };
 
       outputs(planOutput, { status: 'succeeded', result: { branch } });
-      model.getLatestGate.mockResolvedValue({});
+      reviewed({});
 
       const prompt: RunPrompt = await fixPromptOf();
 
       expect(prompt).toEqual(expected);
     });
 
-    it('should give an R0 ticket, which skipped plan, the task and result.fix', async function () {
+    it('should give an R0 ticket, which skipped plan, only the comment as its task, and result.fix', async function () {
+      const risk: Ticket['risk'] = { level: 'R0' };
+      const read: Ticket = { ...ticket, risk };
       const expected: RunPrompt = {
-        task: `${task}\n\n## Changes requested at code review\n\n${comment}`,
-        result: { fix: { branch, pull_requests: [{ repo, url }] } },
-        instructions: loadedInstructions.build,
+        system_prompt: buildSystemPrompt(loaded, 'build', read),
+        results: {
+          task: `## Changes requested at code review\n\n${comment}`,
+          result: { fix: { branch, pull_requests: [{ repo, url }] } },
+        },
       };
 
       outputs(undefined, { status: 'succeeded', result: { branch } });
-      // NOTE: the plan_approval read of the planless task comes first, then the code_review one
-      model.getLatestGate.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ comment });
+      reviewed({ comment });
 
-      const prompt: RunPrompt = await fixPromptOf({ risk: { level: 'R0' } });
+      const prompt: RunPrompt = await fixPromptOf({ risk });
 
-      expect(prompt).toEqual(expected);
+      expect(prompt).toStrictEqual(expected);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('should leave a plan output with an empty task only the comment as its task', async function () {
+      const expected: string = `## Changes requested at code review\n\n${comment}`;
+
+      outputs({ ...planOutput, task: '' }, { status: 'succeeded', result: { branch } });
+      reviewed({ comment });
+
+      const prompt: RunPrompt = await fixPromptOf();
+
+      expect(prompt.results).toMatchObject({ task: expected });
     });
 
     it.each([
@@ -976,15 +941,16 @@ describe("When building a run's system prompt", function () {
   });
 });
 
-describe("When compiling a run's instructions from the chart's pipeline.yaml", function () {
+describe("When building a run's system prompt from the chart's pipeline.yaml", function () {
   const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
+  const model = { getLatestGate: vi.fn() };
   let seed: Pipeline;
   let ticketsService: TicketsService;
 
   beforeAll(async function () {
     seed = await new PipelineService().load(seedPath);
     ticketsService = new TicketsService(
-      {} as TicketsModel,
+      model as unknown as TicketsModel,
       {} as ArtifactsModel,
       {} as KafkaProducer,
       {} as GitHubClient,
@@ -992,26 +958,26 @@ describe("When compiling a run's instructions from the chart's pipeline.yaml", f
     );
   });
 
-  function instructionsOf(key: StationRecord['name']): RunInstructions {
+  function promptOf(key: StationRecord['name']): Promise<string> {
     const run: StationRecord = buildRun({ name: key });
-    const instructions: RunInstructions = ticketsService['getRunInstructions'](seed, run);
+    const prompt: Promise<string> = ticketsService['getSystemPrompt'](seed, run, buildTicket());
 
-    return instructions;
+    return prompt;
   }
 
-  it('should leave no placeholder in the system prompt of any agent of any station', function () {
-    const prompts: string[] = seed.stations.flatMap(({ key }) => {
-      const { work, checks = [], advisors = [] }: RunInstructions = instructionsOf(key);
-      const texts: string[] = [work, ...checks, ...advisors].map(
-        ({ system_prompt }) => system_prompt,
-      );
+  it.each([
+    { station: 'plan' },
+    { station: 'build' },
+    { station: 'review' },
+    { station: 'deploy' },
+  ] as const)(
+    'should leave no placeholder in the system prompt of the $station station',
+    async function ({ station }) {
+      const prompt: string = await promptOf(station);
 
-      return texts;
-    });
-
-    expect(prompts).toHaveLength(14);
-    expect(prompts.filter((prompt) => /\{[A-Za-z0-9_]+\}/.test(prompt))).toEqual([]);
-  });
+      expect(prompt.match(/\{[A-Za-z0-9_]+\}/g)).toBeNull();
+    },
+  );
 
   it.each([
     { station: 'plan', rework: true },
@@ -1020,10 +986,10 @@ describe("When compiling a run's instructions from the chart's pipeline.yaml", f
     { station: 'deploy', rework: false },
   ] as const)(
     'should give the $station worker the rework brief: $rework (a check on and more than one round)',
-    function ({ station, rework }) {
-      const { work }: RunInstructions = instructionsOf(station);
+    async function ({ station, rework }) {
+      const prompt: string = await promptOf(station);
 
-      expect(work.system_prompt.includes('## When checks ask for changes')).toBe(rework);
+      expect(prompt.includes('## When checks ask for changes')).toBe(rework);
     },
   );
 });

@@ -1,6 +1,5 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketPullRequest } from '../../src/servers/tickets/tickets.types';
-import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -210,7 +209,7 @@ describe('PATCH /v1/gates/:id', function () {
       await API.decideGate(gate.id, { status: 'changes_requested', comment }, headers);
 
       const replan: Ticket = await Pipeline.getTicket(waiting.id);
-      const planStation: RunInstructions = await Pipeline.getRunInstructions('plan');
+      const systemPrompt: string = await Pipeline.getSystemPrompt('plan', replan, comment);
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         replan.id,
         replan.stations[1].id,
@@ -218,10 +217,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: {
-          task: expect.stringContaining(`## Changes requested on the last plan\n\n${comment}`),
-          instructions: planStation,
-        },
+        body: { system_prompt: systemPrompt },
       });
     });
 
@@ -243,7 +239,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       it('should give the fix run the plan, the comment and result.fix, then review and gate it again', async function () {
         const { repo, url }: TicketPullRequest = Pipeline.shownPullRequestOf(pull);
-        const buildStation: RunInstructions = await Pipeline.getRunInstructions('build');
+        const systemPrompt: string = await Pipeline.getSystemPrompt('build', fixing);
         const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
           fixing.id,
           fixing.stations[3].id,
@@ -252,19 +248,21 @@ describe('PATCH /v1/gates/:id', function () {
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.OK,
           body: {
-            version: 1,
-            run_id: fixing.stations[0].id,
-            ticket_id: fixing.id,
-            agent_type: 'plan',
-            status: 'succeeded',
-            task: `${Pipeline.runTask}\n\n## Changes requested at code review\n\n${comment}`,
-            result: {
-              title: 'Remove the flag',
-              repos: [],
-              plan_md: '## Goal',
-              fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
+            system_prompt: systemPrompt,
+            results: {
+              version: 1,
+              run_id: fixing.stations[0].id,
+              ticket_id: fixing.id,
+              agent_type: 'plan',
+              status: 'succeeded',
+              task: `${Pipeline.runTask}\n\n## Changes requested at code review\n\n${comment}`,
+              result: {
+                title: 'Remove the flag',
+                repos: [],
+                plan_md: '## Goal',
+                fix: { branch: 'agent/code-1', pull_requests: [{ repo, url }] },
+              },
             },
-            instructions: buildStation,
           },
         });
 

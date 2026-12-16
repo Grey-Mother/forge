@@ -1,12 +1,11 @@
 import {
-  getRunInstructions,
   shownPullRequestOf,
+  getSystemPrompt,
   newPullRequest,
   PullRequestRef,
   reviewResultOf,
   codeResultOf,
   createTicket,
-  ticketInput,
   getTicket,
   headers,
 } from '../utils/pipeline';
@@ -29,12 +28,6 @@ const RUNNING_OVERDUE: number = Number(process.env.RUN_RUNNING_TIMEOUT) + 60_000
 // NOTE: long enough for the running app's own sweep to have run a few times
 const SWEEPS: number = 3 * Number(process.env.RUN_SWEEP_INTERVAL);
 const SWEEP_TIMEOUT: number = 20_000;
-
-const task: string = [
-  `# ${ticketInput.title}`,
-  ticketInput.description,
-  `## Done when\n\n- ${ticketInput.dod[0]}`,
-].join('\n\n');
 
 const planResult: Record<string, unknown> = {
   title: 'Remove the flag',
@@ -168,11 +161,11 @@ describe('When a ticket goes through its pipeline', function () {
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
     const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
-    const planStation: Types.RunInstructions = await getRunInstructions('plan');
+    const planSystemPrompt: string = await getSystemPrompt('plan', created);
 
     expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task, instructions: planStation },
+      body: { system_prompt: planSystemPrompt },
     });
 
     // NOTE: plan started and finished: build requested, and its prompt is the plan
@@ -202,11 +195,11 @@ describe('When a ticket goes through its pipeline', function () {
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
     const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
-    const buildStation: Types.RunInstructions = await getRunInstructions('build');
+    const buildSystemPrompt: string = await getSystemPrompt('build', created);
 
     expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planOutput, instructions: buildStation },
+      body: { system_prompt: buildSystemPrompt, results: planOutput },
     });
 
     // NOTE: build finished: review requested, and its prompt is the build run's output
@@ -232,11 +225,11 @@ describe('When a ticket goes through its pipeline', function () {
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
     const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
-    const reviewStation: Types.RunInstructions = await getRunInstructions('review');
+    const reviewSystemPrompt: string = await getSystemPrompt('review', created);
 
     expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...codeOutput, instructions: reviewStation },
+      body: { system_prompt: reviewSystemPrompt, results: codeOutput },
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits
@@ -698,10 +691,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
 describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
   describe('2xx', function () {
-    it("should give the build run of an R0 ticket, which skipped plan, the ticket's task", async function () {
+    it('should give the build run of an R0 ticket, which skipped plan, its system prompt and no results', async function () {
       const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
-      const station: Types.RunInstructions = await getRunInstructions('build');
+      const systemPrompt: string = await getSystemPrompt('build', ticket);
       const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
         ticket.id,
         buildRun.id,
@@ -709,7 +702,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { task, instructions: station },
+        body: { system_prompt: systemPrompt },
       });
     });
   });

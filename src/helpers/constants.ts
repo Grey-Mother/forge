@@ -139,15 +139,11 @@ export const Kafka = {
 };
 
 export const Tickets = {
-  // NOTE: the markdown of a plan run's task
-  TITLE_PREFIX: '# ',
-  DOD_HEADING: '## Done when',
-  CHANGES_HEADING: '## Changes requested on the last plan',
+  // NOTE: the markdown forge adds to a fix run's task, and the texts of a ticket in a run's system prompt
   REVIEW_CHANGES_HEADING: '## Changes requested at code review',
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
   NEWLINE: '\n',
-  // NOTE: between the tags of a ticket in a run's system prompt
   TAG_SEPARATOR: ', ',
 };
 
@@ -215,8 +211,6 @@ export const Pipelines = {
   CONFIG_ENCODING: 'hex',
   PATH_SEPARATOR: '.',
   PROBLEM_PREFIX: '- ',
-  // NOTE: between an agent's system prompt and its role's brief in a run's instructions
-  BRIEF_SEPARATOR: '\n\n',
   // NOTE: a station's system prompt, rendered without a ticket, may not pass this at load
   MAX_PROMPT_BYTES: 204_800,
   // NOTE: a placeholder in a brief or an agent's system prompt; forge fills only the two lists below, so no other may reach an agent

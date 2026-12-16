@@ -1,5 +1,5 @@
 import githubFake, { FakePullRequest, BOT_LOGIN, FakeBody, FakeRequest } from '../utils/github';
-import { Common, Headers, Tickets } from '../../src/helpers/constants';
+import { Common, Headers } from '../../src/helpers/constants';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
@@ -175,18 +175,12 @@ describe('PATCH /v1/tickets/:id', function () {
       );
 
       const { data: prompt }: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id);
-      const task: string = [
-        `${Tickets.TITLE_PREFIX}${title}`,
-        Pipeline.ticketInput.description,
-        `${Tickets.DOD_HEADING}${Tickets.SECTION_SEPARATOR}${Tickets.LIST_ITEM_PREFIX}${Pipeline.ticketInput.dod[0]}`,
-      ].join(Tickets.SECTION_SEPARATOR);
-
-      const instructions: Types.RunInstructions = await Pipeline.getRunInstructions('plan');
+      const systemPrompt: string = await Pipeline.getSystemPrompt('plan', { ...running, title });
 
       expect({ status, body, prompt }).toEqual({
         status: HttpStatusCodes.OK,
         body: { ...running, title, modified: expect.any(String) },
-        prompt: { task, instructions },
+        prompt: { system_prompt: systemPrompt },
       });
     });
 

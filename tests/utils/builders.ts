@@ -1,7 +1,13 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
+import {
+  CreateTicketInput,
+  TicketValues,
+  RunReport,
+} from '../../src/servers/tickets/tickets.types';
+import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
+import { toSystemPrompt } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
@@ -78,6 +84,32 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   };
 
   return pipeline;
+}
+
+// NOTE: the system prompt a run of this station gets for this ticket from this pipeline. The layout is the service's own, which its unit tests pin down; the ticket's values are mirrored here, with `changes` as the last plan_approval comment
+export function buildSystemPrompt(
+  pipeline: Pipeline,
+  key: StationKey,
+  ticket: Ticket,
+  changes: string = '',
+): string {
+  const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
+  const values: TicketValues = {
+    key: ticket.key,
+    title: ticket.title,
+    description: ticket.description,
+    type: ticket.type,
+    priority: ticket.priority ?? '',
+    dod: ticket.dod.map((item) => `- ${item}`).join('\n'),
+    repositories: ticket.repositories.join('\n'),
+    risk: ticket.risk?.level ?? 'R3',
+    tags: ticket.tags.join(', '),
+    changes_requested: changes,
+  };
+
+  const prompt: string = toSystemPrompt(pipeline.briefs, station, values);
+
+  return prompt;
 }
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
