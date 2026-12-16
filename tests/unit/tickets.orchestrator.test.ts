@@ -2,6 +2,7 @@ import {
   ReportedPullRequest,
   CreateTicketInput,
   MergedPullRequest,
+  UpdateTicketInput,
   DecideGateInput,
   PipelineTicket,
   StationRecord,
@@ -17,7 +18,16 @@ import {
   Risk,
   Run,
 } from '../../src/servers/tickets/tickets.types';
-import { buildGate, buildPipelineTicket, buildRun, buildTicket } from '../utils/builders';
+import {
+  buildPipelineTicket,
+  buildArtifactInput,
+  buildPipeline,
+  buildPullRequest,
+  buildTicketInput,
+  buildTicket,
+  buildGate,
+  buildRun,
+} from '../utils/builders';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
@@ -28,9 +38,7 @@ import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { RequestContext } from '../../src/middlewares/context';
-import { buildArtifactInput } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -79,6 +87,10 @@ describe('TicketsOrchestrator', function () {
     setMerged: vi.fn(),
     listHeldByLiveTickets: vi.fn(),
     getRunOutcome: vi.fn(),
+    update: vi.fn(),
+    setRank: vi.fn(),
+    getById: vi.fn(),
+    saveLateOutput: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -206,6 +218,7 @@ describe('TicketsOrchestrator', function () {
         saved.id,
         { status: 'in_progress', station: 'plan' },
         [run],
+        expect.any(Number),
       );
       expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(context, {
         run_id: run.id,
@@ -272,6 +285,389 @@ describe('TicketsOrchestrator', function () {
         expect.objectContaining({ ticket_id: ticket.id, station: 'plan', attempt: 2 }),
       );
     });
+  });
+
+  describe('When saving a ticket to the backlog', function () {
+    it('should save it ready at intake, with no run, and publish nothing', async function () {
+      const input: CreateTicketInput = { ...buildTicketInput(), status: 'ready' };
+      const saved: PipelineTicket = buildPipelineTicket({ status: 'ready', station: 'intake' });
+      const { stations: _runs, copy: _copy, ...fields }: PipelineTicket = saved;
+
+      model.create.mockResolvedValue(saved);
+
+      const ticket: Ticket = await orchestrator.create(requestFor(), input);
+
+      expect(ticket).toEqual({ ...fields, stations: [], pull_requests: [], artifacts: [] });
+      expect(model.create).toHaveBeenCalledExactlyOnceWith(input, userId, loaded);
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(
+        { context, ticket_id: saved.id, ticket_key: saved.key },
+        'Saved a ticket to the backlog',
+      );
+    });
+  });
+
+  describe('When a ticket changes station', function () {
+    it('should put it at the top of its new column', async function () {
+      const ticket: PipelineTicket = buildPipelineTicket({ status: 'ready', station: 'intake' });
+      const now: number = Date.parse('2026-12-15T09:00:00.000Z');
+
+      vi.useFakeTimers({ now, toFake: ['Date'] });
+      model.create.mockResolvedValue(ticket);
+
+      try {
+        await orchestrator.create(requestFor(), buildTicketInput());
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        expect.objectContaining({ station: 'plan' }),
+        expect.any(Array),
+        -now,
+      );
+    });
+
+    it('should keep its rank when it stays at its station', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R2' },
+        rank: 42.5,
+        stations: [run],
+      });
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded' });
+
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'waiting', station: 'plan', risk: 'R2' },
+        expect.any(Array),
+        42.5,
+      );
+    });
+  });
+
+  describe('When a person updates a ticket', function () {
+    interface RiskChange {
+      name: string;
+      current?: Risk;
+      risk: Risk;
+    }
+
+    interface LoweredRisk extends RiskChange {
+      from: string;
+    }
+
+    interface ClosedTicket {
+      status: 'done' | 'cancelled';
+    }
+
+    // NOTE: the ticket the model reads under the lock, and the ticket its update answers
+    function locks(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
+      const ticket: PipelineTicket = buildPipelineTicket(overrides);
+
+      model.getByIdForUpdate.mockResolvedValue(ticket);
+      model.update.mockResolvedValue(buildTicket({ id: ticket.id }));
+
+      return ticket;
+    }
+
+    function update(ticket: PipelineTicket, input: UpdateTicketInput): Promise<Ticket> {
+      return orchestrator.update(requestFor(ticket.id), input);
+    }
+
+    it('should save the edits and answer the ticket as the model reads it after', async function () {
+      const ticket: PipelineTicket = locks();
+      const input: UpdateTicketInput = { title: 'New title', tags: ['cleanup'], rank: 1.5 };
+
+      const updated: Ticket = await update(ticket, input);
+      const saved: Ticket = await model.update.mock.results[0].value;
+
+      expect(updated).toEqual(saved);
+      expect(model.getByIdForUpdate).toHaveBeenCalledExactlyOnceWith(ticket.id, false);
+      expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    const kept: RiskChange[] = [
+      { name: 'raises it without a reason', current: { level: 'R1' }, risk: { level: 'R2' } },
+      { name: 'keeps it without a reason', current: { level: 'R1' }, risk: { level: 'R1' } },
+      {
+        name: 'lowers it with a reason',
+        current: { level: 'R2' },
+        risk: { level: 'R1', reason: 'Copy only' },
+      },
+      { name: 'sets R3 on an unset risk', current: undefined, risk: { level: 'R3' } },
+    ];
+
+    it.each(kept)('should save a risk when a person $name', async function ({ current, risk }) {
+      const ticket: PipelineTicket = locks({ risk: current });
+
+      await update(ticket, { risk });
+
+      expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, { risk });
+    });
+
+    const lowered: LoweredRisk[] = [
+      { name: 'a lower level', current: { level: 'R2' }, risk: { level: 'R1' }, from: 'R2' },
+      {
+        name: 'a level under an unset risk',
+        current: undefined,
+        risk: { level: 'R0' },
+        from: 'R3',
+      },
+    ];
+
+    it.each(lowered)(
+      'should refuse $name without a reason, and save nothing',
+      async function ({ current, risk, from }) {
+        const ticket: PipelineTicket = locks({ risk: current });
+
+        await expect(update(ticket, { risk, title: 'New title' })).rejects.toEqual(
+          new BadRequestError(`Lowering the risk from ${from} to ${risk.level} needs a reason`),
+        );
+        expect(model.update).not.toHaveBeenCalled();
+      },
+    );
+
+    const closed: ClosedTicket[] = [{ status: 'done' }, { status: 'cancelled' }];
+
+    it.each(closed)(
+      'should save only a new rank on a $status ticket, and refuse any other field',
+      async function ({ status }) {
+        const ticket: PipelineTicket = locks({ status, station: 'deploy' });
+
+        await update(ticket, { rank: 3 });
+
+        expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, { rank: 3 });
+
+        model.update.mockClear();
+
+        await expect(update(ticket, { rank: 3, title: 'New title' })).rejects.toEqual(
+          new ConflictError(`Ticket '${ticket.id}' is ${status}; only its rank can change`),
+        );
+        expect(model.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should log who changed which fields, and the risk it changed from and to', async function () {
+      const ticket: PipelineTicket = locks({ risk: { level: 'R2' } });
+      const input: UpdateTicketInput = {
+        title: 'New title',
+        risk: { level: 'R1', reason: 'Copy only' },
+      };
+
+      await update(ticket, input);
+
+      expect(logger.info).toHaveBeenCalledWith(
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          fields: ['title', 'risk'],
+          risk_from: 'R2',
+          risk_to: 'R1',
+          risk_reason: 'Copy only',
+        },
+        'A person updated a ticket',
+      );
+    });
+
+    it('should refuse to cancel a ticket while forge merges it, and change nothing', async function () {
+      const reviewed: Run = buildRun({ name: 'review', status: 'succeeded' });
+      const ticket: PipelineTicket = locks({
+        status: 'in_progress',
+        station: 'review',
+        stations: [reviewed],
+      });
+
+      await expect(update(ticket, { status: 'cancelled' })).rejects.toEqual(
+        new ConflictError(
+          `Ticket '${ticket.id}' is merging; it cannot be cancelled until the merge ends`,
+        ),
+      );
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(pullRequests.close).not.toHaveBeenCalled();
+    });
+
+    it('should refuse to cancel a ticket with a merged pull request, and change nothing', async function () {
+      const ticket: PipelineTicket = locks({ status: 'waiting', station: 'review' });
+
+      await expect(update(ticket, { status: 'cancelled' })).rejects.toEqual(
+        new ConflictError(
+          `Ticket '${ticket.id}' has a merged pull request; it cannot be cancelled`,
+        ),
+      );
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(pullRequests.close).not.toHaveBeenCalled();
+    });
+
+    it('should answer not found for a ticket that does not exist', async function () {
+      const ticket: PipelineTicket = locks();
+
+      model.getByIdForUpdate.mockResolvedValue(undefined);
+
+      await expect(update(ticket, { title: 'New title' })).rejects.toEqual(
+        new NotFoundError(`Ticket '${ticket.id}' does not exist`),
+      );
+    });
+
+    it('should save the edits, start the ticket with them, then save its rank again', async function () {
+      const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+      const risk: Risk = { level: 'R0', reason: 'Copy only' };
+      const input: UpdateTicketInput = { status: 'in_progress', risk, rank: 7 };
+
+      await update(ticket, input);
+
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, 'build', 1);
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'in_progress', station: 'build', risk: 'R0' },
+        expect.any(Array),
+        expect.any(Number),
+      );
+      expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, { risk, rank: 7 });
+      expect(model.setRank).toHaveBeenCalledExactlyOnceWith(ticket.id, 7);
+      expect(model.getById).not.toHaveBeenCalled();
+      expect(model.update.mock.invocationCallOrder[0]).toBeLessThan(
+        model.updateState.mock.invocationCallOrder[0],
+      );
+      expect(model.updateState.mock.invocationCallOrder[0]).toBeLessThan(
+        model.setRank.mock.invocationCallOrder[0],
+      );
+      expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
+        context,
+        expect.objectContaining({ ticket_id: ticket.id, station: 'build' }),
+      );
+    });
+
+    it.each([
+      { name: 'in progress', status: 'in_progress', station: 'plan' },
+      { name: 'waiting', status: 'waiting', station: 'plan' },
+      { name: 'done', status: 'done', station: 'deploy' },
+      { name: 'cancelled', status: 'cancelled', station: 'plan' },
+    ] as const)(
+      'should refuse to start a ticket $name, and save none of the edits',
+      async function ({ status, station }) {
+        const ticket: PipelineTicket = locks({ status, station });
+
+        await expect(update(ticket, { status: 'in_progress', rank: 2 })).rejects.toEqual(
+          new ConflictError(
+            `Ticket '${ticket.id}' is ${status} at ${station}; only a backlog ticket can be started`,
+          ),
+        );
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should cancel a ticket at its gate: reject the gate, then close its pull requests', async function () {
+      const gate: OpenGate = {
+        id: randomUUID(),
+        kind: 'code_review',
+        created: buildGate().created,
+      };
+
+      const reviewed: Run = buildRun({ name: 'review', status: 'succeeded' });
+      const ticket: PipelineTicket = locks({
+        status: 'waiting',
+        station: 'review',
+        stations: [reviewed],
+        gate,
+      });
+
+      model.decideGate.mockResolvedValue(buildGate({ id: gate.id, status: 'rejected' }));
+      model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+      await update(ticket, { status: 'cancelled' });
+
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'cancelled', station: 'review' },
+        [reviewed],
+        ticket.rank,
+      );
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+        gate.id,
+        { status: 'rejected' },
+        userId,
+      );
+      expect(model.updateRun).not.toHaveBeenCalled();
+      expect(pullRequests.close).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ticket_id: ticket.id }),
+        ticket.id,
+      );
+      expect(model.update.mock.invocationCallOrder[0]).toBeLessThan(
+        pullRequests.close.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('should cancel a ticket with an open run: end the run as failed, reason cancelled', async function () {
+      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const ticket: PipelineTicket = locks({ station: 'build', stations: [run] });
+
+      model.listPullRequests.mockResolvedValue([]);
+
+      await update(ticket, { status: 'cancelled' });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(run.id, {
+        status: 'failed',
+        reason: 'cancelled',
+      });
+      expect(model.decideGate).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'cancelled', station: 'build' },
+        [run],
+        ticket.rank,
+      );
+    });
+
+    it('should cancel a backlog ticket, with no gate or run to close', async function () {
+      const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+
+      model.listPullRequests.mockResolvedValue([]);
+
+      await update(ticket, { status: 'cancelled' });
+
+      expect(model.decideGate).not.toHaveBeenCalled();
+      expect(model.updateRun).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'cancelled', station: 'intake' },
+        [],
+        ticket.rank,
+      );
+      expect(model.getById).toHaveBeenCalledExactlyOnceWith(ticket.id);
+      expect(model.setRank).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { status: 'done', station: 'deploy' },
+      { status: 'cancelled', station: 'review' },
+    ] as const)(
+      'should refuse to cancel a $status ticket, and close nothing',
+      async function ({ status, station }) {
+        const ticket: PipelineTicket = locks({ status, station });
+
+        await expect(update(ticket, { status: 'cancelled' })).rejects.toEqual(
+          new ConflictError(
+            `Ticket '${ticket.id}' is ${status} at ${station}; a done or cancelled ticket cannot be cancelled`,
+          ),
+        );
+        expect(model.decideGate).not.toHaveBeenCalled();
+        expect(model.updateRun).not.toHaveBeenCalled();
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(pullRequests.close).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('When a run reports', function () {
@@ -792,6 +1188,7 @@ describe('TicketsOrchestrator', function () {
           expect.objectContaining({ id: run.id, status: 'succeeded' }),
           expect.objectContaining({ name: 'review' }),
         ],
+        expect.any(Number),
       );
       expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
         context,
@@ -838,6 +1235,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'failed', station: 'plan' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(model.createRun).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
@@ -902,6 +1300,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'plan', risk: 'R2' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(model.createRun).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
@@ -934,6 +1333,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'plan', risk: 'R1' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(model.createRun).not.toHaveBeenCalled();
     });
@@ -957,6 +1357,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'build', risk: 'R1' },
         expect.any(Array),
+        expect.any(Number),
       );
     });
 
@@ -984,6 +1385,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'review', risk: 'R1' },
         expect.any(Array),
+        expect.any(Number),
       );
     });
 
@@ -1006,6 +1408,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'in_progress', station: 'review', risk: 'R0' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(publishStationRequested).not.toHaveBeenCalled();
       expect(pullRequests.merge).toHaveBeenCalledExactlyOnceWith(
@@ -1039,6 +1442,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'review', risk: 'R0' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ repo: 'grey-mother/forge', number: 88 }),
@@ -1076,6 +1480,7 @@ describe('TicketsOrchestrator', function () {
           ticket.id,
           { status: 'waiting', station: 'review', risk: 'R0' },
           expect.any(Array),
+          expect.any(Number),
         );
       },
     );
@@ -1238,6 +1643,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'plan', risk: 'R2' },
         expect.any(Array),
+        expect.any(Number),
       );
     });
 
@@ -1266,6 +1672,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'review', risk: 'R1' },
         expect.any(Array),
+        expect.any(Number),
       );
     });
 
@@ -1342,6 +1749,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'plan' },
         expect.any(Array),
+        expect.any(Number),
       );
     });
 
@@ -1419,6 +1827,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'in_progress', station: 'build', risk: 'R2' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
         context,
@@ -1435,6 +1844,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'cancelled', station: 'review', risk: 'R2' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(pullRequests.close).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ ticket_id: ticket.id }),
@@ -1460,6 +1870,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'cancelled', station: 'review', risk: 'R2' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(logger.error).toHaveBeenCalledWith(
         expect.objectContaining({ ticket_id: ticket.id, err }),
@@ -1552,6 +1963,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'done', station: 'deploy', risk: 'R0' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(model.createGate).not.toHaveBeenCalled();
     });
@@ -1568,6 +1980,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'review', risk: 'R0' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
     });
@@ -1659,6 +2072,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         expect.objectContaining({ status: 'done', station: 'deploy' }),
         expect.any(Array),
+        expect.any(Number),
       );
     });
 
@@ -1707,6 +2121,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'done', station: 'deploy' },
         [],
+        expect.any(Number),
       );
     });
 
@@ -1804,6 +2219,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'done', station: 'deploy', risk: 'R0' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ ticket_id: ticket.id }),
@@ -1967,6 +2383,7 @@ describe('TicketsOrchestrator', function () {
         ticket.id,
         { status: 'waiting', station: 'plan' },
         expect.any(Array),
+        expect.any(Number),
       );
       expect(model.createRun).not.toHaveBeenCalled();
     });

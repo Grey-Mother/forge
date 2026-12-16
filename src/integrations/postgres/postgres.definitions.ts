@@ -1,6 +1,7 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
+import { doublePrecision } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id and pipeline_id until those tables exist
@@ -25,6 +26,10 @@ export const tickets = pgTable('tickets', {
   auto_approve: boolean('auto_approve').notNull(),
   // NOTE: the resolved pipeline the ticket was created under
   pipeline: jsonb('pipeline').$type<Pipeline>().notNull(),
+  // NOTE: its place in its board column, lowest first; an insert without one, from an older pod, lands on top
+  rank: doublePrecision('rank')
+    .notNull()
+    .default(sql`-floor(extract(epoch from clock_timestamp()) * 1000)`),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });

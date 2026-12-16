@@ -23,6 +23,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records and artifacts; `404` when it does not exist
+- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket (`status: in_progress`) or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
@@ -65,18 +66,41 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   (`pipeline` in the response; see [Pipeline config](#pipeline-config)), and with
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
   already shows the ticket `in_progress` at `plan` (`build` for `R0`) with one `requested` run.
+  With `status: ready` it is saved to the backlog instead: `ready` at `intake`, with no run, until
+  `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
 - **Headers:** every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
   included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
   attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
-- **Read-only:** fields such as `key`, `status`, `pipeline`, `station` and `stations` are set by
-  Forge; sending one is a `400`.
+- **Read-only:** fields such as `key`, `pipeline`, `station` and `stations` are set by Forge;
+  sending one is a `400`. `status` takes only `ready` and `in_progress` on submit, and `in_progress`
+  and `cancelled` on `PATCH`.
+- **Edit:** `PATCH /v1/tickets/:id` changes the fields sent (`title`, `description`, `dod`,
+  `repositories`, `tags`, `priority`, `type`, `risk`, `rank`) under the ticket's lock. A run already
+  going is not restarted: its next `GET .../prompt` reads the edit. A done or cancelled ticket takes
+  only `rank` (`409` for anything else). A `400` or `409` saves nothing, the other fields included.
+- **Cancel:** `PATCH` with `status: cancelled`, on any ticket that is not done or cancelled: the open
+  gate closes as `rejected` (decided by `X-User-Id`), the open run ends `failed` with reason
+  `cancelled`, and forge closes the unmerged pull requests after the commit, as a rejected
+  `code_review` does: only those still open and opened by the App, not from a fork. A ticket forge
+  is merging (`in_progress` at `review` with no open run) is a `409`, and so is a ticket with a
+  merged pull request (a failed merge merged the others): a cancel would leave merged code on a
+  cancelled ticket. If a build the cancel ended still reports `succeeded`, forge closes the pull
+  requests it names, once and best effort: only those in the ticket's repositories, held by no live
+  ticket, still open and opened by the App. It logs each it closes at info, and each it leaves open
+  at warn.
+- **Rank:** the ticket's place in its board column, lowest first, the same for everyone. A new
+  ticket gets `-created`, and a ticket that changes station gets `-now`, so both land at the top. The
+  board sends the midpoint of the two neighbours a ticket was dropped between; a rank sent with a
+  start wins over the top. A double holds about 20 drops into one gap before two midpoints collide;
+  renumbering a column is a follow-up. A ticket inserted without a rank (an older pod) gets the top.
 - **Key:** a readable key such as `GM-123`: `TICKET_KEY_PREFIX` plus the next number of the
   `tickets_key_seq` Postgres sequence. A failed insert still uses its number, so keys can have gaps.
 - **Risk:** `{ level, reason }` in the API, with `level` from `R0` to `R3`; stored as two columns.
   A succeeded plan, build or review run may raise it (`result.risk` in its output), never lower it;
-  people lower it, with a reason (GM-026).
+  people raise it, or lower it with a `reason` (`PATCH /v1/tickets/:id`; without one it is a `400`).
+  A `reason` a person sends, on create or `PATCH`, is 1 to 500 characters and not only whitespace.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
 - **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
   the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
@@ -87,8 +111,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
-  and combine with AND. `sort` is `-created` (default), `created`, `-modified` or `modified`, with
-  ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
+  and combine with AND. `sort` is `-created` (default), `created`, `-modified`, `modified` or `rank`
+  (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
 ## TicketsService
@@ -109,7 +133,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
 | When                                     | Then                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------ |
-| Created                                  | Request plan; `R0` skips plan and requests build                         |
+| Created, or a backlog ticket started     | Request plan; `R0` skips plan and requests build                         |
 | Plan succeeded                           | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
 | Build succeeded                          | Request review                                                           |
 | Review succeeded, every PR approved      | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
@@ -118,6 +142,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Merged, in progress or waiting at review | Done, at station `deploy`                                                |
 | Merge failed                             | Open a `code_review` gate and wait, `R0` too                             |
 | `code_review` rejected                   | Cancel, and close the run's unmerged pull requests                       |
+| Cancelled by a person, unless done       | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
 
 Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
 (see [Merging](#merging-and-the-github-hook)).
@@ -138,8 +163,13 @@ stateDiagram-v2
     merging: review · in_progress<br/>merge requested
     person: waiting for a person<br/>no gate, stays at its station
 
+    backlog: intake · ready<br/>saved with status ready
+
     [*] --> plan: created, R1 to R3 or no risk
     [*] --> build: created, R0
+    [*] --> backlog: created, status ready
+    backlog --> plan: started, R1 to R3 or no risk
+    backlog --> build: started, R0
 
     plan --> planGate: succeeded, R2 R3 or no risk
     plan --> build: succeeded, R1
@@ -174,8 +204,9 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Anything else (a report for a station the ticket is not at, a gate decision while nothing waits) is
-refused with `409` and changes nothing.
+A person can cancel a ticket from any state but done (`PATCH /v1/tickets/:id`); the diagram leaves
+those edges out. Anything else (a report for a station the ticket is not at, a gate decision while
+nothing waits) is refused with `409` and changes nothing.
 
 **Runs.** Forge saves every run (a `stations` row, `requested`) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
@@ -190,7 +221,9 @@ plan, build and review stations). The pod only reports on that run:
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
   same status again, a report on an ended run or for a cancelled ticket answers `200` and changes
-  nothing; the last two are logged at `warn`. A run of a done ticket (merged while it was still
+  nothing; the last two are logged at `warn`. The exception is a build run a cancel ended that
+  reports `succeeded` late: its output is stored once, and forge closes the App's open pull requests
+  it names in the ticket's repositories (see Cancel). A run of a done ticket (merged while it was still
   going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
   The shapes of `result.reviews` (each `repo`, a positive `number` and a `verdict` of `approve`,
   `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
@@ -311,7 +344,8 @@ the commit: a draft is marked ready first, and the PR title is the commit title.
 is only recorded. When every one is merged, the ticket is done at `deploy`. When one fails (branch
 protection, a required check still pending, a conflict), its `merge_error` is saved and the ticket
 waits at a new `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to
-cancel the ticket, or merge by hand on GitHub. A merge cut short (a pod stopped mid-merge) is merged
+cancel the ticket, or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one
+of its pull requests merged. A merge cut short (a pod stopped mid-merge) is merged
 again by the sweep after `RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too:
 the ticket waits at a `code_review` gate for a person, it is not retried on its own.
 
@@ -327,7 +361,7 @@ again changes nothing: the report or decision was already applied, and the merge
 **Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment, and the
 ticket waits with no gate. No agent reads the comment yet: a person fixes the pull requests by hand
 and merges them on GitHub, and the hook finishes the ticket. A rejected `code_review` cancels the
-ticket and closes its unmerged pull requests (best effort: a failure is logged).
+ticket and closes its unmerged pull requests the App opened (best effort: a failure is logged).
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 

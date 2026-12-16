@@ -1243,7 +1243,7 @@
     },
     {
       "name": "1. Submit",
-      "description": "Submit a ticket at the `risk` from the environment. It starts in_progress at plan (build for R0) with one requested run.",
+      "description": "Submit a ticket at the `risk` from the environment. It starts in_progress at plan (build for R0) with one requested run. **Submit ticket to the backlog** sends `status: ready`: the ticket stays ready at intake with no run until **10. Tickets → Start backlog ticket**.",
       "item": [
         {
           "name": "Submit ticket",
@@ -1292,6 +1292,61 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Postman state machine check\",\n  \"description\": \"A ticket made from the Postman collection.\",\n  \"type\": \"chore\",\n  \"origin\": \"api\",\n  \"risk\": {\n    \"level\": \"{{risk}}\",\n    \"reason\": \"Set from Postman\"\n  },\n  \"repositories\": [\n    \"{{repository}}\"\n  ],\n  \"tags\": [\n    \"postman\"\n  ],\n  \"priority\": \"low\",\n  \"dod\": [\n    \"The ticket reaches done\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Submit ticket to the backlog",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pr_number', Math.floor(Math.random() * 900000) + 100000);",
+                  "pm.collectionVariables.set('ticket_id', '');",
+                  "pm.collectionVariables.set('run_id', '');",
+                  "pm.collectionVariables.set('gate_id', '');",
+                  "pm.collectionVariables.set('task_json', '\"\"');",
+                  "pm.collectionVariables.set('plan_artifact_id', '');",
+                  "pm.collectionVariables.set('plan_artifact_json', '{}');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 201', () => pm.response.to.have.status(201));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman state machine check\",\n  \"description\": \"A ticket made from the Postman collection.\",\n  \"type\": \"chore\",\n  \"origin\": \"api\",\n  \"risk\": {\n    \"level\": \"{{risk}}\",\n    \"reason\": \"Set from Postman\"\n  },\n  \"repositories\": [\n    \"{{repository}}\"\n  ],\n  \"tags\": [\n    \"postman\"\n  ],\n  \"priority\": \"low\",\n  \"dod\": [\n    \"The ticket reaches done\"\n  ],\n  \"status\": \"ready\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2931,6 +2986,295 @@
               ]
             },
             "description": ""
+          }
+        },
+        {
+          "name": "List tickets by rank (board order)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tickets?page=1&limit=25&sort=rank&user_id={{user_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["v1", "tickets"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "1-based, at most 10000"
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "description": "1 to 50"
+                },
+                {
+                  "key": "sort",
+                  "value": "rank",
+                  "description": "-created, created, -modified or modified"
+                },
+                {
+                  "key": "user_id",
+                  "value": "{{user_id}}",
+                  "description": "The ticket owner"
+                },
+                {
+                  "key": "status",
+                  "value": "in_progress",
+                  "description": "ready, in_progress, waiting, done, cancelled, failed or rolled_back",
+                  "disabled": true
+                },
+                {
+                  "key": "station",
+                  "value": "plan",
+                  "description": "intake, plan, build, review or deploy",
+                  "disabled": true
+                },
+                {
+                  "key": "risk",
+                  "value": "{{risk}}",
+                  "description": "R0 to R3",
+                  "disabled": true
+                },
+                {
+                  "key": "tag",
+                  "value": "postman",
+                  "description": "An exact tag",
+                  "disabled": true
+                },
+                {
+                  "key": "project_id",
+                  "value": "",
+                  "description": "A project UUID",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Start backlog ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test('is in progress', () => pm.expect(pm.response.json().status).to.eql('in_progress'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "Starts a ticket saved to the backlog: in_progress at plan (build for R0) with one requested run. 409 off the backlog.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"in_progress\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Edit ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "Changes only the fields sent. A run already going reads the edit in its next input. 409 on a done or cancelled ticket.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman state machine check, edited\",\n  \"tags\": [\n    \"postman\",\n    \"edited\"\n  ],\n  \"priority\": \"high\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Lower risk, with a reason",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "Lowering the risk needs `risk.reason`; without one it is a 400. Raising it needs none.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"risk\": {\n    \"level\": \"R1\",\n    \"reason\": \"Lowered from Postman\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Move to the top of its column",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "`rank` orders a board column, lowest first. The board sends the midpoint of the two neighbours a ticket was dropped between. A done or cancelled ticket still takes a new rank.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rank\": -1000000000000000.0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test('is cancelled', () => pm.expect(pm.response.json().status).to.eql('cancelled'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
+            "description": "Cancels any ticket that is not done: the open gate closes as rejected, the open run ends as failed with reason `cancelled`, and forge closes the unmerged pull requests. 409 on a done or cancelled ticket.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"cancelled\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         },
         {

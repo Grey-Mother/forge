@@ -9,7 +9,7 @@ import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
-import DB from '../utils/db';
+import DB, { OLD_KEY_PREFIX } from '../utils/db';
 
 afterAll(async function () {
   await API.deleteCreatedTickets();
@@ -19,6 +19,7 @@ afterAll(async function () {
 describe('POST /v1/tickets', function () {
   const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
   const KEY_PATTERN: RegExp = new RegExp(`^${process.env.TICKET_KEY_PREFIX}-\\d+$`);
+  const CLOCK_DRIFT_MS: number = 1_000;
 
   let ticketInput: CreateTicketInput;
   let headers: Record<string, string>;
@@ -84,6 +85,7 @@ describe('POST /v1/tickets', function () {
         pull_requests: [],
         artifacts: [],
         auto_approve: false,
+        rank: expect.any(Number),
         created: expect.any(String),
         modified: expect.any(String),
       };
@@ -120,6 +122,73 @@ describe('POST /v1/tickets', function () {
       await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
         { run_id: body.stations[0].id, station: 'build', agent_type: 'code' },
       ]);
+    });
+
+    it('should save a ticket to the backlog with status ready, with no run and no event', async function () {
+      const input: CreateTicketInput = { ...ticketInput, status: 'ready' };
+
+      const { status, data: body } = await API.createTicket(input, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CREATED,
+        body: {
+          ...ticketInput,
+          id: expect.stringMatching(UUID_PATTERN),
+          key: expect.stringMatching(KEY_PATTERN),
+          type: 'triage',
+          status: 'ready',
+          tags: [],
+          pipeline: {
+            id: expect.stringMatching(UUID_PATTERN),
+            config: pipeline.config,
+            version: pipeline.version,
+          },
+          user_id: userId,
+          station: 'intake',
+          stations: [],
+          pull_requests: [],
+          artifacts: [],
+          auto_approve: false,
+          rank: -new Date(body.created).getTime(),
+          created: expect.any(String),
+          modified: body.created,
+        },
+      });
+
+      const stored: AxiosResponse<Ticket> = await API.getTicketById(body.id, headers);
+      const events: StationRequested[] = await listener.settled(body.id);
+
+      expect({ status: stored.status, body: stored.data }).toEqual({
+        status: HttpStatusCodes.OK,
+        body,
+      });
+      expect(events).toEqual([]);
+    });
+
+    it('should put a ticket inserted without a rank, as an older pod does, at the top', async function () {
+      const OLD_KEY_PATTERN: RegExp = new RegExp(`^${OLD_KEY_PREFIX}-\\d+$`);
+      const input: CreateTicketInput = { ...ticketInput, status: 'ready' };
+      const { data: ticket }: AxiosResponse<Ticket> = await API.createTicket(input, headers);
+      const before: number = Date.now();
+      const id: string = await DB.copyTicketWithoutRank(ticket.id);
+      const after: number = Date.now();
+      const { status, data: body }: AxiosResponse<Ticket> = await API.getTicketById(id, headers);
+
+      // NOTE: deleted before the checks, so a failed one leaves no copy behind
+      await API.deleteTicketById(id, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...ticket,
+          id,
+          key: expect.stringMatching(OLD_KEY_PATTERN),
+          rank: expect.any(Number),
+        },
+      });
+      // NOTE: the rank comes from the database clock, which may drift a little from this one
+      expect(body.rank).toBeGreaterThanOrEqual(-after - CLOCK_DRIFT_MS);
+      expect(body.rank).toBeLessThanOrEqual(-before + CLOCK_DRIFT_MS);
     });
 
     it('should create a ticket with every field and return 201', async function () {
@@ -237,6 +306,12 @@ describe('POST /v1/tickets', function () {
         change: { risk: { level: 'R4' } },
         description:
           '["body/risk.level should be equal to one of the allowed values [R0,R1,R2,R3]"]',
+      },
+      {
+        name: 'a status it cannot be created at',
+        change: { status: 'done' },
+        description:
+          '["body/status should be equal to one of the allowed values [ready,in_progress]"]',
       },
       {
         name: 'a read-only field',
@@ -564,7 +639,7 @@ describe('GET /v1/tickets', function () {
       [
         'sort',
         'title',
-        '["query/sort should be equal to one of the allowed values [-created,created,-modified,modified]"]',
+        '["query/sort should be equal to one of the allowed values [-created,created,-modified,modified,rank]"]',
       ],
       ['tag', '', '["query/tag should NOT be shorter than 1 characters"]'],
       ['tag', 'a'.repeat(101), '["query/tag should NOT be longer than 100 characters"]'],

@@ -357,6 +357,47 @@ describe('When moving a ticket through the pipeline', function () {
     });
   });
 
+  describe('When a person cancels it', function () {
+    const cancelled = (state: PipelineState): Transition => ({
+      state: { ...state, status: 'cancelled' },
+      actions: [{ type: 'close_pull_requests' }],
+    });
+
+    it.each<Row>([
+      ...(
+        [
+          { status: 'ready', station: 'intake' },
+          { status: 'in_progress', station: 'plan' },
+          { status: 'waiting', station: 'plan' },
+          { status: 'in_progress', station: 'build' },
+          { status: 'in_progress', station: 'review' },
+          { status: 'waiting', station: 'review' },
+          { status: 'failed', station: 'plan' },
+          { status: 'rolled_back', station: 'deploy' },
+        ] as const
+      ).map(({ status, station }) => ({
+        name: `a ticket ${status} at ${station} is cancelled and its pull requests closed`,
+        state: at(station, 'R1', status),
+        input: { type: 'cancelled' } as const,
+        expected: cancelled(at(station, 'R1', status)),
+      })),
+      {
+        name: 'a ticket that is done is refused',
+        state: at('deploy', 'R1', 'done'),
+        input: { type: 'cancelled' },
+        expected: undefined,
+      },
+      {
+        name: 'a ticket already cancelled is refused',
+        state: at('plan', 'R1', 'cancelled'),
+        input: { type: 'cancelled' },
+        expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
   describe('When the merge fails', function () {
     it.each<Row>([
       ...RISKS.map((risk) => ({
