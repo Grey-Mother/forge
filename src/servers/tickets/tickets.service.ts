@@ -396,7 +396,7 @@ export class TicketsService {
     );
 
     // NOTE: a ticket without a plan (R0) has no first results: its fix starts from an empty task
-    const start: Record<string, unknown> = first ?? { task: Constants.Common.EMPTY_STRING };
+    const start: Record<string, unknown> = first ?? {};
     const parsed: ZodSafeParseResult<Types.FixBase> = Types.fixBaseSchema.safeParse(start);
 
     if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no readable task or result');

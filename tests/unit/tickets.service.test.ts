@@ -565,16 +565,22 @@ describe('When getting the prompt of a run', function () {
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
-    it('should leave a plan output with an empty task only the comment as its task', async function () {
-      const expected: string = `## Changes requested at code review\n\n${comment}`;
+    it.each([
+      { name: 'an empty task', plan: { ...planOutput, task: '' } },
+      { name: 'no task', plan: { status: 'succeeded', result: planOutput.result } },
+    ])(
+      'should leave a plan output with $name only the comment as its task',
+      async function ({ plan }) {
+        const expected: string = `## Changes requested at code review\n\n${comment}`;
 
-      outputs({ ...planOutput, task: '' }, { status: 'succeeded', result: { branch } });
-      reviewed({ comment });
+        outputs(plan, { status: 'succeeded', result: { branch } });
+        reviewed({ comment });
 
-      const prompt: RunPrompt = await fixPromptOf();
+        const prompt: RunPrompt = await fixPromptOf();
 
-      expect(prompt.results).toMatchObject({ task: expected });
-    });
+        expect(prompt.results).toMatchObject({ task: expected });
+      },
+    );
 
     it.each([
       {
@@ -602,8 +608,8 @@ describe('When getting the prompt of a run', function () {
         reads: 0,
       },
       {
-        name: 'the plan output has no task',
-        plan: { status: 'succeeded', result: { plan_md: '# Plan' } },
+        name: 'the plan output has a task that is not text',
+        plan: { status: 'succeeded', task: 7, result: { plan_md: '# Plan' } },
         build: { status: 'succeeded', result: { branch } },
         pulls: pullRequests,
         problem: 'no readable task or result',

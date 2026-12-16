@@ -372,7 +372,7 @@ export type FixSource = z.infer<typeof fixSourceSchema>;
 
 // NOTE: what a fix run starts from, as the first build run got it: the plan's output, or an empty task on R0
 export const fixBaseSchema = z
-  .object({ task: z.string(), result: z.record(z.string(), z.unknown()).optional() })
+  .object({ task: z.string().default(''), result: z.record(z.string(), z.unknown()).optional() })
   .loose();
 
 export type FixBase = z.infer<typeof fixBaseSchema>;
