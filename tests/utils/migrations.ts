@@ -72,22 +72,27 @@ export class ScratchDatabase {
   // NOTE: runs every migration before this one, in order
   async migrateBefore(tag: string): Promise<void> {
     const tags: string[] = listTags();
-    const earlier: string[] = tags.slice(0, tags.indexOf(tag));
+    const index: number = tags.indexOf(tag);
+    const earlier: string[] = tags.slice(0, index);
 
     for (const listed of earlier) {
       await this.migrate(listed);
     }
   }
 
-  // NOTE: runs one migration file, statement by statement, as drizzle's migrator splits it
+  // NOTE: runs one migration file in a transaction, statement by statement, as drizzle's migrator does
   async migrate(tag: string): Promise<void> {
     const path: string = join(MIGRATIONS, `${tag}.sql`);
     const text: string = readFileSync(path, 'utf8');
     const statements: string[] = text.split(BREAKPOINT).map((statement) => statement.trim());
 
+    await this.query('BEGIN');
+
     for (const statement of statements) {
       await this.query(statement);
     }
+
+    await this.query('COMMIT');
   }
 
   // NOTE: a ticket as the migrations before runs store it; its pipeline copy is never read here
