@@ -43,6 +43,15 @@ const planResult: Record<string, unknown> = {
   plan_md: '## Goal',
 };
 
+// NOTE: the cost each report of outputOf sends, so every run it ends answers it as cost_usd
+const REPORTED_COST: number = 0.1;
+
+function isEnded(status: Types.RunStatus): boolean {
+  const ended: boolean = status !== 'requested' && status !== 'running';
+
+  return ended;
+}
+
 function isSucceeded(status: string): boolean {
   const succeeded: boolean = status === 'succeeded';
 
@@ -70,7 +79,7 @@ function outputOf(
     summary: 'The agent is done.',
     result,
     artifacts: [],
-    usage: { model: 'claude-opus-5-5', steps: 3, cost: 0.1 },
+    usage: { model: 'claude-opus-5-5', steps: 3, cost: REPORTED_COST },
     started_at: '2026-12-09T10:00:00.000Z',
     finished_at: '2026-12-09T10:10:00.000Z',
   };
@@ -90,6 +99,7 @@ function runOf(
     status,
     ...(error && { error }),
     ...(result && { result }),
+    ...(isEnded(status) && { cost_usd: REPORTED_COST }),
     created: expect.any(String),
     modified: expect.any(String),
   };
@@ -197,7 +207,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect(atBuild).toMatchObject({ status: 'in_progress', station: 'build' });
     expect(atBuild.stations).toEqual([
-      { ...planRun, status: 'succeeded' },
+      { ...planRun, status: 'succeeded', cost_usd: REPORTED_COST },
       { id: buildRun.id, name: 'build', status: 'requested', attempt: 1 },
     ]);
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
@@ -341,7 +351,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const after: Types.Ticket = await getTicket(ticket.id);
 
       expect(after.stations).toEqual([
-        { ...planRun, status: 'failed' },
+        { ...planRun, status: 'failed', cost_usd: REPORTED_COST },
         { id: expect.any(String), name: 'plan', status: 'requested', attempt: 2 },
       ]);
       expect(await DB.getRun(planRun.id)).toMatchObject({ reason: 'clone failed', output: failed });
