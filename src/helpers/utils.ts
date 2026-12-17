@@ -147,7 +147,9 @@ export function toSystemPrompt(briefs: PipelineBriefs, station: PipelineStation)
     skills: toSkillBlocks([work, ...checksOn, ...advisorsOn]),
   };
 
-  const prompt: string = fill(briefs.station, values);
+  const filled: string = fill(briefs.station, values);
+  // NOTE: a block with nothing in it leaves no gap, and the prompt ends at its last line
+  const prompt: string = filled.replace(Prompts.BLANK_RUN, Prompts.SEPARATOR).trimEnd();
 
   return prompt;
 }
@@ -159,35 +161,35 @@ function hasRework(maxRounds: number): boolean {
   return rework;
 }
 
-function toBlock(tag: string, attributes: string, text: string): string {
-  const open: string = `${Prompts.TAG_OPEN}${tag}${attributes}${Prompts.TAG_CLOSE}`;
+// NOTE: a block's tag carries its name and the skills its agent uses, when it has them
+function toBlock(tag: string, text: string, name?: string, skills: string[] = []): string {
+  const named: string = name
+    ? `${Prompts.NAME_OPEN}${name}${Prompts.ATTRIBUTE_CLOSE}`
+    : Common.EMPTY_STRING;
+
+  const skilled: string = isEmpty(skills)
+    ? Common.EMPTY_STRING
+    : `${Prompts.SKILLS_OPEN}${skills.join(Prompts.SKILL_SEPARATOR)}${Prompts.ATTRIBUTE_CLOSE}`;
+
+  const open: string = `${Prompts.TAG_OPEN}${tag}${named}${skilled}${Prompts.TAG_CLOSE}`;
   const close: string = `${Prompts.TAG_END}${tag}${Prompts.TAG_CLOSE}`;
   const block: string = [open, text, close].join(Prompts.NEWLINE);
 
   return block;
 }
 
-function toNameAttribute(name: string): string {
-  const attribute: string = `${Prompts.NAME_OPEN}${name}${Prompts.ATTRIBUTE_CLOSE}`;
-
-  return attribute;
-}
-
-// NOTE: the agent's own system prompt, then its role's briefs; its tag names the skills it uses
+// NOTE: the agent's own system prompt, then its role's briefs; the worker's block has no name
 function toAgentBlock(
   tag: string,
   agent: PipelineAgent,
   briefs: string[],
   run: RunValues,
-  name: string = Common.EMPTY_STRING,
+  name?: string,
 ): string {
-  const names: string[] = agent.skills.map((skill) => skill.name);
-  const skills: string = isEmpty(names)
-    ? Common.EMPTY_STRING
-    : `${Prompts.SKILLS_OPEN}${names.join(Prompts.SKILL_SEPARATOR)}${Prompts.ATTRIBUTE_CLOSE}`;
-
+  const skills: string[] = agent.skills.map((skill) => skill.name);
   const texts: string[] = [agent.system_prompt, ...briefs].map((text) => fill(text, run));
-  const block: string = toBlock(tag, `${name}${skills}`, texts.join(Prompts.SEPARATOR));
+  const text: string = texts.join(Prompts.SEPARATOR);
+  const block: string = toBlock(tag, text, name, skills);
 
   return block;
 }
@@ -200,7 +202,7 @@ function toAgentBlocks(
   run: RunValues,
 ): string {
   const blocks: string[] = agents.map((agent) =>
-    toAgentBlock(tag, agent, [brief], run, toNameAttribute(agent.name)),
+    toAgentBlock(tag, agent, [brief], run, agent.name),
   );
 
   const text: string = blocks.join(Prompts.SEPARATOR);
@@ -218,7 +220,7 @@ function toSkillBlocks(agents: PipelineAgent[]): string {
   );
 
   const blocks: string[] = skills.map(({ name, content }) =>
-    toBlock(Prompts.SKILL_TAG, toNameAttribute(name), content),
+    toBlock(Prompts.SKILL_TAG, content, name),
   );
 
   const text: string = blocks.join(Prompts.SEPARATOR);

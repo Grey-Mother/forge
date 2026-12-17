@@ -224,8 +224,8 @@ plan, build and review stations). The pod only reports on that run:
   [Pipeline config](#pipeline-config)). `context` is declared in the contract and not sent yet.
   Forge passes no earlier run's output: the agent reads the ticket for its repositories, pull
   requests and artifacts, and opens the plan from the plan artifact's URL. A run that ended, or a
-  run of a done or cancelled ticket, is `404`, and so is a run of a ticket created before
-  pipelines had `tasks` and `briefs.station`.
+  run of a done or cancelled ticket, is `404`, and so is a run of a ticket whose pipeline has no
+  task for the run's station (one created before pipelines had `tasks`); forge logs that one.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
@@ -392,7 +392,10 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   ```
 
   `{checks}` and `{advisors}` hold one block per agent that is on, a blank line between them, and
-  nothing when none is on, so the template has to read well for a station without them. `{skills}`
+  nothing when none is on, so the template has to read well for a station without them. After
+  filling, a run of three or more newlines becomes one blank line and the end is trimmed, so an
+  empty block leaves no gap and the prompt does not end in blank lines (the same goes for such a
+  run inside an agent's own text). `{skills}`
   holds each skill those agents name, once, in name order. A block's tag names the skills its
   agent uses, and has no `skills` when it uses none. The worker starts each check and advisor as
   its own subagent and hands it its block, as the template tells it to; the rounds are the
@@ -422,7 +425,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   station's gate `changes_requested`: `plan_approval` for plan, `code_review` for build and for
   review, none for deploy. So planning again is the plan task with the comments, and a fix is the
   build task with the comments. `{comments}` is one item per such decision, oldest first, every
-  one of them: its comment, or `(no comment)`, then who decided and when:
+  one of them: its comment, or `(no comment)` when it is blank, then who decided and when. A
+  comment of several lines stays one item: its later lines are indented by two spaces:
 
   ```
   - Split the migration into two steps (4b1f6f0e-9d0c-4c57-8a35-7a1c6f3f2b10, 2026-12-16T09:30:00.000Z)

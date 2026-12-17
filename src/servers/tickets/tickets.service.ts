@@ -52,12 +52,16 @@ export class TicketsService {
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
     const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
     const station: PipelineStation = this.getRunStation(pipeline, run);
-
-    this.assertHasWording(ticket.id, pipeline);
-
+    const entry: PipelineTask = this.getStationTask(
+      ctx.context,
+      ticket,
+      run,
+      pipeline,
+      station.key,
+    );
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
-    const task: string = await this.getTask(ticket, station.key, pipeline.tasks[station.key]);
+    const task: string = await this.getTask(ticket, station.key, entry);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
       system_prompt: systemPrompt,
@@ -278,17 +282,6 @@ export class TicketsService {
     return sorted;
   }
 
-  // NOTE: a ticket stamped before the pipeline had tasks and a station brief gets no instructions: no wording is made up for it
-  private assertHasWording(ticketId: string, pipeline: Pipeline): void {
-    if (!pipeline.tasks) {
-      throw new NotFoundError(`Ticket '${ticketId}' has a pipeline without tasks`);
-    }
-
-    if (!pipeline.briefs.station) {
-      throw new NotFoundError(`Ticket '${ticketId}' has a pipeline without a station brief`);
-    }
-  }
-
   private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
     const found: PipelineStation | undefined = pipeline.stations.find(
       ({ key }) => key === run.name,
@@ -297,6 +290,30 @@ export class TicketsService {
     if (!found) throw new NotFoundError(`Run '${run.id}' has no station in the pipeline`);
 
     return found;
+  }
+
+  // NOTE: a ticket stamped before pipelines had tasks has none for the run's station: no wording is made up for it, and the 404 is logged since this route's body is not
+  private getStationTask(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+    station: StationKey,
+  ): PipelineTask {
+    const entry: PipelineTask | undefined = pipeline.tasks?.[station];
+
+    if (!entry) {
+      logger.warn(
+        { ...this.logFields(context, ticket), run_id: run.id, station },
+        "A run's station has no task in the ticket's pipeline",
+      );
+
+      throw new NotFoundError(
+        `Ticket '${ticket.id}' has a pipeline without a task for the ${station} station`,
+      );
+    }
+
+    return entry;
   }
 
   // NOTE: the station's task with the ticket as it is now, so a retry sees an edit; then its changes
@@ -350,11 +367,18 @@ export class TicketsService {
     return [filled];
   }
 
-  // NOTE: one list item per decision: its comment, then who decided and when
+  // NOTE: one list item per decision, `- <comment> (<decided_by>, <decided>)`: a blank comment says so, and a comment's later lines are indented to stay in its item
   private toComment(decision: Types.Gate): string {
-    const { comment = Constants.Tickets.NO_COMMENT, decided_by, decided }: Types.Gate = decision;
+    const { comment = Constants.Common.EMPTY_STRING, decided_by, decided }: Types.Gate = decision;
+    const trimmed: string = comment.trim();
+    const text: string = trimmed ? trimmed : Constants.Tickets.NO_COMMENT;
+    const lines: string = text.replaceAll(
+      Constants.Tickets.NEWLINE,
+      Constants.Tickets.COMMENT_CONTINUATION,
+    );
+
     const who: string = `${Constants.Tickets.DECIDED_OPEN}${decided_by}${Constants.Tickets.DECIDED_SEPARATOR}${decided}${Constants.Tickets.DECIDED_CLOSE}`;
-    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${comment}${who}`;
+    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${lines}${who}`;
 
     return item;
   }
@@ -365,16 +389,19 @@ export class TicketsService {
       ticket;
 
     const items: string[] = dod.map((item) => `${Constants.Tickets.LIST_ITEM_PREFIX}${item}`);
+    const done: string = items.join(Constants.Tickets.NEWLINE);
+    const tagged: string = tags.join(Constants.Tickets.TAG_SEPARATOR);
+    const repos: string = repositories.join(Constants.Tickets.NEWLINE);
     const values: Types.TicketValues = {
       key,
       title,
       description: this.orNone(description),
-      dod: this.orNone(items.join(Constants.Tickets.NEWLINE)),
-      tags: this.orNone(tags.join(Constants.Tickets.TAG_SEPARATOR)),
+      dod: this.orNone(done),
+      tags: this.orNone(tagged),
       type,
       priority: priority ?? Constants.Tickets.NONE,
       risk: risk?.level ?? Constants.UNSET_RISK,
-      repositories: this.orNone(repositories.join(Constants.Tickets.NEWLINE)),
+      repositories: this.orNone(repos),
     };
 
     return values;

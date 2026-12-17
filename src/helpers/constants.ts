@@ -151,6 +151,8 @@ export const Tickets = {
   NONE: '(none)',
   // NOTE: a decision in {comments}: LIST_ITEM_PREFIX, its comment or NO_COMMENT, then who decided and when between these
   NO_COMMENT: '(no comment)',
+  // NOTE: what starts a comment's later lines, so a comment of several lines stays one list item
+  COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
   DECIDED_SEPARATOR: ', ',
   DECIDED_CLOSE: ')',
@@ -261,6 +263,8 @@ export const Prompts = {
   // NOTE: between the texts of a block, and between two blocks of a kind
   SEPARATOR: '\n\n',
   NEWLINE: '\n',
+  // NOTE: what an empty block leaves behind in a filled station brief, collapsed to SEPARATOR
+  BLANK_RUN: /\n{3,}/g,
   // NOTE: a block is TAG_OPEN, its tag, its attributes, TAG_CLOSE, its text, TAG_END, its tag, TAG_CLOSE
   TAG_OPEN: '<',
   TAG_END: '</',
