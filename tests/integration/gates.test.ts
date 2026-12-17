@@ -196,6 +196,8 @@ describe('PATCH /v1/gates/:id', function () {
 
       expect(after).not.toHaveProperty('gate');
       expect({ status: after.status, station: after.station }).toEqual(moved);
+      // NOTE: the last one, after the plan approval a code review follows; the list leaves gates out
+      expect(after.gates.at(-1)).toEqual(decided);
 
       expect(
         after.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
@@ -471,6 +473,7 @@ describe('PATCH /v1/gates/:id', function () {
       const listed: () => Promise<unknown> = async (): Promise<unknown> => {
         const {
           stations: _stations,
+          gates: _gates,
           artifacts: _artifacts,
           ...summary
         }: Ticket = await Pipeline.getTicket(waiting.id);

@@ -426,11 +426,12 @@ export class TicketsModel {
   // NOTE: the ticket with what other tables hold for it
   private async withRelations(row: Types.TicketColumns, runs: Types.Run[]): Promise<Types.Ticket> {
     const gate: GateRow | null = await this.getOpenGate(row.id);
+    const opened: Types.Gate[] = await this.listGates(row.id);
     const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
     const attached: Artifact[] = await this.listArtifacts(row.id);
     const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
-    const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
+    const ticket: Types.Ticket = this.toTicket(costed, runs, opened, pulls, attached);
 
     return ticket;
   }
@@ -905,16 +906,22 @@ export class TicketsModel {
     return gate;
   }
 
-  // NOTE: a ticket's gates of one kind and status, oldest first
+  // NOTE: a ticket's gates, oldest first; of one kind and status when given
   async listGates(
     ticketId: string,
-    kind: Types.GateKind,
-    status: Types.GateStatus,
+    kind?: Types.GateKind,
+    status?: Types.GateStatus,
   ): Promise<Types.Gate[]> {
+    const where: SQL | undefined = and(
+      eq(gates.ticket_id, ticketId),
+      kind && eq(gates.kind, kind),
+      status && eq(gates.status, status),
+    );
+
     const rows: GateRow[] = await this.db
       .select()
       .from(gates)
-      .where(and(eq(gates.ticket_id, ticketId), eq(gates.kind, kind), eq(gates.status, status)))
+      .where(where)
       .orderBy(asc(gates.created));
 
     const listed: Types.Gate[] = rows.map((row) => this.toGate(row));
@@ -1092,6 +1099,7 @@ export class TicketsModel {
   private toTicket(
     row: Types.CostedTicket,
     runs: Types.Run[],
+    opened: Types.Gate[],
     pulls: PullRequestRow[],
     attached: Artifact[],
   ): Types.Ticket {
@@ -1101,6 +1109,7 @@ export class TicketsModel {
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
       stations: stationRecords,
+      gates: opened,
       artifacts: attached,
     });
 

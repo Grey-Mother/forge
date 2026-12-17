@@ -486,7 +486,12 @@ describe('When reading a ticket that has artifacts', function () {
   });
 
   it('should return the ticket without artifacts in the list', async function () {
-    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = ticket;
+    const {
+      stations: _stations,
+      gates: _gates,
+      artifacts: _artifacts,
+      ...summary
+    }: Ticket = ticket;
     const data: TicketSummary[] = [summary];
     const expected: TicketList = {
       metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
