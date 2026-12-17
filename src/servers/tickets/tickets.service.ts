@@ -1,5 +1,11 @@
+import {
+  BadRequestError,
+  ForbiddenError,
+  ConflictError,
+  NotFoundError,
+  toLoggable,
+} from '../../helpers/errors';
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
-import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
@@ -14,6 +20,7 @@ import { TicketsModel, toTopRank } from './tickets.model';
 import { BudgetService } from '../budget/budget.service';
 import { Pagination } from '../../middlewares/paginate';
 import * as Constants from '../../helpers/constants';
+import { can } from '../../middlewares/allow';
 import { logger } from '../../helpers/logger';
 import * as Types from './tickets.types';
 import { ZodSafeParseResult } from 'zod';
@@ -2043,7 +2050,9 @@ export class TicketsService {
   async create(ctx: Context, input: Types.CreateTicketInput): Promise<Types.Ticket> {
     const context: RequestContext = ctx.context;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID) || Constants.Tickets.NO_USER_ID;
-    const { status = 'in_progress' }: Types.CreateTicketInput = input;
+    const { status = 'in_progress', risk }: Types.CreateTicketInput = input;
+
+    this.checkUngated(ctx, this.pipeline, { risk });
 
     const applied: Types.Applied = await this.ticketsModel.transaction(async (model) => {
       const created: Types.PipelineTicket = await model.create(input, userId, this.pipeline);
@@ -2088,17 +2097,9 @@ export class TicketsService {
   // NOTE: one transaction under the ticket's lock: a refused status change saves none of the edits
   async update(ctx: Context, input: Types.UpdateTicketInput): Promise<Types.Ticket> {
     const context: RequestContext = ctx.context;
-    const ticketId: string = ctx.params.id;
-    const userId: string = ctx.get(Constants.Headers.X_USER_ID);
 
     const updated: Types.UpdatedTicket = await this.ticketsModel.transaction(async (model) => {
-      const result: Types.UpdatedTicket = await this.updateLocked(
-        model,
-        context,
-        ticketId,
-        userId,
-        input,
-      );
+      const result: Types.UpdatedTicket = await this.updateLocked(model, ctx, input);
 
       return result;
     });
@@ -2112,15 +2113,17 @@ export class TicketsService {
 
   private async updateLocked(
     model: TicketsModel,
-    context: RequestContext,
-    ticketId: string,
-    userId: string,
+    ctx: Context,
     input: Types.UpdateTicketInput,
   ): Promise<Types.UpdatedTicket> {
+    const context: RequestContext = ctx.context;
+    const ticketId: string = ctx.params.id;
+    const userId: string = ctx.get(Constants.Headers.X_USER_ID);
     const { status, ...edit }: Types.UpdateTicketInput = input;
     const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
     this.checkEdit(ticket, edit);
+    this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
 
     // NOTE: written first, so a start's run and its station.requested read the edits
     const written: Types.Ticket = await model.update(ticketId, edit);
@@ -2206,6 +2209,30 @@ export class TicketsService {
     }
 
     this.checkRisk(ticket, edit.risk);
+  }
+
+  // NOTE: a ticket whose risk has no gates merges without a person, so only risks:ungate may give it
+  // such a risk, or change what it asks for once it has one
+  private checkUngated(
+    ctx: Context,
+    pipeline: Pipeline,
+    edit: Types.TicketEdit,
+    current?: Types.Risk,
+  ): void {
+    const risk: Types.Risk | undefined = edit.risk ?? current;
+
+    if (!risk) return;
+
+    const { gates }: PipelineRisk = pipeline.risks[risk.level];
+    const isRiskNew: boolean = risk.level !== current?.level;
+    const isWorkChanged: boolean = Constants.Tickets.WORK_FIELDS.some((field) => field in edit);
+    const isAllowed: boolean = !isEmpty(gates) || can(ctx.state.user, 'risks:ungate');
+
+    if (isAllowed || !(isRiskNew || isWorkChanged)) return;
+
+    throw new ForbiddenError(
+      `Your role, ${ctx.state.user.role}, cannot ${isRiskNew ? 'set the risk to' : 'change the work of a ticket with risk'} ${risk.level}: nobody would approve the ticket before it merges`,
+    );
   }
 
   // NOTE: an unset risk counts as UNSET_RISK, so setting a lower one is lowering it

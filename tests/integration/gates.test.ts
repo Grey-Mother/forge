@@ -604,20 +604,6 @@ describe('PATCH /v1/gates/:id', function () {
 
     it.each([
       {
-        name: 'a missing X-User-Id',
-        headers: (sent: Record<string, string>) => ({
-          [Headers.X_REQUEST_ID]: sent[Headers.X_REQUEST_ID],
-        }),
-        body: { status: 'approved' },
-        description: `["headers should have required property 'x-user-id'"]`,
-      },
-      {
-        name: 'an empty X-User-Id',
-        headers: (sent: Record<string, string>) => ({ ...sent, [Headers.X_USER_ID]: '' }),
-        body: { status: 'approved' },
-        description: '["headers/x-user-id should NOT be shorter than 1 characters"]',
-      },
-      {
         name: 'a missing X-Request-Id',
         headers: (sent: Record<string, string>) => ({
           [Headers.X_USER_ID]: sent[Headers.X_USER_ID],

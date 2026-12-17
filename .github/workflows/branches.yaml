@@ -188,11 +188,14 @@ jobs:
                   - podSelector:
                       matchLabels:
                         app.kubernetes.io/name: agent
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: forge-controller
                 ports:
                   - { port: 3000, protocol: TCP }
           YAML
           if ! np | diff expected.yaml -; then
-            echo "::error::Enabled, the NetworkPolicy must let only the agent pods into port 3000, ingress only."
+            echo "::error::Enabled, the NetworkPolicy must let only the agent pods and forge-controller into port 3000, ingress only."
             exit 1
           fi
           # A selector with empty matchLabels would match every pod: the peer must be skipped.
@@ -209,11 +212,13 @@ jobs:
             exit 1
           fi
           prometheus='networkPolicy.extraIngress=[{"from":[{"podSelector":{"matchLabels":{"app":"prometheus"}}}],"ports":[{"port":3000}]}]'
-          if ! np --set networkPolicy.agents.podSelector=null --set-json "$prometheus" | grep -q 'app: prometheus'; then
+          if ! np --set networkPolicy.agents.podSelector=null \
+            --set networkPolicy.controller.podSelector=null --set-json "$prometheus" | grep -q 'app: prometheus'; then
             echo "::error::With only networkPolicy.extraIngress, the NetworkPolicy must render its rules."
             exit 1
           fi
-          if ! fails_with 'no peer may reach Forge' --set networkPolicy.agents.podSelector=null; then
+          if ! fails_with 'no peer may reach Forge' --set networkPolicy.agents.podSelector=null \
+            --set networkPolicy.controller.podSelector=null; then
             echo "::error::Enabled with no peer at all, the NetworkPolicy must fail to render, naming why."
             exit 1
           fi

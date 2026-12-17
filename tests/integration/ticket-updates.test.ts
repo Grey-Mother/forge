@@ -913,23 +913,22 @@ describe('PATCH /v1/tickets/:id', function () {
       });
     });
 
-    it.each([{ header: Headers.X_REQUEST_ID }, { header: Headers.X_USER_ID }])(
-      'should reject a missing $header with 400',
-      async function ({ header }) {
-        const { [header]: _missing, ...rest }: Record<string, string> = headers;
+    it('should reject a missing x-request-id with 400', async function () {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest }: Record<string, string> = headers;
 
-        const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
-          uuid(),
-          { title: 'Remove the old checkout flag' },
-          rest,
-        );
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        uuid(),
+        { title: 'Remove the old checkout flag' },
+        rest,
+      );
 
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `["headers should have required property '${header}'"]` },
-        });
-      },
-    );
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
+      });
+    });
   });
 });
 

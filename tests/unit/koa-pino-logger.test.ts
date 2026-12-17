@@ -61,6 +61,8 @@ describe('When logging an inbound request', function () {
       route: '/v1/tickets/:id/runs/:run_id',
     },
     { name: 'a GitHub hook delivery', path: '/v1/hooks/github', route: '/v1/hooks/github' },
+    { name: 'an invite', path: '/v1/users', route: '/v1/users' },
+    { name: 'a request refused before its route is known', path: '/v1/users', route: undefined },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',
@@ -74,5 +76,16 @@ describe('When logging an inbound request', function () {
 
     expect(log.request).not.toHaveProperty('body');
     expect(log.response).not.toHaveProperty('body');
+  });
+
+  it("should leave the one-time code of a sign-in's callback out", async function () {
+    const route: string = '/v1/auth/callback';
+    const ctx: Context = contextFor(`${route}?code=one-time`, route);
+
+    Object.assign(ctx.request, { querystring: 'code=one-time' });
+    ctx.query = { code: 'one-time' };
+    await middleware(ctx, vi.fn());
+
+    expect(JSON.stringify(vi.mocked(logger.info).mock.calls)).not.toContain('one-time');
   });
 });

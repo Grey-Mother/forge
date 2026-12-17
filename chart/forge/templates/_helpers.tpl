@@ -153,6 +153,17 @@ not the code's defaults, are what runs.
 - name: GITHUB_WEBHOOK_SECRET
   valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: webhook-secret, optional: true } }
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
+- { name: OIDC_ISSUER_URL, value: {{ required "auth.issuerUrl is required" .Values.auth.issuerUrl | quote }} }
+{{- $authSecret := required "auth.secret is required: the Secret with the sign-in settings" .Values.auth.secret }}
+- name: PUBLIC_URL
+  valueFrom: { secretKeyRef: { name: {{ $authSecret }}, key: public-url } }
+- name: OIDC_CLIENT_ID
+  valueFrom: { secretKeyRef: { name: {{ $authSecret }}, key: client-id } }
+- name: OIDC_CLIENT_SECRET
+  valueFrom: { secretKeyRef: { name: {{ $authSecret }}, key: client-secret } }
+- name: ADMIN_EMAILS
+  valueFrom: { secretKeyRef: { name: {{ $authSecret }}, key: admin-emails } }
+- { name: AUTH_DISABLED, value: "false" }
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
 {{- end }}

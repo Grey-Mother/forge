@@ -62,16 +62,6 @@ describe('GET /v1/pipeline', function () {
         sent: { [Headers.X_USER_ID]: randomUUID() },
         description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
       },
-      {
-        name: 'without X-User-Id',
-        sent: { [Headers.X_REQUEST_ID]: randomUUID() },
-        description: `["headers should have required property '${Headers.X_USER_ID}'"]`,
-      },
-      {
-        name: 'with an empty X-User-Id',
-        sent: { [Headers.X_REQUEST_ID]: randomUUID(), [Headers.X_USER_ID]: Common.EMPTY_STRING },
-        description: `["headers/${Headers.X_USER_ID} should NOT be shorter than 1 characters"]`,
-      },
     ])('should reject a request $name with 400', async function ({ sent, description }) {
       const { status, data: body }: AxiosResponse<unknown> = await API.getPipeline(sent);
 
