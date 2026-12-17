@@ -243,6 +243,23 @@ export class TicketsModel {
     return gate;
   }
 
+  // NOTE: open and decided, oldest first
+  private async listGateRows(ticketId: string): Promise<GateRow[]> {
+    const rows: GateRow[] = await this.db
+      .select()
+      .from(gates)
+      .where(eq(gates.ticket_id, ticketId))
+      .orderBy(asc(gates.created), asc(gates.id));
+
+    return rows;
+  }
+
+  private isOpenGate({ status }: GateRow): boolean {
+    const open: boolean = status === 'open';
+
+    return open;
+  }
+
   private async listRuns(ticketId: string): Promise<Types.Run[]> {
     const rows: Types.RunColumns[] = await this.db
       .select(runColumns)
@@ -425,12 +442,14 @@ export class TicketsModel {
 
   // NOTE: the ticket with what other tables hold for it
   private async withRelations(row: Types.TicketColumns, runs: Types.Run[]): Promise<Types.Ticket> {
-    const gate: GateRow | null = await this.getOpenGate(row.id);
+    // NOTE: one read for both, so `gate` and `gates` cannot disagree
+    const gateRows: GateRow[] = await this.listGateRows(row.id);
+    const gate: GateRow | null = gateRows.find((gateRow) => this.isOpenGate(gateRow)) ?? null;
     const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
     const attached: Artifact[] = await this.listArtifacts(row.id);
     const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
-    const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
+    const ticket: Types.Ticket = this.toTicket(costed, runs, gateRows, pulls, attached);
 
     return ticket;
   }
@@ -1092,6 +1111,7 @@ export class TicketsModel {
   private toTicket(
     row: Types.CostedTicket,
     runs: Types.Run[],
+    gateRows: GateRow[],
     pulls: PullRequestRow[],
     attached: Artifact[],
   ): Types.Ticket {
@@ -1101,6 +1121,7 @@ export class TicketsModel {
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
       stations: stationRecords,
+      gates: gateRows.map((gateRow) => this.toGate(gateRow)),
       artifacts: attached,
     });
 

@@ -155,6 +155,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
+    gates: [],
     pull_requests: [],
     artifacts: [],
     auto_approve: false,
@@ -170,6 +171,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
 export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
   const {
     stations: _stations,
+    gates: _gates,
     pull_requests: _pulls,
     artifacts: _artifacts,
     cost_usd: _cost,
