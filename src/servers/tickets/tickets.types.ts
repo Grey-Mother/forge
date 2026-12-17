@@ -409,9 +409,13 @@ export type StationValues = RunValues &
 // NOTE: who the agent is and what to do in this run; model is left out when the pipeline sets none
 export interface RunInstructions {
   model?: string;
+  context?: RunContext;
   system_prompt: string;
   task: string;
 }
+
+// NOTE: open on purpose: what a run's context holds is decided in a later change
+export type RunContext = Record<string, unknown>;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 

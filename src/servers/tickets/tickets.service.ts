@@ -63,13 +63,20 @@ export class TicketsService {
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
+    const context: Types.RunContext | undefined = this.getContext();
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
-      system_prompt: systemPrompt,
+      ...(context && { context }),
       task,
+      system_prompt: systemPrompt,
     };
 
     return instructions;
+  }
+
+  // TODO: build the run's context from the ticket and its earlier runs; none is sent until its fields are decided
+  private getContext(): Types.RunContext | undefined {
+    return undefined;
   }
 
   // NOTE: an ended run too, as the same Run its report answers

@@ -252,7 +252,7 @@ describe('When getting the instructions of a run', function () {
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
-    expect(Object.keys(instructions)).toEqual(['system_prompt', 'task']);
+    expect(Object.keys(instructions)).toEqual(['task', 'system_prompt']);
     expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
   });
 
@@ -426,7 +426,7 @@ describe('When getting the instructions of a run', function () {
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
-    expect(Object.keys(instructions)).toEqual(['model', 'system_prompt', 'task']);
+    expect(Object.keys(instructions)).toEqual(['model', 'task', 'system_prompt']);
   });
 
   it("should build both from the ticket's copy, not the loaded pipeline, without the agents that are off", async function () {
