@@ -102,6 +102,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     artifacts: [],
     auto_approve: false,
     rank: -Date.parse(now),
+    cost_usd: 0,
     created: now,
     modified: now,
     ...overrides,
@@ -114,6 +115,7 @@ export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): Pi
     stations: _stations,
     pull_requests: _pulls,
     artifacts: _artifacts,
+    cost_usd: _cost,
     ...ticket
   } = buildTicket();
 

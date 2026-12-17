@@ -20,7 +20,7 @@ interface Response {
 describe('When a request fails', function () {
   const middleware = errorHandler();
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
-  const query: string = 'update "stations" set "output" = $1 where "stations"."id" = $2';
+  const query: string = 'update "runs" set "output" = $1 where "runs"."id" = $2';
   const output: Record<string, unknown> = { summary: 'a secret the agent wrote' };
 
   // NOTE: a Postgres error as pg throws it

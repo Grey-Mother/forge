@@ -24,10 +24,11 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records and artifacts; `404` when it does not exist
 - `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket (`status: in_progress`) or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
-- `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts; `204`, or `404` when it does not exist
+- `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts, keeping its runs' cost records; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/prompt`: What a run starts from, and its `instructions`: the run's plan compiled from the ticket's pipeline (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
@@ -108,7 +109,10 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `code_review` with changes requested keeps its comment on the gate and requests a build run whose
   task carries it. At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
-  `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`.
+  `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
+  and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
+- **Cost:** `cost_usd` on the ticket (get and list) is the sum of its runs' `cost_usd` in US dollars,
+  `0` when none has one. The list reads it in the page's query, not once per ticket.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
   and combine with AND. `sort` is `-created` (default), `created`, `-modified`, `modified` or `rank`
   (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
@@ -209,7 +213,7 @@ A person can cancel a ticket from any state but done (`PATCH /v1/tickets/:id`); 
 those edges out. Anything else (a report for a station the ticket is not at, a gate decision while
 nothing waits) is refused with `409` and changes nothing.
 
-**Runs.** Forge saves every run (a `stations` row, `requested`) before it publishes
+**Runs.** Forge saves every run (a `stations` row, `requested`, and its `runs` row) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run:
 
@@ -246,12 +250,31 @@ plan, build and review stations). The pod only reports on that run:
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
   documents, and a failed query is logged without its params.
-- **Response:** the `200` of a report is the run (`Run` in the contract): `id`, `ticket_id`,
-  `name`, `attempt`, `status`, `error` (its stored reason, or `null`), `result` (the `result` of
-  its output document as sent, except that each `result.artifacts` item is the artifact as saved:
-  `id`, `type`, `name`, `url`; for a reused url, the saved artifact's values, not the report's; or
-  `null` while it has none) and `created`/`modified`. A report that
-  changes nothing answers the run as it is stored.
+- **Response:** the `200` of a report, and of `GET /v1/tickets/:id/runs/:run_id`, is the run
+  (`Run` in the contract): `id`, `ticket_id`, `name`, `attempt`, `status`, `error` (its stored
+  reason), `result` (the `result` of its output document as sent, except that each
+  `result.artifacts` item is the artifact as saved: `id`, `type`, `name`, `url`; for a reused url,
+  the saved artifact's values, not the report's), `summary` (its output document's, the agent's
+  final message), `job_name`, `usage` (the usage fields forge stored, under the report's names),
+  `cost_usd`, and `created`, `started`, `finished` and `modified`. A field without a value is left
+  out, never `null`. A report that changes nothing answers the run as it is stored.
+- **Usage:** a report that ends the run may carry the agent's `usage`: `model`, `input_tokens`,
+  `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens` and `cost` (US
+  dollars). Forge stores each field that fits on the run, `cost` as `cost_usd`: `cost` a number
+  from 0 to 999,999.999999, the token counts integers from 0 to 2^53 - 1, `model` 1-200
+  characters; other fields are allowed and only kept in the output. A field that does not fit is
+  skipped with a warning (`Skipped usage fields that do not fit`), and a `usage` that is not an
+  object is skipped whole, so a bad cost never keeps a run from ending. Unlike the `0003_runs`
+  backfill, which drops a past run's whole usage when its cost is bad, a report skips only the
+  field. `usage` on a `running` report is a `400` and the run stays open. A failed or incomplete
+  run's cost counts too.
+  A report that comes after the run ended (for example after the sweep timed it out) or repeats its
+  status changes nothing else, but fills in each usage field the run has none of, so a late cost
+  still counts. A report after the ticket was deleted is a `404`, so its cost is not recorded.
+- **Job name and times:** any report may send `job_name` (the agent's Job, up to 253 characters);
+  the first one is kept, also from a report that changes nothing else, and the run answers it.
+  Forge's own clock, read once the ticket is locked, sets the run's `started` when its `running` report is recorded and `finished`
+  when the report that ends it is, or when the sweep times it out.
 - **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
   carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules
   of `POST /v1/artifacts`. Example:
@@ -853,20 +876,30 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                             | Notes                                                                                                                                 |
-| ------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.           |
-| `stations`         | One row per run (attempt of a station)            | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                |
-| `gates`            | One row per human decision point on a ticket      | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                      |
-| `artifacts`        | One row per artifact                              | `url` is unique.                                                                                                                      |
-| `ticket_artifacts` | One row per link between a ticket and an artifact | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`. |
+| Table              | Holds                                                                                                                                                                                                           | Notes                                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                                                                                                                                                                              | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.                                          |
+| `stations`         | One row per run (attempt of a station)                                                                                                                                                                          | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                               |
+| `runs`             | One row per run, with the `id` of its `stations` row: its `status` (kept in step with the station's, so it outlives it), job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`. |
+| `gates`            | One row per human decision point on a ticket                                                                                                                                                                    | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                     |
+| `artifacts`        | One row per artifact                                                                                                                                                                                            | `url` is unique.                                                                                                                                                     |
+| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                               | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
-Deleting a ticket is a hard delete of its row; `stations.ticket_id`, `gates.ticket_id`,
+Deleting a ticket is a hard delete of its row, under its lock; `stations.ticket_id`, `gates.ticket_id`,
 `pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its station,
-gate, pull request and link rows go in the same statement. A deleted ticket's key
-number is not reused.
+gate, pull request and link rows go in the same statement. Its `runs` rows stay, so the month's spend
+never drops: an open run's ends `failed` with its `finished` set first, then `runs.ticket_id` is `ON DELETE SET NULL`
+and `runs.ticket_key` keeps its key. A deleted ticket's key number is not reused.
+
+`0003_runs` only adds the `runs` table, with a row for every station so far, so the previous
+version's pods, which serve until the rollout ends, work unchanged. Those pods write only `stations`:
+a run they create has no `runs` row until a report on it reaches the new version, which copies the
+station first. A run they end, time out, cancel or delete keeps the `runs` row as it was, so its
+`status`, `finished` and usage can be stale or missing; a reconcile migration in a later deploy fills them in from
+`stations`. The migration adds the foreign key to `tickets` after the backfill, so ticket writes wait
+only for its last steps.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
 and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.
