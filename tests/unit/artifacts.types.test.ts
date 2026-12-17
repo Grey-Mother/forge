@@ -1,4 +1,8 @@
 import { Artifact, artifactSchema } from '../../src/servers/artifacts/artifacts.types';
+import {
+  artifactSummarySchema,
+  ArtifactSummary,
+} from '../../src/servers/artifacts/artifacts.types';
 import { createArtifactSchema } from '../../src/servers/artifacts/artifacts.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { randomUUID } from 'crypto';
@@ -11,7 +15,7 @@ describe('artifactSchema', function () {
       id: randomUUID(),
       type: 'plan',
       name: 'Plan for the checkout flag removal',
-      url: `https://docs.example.com/plans/${randomUUID()}`,
+      content: `# Plan ${randomUUID()}`,
       user_id: randomUUID(),
       created: '2026-12-08T10:15:00.000Z',
       modified: '2026-12-08T10:15:00.000Z',
@@ -27,7 +31,8 @@ describe('artifactSchema', function () {
   it.each([
     { name: 'an unknown type', change: { type: 'video' } },
     { name: 'a numeric name', change: { name: 1 } },
-    { name: 'a missing url', change: { url: undefined } },
+    { name: 'a missing content', change: { content: undefined } },
+    { name: 'a url', change: { url: 'https://docs.example.com/plans/1' } },
     { name: 'an epoch timestamp', change: { created: 1716206400000 } },
     { name: 'an unknown field', change: { ticket_id: randomUUID() } },
   ])('should reject $name', function ({ change }) {
@@ -44,7 +49,7 @@ describe('createArtifactSchema', function () {
     input = {
       type: 'design',
       name: 'Checkout page design',
-      url: `s3://designs/${randomUUID()}.fig`,
+      content: `https://designs.example.com/${randomUUID()}`,
     };
   });
 
@@ -57,13 +62,43 @@ describe('createArtifactSchema', function () {
   it.each([
     { name: 'a missing type', change: { type: undefined } },
     { name: 'a missing name', change: { name: undefined } },
-    { name: 'a missing url', change: { url: undefined } },
+    { name: 'a missing content', change: { content: undefined } },
     { name: 'a user_id', change: { user_id: randomUUID() } },
     { name: 'an id', change: { id: randomUUID() } },
   ])('should reject $name', function ({ change }) {
     const { success }: { success: boolean } = createArtifactSchema.safeParse({
       ...input,
       ...change,
+    });
+
+    expect(success).toBe(false);
+  });
+});
+
+describe('artifactSummarySchema', function () {
+  let summary: ArtifactSummary;
+
+  beforeEach(function () {
+    summary = {
+      id: randomUUID(),
+      type: 'plan',
+      name: 'Plan for the checkout flag removal',
+      user_id: randomUUID(),
+      created: '2026-12-08T10:15:00.000Z',
+      modified: '2026-12-08T10:15:00.000Z',
+    };
+  });
+
+  it('should accept an artifact without its content', function () {
+    const parsed: ArtifactSummary = artifactSummarySchema.parse(summary);
+
+    expect(parsed).toEqual(summary);
+  });
+
+  it('should reject an artifact with its content', function () {
+    const { success }: { success: boolean } = artifactSummarySchema.safeParse({
+      ...summary,
+      content: '# Plan',
     });
 
     expect(success).toBe(false);

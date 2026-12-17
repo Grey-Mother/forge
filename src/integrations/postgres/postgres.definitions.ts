@@ -169,16 +169,25 @@ export const webhookDeliveries = pgTable(
   (table) => [unique().on(table.provider, table.delivery_id)],
 );
 
-// NOTE: url is at most 512 characters, so the plain unique constraint fits a btree index entry
 export const artifacts = pgTable('artifacts', {
   id: uuid('id').primaryKey(),
   type: text('type').notNull(),
   name: varchar('name', { length: 300 }).notNull(),
-  url: varchar('url', { length: 512 }).notNull().unique(),
+  content: text('content').notNull(),
   user_id: text('user_id').notNull(),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
+
+// NOTE: every column of an artifact but its content, which can be large, for what lists artifacts
+export const artifactSummaryColumns = {
+  id: artifacts.id,
+  type: artifacts.type,
+  name: artifacts.name,
+  user_id: artifacts.user_id,
+  created: artifacts.created,
+  modified: artifacts.modified,
+};
 
 // NOTE: artifact_id has no cascade on purpose, so Postgres refuses to delete an attached artifact
 export const ticketArtifacts = pgTable(

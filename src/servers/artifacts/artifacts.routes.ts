@@ -25,6 +25,10 @@ export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
     artifactsController.getArtifactById(ctx),
   );
 
+  router.patch('/:id', validate, (ctx: Context): Promise<void> =>
+    artifactsController.updateArtifact(ctx),
+  );
+
   router.delete('/:id', validate, (ctx: Context): Promise<void> =>
     artifactsController.deleteArtifactById(ctx),
   );

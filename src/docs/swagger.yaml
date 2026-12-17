@@ -381,9 +381,10 @@ paths:
         ticket as it is now, followed by its `changes` once a person decided the station's gate
         changes_requested (plan_approval for a plan run, code_review for a build or a review run),
         with every such decision, oldest first. `model` is the model of the station's worker, or the
-        pipeline's default, and is left out when neither is set. `context` is not sent yet. Forge
-        reads no earlier run's output here: the agent reads the ticket for its repositories, pull
-        requests and artifacts. 404 for a run that has ended or a run of a done or cancelled ticket,
+        pipeline's default, and is left out when neither is set. `context` is what the run reads
+        besides its task, read when asked (see RunInstructions): the ticket, its artifacts with their
+        content, the latest succeeded build run's report and the ticket's pull requests. A context
+        larger than a prompt may be is logged, not cut. 404 for a run that has ended or a run of a done or cancelled ticket,
         so a stale pod does not start work; for a run whose station is not in the ticket's pipeline;
         and for a ticket created before pipelines had `tasks`.
       tags:
@@ -454,14 +455,15 @@ paths:
         A review that approves an R0 ticket makes forge merge before it answers, so the response
         waits for GitHub; a report sent again after a timeout changes nothing.
 
-        A report that ends the run can carry `result.artifacts`, up to 20 resources the run made.
-        Each one is saved as an artifact with `user_id` `*`, or the artifact that already has its
-        `url` is used unchanged, and it is attached to the ticket unless the ticket has it. This
-        happens in the transaction that records the report; `GET /v1/tickets/{id}` lists the
-        ticket's artifacts. 400 for an item that is not valid, and for a running report that has
-        `result.artifacts`, an empty list included. 409 when the report would leave the ticket with
+        A report that ends the run can carry `result.artifacts`, up to 20 references `{ "id" }` to
+        artifacts the run made. A report never creates an artifact: the agent creates each first
+        with `POST /v1/artifacts`, with its content, and reports only its id. Each is attached to
+        the ticket unless the ticket has it, in the transaction that records the report;
+        `GET /v1/tickets/{id}` lists the ticket's artifacts. 400 for an item that is not valid (an
+        item has only `id`), for an id that is no artifact (nothing is saved), and for a running
+        report that has `result.artifacts`, an empty list included. 409 when the report would leave the ticket with
         more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
-        A run of a done ticket is recorded, so its artifacts are saved too.
+        A run of a done ticket is recorded, so its artifacts are attached too.
 
         A report that ends the run can carry `usage` (see ReportedUsage): forge stores its model,
         token counts and `cost` as the run's `cost_usd`. A usage field that does not fit is skipped
@@ -477,10 +479,10 @@ paths:
         `usage`), its `cost_usd`, and the fields forge sets. `job_name` is the
         first one any report sent, left out until one did. `error` is the reason stored for the run, left
         out when it has none. `result` is the stored `result`: as sent, except that each item of
-        `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); left out while the
-        run has no output or when the result is not an object. For a url forge already had, the item is
-        the saved artifact's values, not the report's. The run's stored output document
-        carries the same items. The full artifacts are at `GET /v1/artifacts/{id}` and on the ticket. A report that changes
+        `result.artifacts` is the attached artifact's `id`, `type` and `name`, never its content;
+        left out while the run has no output or when the result is not an object. The run's stored
+        output document carries the same items. An artifact's content is at
+        `GET /v1/artifacts/{id}`. A report that changes
         nothing answers the run as it is stored; a late build report on a cancelled ticket answers it
         with the output it stored.
       tags:
@@ -657,7 +659,8 @@ paths:
       operationId: listArtifacts
       summary: List artifacts
       description: |
-        Artifacts that match every filter sent, sorted and paged. Each filter takes one value.
+        Artifacts that match every filter sent, sorted and paged. Each filter takes one value. An
+        artifact is listed without its `content`, which can be large; `GET /v1/artifacts/{id}` has it.
 
         `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
         query parameter for that. `metadata.total` is the number of matching artifacts over all pages.
@@ -702,12 +705,10 @@ paths:
       operationId: createArtifact
       summary: Create an artifact
       description: |
-        Saves a reference to a resource. Forge does not open the URL and does not store the content.
-
-        `url` is unique: when an artifact with the same `url` exists, the answer is `409` and nothing
-        is saved. The whole string is compared as sent, so a
-        different case or a trailing `/` is a different `url`. (A run report that names a saved `url`
-        reuses its artifact instead: see `reportRun`.)
+        Saves an artifact with its whole `content`, e.g. a plan's Markdown; a `link`'s content is its
+        link. Nothing is unique: the same content twice is two artifacts. An agent creates its
+        artifact here first, then reports its id in its run report (see `reportRun`). The answer
+        has the content.
       tags:
         - Artifacts
       parameters:
@@ -724,8 +725,6 @@ paths:
           $ref: '#/components/responses/CreatedArtifact'
         '400':
           $ref: '#/components/responses/BadRequest'
-        '409':
-          $ref: '#/components/responses/ArtifactUrlTaken'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -733,6 +732,7 @@ paths:
     get:
       operationId: getArtifactById
       summary: Get an artifact by ID
+      description: The artifact with its `content`.
       tags:
         - Artifacts
       parameters:
@@ -749,11 +749,40 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+    patch:
+      operationId: updateArtifact
+      summary: Update an artifact
+      description: >-
+        Changes the artifact's `name`, its `content`, or both; at least one is sent. `type` cannot
+        change: a body with it is a 400. For an agent that changes what it wrote. The answer is the
+        artifact, with its content, and its `modified` set to now.
+      tags:
+        - Artifacts
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/ArtifactId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateArtifact'
+      responses:
+        '200':
+          $ref: '#/components/responses/Artifact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
     delete:
       operationId: deleteArtifactById
       summary: Delete an artifact by ID
       description: >-
-        Hard delete of the reference. The resource behind the URL is not touched. 409 while one or
+        Hard delete of the artifact. 409 while one or
         more tickets have the artifact, and nothing is deleted; remove it from those tickets first.
       tags:
         - Artifacts
@@ -954,8 +983,16 @@ components:
             $ref: '#/components/schemas/RunInstructions'
           examples:
             planRun:
-              summary: A plan run. The pipeline sets no model, so `model` is left out
+              summary: >-
+                A plan run. The pipeline sets no model, so `model` is left out; the ticket has no
+                priority, risk, artifacts, build or pull requests yet, so its context has only `ticket`
               value:
+                context:
+                  ticket:
+                    key: GM-042
+                    type: chore
+                    tags: [cleanup]
+                    repositories: []
                 task: |-
                   Plan this ticket.
 
@@ -1006,8 +1043,27 @@ components:
                 pipeline's default model is set, so `model` is sent
               value:
                 model: claude-opus-5-5
+                context:
+                  ticket:
+                    key: GM-042
+                    type: chore
+                    priority: medium
+                    risk: R2
+                    tags: [cleanup]
+                    repositories: [Grey-Mother/checkout]
+                  artifacts:
+                    - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+                      type: plan
+                      name: Plan for the checkout flag removal
+                      content: "# Plan\n\nRemove the checkout flag."
+                  build:
+                    branch: gm-042-remove-checkout-flag
+                  pull_requests:
+                    - repo: grey-mother/checkout
+                      number: 87
+                      url: https://github.com/Grey-Mother/checkout/pull/87
                 task: |-
-                  Implement ticket GM-042. When it has a plan, follow it: https://claude.ai/artifact/4f6f1b0e-2c7d-4a9e-9b1a-0d3c5e7f9a12
+                  Implement ticket GM-042. When it has a plan, follow it: the artifact of type `plan` in your context.
 
                   # Remove the legacy checkout flag
                   The flag has been fully rolled out since March.
@@ -1077,10 +1133,10 @@ components:
                 task: "Plan this ticket.\n\n# {title}\n{description}\n\n## Done when\n{dod}"
                 changes: "## Changes people asked for on earlier plans\n{comments}"
               build:
-                task: "Implement ticket {key}. When it has a plan, follow it: {plan_url}\n\n# {title}\n{description}\n\n## Repositories\n{repositories}"
+                task: "Implement ticket {key}. When it has a plan, follow it: the artifact of type `plan` in your context.\n\n# {title}\n{description}\n\n## Repositories\n{repositories}"
                 changes: "## Changes requested at code review\n{comments}\n\nPush your fixes to the ticket's existing pull requests. Open no new pull request."
               review:
-                task: "Review the pull requests of ticket {key} against it. When it has a plan, the work follows it: {plan_url}\n\n# {title}\n{description}"
+                task: "Review the pull requests of ticket {key} against it. When it has a plan, the work follows it: the artifact of type `plan` in your context.\n\n# {title}\n{description}"
                 changes: "## This review follows a fix round. The fix was asked to make these changes\n{comments}"
               deploy:
                 task: Promote {key}.
@@ -1215,26 +1271,19 @@ components:
           schema:
             $ref: '#/components/schemas/Artifact'
 
-    ArtifactUrlTaken:
-      description: An artifact with this `url` already exists
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-
     AttachedArtifact:
-      description: The artifact, now attached to the ticket
+      description: The artifact, now attached to the ticket, without its content
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Artifact'
+            $ref: '#/components/schemas/ArtifactSummary'
 
     AlreadyAttachedArtifact:
-      description: The ticket already has this artifact; it is returned and nothing changes
+      description: The ticket already has this artifact; it is returned, without its content, and nothing changes
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Artifact'
+            $ref: '#/components/schemas/ArtifactSummary'
 
     ArtifactLimit:
       description: The ticket already has 20 artifacts
@@ -1265,7 +1314,6 @@ components:
               - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
                 type: plan
                 name: Plan for the checkout flag removal
-                url: https://docs.example.com/plans/checkout-flag
                 user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                 created: '2026-12-08T10:15:00.000Z'
                 modified: '2026-12-08T10:15:00.000Z'
@@ -1501,9 +1549,9 @@ components:
             artifacts:
               type: array
               maxItems: 20
-              description: The artifacts attached to the ticket, the oldest attach first
+              description: The artifacts attached to the ticket, the oldest attach first, without their content
               items:
-                $ref: '#/components/schemas/Artifact'
+                $ref: '#/components/schemas/ArtifactSummary'
 
     TicketSummary:
       type: object
@@ -1779,7 +1827,7 @@ components:
       required:
         - type
         - name
-        - url
+        - content
       properties:
         type:
           $ref: '#/components/schemas/ArtifactType'
@@ -1788,14 +1836,30 @@ components:
           minLength: 1
           maxLength: 300
           example: Plan for the checkout flag removal
-        url:
+        content:
           type: string
-          maxLength: 512
-          pattern: '^(https|http|s3)://'
-          description: |
-            Where the resource is. Starts with `https://`, `http://` or `s3://`.
-            Do not use a presigned S3 link. It expires.
-          example: https://docs.example.com/plans/checkout-flag
+          minLength: 1
+          maxLength: 1048576
+          description: The whole artifact, e.g. a plan's Markdown; a `link`'s content is its link. At most 1 MB.
+          example: "# Plan\n\nRemove the checkout flag."
+      additionalProperties: false
+
+    UpdateArtifact:
+      type: object
+      description: The fields an artifact's update can change, at least one; `type` cannot change
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        content:
+          type: string
+          minLength: 1
+          maxLength: 1048576
+          description: The whole artifact, e.g. a plan's Markdown; a `link`'s content is its link. At most 1 MB.
+          example: "# Plan\n\nRemove the checkout flag."
       additionalProperties: false
 
     AttachArtifact:
@@ -1813,12 +1877,12 @@ components:
 
     Artifact:
       type: object
-      description: A reference to a resource, such as a plan, a design, a data set or another link
+      description: What a run made or uses, such as a plan, a design, a data set or a link, with its content
       required:
         - id
         - type
         - name
-        - url
+        - content
         - user_id
         - created
         - modified
@@ -1834,13 +1898,48 @@ components:
           minLength: 1
           maxLength: 300
           example: Plan for the checkout flag removal
-        url:
+        content:
           type: string
-          maxLength: 512
-          description: |
-            Where the resource is. Unique: no two artifacts have the same `url`.
-            Do not use a presigned S3 link. It expires.
-          example: https://docs.example.com/plans/checkout-flag
+          minLength: 1
+          maxLength: 1048576
+          description: The whole artifact, e.g. a plan's Markdown; a `link`'s content is its link. At most 1 MB.
+          example: "# Plan\n\nRemove the checkout flag."
+        user_id:
+          type: string
+          description: The user who created the artifact
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+      additionalProperties: false
+
+    ArtifactSummary:
+      type: object
+      description: An artifact without its content, which can be large, as the list and a ticket show it
+      required:
+        - id
+        - type
+        - name
+        - user_id
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
         user_id:
           type: string
           description: The user who created the artifact
@@ -1866,7 +1965,7 @@ components:
         data:
           type: array
           items:
-            $ref: '#/components/schemas/Artifact'
+            $ref: '#/components/schemas/ArtifactSummary'
       additionalProperties: false
 
     Pagination:
@@ -1967,12 +2066,12 @@ components:
           type: object
           description: >-
             The `result` of the run's output document: as sent, except that each item of
-            `result.artifacts` is the artifact as saved; left out while the run has no output or
-            when the result is not an object.
+            `result.artifacts` is the attached artifact's `id`, `type` and `name`; left out while the
+            run has no output or when the result is not an object.
           properties:
             artifacts:
               type: array
-              description: The report's artifacts, each as saved (for a reused url, the saved values)
+              description: The report's artifacts, each as attached, never its content
               items:
                 $ref: '#/components/schemas/RunArtifact'
             reviews:
@@ -2062,12 +2161,11 @@ components:
 
     RunArtifact:
       type: object
-      description: An item of a report's `result.artifacts`, as saved; for a reused url, the saved artifact's values
+      description: An item of a report's `result.artifacts`, as attached; its content is at `GET /v1/artifacts/{id}`
       required:
         - id
         - type
         - name
-        - url
       properties:
         id:
           type: string
@@ -2081,11 +2179,6 @@ components:
           minLength: 1
           maxLength: 300
           example: Plan for the checkout flag removal
-        url:
-          type: string
-          maxLength: 512
-          pattern: '^(https|http|s3)://'
-          example: https://docs.example.com/plans/checkout-flag
       additionalProperties: false
 
     RunStatus:
@@ -2107,9 +2200,10 @@ components:
         twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
         run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
         with reason "raised by the <plan, code or review> agent: <reason>", and a lower or equal one
-        is ignored. result.artifacts and usage only in a report that ends the run; each artifact is
-        saved as an artifact of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
-        `id` of each artifact to its `result.artifacts` item. The body is status, error, result,
+        is ignored. result.artifacts and usage only in a report that ends the run; each item is the
+        id of an artifact the agent created with `POST /v1/artifacts`, attached to the ticket. The whole
+        document is stored, so the agent can add fields; forge only adds the `type` and `name` of each
+        artifact to its `result.artifacts` item. The body is status, error, result,
         job_name and usage; the run and ticket come from the route. Up to 10 MB.
       required:
         - status
@@ -2133,10 +2227,11 @@ components:
               type: array
               maxItems: 20
               description: >-
-                Resources the run made, such as the plan. Forge saves each one as an artifact and
-                attaches it to the ticket. Only in a report that ends the run.
+                Artifacts the run made, such as the plan, each by its id only: the agent creates them
+                first with `POST /v1/artifacts`. Forge attaches each to the ticket and never creates
+                one. An id that is no artifact is a 400. Only in a report that ends the run.
               items:
-                $ref: '#/components/schemas/CreateArtifact'
+                $ref: '#/components/schemas/AttachArtifact'
             reviews:
               type: array
               description: A review run's verdicts, one per pull request of the run
@@ -2171,9 +2266,7 @@ components:
               number: 87
               verdict: approve
           artifacts:
-            - type: link
-              name: Review of pull request 87
-              url: https://github.com/Grey-Mother/forge/pull/87
+            - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
 
     ReportedUsage:
       type: object
@@ -2282,6 +2375,7 @@ components:
     RunInstructions:
       type: object
       required:
+        - context
         - task
         - system_prompt
       properties:
@@ -2292,9 +2386,7 @@ components:
             Left out when neither is set: the run keeps the model of its deployment
           example: claude-opus-5-5
         context:
-          type: object
-          description: Not sent yet. Its fields come later
-          additionalProperties: true
+          $ref: '#/components/schemas/RunContext'
         task:
           type: string
           description: >-
@@ -2325,6 +2417,80 @@ components:
             text, so it is the same for every ticket at that station
           example: "# The deploy station\n\n<worker>\nYou are the deploy agent.\n</worker>"
       additionalProperties: false
+
+    RunContext:
+      type: object
+      description: >-
+        What the run reads besides its task, read when the instructions are asked for. Every run gets
+        every field that has data, and a field with nothing is left out. Not capped: forge logs a
+        warning for one over 200 KB and still answers. Open, so fields can be added
+      required:
+        - ticket
+      properties:
+        ticket:
+          type: object
+          description: The ticket as it is now; `priority` and `risk` (its level) are left out when not set
+          required: [key, type, tags, repositories]
+          properties:
+            key:
+              type: string
+              example: GM-042
+            type:
+              $ref: '#/components/schemas/TicketType'
+            priority:
+              $ref: '#/components/schemas/TicketPriority'
+            risk:
+              $ref: '#/components/schemas/RiskLevel'
+            tags:
+              type: array
+              items:
+                type: string
+            repositories:
+              type: array
+              description: The ticket's own repositories, as `PATCH /v1/tickets/{id}` sets them
+              items:
+                type: string
+        artifacts:
+          type: array
+          description: >-
+            The ticket's artifacts with their content, the oldest attach first. The plan is the
+            latest artifact of type `plan`
+          items:
+            type: object
+            required: [id, type, name, content]
+            properties:
+              id:
+                type: string
+                format: uuid
+              type:
+                $ref: '#/components/schemas/ArtifactType'
+              name:
+                type: string
+              content:
+                type: string
+        build:
+          type: object
+          description: >-
+            The `result` the ticket's latest succeeded build run reported, without its `artifacts`,
+            `pull_requests` and `risk`; left out when nothing remains
+          additionalProperties: true
+        pull_requests:
+          type: array
+          description: The ticket's pull requests, as the ticket shows them; `merged` once merged
+          items:
+            type: object
+            required: [repo, number, url]
+            properties:
+              repo:
+                type: string
+              number:
+                type: integer
+              url:
+                type: string
+              merged:
+                type: string
+                format: date-time
+      additionalProperties: true
 
     TicketPipeline:
       type: object
@@ -2381,8 +2547,8 @@ components:
           description: >-
             What a run of each station is asked to do, which becomes its `task`. Forge fills the
             ticket's `{key}`, `{title}`, `{description}`, `{dod}`, `{tags}`, `{type}`, `{priority}`,
-            `{risk}`, `{repositories}` and `{plan_url}` (the url of the ticket's plan artifact, the one
-            attached last, its whitespace percent-encoded), and no other placeholder
+            `{risk}` and `{repositories}`, and no other placeholder; a run reads the plan from its
+            context
           required: [plan, build, review, deploy]
           properties:
             plan:
