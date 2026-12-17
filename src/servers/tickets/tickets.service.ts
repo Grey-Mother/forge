@@ -59,6 +59,7 @@ export class TicketsService {
       pipeline,
       station.key,
     );
+
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
