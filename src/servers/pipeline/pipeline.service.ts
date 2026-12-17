@@ -1,6 +1,6 @@
-import { toSystemPrompt, toDataSuffix, isEmpty } from '../../helpers/utils';
+import { toSystemPrompt, isString, isEmpty } from '../../helpers/utils';
 import { RISK_LEVELS, RiskLevel } from '../tickets/tickets.types';
-import { NO_TICKET, Pipelines } from '../../helpers/constants';
+import { Pipelines } from '../../helpers/constants';
 import { ZodSafeParseResult, core } from 'zod';
 import * as Types from './pipeline.types';
 import { readFile } from 'fs/promises';
@@ -117,9 +117,16 @@ export class PipelineService {
   // NOTE: what the schema cannot see: texts that are empty or too long, and names that are not defined
   private check(file: Types.PipelineFile): string[] {
     const problems: string[] = [
-      ...Types.BRIEF_KEYS.flatMap((key) => this.checkText(`briefs.${key}`, file.briefs[key])),
+      ...Types.BRIEF_KEYS.flatMap((key) =>
+        this.checkText(`briefs.${key}`, file.briefs[key], Pipelines.RUN_PLACEHOLDERS),
+      ),
+      ...this.checkText('briefs.station', file.briefs.station, [
+        ...Pipelines.RUN_PLACEHOLDERS,
+        ...Pipelines.BLOCK_PLACEHOLDERS,
+      ]),
+      ...Types.STATION_KEYS.flatMap((key) => this.checkTask(key, file.tasks[key])),
       ...Object.entries(file.agents).flatMap(([name, { system_prompt }]) =>
-        this.checkText(`agents.${name}.system_prompt`, system_prompt),
+        this.checkText(`agents.${name}.system_prompt`, system_prompt, Pipelines.RUN_PLACEHOLDERS),
       ),
       ...Object.entries(file.skills).flatMap(([name, skill]) => this.checkContent(name, skill)),
       ...Types.STATION_KEYS.flatMap((key) => this.checkStation(file, key)),
@@ -132,35 +139,44 @@ export class PipelineService {
     return problems;
   }
 
-  // NOTE: a text forge fills: not empty, and no placeholder but the ones forge fills
-  private checkText(where: string, text: string): string[] {
+  // NOTE: a text forge fills: not empty, and no placeholder but the ones forge fills in that text
+  private checkText(where: string, text: string, placeholders: readonly string[]): string[] {
     const filled: boolean = this.hasText(text);
-    const unknown: string[] = this.unknownPlaceholders(text);
+    const unknown: string[] = this.unknownPlaceholders(text, placeholders);
     const problems: string[] = [
       ...(filled ? [] : [`${where}: is empty`]),
-      ...unknown.map((name) => `${where}: placeholder '{${name}}' is not one forge fills`),
+      ...unknown.map((name) => `${where}: placeholder '{${name}}' is not one forge fills here`),
     ];
 
     return problems;
   }
 
-  private unknownPlaceholders(text: string): string[] {
-    const filled: Set<string> = new Set([
-      ...Pipelines.RUN_PLACEHOLDERS,
-      ...Pipelines.TICKET_PLACEHOLDERS,
-    ]);
+  // NOTE: a task takes the ticket's values; only its changes take the decisions' comments
+  private checkTask(key: Types.StationKey, { task, changes }: Types.PipelineTask): string[] {
+    const problems: string[] = [
+      ...this.checkText(`tasks.${key}.task`, task, Pipelines.TICKET_PLACEHOLDERS),
+      ...(isString(changes)
+        ? this.checkText(`tasks.${key}.changes`, changes, [
+            ...Pipelines.TICKET_PLACEHOLDERS,
+            ...Pipelines.CHANGES_PLACEHOLDERS,
+          ])
+        : []),
+    ];
 
+    return problems;
+  }
+
+  private unknownPlaceholders(text: string, placeholders: readonly string[]): string[] {
     const names: string[] = [...text.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
-    const unknown: string[] = names.filter((name) => !filled.has(name));
+    const unknown: string[] = names.filter((name) => !placeholders.includes(name));
     const once: string[] = this.unique(unknown);
 
     return once;
   }
 
-  // NOTE: the station's system prompt as a run gets it, without a ticket, so a prompt too long never fails inside a pod
+  // NOTE: the station's system prompt as every run gets it, so a prompt too long never fails inside a pod
   private checkSize(briefs: Types.PipelineBriefs, station: Types.PipelineStation): string[] {
-    const suffix: string = toDataSuffix();
-    const prompt: string = toSystemPrompt(briefs, station, NO_TICKET, suffix);
+    const prompt: string = toSystemPrompt(briefs, station);
     const fits: boolean = this.fitsPrompt(prompt);
     const limit: number = Pipelines.MAX_PROMPT_BYTES / Pipelines.BYTES_PER_KB;
     const problems: string[] = fits
@@ -251,7 +267,7 @@ export class PipelineService {
   }
 
   private resolve(file: Types.PipelineFile, config: string): Types.Pipeline {
-    const { version, defaults, briefs, risks }: Types.PipelineFile = file;
+    const { version, defaults, briefs, tasks, risks }: Types.PipelineFile = file;
     const stations: Types.PipelineStation[] = Types.STATION_KEYS.map((key) =>
       this.resolveStation(file, key),
     );
@@ -261,7 +277,16 @@ export class PipelineService {
       ...gate,
     }));
 
-    const pipeline: Types.Pipeline = { version, defaults, briefs, stations, gates, risks, config };
+    const pipeline: Types.Pipeline = {
+      version,
+      defaults,
+      briefs,
+      tasks,
+      stations,
+      gates,
+      risks,
+      config,
+    };
 
     return pipeline;
   }

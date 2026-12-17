@@ -363,44 +363,25 @@ export const riskOutputSchema = z
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
 
-// NOTE: the part of a build run's output a fix run reads: the branch its pull requests are on
-export const fixSourceSchema = z
-  .object({ result: z.object({ branch: z.string() }).loose() })
-  .loose();
-
-export type FixSource = z.infer<typeof fixSourceSchema>;
-
-// NOTE: what a fix run starts from, as the first build run got it: the plan's output, or an empty task on R0
-export const fixBaseSchema = z
-  .object({ task: z.string().optional(), result: z.record(z.string(), z.unknown()).optional() })
-  .loose();
-
-export type FixBase = z.infer<typeof fixBaseSchema>;
-
-export type FixPullRequest = Pick<TicketPullRequest, 'repo' | 'url'>;
-
-// NOTE: mirrors the code agent's fix mode: push to this branch and fix these pull requests
-export interface FixInput {
-  branch: string;
-  pull_requests: FixPullRequest[];
-}
-
-// NOTE: what a build run after a succeeded one starts from: its base, the review's changes, and result.fix
-export type FixRunPrompt = FixBase & { task: string; result: { fix: FixInput } };
-
-// NOTE: the ticket as a run's system prompt takes it: one text per ticket placeholder, empty when it has none
+// NOTE: the ticket as a run's task takes it: one text per ticket placeholder
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 
-// NOTE: the run's own values of a system prompt: one text per run placeholder
+// NOTE: what a task's changes take: the ticket, and the decisions that asked for changes
+export type ChangesValues = TicketValues &
+  Record<(typeof Pipelines.CHANGES_PLACEHOLDERS)[number], string>;
+
+// NOTE: the run's own values, which an agent's system prompt and every brief take
 export type RunValues = Record<(typeof Pipelines.RUN_PLACEHOLDERS)[number], string>;
 
-// NOTE: every value forge fills in a system prompt, so a new placeholder stops compiling until it is filled
-export type PromptValues = TicketValues & RunValues;
+// NOTE: every value forge fills in a station brief, so a new placeholder stops compiling until it is filled
+export type StationValues = RunValues &
+  Record<(typeof Pipelines.BLOCK_PLACEHOLDERS)[number], string>;
 
-// NOTE: results is only what earlier runs produced, and is left out when there is none
-export interface RunPrompt {
+// NOTE: who the agent is and what to do in this run; model is left out when the pipeline sets none
+export interface RunInstructions {
+  model?: string;
   system_prompt: string;
-  results?: Record<string, unknown>;
+  task: string;
 }
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
@@ -597,5 +578,3 @@ export interface JoinedPullRequest {
 export interface SavedDelivery {
   id: string;
 }
-
-export type LatestRun = Pick<StationRow, 'id' | 'output'>;

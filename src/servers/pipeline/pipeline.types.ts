@@ -7,7 +7,7 @@ export const STATION_KEYS = ['plan', 'build', 'review', 'deploy'] as const;
 
 export type StationKey = (typeof STATION_KEYS)[number];
 
-// NOTE: the briefs that tell an agent its role in the run: the worker's (and its rework, when checks can send work back), a check's and an advisor's
+// NOTE: the briefs that tell an agent its role in the run: the worker's (and its rework, when checks can send work back), a check's and an advisor's; briefs.station is the template they are put in
 export const BRIEF_KEYS = ['work', 'rework', 'check', 'advise'] as const;
 
 export type BriefKey = (typeof BRIEF_KEYS)[number];
@@ -51,8 +51,17 @@ const riskSchema = z
   .strict();
 
 const briefsSchema = z
-  .object({ work: z.string(), rework: z.string(), check: z.string(), advise: z.string() })
+  .object({
+    work: z.string(),
+    rework: z.string(),
+    check: z.string(),
+    advise: z.string(),
+    station: z.string(),
+  })
   .strict();
+
+// NOTE: what a run of a station is asked to do; changes follows it once a person asked for changes at the station's gate
+const taskSchema = z.object({ task: z.string(), changes: z.string().optional() }).strict();
 
 const defaultsSchema = z
   .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
@@ -64,6 +73,7 @@ export const pipelineFileSchema = z
     version: z.literal(Pipelines.VERSION),
     defaults: defaultsSchema,
     briefs: briefsSchema,
+    tasks: z.record(z.enum(STATION_KEYS), taskSchema),
     agents: z.record(nameSchema, fileAgentSchema),
     skills: z.record(nameSchema, fileSkillSchema),
     stations: z.record(z.enum(STATION_KEYS), fileStationSchema),
@@ -79,6 +89,7 @@ export type FileStation = z.infer<typeof fileStationSchema>;
 export type PipelineRisk = z.infer<typeof riskSchema>;
 export type PipelineDefaults = z.infer<typeof defaultsSchema>;
 export type PipelineBriefs = z.infer<typeof briefsSchema>;
+export type PipelineTask = z.infer<typeof taskSchema>;
 
 export interface PipelineSkill {
   name: string;
@@ -120,6 +131,7 @@ export interface Pipeline {
   version: typeof Pipelines.VERSION;
   defaults: PipelineDefaults;
   briefs: PipelineBriefs;
+  tasks: Record<StationKey, PipelineTask>;
   stations: PipelineStation[];
   gates: PipelineGate[];
   risks: Record<RiskLevel, PipelineRisk>;
