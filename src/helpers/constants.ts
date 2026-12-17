@@ -253,6 +253,7 @@ export const Pipelines = {
     'priority',
     'risk',
     'repositories',
+    'plan_url',
   ],
   // NOTE: of a task's changes only
   CHANGES_PLACEHOLDERS: ['comments'],

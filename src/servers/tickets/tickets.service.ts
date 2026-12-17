@@ -63,6 +63,9 @@ export class TicketsService {
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
+
+    this.warnOversized(ctx.context, ticket, run, task);
+
     const context: Types.RunContext | undefined = this.getContext();
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
@@ -391,6 +394,46 @@ export class TicketsService {
     return item;
   }
 
+  // NOTE: a task is not capped, since every comment is sent; one over the size a prompt may be is logged, as this route's body is not
+  private warnOversized(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    task: string,
+  ): void {
+    const bytes: number = Buffer.byteLength(task);
+
+    if (!this.isOversized(bytes)) return;
+
+    logger.warn(
+      { ...this.logFields(context, ticket), run_id: run.id, bytes },
+      "A run's task is over the size a prompt may be",
+    );
+  }
+
+  private isOversized(bytes: number): boolean {
+    const oversized: boolean = bytes > Constants.Pipelines.MAX_PROMPT_BYTES;
+
+    return oversized;
+  }
+
+  // NOTE: the plan attached last, since planning again attaches a new one; artifacts come in the order they were attached
+  private planUrlOf(artifacts: Artifact[]): string {
+    const plan: Artifact | undefined = artifacts.findLast((artifact) =>
+      this.isPlanArtifact(artifact),
+    );
+
+    const url: string = plan?.url ?? Constants.Tickets.NONE;
+
+    return url;
+  }
+
+  private isPlanArtifact({ type }: Artifact): boolean {
+    const plan: boolean = type === 'plan';
+
+    return plan;
+  }
+
   // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so
   private ticketValuesOf(ticket: Types.Ticket): Types.TicketValues {
     const { key, title, description, type, priority, dod, repositories, risk, tags }: Types.Ticket =
@@ -410,6 +453,7 @@ export class TicketsService {
       priority: priority ?? Constants.Tickets.NONE,
       risk: risk?.level ?? Constants.UNSET_RISK,
       repositories: this.orNone(repos),
+      plan_url: this.planUrlOf(ticket.artifacts),
     };
 
     return values;
