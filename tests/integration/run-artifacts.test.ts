@@ -15,6 +15,14 @@ import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 
+// NOTE: forge's clock: a running report sets started, the report that ends the run finished
+function timesOf(status: RunStatus): Record<string, unknown> {
+  const times: Record<string, unknown> =
+    status === 'running' ? { started: expect.any(String) } : { finished: expect.any(String) };
+
+  return times;
+}
+
 beforeAll(async function () {
   await githubFake.serve();
 });
@@ -63,6 +71,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       ticket_id: ticket.id,
       status,
       ...(result && { result }),
+      ...timesOf(status),
       created: expect.any(String),
       modified: expect.any(String),
     };
@@ -602,6 +611,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       ticket_id: ticket.id,
       status,
       ...(result && { result }),
+      ...timesOf(status),
       created: expect.any(String),
       modified: expect.any(String),
     };
@@ -846,6 +856,7 @@ describe('When a run route is called without a request id', function () {
         ...run,
         ticket_id: ticket.id,
         status: 'running',
+        started: expect.any(String),
         created: expect.any(String),
         modified: expect.any(String),
       },

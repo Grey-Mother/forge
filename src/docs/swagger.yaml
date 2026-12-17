@@ -279,8 +279,9 @@ paths:
       operationId: deleteTicketById
       summary: Delete a ticket by ID
       description: >-
-        Hard delete. The ticket's station and gate records are deleted with it, and so are its links
-        to artifacts. The artifacts themselves are kept.
+        Hard delete. The ticket's station and gate records are deleted with it, and so are its pull
+        requests and its links to artifacts. The artifacts themselves are kept, and so are its runs'
+        cost records, so their cost still counts.
       tags:
         - Tickets
       parameters:
@@ -404,6 +405,31 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/runs/{run_id}:
+    get:
+      operationId: getRun
+      summary: Get a run
+      description: >-
+        One run of the ticket, open or ended, as the report on it answers it (see Run): its status,
+        error, result and summary, its job name, its usage and cost, and when it was created, started,
+        finished and last moved. A field without a value is left out. 404 when the ticket does not
+        exist or the run is not this ticket's.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Run'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: reportRun
       summary: Report a run's progress
@@ -437,8 +463,19 @@ paths:
         more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
         A run of a done ticket is recorded, so its artifacts are saved too.
 
-        The response is the run: the fields the report sends under the same names (`status`,
-        `error`, `result`), and the fields forge sets. `error` is the reason stored for the run, left
+        A report that ends the run can carry `usage` (see ReportedUsage): forge stores its model,
+        token counts and `cost` as the run's `cost_usd`. A usage field that does not fit is skipped
+        with a warning, never a 400, so the run still ends. 400 for a running report that has
+        `usage`; nothing is recorded and the run stays open. `job_name` is
+        accepted on any report and the first one sent is kept. Forge's own clock sets when the run
+        started (its running report) and finished (the report that ends it, or the timeout). A
+        report on a run that already ended, or that repeats its status, changes nothing else but
+        fills in the `job_name` and each usage field the run has none of, so a late cost counts.
+
+        The response is the run, as `GET /v1/tickets/{id}/runs/{run_id}` answers it: the fields
+        the report sends under the same names (`status`, `error`, `result`, `summary`, `job_name`,
+        `usage`), its `cost_usd`, and the fields forge sets. `job_name` is the
+        first one any report sent, left out until one did. `error` is the reason stored for the run, left
         out when it has none. `result` is the stored `result`: as sent, except that each item of
         `result.artifacts` is the artifact as saved (`id`, `type`, `name`, `url`); left out while the
         run has no output or when the result is not an object. For a url forge already had, the item is
@@ -910,7 +947,7 @@ components:
             $ref: '#/components/schemas/Gate'
 
     Run:
-      description: The run after the report
+      description: The run, after the report on a PATCH
       content:
         application/json:
           schema:
@@ -1452,6 +1489,7 @@ components:
         - pull_requests
         - auto_approve
         - rank
+        - cost_usd
         - created
         - modified
       properties:
@@ -1542,6 +1580,11 @@ components:
             `PATCH /v1/tickets/{id}`; a ticket that changes station lands at the top of its new
             column.
           example: -1796724900000
+        cost_usd:
+          type: number
+          minimum: 0
+          description: The sum of its runs' cost in US dollars; 0 when none has a cost
+          example: 1.25
         created:
           type: string
           format: date-time
@@ -1843,13 +1886,19 @@ components:
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+        cost_usd:
+          type: number
+          minimum: 0
+          description: The run's cost in US dollars, from its report's usage; left out when it has none
+          example: 1.25
       additionalProperties: false
 
     Run:
       type: object
       description: >-
-        One run as its report changed it: the fields of RunReport forge keeps (`status`, `error`,
-        `result`) and the fields forge sets.
+        One run: the fields of RunReport forge keeps, under the same names (`status`, `error`,
+        `result`, `summary`, `job_name`, `usage`), its cost and the fields forge sets. A field
+        without a value is left out, never null.
       required:
         - id
         - ticket_id
@@ -1904,15 +1953,78 @@ components:
             risk:
               $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
+        summary:
+          type: string
+          description: The `summary` of the run's output document (the agent's final message), when it is a string
+          example: Added the endpoint and its tests.
+        job_name:
+          type: string
+          description: The first `job_name` a report of the run sent; left out until one did
+          example: agent-5d0f7a3c
+        usage:
+          $ref: '#/components/schemas/RunUsage'
+        cost_usd:
+          type: number
+          minimum: 0
+          description: >-
+            The `cost` of the `usage` of the report that ended the run, in US dollars; left out when
+            it has none
+          example: 1.25
         created:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+        started:
+          type: string
+          format: date-time
+          description: When forge recorded its running report; left out until then
+          example: '2026-12-08T10:16:00.000Z'
+        finished:
+          type: string
+          format: date-time
+          description: When forge recorded the report that ended it, or timed it out; left out until then
+          example: '2026-12-08T10:25:00.000Z'
         modified:
           type: string
           format: date-time
           description: When the run's status last moved
           example: '2026-12-08T10:25:00.000Z'
+      additionalProperties: false
+
+    RunUsage:
+      type: object
+      description: >-
+        The usage forge stored for the run, under the names of ReportedUsage: only the fields that
+        fit, each left out when it has none. `cost` is the run's `cost_usd`. Left out of the run
+        when it has no field.
+      properties:
+        model:
+          type: string
+          example: claude-opus-5-5
+        input_tokens:
+          type: integer
+          minimum: 0
+          example: 120000
+        output_tokens:
+          type: integer
+          minimum: 0
+          example: 4000
+        reasoning_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cache_read_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cache_write_tokens:
+          type: integer
+          minimum: 0
+          example: 0
+        cost:
+          type: number
+          minimum: 0
+          example: 1.25
       additionalProperties: false
 
     RunArtifact:
@@ -1962,10 +2074,10 @@ components:
         twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
         run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
         with reason "raised by the <plan, code or review> agent: <reason>", and a lower or equal one
-        is ignored. result.artifacts only in a report that ends the run; each is saved as an artifact
-        of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
-        `id` of each artifact to its `result.artifacts` item. The body is status, error and result;
-        the run and ticket come from the route. Up to 10 MB.
+        is ignored. result.artifacts and usage only in a report that ends the run; each artifact is
+        saved as an artifact of the ticket. The whole document is stored, so the agent can add fields; forge only adds the
+        `id` of each artifact to its `result.artifacts` item. The body is status, error, result,
+        job_name and usage; the run and ticket come from the route. Up to 10 MB.
       required:
         - status
       properties:
@@ -2005,6 +2117,17 @@ components:
             risk:
               $ref: '#/components/schemas/ReportedRisk'
           additionalProperties: true
+        job_name:
+          type: string
+          minLength: 1
+          maxLength: 253
+          description: The name of the agent's Job; any report may send it, and the first one is kept
+          example: agent-5d0f7a3c
+        usage:
+          description: >-
+            What the run used, read as ReportedUsage. Any shape is accepted: a field that does not
+            fit ReportedUsage is skipped with a warning, and a usage that is not an object is
+            skipped whole, so a run's work is never refused over its cost.
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -2018,6 +2141,51 @@ components:
             - type: link
               name: Review of pull request 87
               url: https://github.com/Grey-Mother/forge/pull/87
+
+    ReportedUsage:
+      type: object
+      description: >-
+        What the run used, sent by the report that ends it (400 on a running report). `cost` is in
+        US dollars, up to 999,999.999999, and becomes the run's `cost_usd`; a token count is at most
+        2^53 - 1. The agent may add fields. Not validated as a whole: each field that does not fit
+        is skipped with a warning and the rest are stored.
+      properties:
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: claude-opus-5-5
+        input_tokens:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          example: 120000
+        output_tokens:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          example: 4000
+        reasoning_tokens:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          example: 0
+        cache_read_tokens:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          example: 0
+        cache_write_tokens:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          example: 0
+        cost:
+          type: number
+          minimum: 0
+          maximum: 999999.999999
+          example: 1.25
+      additionalProperties: true
 
     ReportedReview:
       type: object

@@ -2,6 +2,8 @@ import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'driz
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
+import { numeric, check } from 'drizzle-orm/pg-core';
+import { Database } from '../../helpers/constants';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id and pipeline_id until those tables exist
@@ -59,6 +61,42 @@ export const stations = pgTable(
     uniqueIndex('stations_open_run_idx')
       .on(table.ticket_id)
       .where(sql`${table.status} in ('requested', 'running')`),
+  ],
+);
+
+// NOTE: no foreign key to stations, so a run's cost outlives its ticket and the month's spend never drops
+export const runs = pgTable(
+  'runs',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id').references(() => tickets.id, { onDelete: 'set null' }),
+    ticket_key: text('ticket_key').notNull(),
+    name: text('name').notNull(),
+    attempt: integer('attempt').notNull(),
+    status: text('status').notNull(),
+    job_name: text('job_name'),
+    model: text('model'),
+    input_tokens: bigint('input_tokens', { mode: 'number' }),
+    output_tokens: bigint('output_tokens', { mode: 'number' }),
+    reasoning_tokens: bigint('reasoning_tokens', { mode: 'number' }),
+    cache_read_tokens: bigint('cache_read_tokens', { mode: 'number' }),
+    cache_write_tokens: bigint('cache_write_tokens', { mode: 'number' }),
+    cost_usd: numeric('cost_usd', { ...Database.COST_USD, mode: 'number' }),
+    started: bigint('started', { mode: 'number' }),
+    finished: bigint('finished', { mode: 'number' }),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    // NOTE: a ticket's cost sums its runs
+    index('runs_ticket_id_idx').on(table.ticket_id),
+    // NOTE: the month's spend is summed by when runs finished
+    index('runs_finished_idx').on(table.finished),
+    // NOTE: the database refuses a negative cost or count, whatever writes it
+    check('runs_cost_usd_check', sql`${table.cost_usd} >= 0`),
+    check(
+      'runs_tokens_check',
+      sql`${table.input_tokens} >= 0 and ${table.output_tokens} >= 0 and ${table.reasoning_tokens} >= 0 and ${table.cache_read_tokens} >= 0 and ${table.cache_write_tokens} >= 0`,
+    ),
   ],
 );
 

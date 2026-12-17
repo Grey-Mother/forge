@@ -1,4 +1,4 @@
-import { StationRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
+import { StationRow, TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
@@ -70,6 +70,7 @@ export const stationRecordSchema = z
     name: z.enum(STATIONS),
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
+    cost_usd: z.number().optional(),
   })
   .strict();
 
@@ -152,6 +153,7 @@ export const ticketSchema = z
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
     rank: z.number(),
+    cost_usd: z.number(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -169,6 +171,7 @@ export const ticketFieldsSchema = ticketSchema.omit({
   stations: true,
   pull_requests: true,
   artifacts: true,
+  cost_usd: true,
 });
 
 export type TicketFields = z.infer<typeof ticketFieldsSchema>;
@@ -250,8 +253,11 @@ export interface UpdatedTicket {
   previous: PipelineTicket;
 }
 
-// NOTE: a run a report was ignored on, with its stored output and reason
-export interface IgnoredRun {
+// NOTE: what an ignored report can still fill in on its run (TicketsModel.fillRun)
+export type LateFields = Pick<RunReport, 'job_name'> & RunUsage;
+
+// NOTE: a stored run with its output and reason, as toResource reads them
+export interface StoredRun {
   run: Run;
   outcome: RunOutcome;
 }
@@ -301,6 +307,9 @@ export const runReportSchema = z
   .object({
     status: z.enum(RUN_STATUSES).exclude(['requested']),
     error: z.string().optional(),
+    job_name: z.string().optional(),
+    // NOTE: any shape: readUsage keeps the fields that fit and skips the rest, so a bad one is never a 400
+    usage: z.unknown().optional(),
   })
   .loose();
 
@@ -313,12 +322,32 @@ export const reportedArtifactsSchema = z
 
 export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
 
+// NOTE: the columns a report's usage fills in; cost_usd is the usage's cost
+export type RunUsage = Partial<
+  Pick<
+    RunRow,
+    | 'model'
+    | 'input_tokens'
+    | 'output_tokens'
+    | 'reasoning_tokens'
+    | 'cache_read_tokens'
+    | 'cache_write_tokens'
+    | 'cost_usd'
+  >
+>;
+
 // NOTE: what a run report changes: `output` is the agent's output document, `reason` why it did not succeed
-export interface RunReport {
+export interface RunReport extends RunUsage {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
+  job_name?: string;
+  // NOTE: forge's clock: started on the report that starts the run, finished on the one that ends it
+  started?: number;
+  finished?: number;
 }
+
+export type RunTimes = Pick<RunReport, 'started' | 'finished'>;
 
 // NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
 export const pullRequestReviewSchema = z.object({
@@ -425,8 +454,23 @@ export type RunPrompt = (PlanRunPrompt | Record<string, unknown>) & {
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
+// NOTE: a run's usage as the API answers it, under the names the report sends
+export interface RunUsageRecord {
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  reasoning_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost?: number;
+}
+
 // NOTE: a run starts at created, and modified is when its status last moved
 export interface Run extends StationRecord {
+  job_name?: string;
+  usage?: RunUsageRecord;
+  started?: number;
+  finished?: number;
   created: number;
   modified: number;
 }
@@ -542,14 +586,23 @@ export interface RunOutcome {
   reason?: string | null;
 }
 
-// NOTE: a run as PATCH /v1/tickets/{id}/runs/{run_id} answers it (Run in swagger.yaml)
+// NOTE: a run as GET and PATCH /v1/tickets/{id}/runs/{run_id} answer it (Run in swagger.yaml)
 export interface RunResource extends StationRecord {
   ticket_id: string;
   error?: string;
   result?: Record<string, unknown>;
+  summary?: string;
+  job_name?: string;
+  usage?: RunUsageRecord;
+  started?: string;
+  finished?: string;
   created: string;
   modified: string;
 }
+
+export type RunReportedFields = Pick<RunResource, 'error' | 'result' | 'summary'>;
+
+export type RunTimeFields = Pick<RunResource, 'started' | 'finished'>;
 
 export interface Recorded {
   run: RunResource;
@@ -581,10 +634,13 @@ export interface Cutoffs {
   running: number;
 }
 
-export type RunColumns = Pick<
+export type StationColumns = Pick<
   StationRow,
   'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
 >;
+
+// NOTE: a run's station columns with its runs row's, null when it has none
+export type RunColumns = StationColumns & RunRowSaved;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
@@ -600,7 +656,29 @@ export interface TicketWithGate {
   gate: GateRow | null;
 }
 
-export interface CountedTicket extends TicketWithGate {
+// NOTE: what an update of a runs row answers
+export type RunRowSaved = Pick<
+  RunRow,
+  | 'job_name'
+  | 'model'
+  | 'input_tokens'
+  | 'output_tokens'
+  | 'reasoning_tokens'
+  | 'cache_read_tokens'
+  | 'cache_write_tokens'
+  | 'cost_usd'
+  | 'started'
+  | 'finished'
+>;
+
+// NOTE: cost_usd is the sum over the ticket's runs, 0 when none has a cost
+export interface CostedTicket extends TicketWithGate {
+  cost_usd: number;
+}
+
+export type TicketCost = Pick<CostedTicket, 'cost_usd'>;
+
+export interface CountedTicket extends CostedTicket {
   total: number;
 }
 

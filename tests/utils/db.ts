@@ -1,12 +1,13 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
+import { stations, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { stations } from '../../src/integrations/postgres/postgres.definitions';
+import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { and, eq, inArray, sql } from 'drizzle-orm';
 import { PullRequestRef } from './pipeline';
 import { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'crypto';
@@ -89,6 +90,30 @@ class DB {
       .where(eq(stations.ticket_id, ticketId));
 
     return rows;
+  }
+
+  // NOTE: what a run used and when; it stays after its ticket is deleted
+  async getRunRow(runId: string): Promise<RunRow> {
+    const [row]: RunRow[] = await this.db.select().from(runs).where(eq(runs.id, runId));
+
+    return row;
+  }
+
+  // NOTE: leaves a run as the previous version creates it during a rollout: a station with no runs row
+  async deleteRunRow(runId: string): Promise<void> {
+    await this.db.delete(runs).where(eq(runs.id, runId));
+  }
+
+  // NOTE: leaves a run as the previous version ends it during a rollout: its runs row still open
+  async reopenRunRow(runId: string): Promise<void> {
+    await this.db.update(runs).set({ status: 'running', finished: null }).where(eq(runs.id, runId));
+  }
+
+  // NOTE: a deleted ticket keeps its runs rows (GM-034) and no API deletes one, so tests delete them here
+  async deleteRuns(ticketKeys: string[]): Promise<void> {
+    await this.db
+      .delete(runs)
+      .where(and(inArray(runs.ticket_key, ticketKeys), isNull(runs.ticket_id)));
   }
 
   async listGates(ticketId: string): Promise<GateRow[]> {
