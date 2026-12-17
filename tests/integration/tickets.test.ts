@@ -4,8 +4,8 @@ import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getPipeline, summaryOf } from '../utils/pipeline';
 import { deleteTickets } from '../utils/teardown';
-import { getPipeline } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
@@ -371,17 +371,6 @@ describe('GET /v1/tickets', function () {
   const listTickets = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listTickets({ user_id: userId, ...params }, headers);
 
-  const toSummary = (ticket: Ticket): TicketSummary => {
-    const {
-      stations: _stations,
-      gates: _gates,
-      artifacts: _artifacts,
-      ...summary
-    }: Ticket = ticket;
-
-    return summary;
-  };
-
   // NOTE: in the order the API should return for a sort: by the field, then by id
   const sortBy = (summaries: TicketSummary[], sort: string = '-created'): TicketSummary[] => {
     const field: 'created' | 'modified' = sort.endsWith('created') ? 'created' : 'modified';
@@ -435,8 +424,8 @@ describe('GET /v1/tickets', function () {
       { ...headers, [Headers.X_USER_ID]: otherUserId },
     );
 
-    seeded = responses.map(({ data: ticket }) => toSummary(ticket));
-    otherUserTicket = toSummary(otherUserCreated);
+    seeded = responses.map(({ data: ticket }) => summaryOf(ticket));
+    otherUserTicket = summaryOf(otherUserCreated);
   });
 
   describe('2xx', function () {

@@ -192,7 +192,7 @@ paths:
     get:
       operationId: getTicketById
       summary: Get a ticket by ID
-      description: The ticket with its station records and its artifacts, the oldest attach first.
+      description: The ticket with its station records, its gates and its artifacts, the oldest first.
       tags:
         - Tickets
       parameters:
@@ -538,7 +538,7 @@ paths:
       summary: Get a gate by ID
       description: >-
         A decision point a ticket waits at. A ticket's `gate` gives the ID of the gate it waits at
-        now.
+        now, and its `gates` those of every gate it came to.
       tags:
         - Gates
       parameters:
@@ -910,7 +910,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     UpdatedTicket:
-      description: The ticket after the change, with its station records and its artifacts
+      description: The ticket after the change, with its station records, its gates and its artifacts
       content:
         application/json:
           schema:

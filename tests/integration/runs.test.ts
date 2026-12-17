@@ -7,6 +7,7 @@ import {
   codeResultOf,
   createTicket,
   getTicket,
+  summaryOf,
   headers,
 } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
@@ -512,12 +513,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         headers(),
       );
 
-      const {
-        stations: _stations,
-        gates: _gates,
-        artifacts: _artifacts,
-        ...summary
-      }: Types.Ticket = read;
+      const summary: Types.TicketSummary = summaryOf(read);
 
       expect(read.pull_requests).toEqual(shown);
       expect({ status, body }).toEqual({

@@ -1,6 +1,6 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
@@ -196,8 +196,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       expect(after).not.toHaveProperty('gate');
       expect({ status: after.status, station: after.station }).toEqual(moved);
-      // NOTE: the last one, after the plan approval a code review follows; the list leaves gates out
-      expect(after.gates.at(-1)).toEqual(decided);
+      expect(after.gates).toEqual([decided]);
 
       expect(
         after.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
@@ -266,9 +265,16 @@ describe('PATCH /v1/gates/:id', function () {
       const approved: Ticket = await Pipeline.succeed(third, 'plan');
       const thirdGate: OpenGate = Pipeline.openGateOf(approved);
 
-      await API.decideGate(thirdGate.id, { status: 'approved' }, headers);
+      const last: AxiosResponse<Gate> = await API.decideGate(
+        thirdGate.id,
+        { status: 'approved' },
+        headers,
+      );
 
       const building: Ticket = await Pipeline.getTicket(waiting.id);
+
+      expect(building.gates).toEqual([first.data, second.data, last.data]);
+
       const build: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         building.id,
         building.stations[3].id,
@@ -471,12 +477,8 @@ describe('PATCH /v1/gates/:id', function () {
       const gate: OpenGate = Pipeline.openGateOf(waiting);
       // NOTE: checks the list answers the ticket as GET does, and gives back its gate
       const listed: () => Promise<unknown> = async (): Promise<unknown> => {
-        const {
-          stations: _stations,
-          gates: _gates,
-          artifacts: _artifacts,
-          ...summary
-        }: Ticket = await Pipeline.getTicket(waiting.id);
+        const read: Ticket = await Pipeline.getTicket(waiting.id);
+        const summary: TicketSummary = Pipeline.summaryOf(read);
         const { status, data: body }: AxiosResponse<TicketList> = await API.listTickets(
           { user_id: waiting.user_id },
           headers,
