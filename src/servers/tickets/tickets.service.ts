@@ -266,7 +266,11 @@ export class TicketsService {
     const asSaved: Types.RunArtifact[] = artifactIds.flatMap((artifactId) => {
       const artifact: ArtifactSummary | undefined = found.find(({ id }) => id === artifactId);
 
-      return artifact ? [{ id: artifact.id, type: artifact.type, name: artifact.name }] : [];
+      const item: Types.RunArtifact[] = artifact
+        ? [{ id: artifact.id, type: artifact.type, name: artifact.name }]
+        : [];
+
+      return item;
     });
 
     return asSaved;
