@@ -1,17 +1,10 @@
 import { LoginChecks, LoginStart } from '../../servers/auth/auth.types';
+import { claimsSchema, Claims, Tokens } from './oidc.types';
 import { Identity } from '../../servers/users/users.types';
 import { Common, Auth } from '../../helpers/constants';
+import { isHttps } from '../../helpers/utils';
 import * as openid from 'openid-client';
 import { env } from '../../helpers/env';
-import { z } from 'zod';
-
-// NOTE: only an email the provider vouches for: forge matches invites on it
-const claimsSchema = z.object({
-  sub: z.string().min(1),
-  email: z.string().min(1),
-  email_verified: z.literal(true),
-  name: z.string().optional(),
-});
 
 // NOTE: signs people in with any OpenID Connect provider: authorization code flow with PKCE
 export class OidcClient {
@@ -25,13 +18,15 @@ export class OidcClient {
       verifier: openid.randomPKCECodeVerifier(),
     };
 
+    const { href: redirect_uri }: URL = this.callbackUrl();
+    const challenge: string = await openid.calculatePKCECodeChallenge(checks.verifier);
     const url: URL = openid.buildAuthorizationUrl(configuration, {
-      redirect_uri: this.callbackUrl().href,
+      redirect_uri,
       scope: Auth.SCOPE,
       prompt: Auth.PROMPT,
       state: checks.state,
       nonce: checks.nonce,
-      code_challenge: await openid.calculatePKCECodeChallenge(checks.verifier),
+      code_challenge: challenge,
       code_challenge_method: Auth.CODE_CHALLENGE_METHOD,
     });
 
@@ -43,18 +38,17 @@ export class OidcClient {
   // NOTE: throws when the provider's answer does not fit the checks or its email is not verified
   async finish(search: string, { state, nonce, verifier }: LoginChecks): Promise<Identity> {
     const configuration: openid.Configuration = await this.discover();
-    const url: URL = this.callbackUrl();
+    const url: URL = this.callbackUrl(search);
 
-    url.search = search;
-
-    const tokens = await openid.authorizationCodeGrant(configuration, url, {
+    const tokens: Tokens = await openid.authorizationCodeGrant(configuration, url, {
       pkceCodeVerifier: verifier,
       expectedState: state,
       expectedNonce: nonce,
       idTokenExpected: true,
     });
 
-    const { sub, email, name } = claimsSchema.parse(tokens.claims());
+    const claims: openid.IDToken | undefined = tokens.claims();
+    const { sub, email, name }: Claims = claimsSchema.parse(claims);
     const identity: Identity = {
       subject: sub,
       email: email.toLowerCase(),
@@ -70,7 +64,7 @@ export class OidcClient {
 
     const issuer: URL = new URL(env.OIDC_ISSUER_URL);
     // NOTE: env.ts lets only a local fake be plain http
-    const isInsecure: boolean = issuer.protocol !== Common.HTTPS_PROTOCOL;
+    const isInsecure: boolean = !isHttps(issuer.protocol);
 
     this.configuration = await openid.discovery(
       issuer,
@@ -86,8 +80,8 @@ export class OidcClient {
     return this.configuration;
   }
 
-  private callbackUrl(): URL {
-    const url: URL = new URL(Auth.CALLBACK_PATH, env.PUBLIC_URL);
+  private callbackUrl(search: string = Common.EMPTY_STRING): URL {
+    const url: URL = new URL(`${Auth.CALLBACK_PATH}${search}`, env.PUBLIC_URL);
 
     return url;
   }

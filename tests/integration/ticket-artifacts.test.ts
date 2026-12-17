@@ -628,6 +628,7 @@ describe('Ticket artifact request headers', function () {
         ...headers,
         [Headers.X_REQUEST_ID]: Common.EMPTY_STRING,
       };
+
       const { status, data: body }: AxiosResponse<any> = await call(sent);
 
       expect({ status, body }).toEqual({

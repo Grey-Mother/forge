@@ -1,4 +1,4 @@
-import { ROLE_PERMISSIONS, InviteUserInput, UpdateUserInput } from './users.types';
+import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput } from './users.types';
 import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
 import { UserList, UserPage, Actor, User, Me } from './users.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -33,7 +33,7 @@ export class UsersService {
     return list;
   }
 
-  async invite(ctx: Context, input: InviteUserInput): Promise<User> {
+  async invite(ctx: Context, input: CreateUserInput): Promise<User> {
     const user: User = await this.createInvited(ctx, input);
 
     logger.info({ context: ctx.context, invited: user.id, role: user.role }, 'Invited a person');
@@ -66,7 +66,7 @@ export class UsersService {
     return user;
   }
 
-  private async createInvited(ctx: Context, input: InviteUserInput): Promise<User> {
+  private async createInvited(ctx: Context, input: CreateUserInput): Promise<User> {
     try {
       const { email }: Actor = ctx.state.user;
       const user: User = await this.usersModel.invite(input, email);
@@ -95,7 +95,7 @@ export class UsersService {
     return error;
   }
 
-  // NOTE: so an admin cannot lock themselves out, and ADMIN_EMAILS stays the way back in
+  // NOTE: so an admin cannot lock themselves out, and nobody lowers an admin the next sign-in would raise again
   private checkChangeable(actor: Actor, { id, email }: User): void {
     if (id === actor.id) throw new ConflictError('You cannot change your own access');
 

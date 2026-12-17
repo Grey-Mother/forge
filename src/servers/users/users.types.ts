@@ -44,16 +44,20 @@ export const userSchema = z
 export type User = z.infer<typeof userSchema>;
 
 // NOTE: who a request acts as: the signed-in person, or the local user with AUTH_DISABLED
-export type Actor = Pick<User, 'id' | 'email' | 'name' | 'role'>;
+export const actorSchema = userSchema.pick({ id: true, email: true, name: true, role: true });
+
+export type Actor = z.infer<typeof actorSchema>;
+
+export type ActorRow = Pick<UserRow, 'id' | 'email' | 'name' | 'role'>;
 
 export interface Me extends Actor {
   permissions: Permission[];
 }
 
 // NOTE: these mirror swagger.yaml, which already validated the body; parsing only narrows the type
-export const inviteUserSchema = z.object({ email: z.string(), role: z.enum(ROLES) });
+export const createUserSchema = z.object({ email: z.string(), role: z.enum(ROLES) });
 
-export type InviteUserInput = z.infer<typeof inviteUserSchema>;
+export type CreateUserInput = z.infer<typeof createUserSchema>;
 
 export const updateUserSchema = z.object({
   role: z.enum(ROLES).optional(),

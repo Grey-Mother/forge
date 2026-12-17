@@ -1,25 +1,21 @@
-import {
-  BadRequestError,
-  ForbiddenError,
-  ConflictError,
-  NotFoundError,
-  toLoggable,
-} from '../../helpers/errors';
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
 import { PipelineBriefs, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { PipelineStation, PipelineAgent, PipelineCheck } from '../pipeline/pipeline.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
+import { BadRequestError, ForbiddenError, ConflictError } from '../../helpers/errors';
 import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { Pagination } from '../../middlewares/paginate';
 import * as Constants from '../../helpers/constants';
-import { can } from '../../middlewares/allow';
 import { logger } from '../../helpers/logger';
+import { Actor } from '../users/users.types';
+import { can } from '../../helpers/utils';
 import * as Types from './tickets.types';
 import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
@@ -138,12 +134,9 @@ export class TicketsService {
 
     const attached: Types.AttachedArtifact = await this.ticketsModel.transaction(
       async (model: TicketsModel): Promise<Types.AttachedArtifact> => {
-        const ticket: Types.PipelineTicket | undefined = await model.getByIdForUpdate(
-          ticketId,
-          false,
-        );
+        const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
-        if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
+        this.checkWork(ctx, ticket.copy, ticket.risk);
 
         if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
 
@@ -157,10 +150,25 @@ export class TicketsService {
     return attached;
   }
 
+  // NOTE: under the ticket's lock, so its risk cannot lose its gates between the check and the delete
   async detachArtifact(ctx: Context): Promise<void> {
     const ticketId: string = ctx.params.id;
     const artifactId: string = ctx.params.artifact_id;
-    const detached: boolean = await this.ticketsModel.detachArtifact(ticketId, artifactId);
+
+    const detached: boolean = await this.ticketsModel.transaction(async (model) => {
+      const ticket: Types.PipelineTicket | undefined = await model.getByIdForUpdate(
+        ticketId,
+        false,
+      );
+
+      if (!ticket) return false;
+
+      this.checkWork(ctx, ticket.copy, ticket.risk);
+
+      const isDetached: boolean = await model.detachArtifact(ticketId, artifactId);
+
+      return isDetached;
+    });
 
     if (!detached) {
       throw new NotFoundError(`Artifact '${artifactId}' is not attached to ticket '${ticketId}'`);
@@ -2182,28 +2190,45 @@ export class TicketsService {
     this.checkRisk(ticket, edit.risk);
   }
 
-  // NOTE: a ticket whose risk has no gates merges without a person, so only risks:ungate may give it
-  // such a risk, or change what it asks for once it has one
   private checkUngated(
     ctx: Context,
     pipeline: Pipeline,
     edit: Types.TicketEdit,
     current?: Types.Risk,
   ): void {
-    const risk: Types.Risk | undefined = edit.risk ?? current;
-
-    if (!risk) return;
-
-    const { gates }: PipelineRisk = pipeline.risks[risk.level];
-    const isRiskNew: boolean = risk.level !== current?.level;
+    const { risk = current }: Types.TicketEdit = edit;
+    const isRiskNew: boolean = risk?.level !== current?.level;
     const isWorkChanged: boolean = Constants.Tickets.WORK_FIELDS.some((field) => field in edit);
-    const isAllowed: boolean = !isEmpty(gates) || can(ctx.state.user, 'risks:ungate');
 
-    if (isAllowed || !(isRiskNew || isWorkChanged)) return;
+    if (isRiskNew) this.requireApprover(ctx, pipeline, 'set the risk to', risk);
+    else if (isWorkChanged) this.checkWork(ctx, pipeline, risk);
+  }
 
-    throw new ForbiddenError(
-      `Your role, ${ctx.state.user.role}, cannot ${isRiskNew ? 'set the risk to' : 'change the work of a ticket with risk'} ${risk.level}: nobody would approve the ticket before it merges`,
-    );
+  // NOTE: the work is what a ticket asks for, and the artifacts its agents read
+  private checkWork(ctx: Context, pipeline: Pipeline, risk?: Types.Risk): void {
+    this.requireApprover(ctx, pipeline, 'change the work of a ticket with risk', risk);
+  }
+
+  // NOTE: a risk with no gates merges without a person, so setting it, or the work under it, needs risks:ungate
+  private requireApprover(
+    ctx: Context,
+    pipeline: Pipeline,
+    change: string,
+    risk?: Types.Risk,
+  ): void {
+    if (!risk || !this.isUngated(pipeline, risk) || can(ctx.state.user, 'risks:ungate')) return;
+
+    const { role }: Actor = ctx.state.user;
+    const message: string = `Your role, ${role}, cannot ${change} ${risk.level}: nobody would approve the ticket before it merges`;
+
+    throw new ForbiddenError(message);
+  }
+
+  private isUngated(pipeline: Pipeline, { level }: Types.Risk): boolean {
+    const { gates }: PipelineRisk = pipeline.risks[level];
+    const ungated: boolean = isEmpty(gates);
+
+    return ungated;
   }
 
   // NOTE: an unset risk counts as UNSET_RISK, so setting a lower one is lowering it

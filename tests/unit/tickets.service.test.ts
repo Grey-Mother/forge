@@ -946,8 +946,12 @@ describe('When attaching an artifact to a ticket', function () {
 });
 
 describe('When removing an artifact from a ticket', function () {
+  const getByIdForUpdate: Mock = vi.fn();
   const detachArtifact: Mock = vi.fn();
-  const ticketsModel: TicketsModel = { detachArtifact } as unknown as TicketsModel;
+  const locked: object = { getByIdForUpdate, detachArtifact };
+  // NOTE: runs the work with the mocks, as the model bound to the transaction
+  const transaction: Mock = vi.fn();
+  const ticketsModel: TicketsModel = { transaction } as unknown as TicketsModel;
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
@@ -965,7 +969,16 @@ describe('When removing an artifact from a ticket', function () {
 
     ticketId = randomUUID();
     artifactId = randomUUID();
-    ctx = { params: { id: ticketId, artifact_id: artifactId } } as unknown as Context;
+    ctx = {
+      params: { id: ticketId, artifact_id: artifactId },
+      state: { user: { role: 'member' } },
+    } as unknown as Context;
+
+    transaction.mockImplementation((work: (model: TicketsModel) => unknown) =>
+      work(locked as TicketsModel),
+    );
+
+    getByIdForUpdate.mockResolvedValue(buildPipelineTicket({ id: ticketId }));
   });
 
   it('should delete the link of the ticket and the artifact in the path', async function () {
@@ -974,6 +987,7 @@ describe('When removing an artifact from a ticket', function () {
     const result: Promise<void> = ticketsService.detachArtifact(ctx);
 
     await expect(result).resolves.toBeUndefined();
+    expect(getByIdForUpdate).toHaveBeenCalledWith(ticketId, false);
     expect(detachArtifact).toHaveBeenCalledWith(ticketId, artifactId);
   });
 

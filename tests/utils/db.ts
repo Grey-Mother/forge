@@ -1,12 +1,13 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
+import { sessions, users } from '../../src/integrations/postgres/postgres.definitions';
 import { stations, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PullRequestRef } from './pipeline';
 import { Pool, PoolClient } from 'pg';
@@ -160,6 +161,26 @@ class DB {
     };
 
     return unlock;
+  }
+
+  // NOTE: a session lasts a day and no API shortens it
+  async expireSessions(userId: string): Promise<void> {
+    const expires: number = Date.now() - 1;
+
+    await this.db.update(sessions).set({ expires }).where(eq(sessions.user_id, userId));
+  }
+
+  // NOTE: what forge stores of the sessions, which no API shows
+  async listSessionIds(): Promise<string[]> {
+    const rows: { id: string }[] = await this.db.select({ id: sessions.id }).from(sessions);
+    const ids: string[] = rows.map(({ id }) => id);
+
+    return ids;
+  }
+
+  // NOTE: no API deletes a person, only removes them; their sessions go with them
+  async deleteUsers(domain: string): Promise<void> {
+    await this.db.delete(users).where(like(users.email, `%@${domain}`));
   }
 
   async close(): Promise<void> {

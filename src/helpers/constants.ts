@@ -113,6 +113,8 @@ export const Logs = {
     // NOTE: the signed-in person's email; the request context has their id
     'request.headers["x-user-id"]',
     'response.headers["set-cookie"]',
+    // NOTE: a filter of the ticket and artifact lists
+    'request.query.user_id',
     // NOTE: the fields of tickets, gates and artifacts that hold a person's email
     'response.body.user_id',
     'response.body.decided_by',
@@ -122,8 +124,6 @@ export const Logs = {
   CENSOR: '******',
   // NOTE: probes and browser noise, never logged
   UNLOGGED_PATHS: ['/health', '/metrics', '/favicon.ico'],
-  // NOTE: the "?" left on a url without a query string
-  EMPTY_QUERY: /\?$/,
   LEVELS: { ERROR: 'error', INFO: 'info' } as const,
 };
 
@@ -154,6 +154,8 @@ export const Auth = {
   // NOTE: who a request acts as with AUTH_DISABLED and no X-User-Id
   LOCAL_USER: 'local',
   SAFE_METHODS: ['GET', 'HEAD', 'OPTIONS'],
+  // NOTE: only tells an email from a typo; the sign-in provider is what proves one
+  EMAIL: /^[^\s@]+@[^\s@]+$/,
   // NOTE: the one read forge-controller and the agent pods make that people make too
   TICKET_PATH: /^\/v1\/tickets\/[^/]+\/?$/i,
 } as const;
