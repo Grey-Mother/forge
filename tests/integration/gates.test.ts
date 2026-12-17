@@ -313,7 +313,7 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect(fix.data.task).toBe(
           [
-            'Implement this ticket. When it has a plan, follow it: the plan artifact on the ticket.',
+            `Implement ticket ${fixing.key}. When it has a plan, follow it: (none).`,
             '',
             `# ${fixing.title}`,
             fixing.description,

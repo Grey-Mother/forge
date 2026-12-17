@@ -113,6 +113,7 @@ export function buildInstructions(
     priority: ticket.priority ?? '(none)',
     risk: ticket.risk?.level ?? 'R3',
     repositories: ticket.repositories.join('\n') || '(none)',
+    plan_url: ticket.artifacts.findLast(({ type }) => type === 'plan')?.url ?? '(none)',
     comments: decisions
       .map(
         ({ comment = '(no comment)', decided_by, decided }) =>

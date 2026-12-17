@@ -437,7 +437,7 @@ describe('When loading the pipeline file', function () {
     it('should accept in each text every placeholder forge fills there', async function () {
       const run: string = '{station} {max_rounds} {check_count}';
       const ticket: string =
-        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories}';
+        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories} {plan_url}';
 
       const file: unknown = {
         ...valid,
@@ -1140,8 +1140,12 @@ describe("When loading the chart's pipeline.yaml", function () {
 
   it.each([
     { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments'] },
-    { station: 'build', task: ['description', 'repositories', 'title'], changes: ['comments'] },
-    { station: 'review', task: ['description', 'title'], changes: ['comments'] },
+    {
+      station: 'build',
+      task: ['description', 'key', 'plan_url', 'repositories', 'title'],
+      changes: ['comments'],
+    },
+    { station: 'review', task: ['description', 'key', 'plan_url', 'title'], changes: ['comments'] },
     { station: 'deploy', task: ['key'], changes: [] },
   ] as const)(
     'should give the $station run the ticket in its task through exactly $task, and $changes in its changes',

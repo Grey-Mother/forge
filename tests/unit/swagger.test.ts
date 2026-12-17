@@ -40,7 +40,7 @@ describe('The swagger contract of the run routes', function () {
     const schema: string = schemaOf('RunInstructions');
 
     expect(schema).toContain(
-      '      required:\n        - system_prompt\n        - task\n      properties:\n',
+      '      required:\n        - task\n        - system_prompt\n      properties:\n',
     );
 
     expect(schema).toContain('        model:\n          type: string\n');

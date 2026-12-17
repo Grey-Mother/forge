@@ -734,7 +734,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       expect(body).not.toHaveProperty('context');
       expect(body.task).toBe(
         [
-          'Implement this ticket. When it has a plan, follow it: the plan artifact on the ticket.',
+          `Implement ticket ${ticket.key}. When it has a plan, follow it: (none).`,
           '',
           `# ${ticket.title}`,
           ticket.description,
