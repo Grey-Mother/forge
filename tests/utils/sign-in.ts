@@ -1,0 +1,193 @@
+import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { Role, User } from '../../src/servers/users/users.types';
+import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import { buildArtifactInput } from './builders';
+import HttpStatusCodes from 'http-status-codes';
+import { FakePerson, OidcFake } from './oidc';
+import { createServer, Server } from 'http';
+import { randomUUID } from 'crypto';
+import { AddressInfo } from 'net';
+import DB from './db';
+import Koa from 'koa';
+
+// NOTE: a person after their sign-in: `user` as their invite answered it, `headers` with their session
+export interface SignedIn {
+  person: FakePerson;
+  user: User;
+  headers: Record<string, string>;
+}
+
+// NOTE: serves a forge that has sign-in on, and does there what people do in a browser
+export class SignInForge {
+  readonly publicUrl: string = 'https://forge.example.com';
+  // NOTE: its own in every run, so deleteUsers finds exactly the people of this run
+  readonly domain: string = `${randomUUID()}.example.com`;
+  // NOTE: the one person of ADMIN_EMAILS
+  readonly admin: FakePerson = this.buildPerson({ email: `admin@${this.domain}` });
+  readonly client: AxiosInstance = axios.create({ maxRedirects: 0, validateStatus: () => true });
+
+  private readonly tickets: string[] = [];
+  private readonly artifacts: string[] = [];
+  private adminHeaders: Record<string, string> = {};
+  private server?: Server;
+
+  constructor(private readonly provider: OidcFake) {}
+
+  async start(app: Koa): Promise<void> {
+    const server: Server = createServer((req, res) => void app.callback()(req, res));
+
+    this.server = server;
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+
+    const { port } = server.address() as AddressInfo;
+
+    this.client.defaults.baseURL = `http://localhost:${port}`;
+
+    const response: AxiosResponse = await this.signIn(this.admin);
+
+    this.adminHeaders = this.headersOf(response);
+  }
+
+  // NOTE: the tickets first: an artifact a ticket has cannot be deleted
+  async stop(): Promise<void> {
+    const headers: Record<string, string> = this.adminHeaders;
+
+    for (const id of this.tickets) await this.client.delete(`v1/tickets/${id}`, { headers });
+
+    for (const id of this.artifacts) await this.client.delete(`v1/artifacts/${id}`, { headers });
+
+    await DB.deleteUsers(this.domain);
+    await DB.close();
+    await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
+  }
+
+  emailOf(name: string): string {
+    const email: string = `${name}-${randomUUID()}@${this.domain}`;
+
+    return email;
+  }
+
+  buildPerson(overrides: Partial<FakePerson> = {}): FakePerson {
+    const person: FakePerson = {
+      sub: randomUUID(),
+      email: this.emailOf('maya'),
+      email_verified: true,
+      name: 'Maya Levi',
+      ...overrides,
+    };
+
+    return person;
+  }
+
+  // NOTE: the whole way through the browser: forge, the provider, and back
+  async signIn(person: FakePerson): Promise<AxiosResponse> {
+    this.provider.person = person;
+
+    const login: AxiosResponse = await this.client.get('v1/auth/login');
+    const authorized: AxiosResponse = await this.client.get(login.headers.location);
+    const { origin, pathname, search }: URL = new URL(authorized.headers.location);
+    const cookie: string = this.cookiesOf(login);
+
+    expect(`${origin}${pathname}`).toBe(`${this.publicUrl}/api/v1/auth/callback`);
+
+    const response: AxiosResponse = await this.client.get(`v1/auth/callback${search}`, {
+      headers: { cookie },
+    });
+
+    return response;
+  }
+
+  async invite(email: string, role: Role): Promise<User> {
+    const { status, data }: AxiosResponse<User> = await this.client.post(
+      'v1/users',
+      { email, role },
+      { headers: this.adminHeaders },
+    );
+
+    expect(status).toBe(HttpStatusCodes.CREATED);
+
+    return data;
+  }
+
+  async updateUser(userId: string, change: object): Promise<AxiosResponse<User>> {
+    const response: AxiosResponse<User> = await this.client.patch(`v1/users/${userId}`, change, {
+      headers: this.adminHeaders,
+    });
+
+    return response;
+  }
+
+  async getMe(headers: Record<string, string>): Promise<AxiosResponse> {
+    const response: AxiosResponse = await this.client.get('v1/users/me', { headers });
+
+    return response;
+  }
+
+  async signInWith(role: Role): Promise<SignedIn> {
+    const person: FakePerson = this.buildPerson();
+    const user: User = await this.invite(person.email, role);
+    const response: AxiosResponse = await this.signIn(person);
+    const signedIn: SignedIn = { person, user, headers: this.headersOf(response) };
+
+    return signedIn;
+  }
+
+  async createTicket(
+    input: CreateTicketInput,
+    headers: Record<string, string> = this.adminHeaders,
+  ): Promise<AxiosResponse<Ticket>> {
+    const response: AxiosResponse<Ticket> = await this.client.post('v1/tickets', input, {
+      headers,
+    });
+
+    if (this.isCreated(response.status)) this.tickets.push(response.data.id);
+
+    return response;
+  }
+
+  async createArtifact(): Promise<Artifact> {
+    const { data }: AxiosResponse<Artifact> = await this.client.post(
+      'v1/artifacts',
+      buildArtifactInput(),
+      { headers: this.adminHeaders },
+    );
+
+    this.artifacts.push(data.id);
+
+    return data;
+  }
+
+  async attachArtifact(ticketId: string, id: string): Promise<void> {
+    const headers: Record<string, string> = this.adminHeaders;
+
+    await this.client.post(`v1/tickets/${ticketId}/artifacts`, { id }, { headers });
+  }
+
+  // NOTE: the name=value pairs a browser sends back, from the cookies an answer sets
+  cookiesOf({ headers }: AxiosResponse): string {
+    const set: string[] = headers['set-cookie'] ?? [];
+    const cookies: string = set.map((cookie) => cookie.split(';')[0]).join('; ');
+
+    return cookies;
+  }
+
+  // NOTE: what a page of the UI sends with the cookies of this answer
+  headersOf(response: AxiosResponse): Record<string, string> {
+    const cookie: string = this.cookiesOf(response);
+    const headers: Record<string, string> = {
+      cookie,
+      origin: this.publicUrl,
+      'x-request-id': randomUUID(),
+    };
+
+    return headers;
+  }
+
+  private isCreated(status: number): boolean {
+    const created: boolean = status === HttpStatusCodes.CREATED;
+
+    return created;
+  }
+}

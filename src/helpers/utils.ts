@@ -1,5 +1,6 @@
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
+import { ROLE_PERMISSIONS, Permission, Actor } from '../servers/users/users.types';
 import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
@@ -96,6 +97,19 @@ export function isSent(header: string): boolean {
   const isPresent: boolean = header !== Common.EMPTY_STRING;
 
   return isPresent;
+}
+
+export function isHttps(protocol: string): boolean {
+  const isSecure: boolean = protocol === Common.HTTPS_PROTOCOL;
+
+  return isSecure;
+}
+
+// NOTE: whether the role of the person who makes a request has the permission
+export function can({ role }: Actor, permission: Permission): boolean {
+  const isAllowed: boolean = ROLE_PERMISSIONS[role].includes(permission);
+
+  return isAllowed;
 }
 
 export function isEmpty(items: readonly unknown[]): boolean {

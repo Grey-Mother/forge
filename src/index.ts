@@ -5,8 +5,12 @@ import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
+import { OidcClient } from './integrations/oidc/oidc.client';
 import { Pipeline } from './servers/pipeline/pipeline.types';
+import { AuthService } from './servers/auth/auth.service';
+import { UsersModel } from './servers/users/users.model';
 import { Postgres, Pg } from './integrations/postgres';
+import { AuthModel } from './servers/auth/auth.model';
 import { Callback, exit } from './helpers/utils';
 import { Common } from './helpers/constants';
 import { createApplication } from './app';
@@ -20,6 +24,8 @@ interface Wired {
   ticketsModel: TicketsModel;
   artifactsModel: ArtifactsModel;
   ticketsService: TicketsService;
+  usersModel: UsersModel;
+  authService: AuthService;
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
@@ -30,12 +36,15 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 
   await producer.connect();
 
-  const { ticketsModel, artifactsModel, ticketsService }: Wired = wire(pg, producer, pipeline);
+  const wired: Wired = wire(pg, producer, pipeline);
+  const { ticketsModel, artifactsModel, ticketsService, usersModel, authService }: Wired = wired;
   const app: Koa = await createApplication(
     ticketsModel,
     ticketsService,
     artifactsModel,
     pipelineService,
+    usersModel,
+    authService,
   );
 
   const server: Server = serve(app.callback());
@@ -67,7 +76,18 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     pipeline,
   );
 
-  const wired: Wired = { ticketsModel, artifactsModel, ticketsService };
+  const usersModel: UsersModel = new UsersModel(pg);
+  const authModel: AuthModel = new AuthModel(pg);
+  const oidc: OidcClient = new OidcClient();
+  const authService: AuthService = new AuthService(authModel, usersModel, oidc);
+
+  const wired: Wired = {
+    ticketsModel,
+    artifactsModel,
+    ticketsService,
+    usersModel,
+    authService,
+  };
 
   return wired;
 }
@@ -92,6 +112,9 @@ void (async function run(): Promise<void> {
 
   try {
     logger.info('Starting server...');
+
+    if (env.AUTH_DISABLED)
+      logger.warn('AUTH_DISABLED is true: there is no sign-in and every request acts as an admin');
 
     await startServer(clients, producer);
   } catch (err) {

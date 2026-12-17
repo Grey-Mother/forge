@@ -1,4 +1,4 @@
-import { Common, Logs } from '../helpers/constants';
+import { Common, Auth, Logs } from '../helpers/constants';
 import { isServerError } from '../helpers/utils';
 import { Middleware, Context, Next } from 'koa';
 import { logger } from '../helpers/logger';
@@ -24,22 +24,20 @@ export function koaPinoLogger(): Middleware {
 
 // NOTE: the request and response, without the bodies of routes that must not log them
 function toLog(ctx: Context, start: Date): Record<string, unknown> {
-  const { context, query, request, response, _matchedRoute, originalUrl }: Context = ctx;
-  const urlPrefix: string = _matchedRoute || originalUrl;
-  const url: string = `${urlPrefix}?${request.querystring}`.replace(
-    Logs.EMPTY_QUERY,
-    Common.EMPTY_STRING,
-  );
-
+  const { context, query, request, response, _matchedRoute, path }: Context = ctx;
+  // NOTE: without the query string, which can hold a person's email; query has it, redacted
+  const url: string = _matchedRoute || path;
+  const logQuery: boolean = !isCallback(_matchedRoute);
   const elapsed: string = `${Date.now() - start.getTime()}ms`;
   const isUnlogged: boolean = Common.UNLOGGED_BODY_ROUTES.some((route) => route === _matchedRoute);
-  const logBodies: boolean = !isUnlogged;
+  // NOTE: a request refused before its route is known, such as a 401, may be one of those
+  const logBodies: boolean = Boolean(_matchedRoute) && !isUnlogged;
   const log: Record<string, unknown> = {
     context,
     request: {
       method: request.method,
-      url: url,
-      query,
+      url,
+      ...(logQuery && { query }),
       headers: request.headers,
       ...(logBodies && { body: request.body }),
     },
@@ -53,4 +51,10 @@ function toLog(ctx: Context, start: Date): Record<string, unknown> {
   };
 
   return log;
+}
+
+function isCallback(route?: string): boolean {
+  const isSignInAnswer: boolean = route === Auth.CALLBACK_ROUTE;
+
+  return isSignInAnswer;
 }

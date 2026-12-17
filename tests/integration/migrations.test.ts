@@ -129,3 +129,27 @@ describe('The runs migration on a database with stations', function () {
     ]);
   });
 });
+
+// NOTE: straight to Postgres, as forge itself never saves such an email
+describe('The users migration', function () {
+  let scratch: ScratchDatabase;
+
+  beforeAll(async function () {
+    const usersTag: string = findTag('users');
+
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrateBefore(usersTag);
+    await scratch.migrate(usersTag);
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should refuse an email that is not in lower case, which no sign-in would find', async function () {
+    await expect(scratch.insertUser('Maya@example.com')).rejects.toThrow('users_email_lower_check');
+    await expect(scratch.insertUser('maya@example.com')).resolves.toBeUndefined();
+  });
+});

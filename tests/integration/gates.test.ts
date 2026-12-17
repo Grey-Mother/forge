@@ -233,7 +233,7 @@ describe('PATCH /v1/gates/:id', function () {
           ...replan.dod.map((item) => `- ${item}`),
           '',
           '## Changes people asked for on earlier plans',
-          `- ${comment} (${userId}, ${first.data.decided})`,
+          `- ${comment} (${first.data.decided})`,
         ].join('\n'),
       );
 
@@ -257,9 +257,7 @@ describe('PATCH /v1/gates/:id', function () {
         body: await Pipeline.getInstructions('plan', third, [first.data, second.data]),
       });
 
-      expect(twice.data.task.endsWith(`\n- (no comment) (${userId}, ${second.data.decided})`)).toBe(
-        true,
-      );
+      expect(twice.data.task.endsWith(`\n- (no comment) (${second.data.decided})`)).toBe(true);
 
       const approved: Ticket = await Pipeline.succeed(third, 'plan');
       const thirdGate: OpenGate = Pipeline.openGateOf(approved);
@@ -322,7 +320,7 @@ describe('PATCH /v1/gates/:id', function () {
             ...fixing.repositories,
             '',
             '## Changes requested at code review',
-            `- ${comment} (${userId}, ${asked.decided})`,
+            `- ${comment} (${asked.decided})`,
             '',
             "Push your fixes to the ticket's existing pull requests. Open no new pull request.",
           ].join('\n'),
@@ -581,20 +579,6 @@ describe('PATCH /v1/gates/:id', function () {
     });
 
     it.each([
-      {
-        name: 'a missing X-User-Id',
-        headers: (sent: Record<string, string>) => ({
-          [Headers.X_REQUEST_ID]: sent[Headers.X_REQUEST_ID],
-        }),
-        body: { status: 'approved' },
-        description: `["headers should have required property 'x-user-id'"]`,
-      },
-      {
-        name: 'an empty X-User-Id',
-        headers: (sent: Record<string, string>) => ({ ...sent, [Headers.X_USER_ID]: '' }),
-        body: { status: 'approved' },
-        description: '["headers/x-user-id should NOT be shorter than 1 characters"]',
-      },
       {
         name: 'a missing X-Request-Id',
         headers: (sent: Record<string, string>) => ({

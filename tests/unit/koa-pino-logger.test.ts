@@ -1,7 +1,9 @@
 import { koaPinoLogger } from '../../src/middlewares/koa-pino-logger';
 import type {} from 'koa-bodyparser'; // types ctx.request.body
+import { Logs } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
+import pino, { Logger } from 'pino';
 import { Context } from 'koa';
 import { vi } from 'vitest';
 
@@ -25,7 +27,7 @@ describe('When logging an inbound request', function () {
       _matchedRoute: route,
       context: {},
       query: {},
-      request: { method: 'PATCH', querystring: '', headers: {}, body: requestBody },
+      request: { method: 'PATCH', headers: {}, body: requestBody },
       response: { status: 200, headers: {}, body: responseBody },
     };
 
@@ -61,6 +63,8 @@ describe('When logging an inbound request', function () {
       route: '/v1/tickets/:id/runs/:run_id',
     },
     { name: 'a GitHub hook delivery', path: '/v1/hooks/github', route: '/v1/hooks/github' },
+    { name: 'an invite', path: '/v1/users', route: '/v1/users' },
+    { name: 'a request refused before its route is known', path: '/v1/users', route: undefined },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',
@@ -74,5 +78,44 @@ describe('When logging an inbound request', function () {
 
     expect(log.request).not.toHaveProperty('body');
     expect(log.response).not.toHaveProperty('body');
+  });
+
+  it("should leave the one-time code of a sign-in's callback out", async function () {
+    const route: string = '/v1/auth/callback';
+    const ctx: Context = contextFor(`${route}?code=one-time`, route);
+
+    ctx.query = { code: 'one-time' };
+    await middleware(ctx, vi.fn());
+
+    expect(JSON.stringify(vi.mocked(logger.info).mock.calls)).not.toContain('one-time');
+  });
+
+  it.each([
+    { name: 'a list', route: '/v1/tickets' },
+    { name: 'a request refused before its route is known', route: undefined },
+  ])('should log the query of $name once, and nowhere the email in it', async function ({ route }) {
+    const email: string = 'maya@example.com';
+    const ctx: Context = contextFor('/v1/tickets', route);
+
+    ctx.originalUrl = `/v1/tickets?page=2&user_id=${email}`;
+    ctx.query = { page: '2', user_id: email };
+    await middleware(ctx, vi.fn());
+
+    const [[log]] = vi.mocked(logger.info).mock.calls as unknown as [[Record<string, object>]];
+    const lines: string[] = [];
+    // NOTE: pino itself, as helpers/logger sets it up, since it is what takes the email out
+    const redacting: Logger = pino(
+      { redact: { paths: Logs.REDACT_PATHS, censor: Logs.CENSOR } },
+      { write: (line: string) => void lines.push(line) },
+    );
+
+    redacting.info(log);
+
+    expect(JSON.parse(lines[0]).request).toMatchObject({
+      url: '/v1/tickets',
+      query: { page: '2', user_id: Logs.CENSOR },
+    });
+
+    expect(lines[0]).not.toContain(email);
   });
 });

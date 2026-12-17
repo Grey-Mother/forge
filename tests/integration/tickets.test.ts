@@ -338,19 +338,18 @@ describe('POST /v1/tickets', function () {
       });
     });
 
-    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
-      'should reject a missing %s with 400',
-      async function (header) {
-        const { [header]: _missing, ...rest } = headers;
+    it('should reject a missing x-request-id with 400', async function () {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest } = headers;
 
-        const { status, data: body } = await API.createTicket(ticketInput, rest);
+      const { status, data: body } = await API.createTicket(ticketInput, rest);
 
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `["headers should have required property '${header}'"]` },
-        });
-      },
-    );
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
+      });
+    });
   });
 });
 
@@ -594,19 +593,18 @@ describe('GET /v1/tickets', function () {
   });
 
   describe('4xx', function () {
-    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
-      'should reject a missing %s with 400',
-      async function (header) {
-        const { [header]: _missing, ...rest } = headers;
+    it('should reject a missing x-request-id with 400', async function () {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest } = headers;
 
-        const { status, data: body } = await API.listTickets({}, rest);
+      const { status, data: body } = await API.listTickets({}, rest);
 
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `["headers should have required property '${header}'"]` },
-        });
-      },
-    );
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
+      });
+    });
 
     // NOTE: calls the API directly, so the query string really is status=ready&status=done
     it('should reject a filter sent twice with 400', async function () {
@@ -727,28 +725,16 @@ describe('GET /v1/tickets/:id', function () {
       });
     });
 
-    it.each([{ header: Headers.X_REQUEST_ID }, { header: Headers.X_USER_ID }])(
-      'should reject a missing $header with 400',
-      async function ({ header }) {
-        const { [header]: _missing, ...rest }: Record<string, string> = headers;
-        const ticketId: string = uuid();
-        const { status, data: body }: AxiosResponse<any> = await API.getTicketById(ticketId, rest);
-
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `["headers should have required property '${header}'"]` },
-        });
-      },
-    );
-
-    it('should reject an empty X-User-Id with 400', async function () {
-      const sent: Record<string, string> = { ...headers, [Headers.X_USER_ID]: Common.EMPTY_STRING };
+    it('should reject a missing x-request-id with 400', async function () {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest }: Record<string, string> = headers;
       const ticketId: string = uuid();
-      const { status, data: body }: AxiosResponse<any> = await API.getTicketById(ticketId, sent);
+      const { status, data: body }: AxiosResponse<any> = await API.getTicketById(ticketId, rest);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: '["headers/x-user-id should NOT be shorter than 1 characters"]' },
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
       });
     });
   });
@@ -874,17 +860,16 @@ describe('DELETE /v1/tickets/:id', function () {
       });
     });
 
-    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
-      'should reject a missing %s with 400',
-      async function (header) {
-        const { [header]: _missing, ...rest } = headers;
-        const { status, data: body } = await API.deleteTicketById(ticket.id, rest);
+    it('should reject a missing x-request-id with 400', async function () {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest } = headers;
+      const { status, data: body } = await API.deleteTicketById(ticket.id, rest);
 
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `["headers should have required property '${header}'"]` },
-        });
-      },
-    );
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
+      });
+    });
   });
 });

@@ -13,6 +13,10 @@ describe('When loading the environment', function () {
     GITHUB_ORG: 'forge-local',
     GITHUB_APP_PRIVATE_KEY: 'local-placeholder-not-a-key',
     PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml',
+    PUBLIC_URL: 'https://forge.example.com',
+    OIDC_CLIENT_ID: 'client-id',
+    OIDC_CLIENT_SECRET: 'client-secret',
+    ADMIN_EMAILS: 'maya@example.com',
   };
 
   const optional: Record<string, undefined> = {
@@ -35,6 +39,8 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: undefined,
     GITHUB_API_URL: undefined,
     GITHUB_WEBHOOK_SECRET: undefined,
+    OIDC_ISSUER_URL: undefined,
+    AUTH_DISABLED: undefined,
   };
 
   const valid: Record<string, string> = {
@@ -59,6 +65,8 @@ describe('When loading the environment', function () {
     GITHUB_API_URL: 'http://localhost:4501',
     GITHUB_WEBHOOK_SECRET: 'local-webhook-secret',
     PIPELINE_CONFIG_PATH: 'chart/forge/pipeline.yaml',
+    OIDC_ISSUER_URL: 'http://localhost:4502',
+    AUTH_DISABLED: 'false',
   };
 
   const defaults: Record<string, unknown> = {
@@ -82,6 +90,9 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: 300_000,
     GITHUB_API_URL: 'https://api.github.com',
     GITHUB_WEBHOOK_SECRET: undefined,
+    ADMIN_EMAILS: ['maya@example.com'],
+    OIDC_ISSUER_URL: 'https://accounts.google.com',
+    AUTH_DISABLED: false,
   };
 
   // NOTE: every setting is stubbed, so a value from the shell's environment never leaks in
@@ -131,6 +142,10 @@ describe('When loading the environment', function () {
     { name: 'GITHUB_ORG' },
     { name: 'GITHUB_APP_PRIVATE_KEY' },
     { name: 'PIPELINE_CONFIG_PATH' },
+    { name: 'PUBLIC_URL' },
+    { name: 'OIDC_CLIENT_ID' },
+    { name: 'OIDC_CLIENT_SECRET' },
+    { name: 'ADMIN_EMAILS' },
   ])('should exit with a report naming $name when it is missing', async function ({ name }) {
     const report: string = missingReport(name);
     const loading: Promise<Record<string, unknown>> = loadEnv({ [name]: undefined }, required);
@@ -198,10 +213,40 @@ describe('When loading the environment', function () {
     },
     {
       name: 'an https GITHUB_API_URL outside local',
-      overrides: { CLUSTER: 'production', GITHUB_API_URL: 'https://api.github.com' },
+      overrides: {
+        CLUSTER: 'production',
+        GITHUB_API_URL: 'https://api.github.com',
+        OIDC_ISSUER_URL: 'https://accounts.google.com',
+      },
     },
   ])('should accept $name', async function ({ overrides }) {
     await expect(loadEnv(overrides)).resolves.toMatchObject(overrides);
+  });
+
+  it('should load locally without the sign-in settings when AUTH_DISABLED is true', async function () {
+    const unset: Record<string, undefined> = {
+      PUBLIC_URL: undefined,
+      OIDC_CLIENT_ID: undefined,
+      OIDC_CLIENT_SECRET: undefined,
+      ADMIN_EMAILS: undefined,
+    };
+
+    await expect(loadEnv({ ...unset, AUTH_DISABLED: 'true' })).resolves.toMatchObject({
+      AUTH_DISABLED: true,
+      ADMIN_EMAILS: [],
+    });
+  });
+
+  it('should read ADMIN_EMAILS in lower case, and PUBLIC_URL without its path', async function () {
+    const overrides: Record<string, string> = {
+      ADMIN_EMAILS: ' Maya@Example.com, noa@example.com,',
+      PUBLIC_URL: 'https://forge.example.com/board/',
+    };
+
+    await expect(loadEnv(overrides)).resolves.toMatchObject({
+      ADMIN_EMAILS: ['maya@example.com', 'noa@example.com'],
+      PUBLIC_URL: 'https://forge.example.com',
+    });
   });
 
   it('should accept RUN_MERGE_TIMEOUT at its lower bound', async function () {
@@ -271,6 +316,27 @@ describe('When loading the environment', function () {
       name: 'an http GITHUB_API_URL at the default CLUSTER',
       overrides: { CLUSTER: undefined, GITHUB_API_URL: 'http://api.github.com' },
     },
+    {
+      name: 'AUTH_DISABLED outside local',
+      overrides: {
+        CLUSTER: 'production',
+        GITHUB_API_URL: 'https://api.github.com',
+        OIDC_ISSUER_URL: 'https://accounts.google.com',
+        AUTH_DISABLED: 'true',
+      },
+    },
+    { name: 'an AUTH_DISABLED that is not true or false', overrides: { AUTH_DISABLED: '1' } },
+    {
+      name: 'an http PUBLIC_URL outside local',
+      overrides: {
+        CLUSTER: 'production',
+        GITHUB_API_URL: 'https://api.github.com',
+        OIDC_ISSUER_URL: 'https://accounts.google.com',
+        PUBLIC_URL: 'http://forge.example.com',
+      },
+    },
+    { name: 'ADMIN_EMAILS with no email', overrides: { ADMIN_EMAILS: ' , ' } },
+    { name: 'ADMIN_EMAILS with something else', overrides: { ADMIN_EMAILS: 'maya' } },
     { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
     { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },
     { name: 'KAFKA_ACKS=0, which confirms nothing', overrides: { KAFKA_ACKS: '0' } },

@@ -37,6 +37,7 @@
     "koa": "^3.3.0",
     "koa-bodyparser": "^4.4.1",
     "openapi-validator-middleware": "^3.2.6",
+    "openid-client": "^6.9.1",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "prom-client": "^15.1.3",
