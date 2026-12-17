@@ -688,36 +688,6 @@ export class TicketsModel {
     return outcome;
   }
 
-  async getLatestSucceededOutput(
-    ticketId: string,
-    name: Types.AgentStation,
-  ): Promise<Record<string, unknown> | undefined> {
-    const run: Types.LatestRun | undefined = await this.getLatestSucceeded(ticketId, name);
-    const output: Record<string, unknown> | undefined = run?.output ?? undefined;
-
-    return output;
-  }
-
-  private async getLatestSucceeded(
-    ticketId: string,
-    name: Types.AgentStation,
-  ): Promise<Types.LatestRun | undefined> {
-    const [row]: Types.LatestRun[] = await this.db
-      .select({ id: stations.id, output: stations.output })
-      .from(stations)
-      .where(
-        and(
-          eq(stations.ticket_id, ticketId),
-          eq(stations.name, name),
-          eq(stations.status, 'succeeded'),
-        ),
-      )
-      .orderBy(desc(stations.attempt))
-      .limit(1);
-
-    return row;
-  }
-
   // NOTE: only TicketsService calls it, and only with a higher level
   async updateRisk(ticketId: string, { level, reason }: Types.Risk): Promise<void> {
     await this.db
@@ -935,19 +905,21 @@ export class TicketsModel {
     return gate;
   }
 
-  async getLatestGate(
+  // NOTE: a ticket's gates of one kind and status, oldest first
+  async listGates(
     ticketId: string,
     kind: Types.GateKind,
     status: Types.GateStatus,
-  ): Promise<GateRow | undefined> {
-    const [row]: GateRow[] = await this.db
+  ): Promise<Types.Gate[]> {
+    const rows: GateRow[] = await this.db
       .select()
       .from(gates)
       .where(and(eq(gates.ticket_id, ticketId), eq(gates.kind, kind), eq(gates.status, status)))
-      .orderBy(desc(gates.created))
-      .limit(1);
+      .orderBy(asc(gates.created));
 
-    return row;
+    const listed: Types.Gate[] = rows.map((row) => this.toGate(row));
+
+    return listed;
   }
 
   // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in

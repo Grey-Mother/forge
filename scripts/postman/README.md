@@ -40,7 +40,7 @@ The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (i
 The run folders send what the agent pod sends ([Grey-Mother/agent](https://github.com/Grey-Mother/agent), `src/engine/forge-api.ts`), in its order:
 
 1. **prepare:** `GET /v1/tickets/{id}` as user `*`, for the ticket's artifacts.
-2. **get prompt:** `GET .../runs/{run_id}/prompt`. The collection keeps its `task` for the report, and never sends the prompt's `instructions` back. Its tests check the run's compiled `instructions`: the run's station and a numeric `max_rounds`; a worker with its fields and a `system_prompt` holding its brief (`## Your place in this run`); no agent with `enabled`; no `{placeholder}` left in any system prompt (forge sends it finished); the worker's rework brief only when a check is on and `max_rounds` is over 1; each check saying its station runs N check(s); no empty `checks` or `advisors`. The console logs a summary such as `GM-12 plan run: planner + 1 check, 1 advisor, max_rounds 2`, and the response's **Visualize** tab shows each agent (worker, checks, advisors) with its title, name, model and skills, its system prompt, and the brief forge added, set apart.
+2. **get instructions:** `GET .../runs/{run_id}/instructions`. The collection keeps its `task` for the report. Its tests check the answer: a `system_prompt` and a `task`, a `model` only when the pipeline sets one, and no `context` yet; one `<worker>` block holding its brief (`## Your place in this run`); no placeholder of the run or of a block left in the system prompt (forge sends it finished). The console logs a summary such as `GM-12 plan run: worker + 1 check, 1 advisor, 0 skills`, and the response's **Visualize** tab shows the task and the system prompt.
 3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
 4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it. A succeeded plan also reports its plan as a Claude artifact in `result.artifacts` (`type: plan`, a `https://claude.ai/artifact/...` url); forge saves it and attaches it to the ticket.
 
@@ -62,7 +62,7 @@ The other folders are the same steps one by one, plus the moves off the happy pa
 | R1      | plan → build → review → code_review gate                                                                                                                                          |
 | R2 / R3 | plan → plan_approval gate → build → review → code_review gate                                                                                                                     |
 
-Happy path for R2: **1. Submit** → **2. Plan run** (prepare, prompt, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, prompt, running, succeeded) → **5. Review run** (prepare, prompt, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
+Happy path for R2: **1. Submit** → **2. Plan run** (prepare, instructions, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, instructions, running, succeeded) → **5. Review run** (prepare, instructions, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
 
 Other moves to try:
 

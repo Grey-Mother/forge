@@ -98,7 +98,7 @@ describe('Signing in and roles', function () {
     'GET /v1/auth/login',
     'GET /v1/auth/callback',
     'DELETE /v1/auth/session',
-    'GET /v1/tickets/:id/runs/:run_id/prompt',
+    'GET /v1/tickets/:id/runs/:run_id/instructions',
     'PATCH /v1/tickets/:id/runs/:run_id',
   ];
 
@@ -495,7 +495,12 @@ describe('Signing in and roles', function () {
     });
 
     it.each([
-      { name: 'read the prompt of a run', method: 'GET', path: '/prompt', data: undefined },
+      {
+        name: 'read the instructions of a run',
+        method: 'GET',
+        path: '/instructions',
+        data: undefined,
+      },
       { name: 'report on a run', method: 'PATCH', path: '', data: { status: 'running' } },
     ])('should let an agent pod $name', async function ({ method, path, data }) {
       const id: string = randomUUID();

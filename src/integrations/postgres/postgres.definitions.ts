@@ -116,7 +116,7 @@ export const gates = pgTable(
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
-  // NOTE: getLatestGate's lookup, and at most one open gate per ticket and kind
+  // NOTE: listGates' lookup, and at most one open gate per ticket and kind
   (table) => [
     index('gates_ticket_kind_status_created_idx').on(
       table.ticket_id,

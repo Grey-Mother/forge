@@ -26,11 +26,11 @@ export function agentRouter(
   const ticketById: Middleware = TicketById(ticketsModel);
 
   router.get(
-    '/:id/runs/:run_id/prompt',
+    '/:id/runs/:run_id/instructions',
     context,
     validate,
     ticketById,
-    (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
+    (ctx: Context): Promise<void> => ticketsController.getRunInstructions(ctx),
   );
 
   router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>

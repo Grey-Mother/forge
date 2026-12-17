@@ -1,10 +1,13 @@
+import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
+import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { ROLE_PERMISSIONS, Permission, Actor } from '../servers/users/users.types';
 import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
+import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
+import { Pipelines, Prompts, Common } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
-import { Common } from './constants';
 
 export function exit(code: number): void {
   process.exitCode = code;
@@ -126,4 +129,120 @@ export function toArtifact(row: ArtifactRow): Artifact {
   });
 
   return artifact;
+}
+
+// NOTE: one pass, so a placeholder inside a filled value stays as literal text; a name without a value is left as written
+export function fill(text: string, values: Record<string, string>): string {
+  const filled: string = text.replace(Pipelines.PLACEHOLDER, (placeholder: string, name: string) =>
+    Object.hasOwn(values, name) ? values[name] : placeholder,
+  );
+
+  return filled;
+}
+
+// NOTE: in helpers because the tickets service renders a run with it and the pipeline service sizes a station
+export function toSystemPrompt(briefs: PipelineBriefs, station: PipelineStation): string {
+  const { key, max_rounds, work, checks = [], advisors = [] }: PipelineStation = station;
+  const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
+  const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
+  const reworks: boolean = !isEmpty(checksOn) && hasRework(max_rounds);
+  const workBriefs: string[] = reworks ? [briefs.work, briefs.rework] : [briefs.work];
+  const run: RunValues = {
+    station: key,
+    max_rounds: String(max_rounds),
+    check_count: String(checksOn.length),
+  };
+
+  const values: StationValues = {
+    ...run,
+    worker: toAgentBlock(Prompts.WORKER_TAG, work, workBriefs, run),
+    checks: toAgentBlocks(Prompts.CHECK_TAG, checksOn, briefs.check, run),
+    advisors: toAgentBlocks(Prompts.ADVISOR_TAG, advisorsOn, briefs.advise, run),
+    skills: toSkillBlocks([work, ...checksOn, ...advisorsOn]),
+  };
+
+  const filled: string = fill(briefs.station, values);
+  // NOTE: a block with nothing in it leaves no gap, and the prompt ends at its last line
+  const prompt: string = filled.replace(Prompts.BLANK_RUN, Prompts.SEPARATOR).trimEnd();
+
+  return prompt;
+}
+
+// NOTE: a single round is the checks' one look: nothing goes back to the worker
+function hasRework(maxRounds: number): boolean {
+  const rework: boolean = maxRounds > Pipelines.SINGLE_ROUND;
+
+  return rework;
+}
+
+// NOTE: a block's tag carries its name, its model and the skills its agent uses, when it has them
+function toBlock(tag: string, text: string, attributes: BlockAttributes = {}): string {
+  const { name, model, skills = [] }: BlockAttributes = attributes;
+  const named: string = name
+    ? `${Prompts.NAME_OPEN}${name}${Prompts.ATTRIBUTE_CLOSE}`
+    : Common.EMPTY_STRING;
+
+  const modelled: string = model
+    ? `${Prompts.MODEL_OPEN}${model}${Prompts.ATTRIBUTE_CLOSE}`
+    : Common.EMPTY_STRING;
+
+  const skilled: string = isEmpty(skills)
+    ? Common.EMPTY_STRING
+    : `${Prompts.SKILLS_OPEN}${skills.join(Prompts.SKILL_SEPARATOR)}${Prompts.ATTRIBUTE_CLOSE}`;
+
+  const open: string = `${Prompts.TAG_OPEN}${tag}${named}${modelled}${skilled}${Prompts.TAG_CLOSE}`;
+  const close: string = `${Prompts.TAG_END}${tag}${Prompts.TAG_CLOSE}`;
+  const block: string = [open, text, close].join(Prompts.NEWLINE);
+
+  return block;
+}
+
+// NOTE: the agent's own system prompt, then its role's briefs; the worker's block has no name and no model, which is the answer's
+function toAgentBlock(
+  tag: string,
+  agent: PipelineAgent,
+  briefs: string[],
+  run: RunValues,
+  attributes: BlockAttributes = {},
+): string {
+  const skills: string[] = agent.skills.map((skill) => skill.name);
+  const texts: string[] = [agent.system_prompt, ...briefs].map((text) => fill(text, run));
+  const text: string = texts.join(Prompts.SEPARATOR);
+  const block: string = toBlock(tag, text, { ...attributes, skills });
+
+  return block;
+}
+
+// NOTE: one block per agent, each a prompt a subagent gets whole, its tag naming the model it runs on; an empty text when none is on
+function toAgentBlocks(
+  tag: string,
+  agents: PipelineCheck[],
+  brief: string,
+  run: RunValues,
+): string {
+  const blocks: string[] = agents.map((agent) =>
+    toAgentBlock(tag, agent, [brief], run, { name: agent.name, model: agent.model }),
+  );
+
+  const text: string = blocks.join(Prompts.SEPARATOR);
+
+  return text;
+}
+
+// NOTE: each skill an agent of the run names, written once, in name order; a skill is not a text forge fills
+function toSkillBlocks(agents: PipelineAgent[]): string {
+  const named: PipelineSkill[] = agents.flatMap(({ skills }) => skills);
+  const entries: [string, PipelineSkill][] = named.map((skill) => [skill.name, skill]);
+  const byName: Map<string, PipelineSkill> = new Map(entries);
+  const skills: PipelineSkill[] = [...byName.values()].toSorted((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+
+  const blocks: string[] = skills.map(({ name, content }) =>
+    toBlock(Prompts.SKILL_TAG, content, { name }),
+  );
+
+  const text: string = blocks.join(Prompts.SEPARATOR);
+
+  return text;
 }
