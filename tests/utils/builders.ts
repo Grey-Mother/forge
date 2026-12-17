@@ -91,6 +91,12 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
+function isPlan({ type }: Artifact): boolean {
+  const plan: boolean = type === 'plan';
+
+  return plan;
+}
+
 // NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values and the decisions are mirrored here
 export function buildInstructions(
   pipeline: Pipeline,
@@ -113,7 +119,7 @@ export function buildInstructions(
     priority: ticket.priority ?? '(none)',
     risk: ticket.risk?.level ?? 'R3',
     repositories: ticket.repositories.join('\n') || '(none)',
-    plan_url: ticket.artifacts.findLast(({ type }) => type === 'plan')?.url ?? '(none)',
+    plan_url: ticket.artifacts.findLast(isPlan)?.url ?? '(none)',
     comments: decisions
       .map(
         ({ comment = '(no comment)', decided_by, decided }) =>
@@ -124,8 +130,8 @@ export function buildInstructions(
 
   const instructions: RunInstructions = {
     ...(model && { model }),
-    system_prompt: toSystemPrompt(pipeline.briefs, station),
     task: fill(wording, values),
+    system_prompt: toSystemPrompt(pipeline.briefs, station),
   };
 
   return instructions;

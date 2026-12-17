@@ -71,7 +71,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
 - **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
 - **Headers:** every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
-  included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
+  included. `X-User-Id` is any non-empty string of at most 200 characters; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
   attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
 - **Read-only:** fields such as `key`, `pipeline`, `station` and `stations` are set by Forge;

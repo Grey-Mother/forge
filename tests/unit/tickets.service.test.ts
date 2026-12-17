@@ -11,13 +11,13 @@ import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.typ
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
-import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
 import { Gate } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
@@ -930,7 +930,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     {
       station: 'build',
       task: [
-        'Implement ticket GM-042. When it has a plan, follow it: https://claude.ai/artifact/plan-2.',
+        'Implement ticket GM-042. When it has a plan, follow it: https://claude.ai/artifact/plan-2',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',
@@ -944,7 +944,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     {
       station: 'review',
       task: [
-        'Review the pull requests of ticket GM-042 against it. When it has a plan, the work follows it: https://claude.ai/artifact/plan-2.',
+        'Review the pull requests of ticket GM-042 against it. When it has a plan, the work follows it: https://claude.ai/artifact/plan-2',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',

@@ -410,8 +410,8 @@ export type StationValues = RunValues &
 export interface RunInstructions {
   model?: string;
   context?: RunContext;
-  system_prompt: string;
   task: string;
+  system_prompt: string;
 }
 
 // NOTE: open on purpose: what a run's context holds is decided in a later change
