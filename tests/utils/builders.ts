@@ -3,10 +3,10 @@ import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tic
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
+import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { toSystemPrompt, fill } from '../../src/helpers/utils';
+import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 
@@ -101,7 +101,8 @@ export function buildInstructions(
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
   const { task, changes }: PipelineTask = pipeline.tasks[key];
   const { model }: PipelineAgent = station.work;
-  const asked: boolean = decisions.length > 0 && changes !== undefined;
+  const asked: boolean = !isEmpty(decisions) && isString(changes);
+  const wording: string = asked ? `${task}\n\n${changes}` : task;
   const values: Record<string, string> = {
     key: ticket.key,
     title: ticket.title,
@@ -123,7 +124,7 @@ export function buildInstructions(
   const instructions: RunInstructions = {
     ...(model && { model }),
     system_prompt: toSystemPrompt(pipeline.briefs, station),
-    task: fill(asked ? `${task}\n\n${changes}` : task, values),
+    task: fill(wording, values),
   };
 
   return instructions;

@@ -1,15 +1,15 @@
 import { TicketSummary, StationRecord } from '../../src/servers/tickets/tickets.types';
-import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { getInstructions, getPipeline, createTicket } from '../utils/pipeline';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineConfig, buildInstructions } from '../utils/builders';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
-import { getTicket } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
+import { getTicket } from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
@@ -35,28 +35,23 @@ describe('GET /v1/pipeline', function () {
     });
 
     it('should keep every key it had, and add only tasks and briefs.station', async function () {
-      const { data: body }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
+      const text: string = expect.any(String);
+      const entry: object = expect.any(Object);
+      const { status, data: body }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
 
-      expect(Object.keys(body).toSorted()).toEqual([
-        'briefs',
-        'config',
-        'defaults',
-        'gates',
-        'risks',
-        'stations',
-        'tasks',
-        'version',
-      ]);
-
-      expect(Object.keys(body.briefs).toSorted()).toEqual([
-        'advise',
-        'check',
-        'rework',
-        'station',
-        'work',
-      ]);
-
-      expect(Object.keys(body.tasks).toSorted()).toEqual(['build', 'deploy', 'plan', 'review']);
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          version: 1,
+          defaults: entry,
+          briefs: { work: text, rework: text, check: text, advise: text, station: text },
+          tasks: { plan: entry, build: entry, review: entry, deploy: entry },
+          stations: expect.any(Array),
+          gates: expect.any(Array),
+          risks: entry,
+          config: text,
+        },
+      });
     });
   });
 
@@ -220,7 +215,9 @@ describe("A ticket's pipeline copy", function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
-        body: { description: `Ticket '${ticket.id}' has a pipeline without tasks` },
+        body: {
+          description: `Ticket '${ticket.id}' has a pipeline without a task for the plan station`,
+        },
       });
     });
 

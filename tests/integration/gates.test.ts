@@ -204,8 +204,9 @@ describe('PATCH /v1/gates/:id', function () {
 
     it('should give each plan run requested by changes requested the plan task with every such decision, oldest first, then the build run the build task alone', async function () {
       const waiting: Ticket = await Pipeline.atPlanApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
       const first: AxiosResponse<Gate> = await API.decideGate(
-        Pipeline.openGateOf(waiting).id,
+        gate.id,
         { status: 'changes_requested', comment },
         headers,
       );
@@ -231,15 +232,16 @@ describe('PATCH /v1/gates/:id', function () {
           '## Done when',
           ...replan.dod.map((item) => `- ${item}`),
           '',
-          '## Changes a person asked for on the last plan',
+          '## Changes people asked for on earlier plans',
           `- ${comment} (${userId}, ${first.data.decided})`,
         ].join('\n'),
       );
 
       // NOTE: the second decision leaves no comment
       const replanned: Ticket = await Pipeline.succeed(replan, 'plan');
+      const secondGate: OpenGate = Pipeline.openGateOf(replanned);
       const second: AxiosResponse<Gate> = await API.decideGate(
-        Pipeline.openGateOf(replanned).id,
+        secondGate.id,
         { status: 'changes_requested' },
         headers,
       );
@@ -260,8 +262,9 @@ describe('PATCH /v1/gates/:id', function () {
       );
 
       const approved: Ticket = await Pipeline.succeed(third, 'plan');
+      const thirdGate: OpenGate = Pipeline.openGateOf(approved);
 
-      await API.decideGate(Pipeline.openGateOf(approved).id, { status: 'approved' }, headers);
+      await API.decideGate(thirdGate.id, { status: 'approved' }, headers);
 
       const building: Ticket = await Pipeline.getTicket(waiting.id);
       const build: AxiosResponse<RunInstructions> = await API.getRunInstructions(
@@ -310,7 +313,7 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect(fix.data.task).toBe(
           [
-            "Implement this ticket's plan: the plan artifact on the ticket.",
+            'Implement this ticket. When it has a plan, follow it: the plan artifact on the ticket.',
             '',
             `# ${fixing.title}`,
             fixing.description,
