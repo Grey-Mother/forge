@@ -835,6 +835,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
 
   it('should give a deploy run the whole station brief around its worker, with nothing for the blocks it does not have', async function () {
     const expected: RunInstructions = {
+      model: 'claude-opus-5-5',
       system_prompt: [
         '# The deploy station',
         '',

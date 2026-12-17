@@ -2,6 +2,7 @@ version: 1
 defaults:
   max_attempts: 2
   max_rounds: 2
+  model: claude-opus-5-5
 briefs:
   work: |-
     ## Your place in this run

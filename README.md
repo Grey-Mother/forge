@@ -437,7 +437,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   agent to the plan artifact on the ticket.
 
 - **A run's model.** `model` in the answer is the `model` of the station's worker, or
-  `defaults.model`, and is left out when neither is set.
+  `defaults.model`, and is left out when neither is set. The chart's pipeline sets
+  `defaults.model` to `claude-opus-5-5`, so every run of a ticket created under it gets that.
 
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the

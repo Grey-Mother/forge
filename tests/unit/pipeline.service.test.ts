@@ -1050,7 +1050,7 @@ describe("When loading the chart's pipeline.yaml", function () {
   });
 
   it("should reproduce today's paths: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
-    expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2 });
+    expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2, model: 'claude-opus-5-5' });
     expect(pipeline.gates).toEqual([
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
@@ -1087,9 +1087,12 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(agents().filter((agent) => 'enabled' in agent && !agent.enabled)).toEqual([]);
   });
 
-  it('should set no model, so every run keeps the model of its deployment', function () {
-    expect(pipeline.defaults).not.toHaveProperty('model');
-    expect(agents().filter((agent) => 'model' in agent)).toEqual([]);
+  it('should set claude-opus-5-5 as the default model, which every agent takes', function () {
+    const models: (string | undefined)[] = agents().map(({ model }) => model);
+    const distinct: (string | undefined)[] = [...new Set(models)];
+
+    expect(pipeline.defaults.model).toBe('claude-opus-5-5');
+    expect(distinct).toEqual(['claude-opus-5-5']);
   });
 
   it('should leave the verdict to the system: no system prompt names a VERDICT line', function () {
