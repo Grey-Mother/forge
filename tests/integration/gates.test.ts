@@ -233,7 +233,7 @@ describe('PATCH /v1/gates/:id', function () {
           ...replan.dod.map((item) => `- ${item}`),
           '',
           '## Changes people asked for on earlier plans',
-          `- ${comment} (${userId}, ${first.data.decided})`,
+          `- ${comment} (${first.data.decided})`,
         ].join('\n'),
       );
 
@@ -257,9 +257,7 @@ describe('PATCH /v1/gates/:id', function () {
         body: await Pipeline.getInstructions('plan', third, [first.data, second.data]),
       });
 
-      expect(twice.data.task.endsWith(`\n- (no comment) (${userId}, ${second.data.decided})`)).toBe(
-        true,
-      );
+      expect(twice.data.task.endsWith(`\n- (no comment) (${second.data.decided})`)).toBe(true);
 
       const approved: Ticket = await Pipeline.succeed(third, 'plan');
       const thirdGate: OpenGate = Pipeline.openGateOf(approved);
@@ -322,7 +320,7 @@ describe('PATCH /v1/gates/:id', function () {
             ...fixing.repositories,
             '',
             '## Changes requested at code review',
-            `- ${comment} (${userId}, ${asked.decided})`,
+            `- ${comment} (${asked.decided})`,
             '',
             "Push your fixes to the ticket's existing pull requests. Open no new pull request.",
           ].join('\n'),

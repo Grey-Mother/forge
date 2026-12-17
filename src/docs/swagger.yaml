@@ -246,6 +246,8 @@ paths:
       description: |
         Changes the fields sent and leaves the rest, in one transaction under the ticket's lock.
         A `risk` whose tickets open no gate needs an approver: 403 for a member, and nothing changes.
+        So does a change to the `title`, `description`, `repositories`, `dod` or `tags` of a ticket
+        that has such a risk and keeps it.
 
         - Fields: `title`, `description`, `dod`, `repositories`, `tags`, `priority`, `type`, `risk`
           and `rank`. A run already going is not restarted; the next `GET .../instructions` reads the
@@ -1327,8 +1329,8 @@ components:
                   Grey-Mother/checkout
 
                   ## Changes requested at code review
-                  - Split the migration into two steps (4b1f6f0e-9d0c-4c57-8a35-7a1c6f3f2b10, 2026-12-16T09:30:00.000Z)
-                  - (no comment) (4b1f6f0e-9d0c-4c57-8a35-7a1c6f3f2b10, 2026-12-17T11:00:00.000Z)
+                  - Split the migration into two steps (2026-12-16T09:30:00.000Z)
+                  - (no comment) (2026-12-17T11:00:00.000Z)
 
                   Push your fixes to the ticket's existing pull requests. Open no new pull request.
                 system_prompt: |-
@@ -2743,7 +2745,7 @@ components:
             over 200 KB and still answers. Once a person decided the station's gate
             changes_requested (plan_approval for plan; code_review for build and review), the entry's
             `changes` follows after a blank line, with `{comments}` filled: one `- ` item per such
-            decision, oldest first, as `- <comment> (<decided_by>, <decided>)`: `(no comment)` for a blank comment,
+            decision, oldest first, as `- <comment> (<decided>)`: `(no comment)` for a blank comment,
             and a comment's later lines indented by two spaces
           example: Promote GM-042.
         system_prompt:

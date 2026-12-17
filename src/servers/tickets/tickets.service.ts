@@ -394,9 +394,9 @@ export class TicketsService {
     return [filled];
   }
 
-  // NOTE: one list item per decision, `- <comment> (<decided_by>, <decided>)`: a blank comment says so, and a comment's later lines are indented to stay in its item
+  // NOTE: one list item per decision, `- <comment> (<decided>)`, its later lines indented; not who decided, an email the model does not need
   private toComment(decision: Types.Gate): string {
-    const { comment = Constants.Common.EMPTY_STRING, decided_by, decided }: Types.Gate = decision;
+    const { comment = Constants.Common.EMPTY_STRING, decided }: Types.Gate = decision;
     const trimmed: string = comment.trim();
     const text: string = trimmed ? trimmed : Constants.Tickets.NO_COMMENT;
     const lines: string = text.replaceAll(
@@ -404,8 +404,8 @@ export class TicketsService {
       Constants.Tickets.COMMENT_CONTINUATION,
     );
 
-    const who: string = `${Constants.Tickets.DECIDED_OPEN}${decided_by}${Constants.Tickets.DECIDED_SEPARATOR}${decided}${Constants.Tickets.DECIDED_CLOSE}`;
-    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${lines}${who}`;
+    const when: string = `${Constants.Tickets.DECIDED_OPEN}${decided}${Constants.Tickets.DECIDED_CLOSE}`;
+    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${lines}${when}`;
 
     return item;
   }

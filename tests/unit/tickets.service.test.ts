@@ -182,8 +182,8 @@ describe('When getting the instructions of a run', function () {
   ];
 
   const comments: string = [
-    '- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
-    '- (no comment) (github:octocat, 2026-12-17T11:00:00.000Z)',
+    '- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
+    '- (no comment) (2026-12-17T11:00:00.000Z)',
   ].join('\n');
 
   // NOTE: buildPipeline's plan station in its station brief, written out by hand
@@ -487,7 +487,7 @@ describe('When getting the instructions of a run', function () {
         'Not {key}, {worker} or {station}.',
         '',
         'Asked on GM-042:',
-        '- Use {title} of {key}, not {comments}. (dana, 2026-12-16T09:30:00.000Z)',
+        '- Use {title} of {key}, not {comments}. (2026-12-16T09:30:00.000Z)',
       ].join('\n'),
     );
   });
@@ -675,12 +675,12 @@ describe('When getting the instructions of a run', function () {
     {
       name: 'a comment of only whitespace as no comment',
       comment: ' \n\t ',
-      item: '- (no comment) (dana, 2026-12-16T09:30:00.000Z)',
+      item: '- (no comment) (2026-12-16T09:30:00.000Z)',
     },
     {
       name: 'a comment of several lines as one item, its later lines indented',
       comment: 'Split the migration:\n- first the column\n\n- then the backfill',
-      item: '- Split the migration:\n  - first the column\n  \n  - then the backfill (dana, 2026-12-16T09:30:00.000Z)',
+      item: '- Split the migration:\n  - first the column\n  \n  - then the backfill (2026-12-16T09:30:00.000Z)',
     },
   ])('should write $name', async function ({ comment, item }) {
     const run: StationRecord = buildRun({ name: 'build' });
@@ -896,8 +896,8 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
   ];
 
   const comments: string = [
-    '- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
-    '- (no comment) (github:octocat, 2026-12-17T11:00:00.000Z)',
+    '- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
+    '- (no comment) (2026-12-17T11:00:00.000Z)',
   ].join('\n');
 
   let seed: Pipeline;

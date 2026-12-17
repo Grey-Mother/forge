@@ -121,10 +121,7 @@ export function buildInstructions(
     repositories: ticket.repositories.join('\n') || '(none)',
     plan_url: ticket.artifacts.findLast(isPlan)?.url ?? '(none)',
     comments: decisions
-      .map(
-        ({ comment = '(no comment)', decided_by, decided }) =>
-          `- ${comment} (${decided_by}, ${decided})`,
-      )
+      .map(({ comment = '(no comment)', decided }) => `- ${comment} (${decided})`)
       .join('\n'),
   };
 
