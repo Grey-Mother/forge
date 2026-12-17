@@ -392,7 +392,7 @@ approval) waits for GitHub, so its latency depends on GitHub's. A client that ti
 again changes nothing: the report or decision was already applied, and the merge goes on.
 
 **Changes requested.** A `code_review` gate decided `changes_requested` keeps its comment and
-requests a build run, a fix run. Its prompt is what the first build run got (on `R0`, the task of
+requests a build run, a fix run. Its prompt is what the first build run got (without a plan, the task of
 the ticket as it is now), with the comment under `## Changes requested at code review` in its
 `task`, and `result.fix`: the branch of the latest succeeded build run and its unmerged pull
 requests. The code agent pushes its fixes to that branch and opens no new pull request. The prompt

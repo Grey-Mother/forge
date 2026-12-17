@@ -2097,7 +2097,7 @@ components:
           description: >-
             What the run made. Forge checks `artifacts`, `reviews`, `pull_requests` and `risk`, and
             reads a plan's `repos`, a list of `{ repo, access }`: those with `access: write` become
-            the ticket's `repositories`. The rest belongs to the agent.
+            the ticket's `repositories`, except a `repo` that is not owner/name, which is left out. The rest belongs to the agent.
           properties:
             artifacts:
               type: array

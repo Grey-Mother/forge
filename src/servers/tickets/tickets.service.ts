@@ -1239,7 +1239,8 @@ export class TicketsService {
     );
 
     if (!parsed.success) {
-      const details: object = { ...log, issues: parsed.error.issues };
+      const issues: object[] = parsed.error.issues.slice(0, Constants.Tickets.MAX_LOGGED_ISSUES);
+      const details: object = { ...log, issues };
 
       logger.warn(details, 'Could not read the repositories of a succeeded plan run');
 
@@ -1252,7 +1253,7 @@ export class TicketsService {
       .map(({ repo }) => repo);
 
     if (isEmpty(repositories)) {
-      logger.warn(log, 'A succeeded plan run named no repository to change');
+      logger.warn(log, 'A succeeded plan run named no valid repository to change');
 
       return { report };
     }

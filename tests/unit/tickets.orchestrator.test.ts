@@ -1708,12 +1708,12 @@ describe('TicketsOrchestrator', function () {
       {
         name: 'reads but changes none',
         repos: [{ repo: 'Grey-Mother/agent', access: 'read' }],
-        message: 'A succeeded plan run named no repository to change',
+        message: 'A succeeded plan run named no valid repository to change',
       },
       {
         name: 'names a bad repository',
         repos: [{ repo: 'Grey-Mother/..', access: 'write' }],
-        message: 'A succeeded plan run named no repository to change',
+        message: 'A succeeded plan run named no valid repository to change',
       },
       {
         name: 'has no repos',
