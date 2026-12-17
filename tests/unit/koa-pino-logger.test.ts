@@ -1,7 +1,7 @@
 import { koaPinoLogger } from '../../src/middlewares/koa-pino-logger';
 import type {} from 'koa-bodyparser'; // types ctx.request.body
-import { logger } from '../../src/helpers/logger';
 import { Logs } from '../../src/helpers/constants';
+import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import pino, { Logger } from 'pino';
 import { Context } from 'koa';

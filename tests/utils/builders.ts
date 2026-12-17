@@ -146,10 +146,7 @@ export function buildInstructions(
     repositories: ticket.repositories.join('\n') || '(none)',
     plan: plan || '(none)',
     comments: decisions
-      .map(
-        ({ comment = '(no comment)', decided_by, decided }) =>
-          `- ${comment} (${decided_by}, ${decided})`,
-      )
+      .map(({ comment = '(no comment)', decided }) => `- ${comment} (${decided})`)
       .join('\n'),
   };
 

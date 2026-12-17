@@ -107,9 +107,9 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 
 - **Who did it:** `user_id`, `decided_by` and the like are the email of the signed-in person. Forge
   overwrites the `X-User-Id` a caller sends with it.
-- **Changes from other sites:** a request that changes something must have `PUBLIC_URL` as its
-  `Origin`, else it is `403`.
-- **Without a session:** the agent pods' run routes (`GET .../prompt` and `PATCH` of a run), and
+- **Changes from other sites:** a signed-in person's change, except signing out, must have
+  `PUBLIC_URL` as its `Origin`, else it is `403`.
+- **Without a session:** the agent pods' run routes (`GET .../instructions` and `PATCH` of a run), and
   `GET /v1/tickets/:id` with `X-User-Id: *`, which forge-controller and the agents send. Only the
   network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
   [NetworkPolicy](#networkpolicy) on.
@@ -522,11 +522,11 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   station's gate `changes_requested`: `plan_approval` for plan, `code_review` for build and for
   review, none for deploy. So planning again is the plan task with the comments, and a fix is the
   build task with the comments. `{comments}` is one item per such decision, oldest first, every
-  one of them: its comment, or `(no comment)` when it is blank, then who decided and when. A
+  one of them: its comment, or `(no comment)` when it is blank, then when it was decided, not by whom: the agent does not need to know. A
   comment of several lines stays one item: its later lines are indented by two spaces:
 
   ```
-  - Split the migration into two steps (4b1f6f0e-9d0c-4c57-8a35-7a1c6f3f2b10, 2026-12-16T09:30:00.000Z)
+  - Split the migration into two steps (2026-12-16T09:30:00.000Z)
   ```
 
   The default plan task names no repositories: the plan agent finds them and sets the ticket's

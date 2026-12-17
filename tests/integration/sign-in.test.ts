@@ -642,12 +642,14 @@ describe('Signing in and roles', function () {
         change: 'create a ticket with it',
         refusal: 'set the risk to',
         status: HttpStatusCodes.CREATED,
+        body: { risk: ungated.risk },
         send: (headers: Headers) => forge.createTicket(ungated, headers),
       },
       {
         change: 'give it to a ticket',
         refusal: 'set the risk to',
         status: HttpStatusCodes.OK,
+        body: { risk: ungated.risk },
         send: (headers: Headers) =>
           forge.client.patch(gatedUrl, { risk: ungated.risk }, { headers }),
       },
@@ -655,13 +657,23 @@ describe('Signing in and roles', function () {
         change: 'rewrite a ticket that has it',
         refusal: 'change the work of a ticket with risk',
         status: HttpStatusCodes.OK,
+        body: { description: 'Something else' },
         send: (headers: Headers) =>
           forge.client.patch(ungatedUrl, { description: 'Something else' }, { headers }),
+      },
+      {
+        change: 'retag a ticket that has it',
+        refusal: 'change the work of a ticket with risk',
+        status: HttpStatusCodes.OK,
+        body: { tags: ['other'] },
+        send: (headers: Headers) =>
+          forge.client.patch(ungatedUrl, { tags: ['other'] }, { headers }),
       },
       {
         change: 'attach an artifact to a ticket that has it',
         refusal: 'change the work of a ticket with risk',
         status: HttpStatusCodes.CREATED,
+        body: { id: expect.any(String) },
         send: (headers: Headers) =>
           forge.client.post(`${ungatedUrl}/artifacts`, { id: artifact.id }, { headers }),
       },
@@ -669,12 +681,13 @@ describe('Signing in and roles', function () {
         change: 'detach an artifact from a ticket that has it',
         refusal: 'change the work of a ticket with risk',
         status: HttpStatusCodes.NO_CONTENT,
+        body: '',
         send: (headers: Headers) =>
           forge.client.delete(`${ungatedUrl}/artifacts/${attached.id}`, { headers }),
       },
     ])(
       'should let an approver, and not a member, $change',
-      async function ({ refusal, status, send }) {
+      async function ({ refusal, status, body, send }) {
         const refused: AxiosResponse = await send(member.headers);
         const allowed: AxiosResponse = await send(approver.headers);
 
@@ -685,7 +698,7 @@ describe('Signing in and roles', function () {
           },
         });
 
-        expect(allowed.status).toBe(status);
+        expect(answerOf(allowed)).toMatchObject({ status, body });
       },
     );
 
@@ -693,12 +706,14 @@ describe('Signing in and roles', function () {
       {
         change: 'set the priority of a ticket that has it',
         status: HttpStatusCodes.OK,
+        body: { priority: 'high' },
         send: (headers: Headers) =>
           forge.client.patch(ungatedUrl, { priority: 'high' }, { headers }),
       },
       {
         change: 'rewrite a ticket that has it and give it gates',
         status: HttpStatusCodes.OK,
+        body: { description: 'Something else', risk: { level: 'R1' } },
         send: (headers: Headers) =>
           forge.client.patch(
             ungatedUrl,
@@ -709,19 +724,21 @@ describe('Signing in and roles', function () {
       {
         change: 'attach an artifact to a ticket with gates',
         status: HttpStatusCodes.CREATED,
+        body: { id: expect.any(String) },
         send: (headers: Headers) =>
           forge.client.post(`${gatedUrl}/artifacts`, { id: artifact.id }, { headers }),
       },
       {
         change: 'detach an artifact from a ticket with gates',
         status: HttpStatusCodes.NO_CONTENT,
+        body: '',
         send: (headers: Headers) =>
           forge.client.delete(`${gatedUrl}/artifacts/${attached.id}`, { headers }),
       },
-    ])('should let a member $change', async function ({ status, send }) {
+    ])('should let a member $change', async function ({ status, body, send }) {
       const response: AxiosResponse = await send(member.headers);
 
-      expect(response.status).toBe(status);
+      expect(answerOf(response)).toMatchObject({ status, body });
     });
   });
 

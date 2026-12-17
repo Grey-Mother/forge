@@ -116,6 +116,8 @@ export const Logs = {
     'response.headers["set-cookie"]',
     // NOTE: a filter of the ticket and artifact lists
     'request.query.user_id',
+    // NOTE: forge-ui's address can hold such a filter too
+    'request.headers.referer',
     // NOTE: the fields of tickets, gates and artifacts that hold a person's email
     'response.body.user_id',
     'response.body.decided_by',
@@ -199,7 +201,7 @@ export const Tickets = {
   // NOTE: the user_id of a ticket created without X-User-Id; forge-ui sends the same word
   NO_USER_ID: 'anonymous',
   // NOTE: what a ticket asks the agents to do, which its approval was for
-  WORK_FIELDS: ['title', 'description', 'repositories', 'dod'],
+  WORK_FIELDS: ['title', 'description', 'repositories', 'dod', 'tags'],
   // NOTE: how a ticket's values are written into a run's task: its lists, and its task from its changes
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
@@ -212,7 +214,6 @@ export const Tickets = {
   // NOTE: what starts a comment's later lines, so a comment of several lines stays one list item
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
-  DECIDED_SEPARATOR: ', ',
   DECIDED_CLOSE: ')',
 };
 

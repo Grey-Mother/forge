@@ -142,9 +142,7 @@ export class SignInForge {
       headers,
     });
 
-    const isCreated: boolean = response.status === HttpStatusCodes.CREATED;
-
-    if (isCreated) this.tickets.push(response.data.id);
+    if (this.isCreated(response.status)) this.tickets.push(response.data.id);
 
     return response;
   }
@@ -185,5 +183,11 @@ export class SignInForge {
     };
 
     return headers;
+  }
+
+  private isCreated(status: number): boolean {
+    const created: boolean = status === HttpStatusCodes.CREATED;
+
+    return created;
   }
 }
