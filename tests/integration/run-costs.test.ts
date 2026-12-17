@@ -5,6 +5,7 @@ import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
 import { deleteTickets } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
+import { summaryOf } from '../utils/pipeline';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
@@ -56,12 +57,6 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
     const { data }: AxiosResponse<TicketList> = await API.listTickets({ user_id }, headers);
 
     return data.data;
-  }
-
-  function summaryOf(shown: Ticket): Omit<Ticket, 'stations' | 'gates' | 'artifacts'> {
-    const { stations: _stations, gates: _gates, artifacts: _artifacts, ...summary }: Ticket = shown;
-
-    return summary;
   }
 
   // NOTE: the plan run of a ticket that just failed its first one

@@ -8,8 +8,8 @@ import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getTicket, summaryOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
-import { getTicket } from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
@@ -94,17 +94,6 @@ describe("A ticket's pipeline copy", function () {
     );
 
     return response;
-  }
-
-  function summaryOf(ticket: Ticket): TicketSummary {
-    const {
-      stations: _stations,
-      gates: _gates,
-      artifacts: _artifacts,
-      ...summary
-    }: Ticket = ticket;
-
-    return summary;
   }
 
   function listed(summary: TicketSummary): TicketList {

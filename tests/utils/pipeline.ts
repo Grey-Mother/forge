@@ -363,21 +363,38 @@ export function decidedGateOf(
   return decided;
 }
 
-// NOTE: the ticket's gates once its open one is decided
-export function decidedGatesOf({ gates }: Types.Ticket, status: Types.GateDecision): Types.Gate[] {
+function isOpenGate({ status }: Types.Gate): boolean {
+  const open: boolean = status === 'open';
+
+  return open;
+}
+
+// NOTE: the ticket's whole list of gates once a person decided its open one
+export function gatesAfter({ gates }: Types.Ticket, status: Types.GateDecision): Types.Gate[] {
+  const decision: Pick<Types.Gate, 'status' | 'decided_by' | 'decided' | 'modified'> = {
+    status,
+    decided_by: expect.any(String),
+    decided: expect.any(String),
+    modified: expect.any(String),
+  };
+
   const decided: Types.Gate[] = gates.map((gate): Types.Gate =>
-    gate.status === 'open'
-      ? {
-          ...gate,
-          status,
-          decided_by: expect.any(String),
-          decided: expect.any(String),
-          modified: expect.any(String),
-        }
-      : gate,
+    isOpenGate(gate) ? { ...gate, ...decision } : gate,
   );
 
   return decided;
+}
+
+// NOTE: a ticket as the list answers it
+export function summaryOf(ticket: Types.Ticket): Types.TicketSummary {
+  const {
+    stations: _stations,
+    gates: _gates,
+    artifacts: _artifacts,
+    ...summary
+  }: Types.Ticket = ticket;
+
+  return summary;
 }
 
 // NOTE: a backlog ticket as a start answers it: in progress with one requested run, at the top
@@ -411,7 +428,7 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
     ...rest,
     status: 'cancelled',
     stations,
-    gates: decidedGatesOf(before, 'rejected'),
+    gates: gatesAfter(before, 'rejected'),
     modified: expect.any(String),
   };
 

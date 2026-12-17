@@ -674,7 +674,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(waiting.id, {
       ...withoutGate,
       status: 'cancelled',
-      gates: PipelineUtils.decidedGatesOf(waiting, 'rejected'),
+      gates: PipelineUtils.gatesAfter(waiting, 'rejected'),
       modified: expect.any(String),
     });
   });
