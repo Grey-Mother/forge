@@ -147,13 +147,8 @@ export class TicketsModel {
     user_id: string,
     pipeline: Pipeline,
   ): NewTicketRow {
-    const {
-      risk,
-      type = 'triage',
-      tags = [],
-      repositories = [],
-      ...fields
-    }: Types.CreateTicketInput = input;
+    const { risk, type = 'triage', tags = [], ...fields }: Types.CreateTicketInput = input;
+    const { repositories = [] }: Types.CreateTicketInput = input;
     const created: number = Date.now();
     const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
     const values: NewTicketRow = {

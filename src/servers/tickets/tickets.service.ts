@@ -274,7 +274,7 @@ export class TicketsService {
     return sorted;
   }
 
-  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0), or a fix; a review the build's
+  // NOTE: a plan run gets the task; a build run the plan's output (the task without a plan), or a fix; a review the build's
   private async getRunStart(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -554,7 +554,7 @@ export class TicketsService {
     return run;
   }
 
-  // NOTE: the previous station's output; the task for a build run without a plan (R0)
+  // NOTE: the previous station's output; the task for a build run without a plan
   private async getContinuedRunPrompt(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -592,7 +592,7 @@ export class TicketsService {
     return output;
   }
 
-  // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
+  // NOTE: a ticket that skips plan (R0 with repositories) has no plan; on any other the approved plan is missing
   private async getPlanlessCodeRunPrompt(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -1237,10 +1237,19 @@ export class TicketsService {
     const parsed: ZodSafeParseResult<Types.PlanOutput> = Types.planOutputSchema.safeParse(
       report.output,
     );
-    const repos: Types.PlanOutput['result']['repos'] = parsed.success
-      ? parsed.data.result.repos
-      : [];
-    const repositories: string[] = repos.filter((r) => this.isWrite(r)).map(({ repo }) => repo);
+
+    if (!parsed.success) {
+      const details: object = { ...log, issues: parsed.error.issues };
+
+      logger.warn(details, 'Could not read the repositories of a succeeded plan run');
+
+      return { report };
+    }
+
+    const { repos }: Types.PlanOutput['result'] = parsed.data.result;
+    const repositories: string[] = repos
+      .filter((r) => this.isWrite(r) && this.isRepoName(r))
+      .map(({ repo }) => repo);
 
     if (isEmpty(repositories)) {
       logger.warn(log, 'A succeeded plan run named no repository to change');
@@ -1257,6 +1266,12 @@ export class TicketsService {
     const write: boolean = access === 'write';
 
     return write;
+  }
+
+  private isRepoName({ repo }: Types.PlanOutput['result']['repos'][number]): boolean {
+    const valid: boolean = Constants.GitHub.REPO_NAME.test(repo);
+
+    return valid;
   }
 
   private async checkCode(

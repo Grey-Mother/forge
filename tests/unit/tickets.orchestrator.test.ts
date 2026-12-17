@@ -559,6 +559,19 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it('should start an R0 ticket without repositories at plan', async function () {
+      const ticket: PipelineTicket = locks({
+        status: 'ready',
+        station: 'intake',
+        risk: { level: 'R0' },
+        repositories: [],
+      });
+
+      await update(ticket, { status: 'in_progress' });
+
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'plan', 1);
+    });
+
     it('should save the edits, start the ticket with them, then save its rank again', async function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
       const risk: Risk = { level: 'R0', reason: 'Copy only' };
@@ -1653,6 +1666,23 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it('should leave out only the bad name of a plan that also names a good one', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const repos: Record<string, unknown>[] = [
+        { repo: 'Grey-Mother/..', access: 'write' },
+        { repo: 'Grey-Mother/agent', access: 'write' },
+      ];
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', result: { repos } });
+
+      expect(model.updateRepositories).toHaveBeenCalledExactlyOnceWith(ticket.id, [
+        'Grey-Mother/agent',
+      ]);
+    });
+
     it('should replace the ticket repositories with those a succeeded plan changes', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
@@ -1675,24 +1705,39 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
-      { name: 'reads but changes none', repos: [{ repo: 'Grey-Mother/agent', access: 'read' }] },
-      { name: 'names a bad repository', repos: [{ repo: 'Grey-Mother/..', access: 'write' }] },
-      { name: 'has no repos', repos: undefined },
-    ])('should keep the ticket repositories when a plan $name', async function ({ repos }) {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      {
+        name: 'reads but changes none',
+        repos: [{ repo: 'Grey-Mother/agent', access: 'read' }],
+        message: 'A succeeded plan run named no repository to change',
+      },
+      {
+        name: 'names a bad repository',
+        repos: [{ repo: 'Grey-Mother/..', access: 'write' }],
+        message: 'A succeeded plan run named no repository to change',
+      },
+      {
+        name: 'has no repos',
+        repos: undefined,
+        message: 'Could not read the repositories of a succeeded plan run',
+      },
+    ])(
+      'should keep the ticket repositories when a plan $name',
+      async function ({ repos, message }) {
+        const run: Run = buildRun({ name: 'plan', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
 
-      reads(ticket);
+        reads(ticket);
 
-      await report(ticket, run, { status: 'succeeded', result: { repos } });
+        await report(ticket, run, { status: 'succeeded', result: { repos } });
 
-      expect(model.updateRepositories).not.toHaveBeenCalled();
-      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
-        'A succeeded plan run named no repository to change',
-      );
-    });
+        expect(model.updateRepositories).not.toHaveBeenCalled();
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
+          message,
+        );
+      },
+    );
 
     it.each([
       { name: 'no result', pulls: undefined, problem: 'no pull requests' },

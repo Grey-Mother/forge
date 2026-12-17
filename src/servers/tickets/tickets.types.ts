@@ -3,8 +3,8 @@ import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifact
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
-import { Pipelines, GitHub } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
+import type { Pipelines } from '../../helpers/constants';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -367,9 +367,7 @@ export const reviewOutputSchema = z
 export const planOutputSchema = z
   .object({
     result: z
-      .object({
-        repos: z.array(z.object({ repo: z.string().regex(GitHub.REPO_NAME), access: z.string() })),
-      })
+      .object({ repos: z.array(z.object({ repo: z.string(), access: z.string() })) })
       .loose(),
   })
   .loose();

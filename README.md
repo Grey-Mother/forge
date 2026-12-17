@@ -76,8 +76,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   planned, on `R0` too, since nothing else can name them.
 - **Owner:** `user_id` comes from the `X-User-Id` header, not from the body. A submit without the
   header is saved as `anonymous`.
-- **Headers:** apart from that, every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
-  included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
+- **Headers:** every ticket request needs a non-empty `X-Request-Id`, and all but a submit a non-empty
+  `X-User-Id`, `GET /v1/tickets/:id` included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
   attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
 - **Read-only:** fields such as `key`, `pipeline`, `station` and `stations` are set by Forge;
