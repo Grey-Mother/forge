@@ -58,6 +58,10 @@ export function ticketsRouter(
     (ctx: Context): Promise<void> => ticketsController.getRunInstructions(ctx),
   );
 
+  router.get('/:id/runs/:run_id', context, validate, ticketById, (ctx: Context): Promise<void> =>
+    ticketsController.getRun(ctx),
+  );
+
   router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
     ticketsController.reportRun(ctx),
   );

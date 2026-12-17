@@ -69,6 +69,11 @@ export class TicketsController {
     ctx.status = HttpStatusCodes.OK;
   }
 
+  async getRun(ctx: Context): Promise<void> {
+    ctx.body = await this.ticketsService.getRun(ctx);
+    ctx.status = HttpStatusCodes.OK;
+  }
+
   async reportRun(ctx: Context): Promise<void> {
     const body: Types.RunReportBody = Types.runReportSchema.parse(ctx.request.body);
     const { run }: Types.Recorded = await this.ticketsService.reportRun(ctx, body);

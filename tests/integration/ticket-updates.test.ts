@@ -421,6 +421,7 @@ describe('PATCH /v1/tickets/:id', function () {
           attempt: 1,
           status: 'failed',
           error: 'cancelled',
+          finished: expect.any(String),
           created: expect.any(String),
           modified: expect.any(String),
         },

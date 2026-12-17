@@ -1,8 +1,10 @@
 import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { deleteTickets } from '../utils/teardown';
 import { getPipeline } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
@@ -12,7 +14,7 @@ import API from '../utils/api';
 import DB, { OLD_KEY_PREFIX } from '../utils/db';
 
 afterAll(async function () {
-  await API.deleteCreatedTickets();
+  await deleteTickets();
   await DB.close();
 });
 
@@ -86,6 +88,7 @@ describe('POST /v1/tickets', function () {
         artifacts: [],
         auto_approve: false,
         rank: expect.any(Number),
+        cost_usd: 0,
         created: expect.any(String),
         modified: expect.any(String),
       };
@@ -148,6 +151,7 @@ describe('POST /v1/tickets', function () {
           stations: [],
           pull_requests: [],
           artifacts: [],
+          cost_usd: 0,
           auto_approve: false,
           rank: -new Date(body.created).getTime(),
           created: expect.any(String),
@@ -784,7 +788,7 @@ describe('DELETE /v1/tickets/:id', function () {
       });
     });
 
-    it('should delete the station and gate rows of a ticket that has runs', async function () {
+    it('should delete the station and gate rows of a ticket that has runs, and keep its runs row unlinked', async function () {
       // R2: a succeeded plan opens a plan_approval gate, so the ticket has a run and a gate.
       const { data: r2 } = await API.createTicket(
         { ...ticketInput, risk: { level: 'R2' } },
@@ -796,9 +800,18 @@ describe('DELETE /v1/tickets/:id', function () {
 
       const { status } = await API.deleteTicketById(r2.id, headers);
 
+      const [record]: StationRecord[] = r2.stations;
+      const row: RunRow = await DB.getRunRow(record.id);
+
       expect(status).toBe(HttpStatusCodes.NO_CONTENT);
       expect(await DB.listRuns(r2.id)).toEqual([]);
       expect(await DB.listGates(r2.id)).toEqual([]);
+      expect(row).toMatchObject({
+        ticket_id: null,
+        ticket_key: r2.key,
+        status: 'succeeded',
+        finished: expect.any(Number),
+      });
     });
 
     it('should not reuse the key number of a deleted ticket', async function () {
