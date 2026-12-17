@@ -4,8 +4,9 @@ import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artif
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { TicketValues } from '../../src/servers/tickets/tickets.types';
-import { toSystemPrompt } from '../../src/helpers/utils';
+import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { toSystemPrompt, fill } from '../../src/helpers/utils';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 
@@ -48,6 +49,13 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       rework: 'Fix what checks find, up to {max_rounds} rounds.',
       check: 'You are one of {check_count} checks at {station}.',
       advise: 'You advise {station}.',
+      station: '# {station}\n\n{worker}\n\n{checks}\n\n{advisors}\n\n{skills}',
+    },
+    tasks: {
+      plan: { task: 'Plan {key}: {title}', changes: 'Asked:\n{comments}' },
+      build: { task: 'Build {key}', changes: 'Fix:\n{comments}' },
+      review: { task: 'Review {key}', changes: 'After a fix:\n{comments}' },
+      deploy: { task: 'Promote {key}.' },
     },
     stations: [
       {
@@ -83,31 +91,42 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
-// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values are mirrored here, with the suffix of the prompt it is compared with
-export function buildSystemPrompt(
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values and the decisions are mirrored here
+export function buildInstructions(
   pipeline: Pipeline,
   key: StationKey,
   ticket: Ticket,
-  suffix: string,
-  changes: string = '',
-): string {
+  decisions: Gate[] = [],
+): RunInstructions {
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
-  const values: TicketValues = {
+  const { task, changes }: PipelineTask = pipeline.tasks[key];
+  const { model }: PipelineAgent = station.work;
+  const asked: boolean = decisions.length > 0 && changes !== undefined;
+  const values: Record<string, string> = {
     key: ticket.key,
     title: ticket.title,
-    description: ticket.description,
+    description: ticket.description || '(none)',
+    dod: ticket.dod.map((item) => `- ${item}`).join('\n') || '(none)',
+    tags: ticket.tags.join(', ') || '(none)',
     type: ticket.type,
-    priority: ticket.priority ?? '',
-    dod: ticket.dod.map((item) => `- ${item}`).join('\n'),
-    repositories: ticket.repositories.join('\n'),
+    priority: ticket.priority ?? '(none)',
     risk: ticket.risk?.level ?? 'R3',
-    tags: ticket.tags.join(', '),
-    changes_requested: changes,
+    repositories: ticket.repositories.join('\n') || '(none)',
+    comments: decisions
+      .map(
+        ({ comment = '(no comment)', decided_by, decided }) =>
+          `- ${comment} (${decided_by}, ${decided})`,
+      )
+      .join('\n'),
   };
 
-  const prompt: string = toSystemPrompt(pipeline.briefs, station, values, suffix);
+  const instructions: RunInstructions = {
+    ...(model && { model }),
+    system_prompt: toSystemPrompt(pipeline.briefs, station),
+    task: fill(asked ? `${task}\n\n${changes}` : task, values),
+  };
 
-  return prompt;
+  return instructions;
 }
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
