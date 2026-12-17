@@ -274,7 +274,7 @@ export class TicketsService {
     return sorted;
   }
 
-  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0), or a fix; a review the build's
+  // NOTE: a plan run gets the task; a build run the plan's output (the task without a plan), or a fix; a review the build's
   private async getRunStart(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -554,7 +554,7 @@ export class TicketsService {
     return run;
   }
 
-  // NOTE: the previous station's output; the task for a build run without a plan (R0)
+  // NOTE: the previous station's output; the task for a build run without a plan
   private async getContinuedRunPrompt(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -592,7 +592,7 @@ export class TicketsService {
     return output;
   }
 
-  // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
+  // NOTE: a ticket that skips plan (R0 with repositories) has no plan; on any other the approved plan is missing
   private async getPlanlessCodeRunPrompt(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -1049,11 +1049,14 @@ export class TicketsService {
   // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
+    const rules: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
+    // NOTE: only a plan can name the repositories of a ticket without any, so it is never skipped then
+    const skipPlan: boolean = rules.skipPlan && !isEmpty(ticket.repositories);
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,
       ...(ticket.risk && { risk: ticket.risk.level }),
-      pipeline: this.pipelineOf(pipeline, ticket.risk?.level),
+      pipeline: { ...rules, skipPlan },
       maxAttempts: pipeline.defaults.max_attempts,
     };
 
@@ -1213,8 +1216,12 @@ export class TicketsService {
 
         return checked;
       }
+      case 'plan': {
+        const checked: Types.CheckedReport = this.checkPlan(report, log);
+
+        return checked;
+      }
       case 'intake':
-      case 'plan':
       case 'deploy':
         return { report };
       default: {
@@ -1223,6 +1230,49 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: never fails the run: a plan that names no repository to change leaves the ticket's as they are
+  private checkPlan(report: Types.RunReport, log: object): Types.CheckedReport {
+    const parsed: ZodSafeParseResult<Types.PlanOutput> = Types.planOutputSchema.safeParse(
+      report.output,
+    );
+
+    if (!parsed.success) {
+      const issues: object[] = parsed.error.issues.slice(0, Constants.Tickets.MAX_LOGGED_ISSUES);
+      const details: object = { ...log, issues };
+
+      logger.warn(details, 'Could not read the repositories of a succeeded plan run');
+
+      return { report };
+    }
+
+    const { repos }: Types.PlanOutput['result'] = parsed.data.result;
+    const repositories: string[] = repos
+      .filter((r) => this.isWrite(r) && this.isRepoName(r))
+      .map(({ repo }) => repo);
+
+    if (isEmpty(repositories)) {
+      logger.warn(log, 'A succeeded plan run named no valid repository to change');
+
+      return { report };
+    }
+
+    const checked: Types.CheckedReport = { report, repositories };
+
+    return checked;
+  }
+
+  private isWrite({ access }: Types.PlanOutput['result']['repos'][number]): boolean {
+    const write: boolean = access === 'write';
+
+    return write;
+  }
+
+  private isRepoName({ repo }: Types.PlanOutput['result']['repos'][number]): boolean {
+    const valid: boolean = Constants.GitHub.REPO_NAME.test(repo);
+
+    return valid;
   }
 
   private async checkCode(
@@ -2014,7 +2064,7 @@ export class TicketsService {
   // NOTE: status ready saves it to the backlog, ready at intake, until a person starts it
   async create(ctx: Context, input: Types.CreateTicketInput): Promise<Types.Ticket> {
     const context: RequestContext = ctx.context;
-    const userId: string = ctx.get(Constants.Headers.X_USER_ID);
+    const userId: string = ctx.get(Constants.Headers.X_USER_ID) || Constants.Tickets.NO_USER_ID;
     const { status = 'in_progress' }: Types.CreateTicketInput = input;
 
     const applied: Types.Applied = await this.ticketsModel.transaction(async (model) => {
@@ -2918,11 +2968,14 @@ export class TicketsService {
     log: Types.LogFields,
     ticket: Types.PipelineTicket,
     run: Types.Run,
-    { pullRequests, risk }: Types.CheckedReport,
+    { pullRequests, repositories, risk }: Types.CheckedReport,
   ): Promise<Types.PipelineTicket> {
     if (pullRequests) await this.savePullRequests(model, log, run, pullRequests);
 
-    const current: Types.PipelineTicket = await this.raiseRisk(model, ticket, risk);
+    if (repositories) await model.updateRepositories(ticket.id, repositories);
+
+    const planned: Types.PipelineTicket = { ...ticket, ...(repositories && { repositories }) };
+    const current: Types.PipelineTicket = await this.raiseRisk(model, planned, risk);
 
     return current;
   }
