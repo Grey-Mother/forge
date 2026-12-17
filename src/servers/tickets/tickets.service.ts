@@ -1,13 +1,14 @@
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
-import { PipelineBriefs, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
-import { PipelineStation, PipelineAgent, PipelineCheck } from '../pipeline/pipeline.types';
+import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
-import { PullRequestRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
+import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
+import { toSystemPrompt, fill } from '../../helpers/utils';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { Pagination } from '../../middlewares/paginate';
@@ -45,22 +46,41 @@ export class TicketsService {
     private readonly pipeline: Pipeline,
   ) {}
 
-  // NOTE: what the run starts from, and its station in the ticket's pipeline as its instructions
-  async getRunPrompt(ctx: Context): Promise<Types.RunPrompt> {
+  // NOTE: who the agent is, from the ticket's pipeline alone, and what to do in this run, from its task wording and the ticket
+  async getRunInstructions(ctx: Context): Promise<Types.RunInstructions> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
     const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
-    const instructions: Types.RunInstructions = this.getRunInstructions(pipeline, run);
-    const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getRunStart(
+    const station: PipelineStation = this.getRunStation(pipeline, run);
+    const entry: PipelineTask = this.getStationTask(
       ctx.context,
       ticket,
       run,
       pipeline,
+      station.key,
     );
 
-    const prompt: Types.RunPrompt = { ...start, instructions };
+    const { model }: PipelineAgent = station.work;
+    const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
+    const task: string = await this.getTask(ticket, station.key, entry);
 
-    return prompt;
+    this.warnOversized(ctx.context, ticket, run, task);
+    this.warnPlanless(ctx.context, ticket, run, pipeline);
+
+    const context: Types.RunContext | undefined = this.getContext();
+    const instructions: Types.RunInstructions = {
+      ...(model && { model }),
+      ...(context && { context }),
+      task,
+      system_prompt: systemPrompt,
+    };
+
+    return instructions;
+  }
+
+  // TODO: build the run's context from the ticket and its earlier runs; none is sent until its fields are decided
+  private getContext(): Types.RunContext | undefined {
+    return undefined;
   }
 
   // NOTE: an ended run too, as the same Run its report answers
@@ -274,91 +294,6 @@ export class TicketsService {
     return sorted;
   }
 
-  // NOTE: a plan run gets the task; a build run the plan's output (the task on R0), or a fix; a review the build's
-  private async getRunStart(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-    pipeline: Pipeline,
-  ): Promise<Types.PlanRunPrompt | Record<string, unknown>> {
-    if (this.isPlan(run.name)) {
-      const prompt: Types.PlanRunPrompt = await this.getPlanRunPrompt(ticket);
-
-      return prompt;
-    }
-
-    if (this.isFixRun(ticket, run)) {
-      const prompt: Types.FixRunPrompt = await this.getFixRunPrompt(context, ticket, run, pipeline);
-
-      return prompt;
-    }
-
-    const start: Types.PlanRunPrompt | Record<string, unknown> = await this.getContinuedRunPrompt(
-      context,
-      ticket,
-      run,
-      pipeline,
-    );
-
-    return start;
-  }
-
-  // NOTE: a check or an advisor that is off does not run, so the run is not told about it
-  private getRunInstructions(pipeline: Pipeline, run: Types.StationRecord): Types.RunInstructions {
-    const {
-      key,
-      max_rounds,
-      work,
-      checks = [],
-      advisors = [],
-    }: PipelineStation = this.getRunStation(pipeline, run);
-
-    const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
-    const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
-    const values: Types.BriefValues = {
-      station: key,
-      max_rounds: String(max_rounds),
-      check_count: String(checksOn.length),
-    };
-
-    const { briefs }: Pipeline = pipeline;
-    const workBrief: string = this.workBriefOf(briefs, checksOn, max_rounds);
-    const instructions: Types.RunInstructions = {
-      station: key,
-      max_rounds,
-      work: this.toRunAgent(work, workBrief, values),
-      ...(!isEmpty(checksOn) && {
-        checks: checksOn.map((check) => this.toRunAgent(check, briefs.check, values)),
-      }),
-      ...(!isEmpty(advisorsOn) && {
-        advisors: advisorsOn.map((advisor) => this.toRunAgent(advisor, briefs.advise, values)),
-      }),
-    };
-
-    return instructions;
-  }
-
-  // NOTE: the worker hears about rework only when a check can send work back to it
-  private workBriefOf(
-    briefs: PipelineBriefs,
-    checksOn: PipelineCheck[],
-    maxRounds: number,
-  ): string {
-    const reworks: boolean = !isEmpty(checksOn) && this.hasRework(maxRounds);
-    const brief: string = reworks
-      ? `${briefs.work}${Constants.Pipelines.BRIEF_SEPARATOR}${briefs.rework}`
-      : briefs.work;
-
-    return brief;
-  }
-
-  // NOTE: a single round is the checks' one look: nothing goes back to the worker
-  private hasRework(maxRounds: number): boolean {
-    const rework: boolean = maxRounds > Constants.Pipelines.SINGLE_ROUND;
-
-    return rework;
-  }
-
   private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
     const found: PipelineStation | undefined = pipeline.stations.find(
       ({ key }) => key === run.name,
@@ -369,178 +304,190 @@ export class TicketsService {
     return found;
   }
 
-  // NOTE: the agent's own system prompt, then its role's brief with the run's values filled in
-  private toRunAgent(
-    agent: PipelineAgent,
-    brief: string,
-    values: Types.BriefValues,
-  ): PipelineAgent {
-    const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
-    const filled: string = this.fillBrief(brief, values);
-    const runAgent: PipelineAgent = {
-      name,
-      title,
-      description,
-      ...(model && { model }),
-      skills,
-      system_prompt: `${system_prompt}${Constants.Pipelines.BRIEF_SEPARATOR}${filled}`,
-    };
+  // NOTE: a ticket stamped before pipelines had tasks has none for the run's station: no wording is made up for it, and the 404 is logged since this route's body is not
+  private getStationTask(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+    station: StationKey,
+  ): PipelineTask {
+    const entry: PipelineTask | undefined = pipeline.tasks?.[station];
 
-    return runAgent;
+    if (!entry) {
+      logger.warn(
+        { ...this.logFields(context, ticket), run_id: run.id, station },
+        "A run's station has no task in the ticket's pipeline",
+      );
+
+      throw new NotFoundError(
+        `Ticket '${ticket.id}' has a pipeline without a task for the ${station} station`,
+      );
+    }
+
+    return entry;
   }
 
-  private fillBrief(brief: string, values: Types.BriefValues): string {
-    const filled: string = Object.entries(values).reduce(
-      (text, [name, value]) => text.replaceAll(`{${name}}`, value),
-      brief,
+  // NOTE: the station's task with the ticket as it is now, so a retry sees an edit; then its changes
+  private async getTask(
+    ticket: Types.Ticket,
+    station: StationKey,
+    entry: PipelineTask,
+  ): Promise<string> {
+    const values: Types.TicketValues = this.ticketValuesOf(ticket);
+    const decisions: Types.Gate[] = await this.listChangesRequested(ticket.id, station);
+    const sections: string[] = [
+      fill(entry.task, values),
+      ...this.toChanges(entry, values, decisions),
+    ];
+
+    const task: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
+
+    return task;
+  }
+
+  // NOTE: every decision that asked for changes at the station's gate, oldest first; none for a station without one
+  private async listChangesRequested(ticketId: string, station: StationKey): Promise<Types.Gate[]> {
+    const kind: Types.GateKind | undefined = Constants.CHANGES_GATES[station];
+
+    if (!kind) return [];
+
+    const decisions: Types.Gate[] = await this.ticketsModel.listGates(
+      ticketId,
+      kind,
+      'changes_requested',
     );
+
+    return decisions;
+  }
+
+  // NOTE: none until a person asked for changes, and none for a task without a changes wording
+  private toChanges(
+    { changes }: PipelineTask,
+    values: Types.TicketValues,
+    decisions: Types.Gate[],
+  ): string[] {
+    if (!changes || isEmpty(decisions)) return [];
+
+    const comments: string = decisions
+      .map((decision) => this.toComment(decision))
+      .join(Constants.Tickets.NEWLINE);
+
+    const changesValues: Types.ChangesValues = { ...values, comments };
+    const filled: string = fill(changes, changesValues);
+
+    return [filled];
+  }
+
+  // NOTE: one list item per decision, `- <comment> (<decided_by>, <decided>)`: a blank comment says so, and a comment's later lines are indented to stay in its item
+  private toComment(decision: Types.Gate): string {
+    const { comment = Constants.Common.EMPTY_STRING, decided_by, decided }: Types.Gate = decision;
+    const trimmed: string = comment.trim();
+    const text: string = trimmed ? trimmed : Constants.Tickets.NO_COMMENT;
+    const lines: string = text.replaceAll(
+      Constants.Tickets.NEWLINE,
+      Constants.Tickets.COMMENT_CONTINUATION,
+    );
+
+    const who: string = `${Constants.Tickets.DECIDED_OPEN}${decided_by}${Constants.Tickets.DECIDED_SEPARATOR}${decided}${Constants.Tickets.DECIDED_CLOSE}`;
+    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${lines}${who}`;
+
+    return item;
+  }
+
+  // NOTE: a task is not capped, since every comment is sent; one over the size a prompt may be is logged, as this route's body is not
+  private warnOversized(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    task: string,
+  ): void {
+    const bytes: number = Buffer.byteLength(task);
+
+    if (!this.isOversized(bytes)) return;
+
+    logger.warn(
+      { ...this.logFields(context, ticket), run_id: run.id, bytes },
+      "A run's task is over the size a prompt may be",
+    );
+  }
+
+  private isOversized(bytes: number): boolean {
+    const oversized: boolean = bytes > Constants.Pipelines.MAX_PROMPT_BYTES;
+
+    return oversized;
+  }
+
+  // NOTE: the plan attached last, since planning again attaches a new one; artifacts come in the order they were attached
+  private planUrlOf(artifacts: Artifact[]): string {
+    const plan: Artifact | undefined = artifacts.findLast((artifact) =>
+      this.isPlanArtifact(artifact),
+    );
+
+    const url: string = plan
+      ? plan.url.replace(Constants.Tickets.WHITESPACE, (space: string) => encodeURIComponent(space))
+      : Constants.Tickets.NONE;
+
+    return url;
+  }
+
+  // NOTE: a build or a review of a ticket whose risk does not skip plan follows a plan: without one it still gets its task, and the gap is logged
+  private warnPlanless(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+  ): void {
+    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
+    const followsPlan: boolean = this.isBuild(run.name) || this.isReview(run.name);
+    const hasPlan: boolean = ticket.artifacts.some((artifact) => this.isPlanArtifact(artifact));
+
+    if (!followsPlan || skipPlan || hasPlan) return;
+
+    logger.warn(
+      { ...this.logFields(context, ticket), run_id: run.id, station: run.name },
+      'A run follows a plan, and its ticket has no plan artifact',
+    );
+  }
+
+  private isPlanArtifact({ type }: Artifact): boolean {
+    const plan: boolean = type === 'plan';
+
+    return plan;
+  }
+
+  // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so
+  private ticketValuesOf(ticket: Types.Ticket): Types.TicketValues {
+    const { key, title, description, type, priority, dod, repositories, risk, tags }: Types.Ticket =
+      ticket;
+
+    const items: string[] = dod.map((item) => `${Constants.Tickets.LIST_ITEM_PREFIX}${item}`);
+    const done: string = items.join(Constants.Tickets.NEWLINE);
+    const tagged: string = tags.join(Constants.Tickets.TAG_SEPARATOR);
+    const repos: string = repositories.join(Constants.Tickets.NEWLINE);
+    const values: Types.TicketValues = {
+      key,
+      title,
+      description: this.orNone(description),
+      dod: this.orNone(done),
+      tags: this.orNone(tagged),
+      type,
+      priority: priority ?? Constants.Tickets.NONE,
+      risk: risk?.level ?? Constants.UNSET_RISK,
+      repositories: this.orNone(repos),
+      plan_url: this.planUrlOf(ticket.artifacts),
+    };
+
+    return values;
+  }
+
+  private orNone(text: string): string {
+    const filled: string = text ? text : Constants.Tickets.NONE;
 
     return filled;
   }
 
-  // NOTE: the ticket in the agent's words, plus what a person asked to change in the last plan
-  private async getPlanRunPrompt(ticket: Types.Ticket): Promise<Types.PlanRunPrompt> {
-    const { id, title, description, dod }: Types.Ticket = ticket;
-    const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
-      id,
-      'plan_approval',
-      'changes_requested',
-    );
-
-    const items: string = dod
-      .map((item) => `${Constants.Tickets.LIST_ITEM_PREFIX}${item}`)
-      .join(Constants.Tickets.NEWLINE);
-
-    const sections: string[] = [
-      `${Constants.Tickets.TITLE_PREFIX}${title}`,
-      description,
-      `${Constants.Tickets.DOD_HEADING}${Constants.Tickets.SECTION_SEPARATOR}${items}`,
-      ...this.toChangesSection(Constants.Tickets.CHANGES_HEADING, changes),
-    ];
-
-    const prompt: Types.PlanRunPrompt = {
-      task: sections.join(Constants.Tickets.SECTION_SEPARATOR),
-    };
-
-    return prompt;
-  }
-
-  // NOTE: the comment of a gate that asked for changes, under its heading; none without a comment
-  private toChangesSection(heading: string, changes?: GateRow): string[] {
-    const section: string[] = changes?.comment
-      ? [`${heading}${Constants.Tickets.SECTION_SEPARATOR}${changes.comment}`]
-      : [];
-
-    return section;
-  }
-
-  // NOTE: a build run after a succeeded one fixes that run's pull requests
-  private isFixRun(ticket: Types.Ticket, run: Types.StationRecord): boolean {
-    const isFix: boolean =
-      this.isBuild(run.name) &&
-      ticket.stations.some((built) => this.isBuild(built.name) && this.isSucceeded(built));
-
-    return isFix;
-  }
-
-  // NOTE: what the first build run got, plus the code review's comment in its task and result.fix
-  private async getFixRunPrompt(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-    pipeline: Pipeline,
-  ): Promise<Types.FixRunPrompt> {
-    const fix: Types.FixInput = await this.getFixInput(context, ticket, run);
-    const base: Types.FixBase = await this.getFixBase(context, ticket, run, pipeline);
-    const task: string = await this.getFixTask(ticket.id, base.task);
-    const prompt: Types.FixRunPrompt = { ...base, task, result: { ...base.result, fix } };
-
-    return prompt;
-  }
-
-  // NOTE: the branch of the latest succeeded build run and its pull requests not merged yet
-  private async getFixInput(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-  ): Promise<Types.FixInput> {
-    const pullRequests: Types.FixPullRequest[] = ticket.pull_requests
-      .filter(({ merged }) => !merged)
-      .map(({ repo, url }) => ({ repo, url }));
-
-    if (isEmpty(pullRequests)) throw this.toNoFix(context, ticket, run, 'no unmerged pull request');
-
-    const output: Record<string, unknown> | undefined =
-      await this.ticketsModel.getLatestSucceededOutput(ticket.id, 'build');
-
-    if (!output) throw this.toNoFix(context, ticket, run, 'no build output');
-
-    const parsed: ZodSafeParseResult<Types.FixSource> = Types.fixSourceSchema.safeParse(output);
-
-    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no branch');
-
-    const fix: Types.FixInput = { branch: parsed.data.result.branch, pull_requests: pullRequests };
-
-    return fix;
-  }
-
-  private async getFixBase(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-    pipeline: Pipeline,
-  ): Promise<Types.FixBase> {
-    const first: Types.PlanRunPrompt | Record<string, unknown> = await this.getContinuedRunPrompt(
-      context,
-      ticket,
-      run,
-      pipeline,
-    );
-
-    const parsed: ZodSafeParseResult<Types.FixBase> = Types.fixBaseSchema.safeParse(first);
-
-    if (!parsed.success) throw this.toNoFix(context, ticket, run, 'no readable task or result');
-
-    const base: Types.FixBase = parsed.data;
-
-    return base;
-  }
-
-  // NOTE: the first build run's task, plus what a person asked to change at the last code review
-  private async getFixTask(ticketId: string, task: string): Promise<string> {
-    const changes: GateRow | undefined = await this.ticketsModel.getLatestGate(
-      ticketId,
-      'code_review',
-      'changes_requested',
-    );
-
-    const sections: string[] = [
-      task,
-      ...this.toChangesSection(Constants.Tickets.REVIEW_CHANGES_HEADING, changes),
-    ];
-
-    const fixTask: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
-
-    return fixTask;
-  }
-
-  // NOTE: without a fix input the code agent would open new pull requests, so the run gets none
-  private toNoFix(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-    problem: string,
-  ): NotFoundError {
-    const log: Types.LogFields = this.logFields(context, ticket);
-
-    logger.error({ ...log, run_id: run.id, problem }, 'A fix run has no input');
-
-    const error: NotFoundError = new NotFoundError(`Run '${run.id}' has no fix input: ${problem}`);
-
-    return error;
-  }
-
-  // NOTE: a run can get its prompt until it ends or its ticket is done or cancelled
+  // NOTE: a run can get its instructions until it ends or its ticket is done or cancelled
   private getOpenRun(ticket: Types.Ticket, runId: string): Types.StationRecord {
     const run: Types.StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
@@ -552,65 +499,6 @@ export class TicketsService {
     if (this.isDone(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' is done`);
 
     return run;
-  }
-
-  // NOTE: the previous station's output; the task for a build run without a plan (R0)
-  private async getContinuedRunPrompt(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-    pipeline: Pipeline,
-  ): Promise<Types.PlanRunPrompt | Record<string, unknown>> {
-    const output: Record<string, unknown> | undefined = await this.getPreviousOutput(ticket, run);
-
-    if (output) return output;
-
-    if (!this.isBuild(run.name)) throw new NotFoundError(`Run '${run.id}' has no prompt`);
-
-    const task: Types.PlanRunPrompt = await this.getPlanlessCodeRunPrompt(
-      context,
-      ticket,
-      run,
-      pipeline,
-    );
-
-    return task;
-  }
-
-  // NOTE: the latest succeeded output of the station this run builds on: plan for code, code for review
-  private async getPreviousOutput(
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-  ): Promise<Record<string, unknown> | undefined> {
-    const from: Types.AgentStation | undefined = Constants.PREVIOUS_STATIONS[run.name];
-
-    if (!from) return undefined;
-
-    const output: Record<string, unknown> | undefined =
-      await this.ticketsModel.getLatestSucceededOutput(ticket.id, from);
-
-    return output;
-  }
-
-  // NOTE: a ticket that skips plan (R0) has no plan; on any other risk the approved plan is missing
-  private async getPlanlessCodeRunPrompt(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-    pipeline: Pipeline,
-  ): Promise<Types.PlanRunPrompt> {
-    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
-
-    if (!skipPlan) {
-      logger.warn(
-        { context, ticket_id: ticket.id, run_id: run.id },
-        'Build run without a plan; giving it the task',
-      );
-    }
-
-    const prompt: Types.PlanRunPrompt = await this.getPlanRunPrompt(ticket);
-
-    return prompt;
   }
 
   // NOTE: what a pipeline turns on for a risk; no risk counts as UNSET_RISK

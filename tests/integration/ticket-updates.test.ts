@@ -1,6 +1,6 @@
 import githubFake, { FakePullRequest, BOT_LOGIN, FakeBody, FakeRequest } from '../utils/github';
-import { Common, Headers, Tickets } from '../../src/helpers/constants';
 import * as Types from '../../src/servers/tickets/tickets.types';
+import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
@@ -174,19 +174,15 @@ describe('PATCH /v1/tickets/:id', function () {
         headers,
       );
 
-      const { data: prompt }: AxiosResponse<unknown> = await API.getRunPrompt(ticket.id, run.id);
-      const task: string = [
-        `${Tickets.TITLE_PREFIX}${title}`,
-        Pipeline.ticketInput.description,
-        `${Tickets.DOD_HEADING}${Tickets.SECTION_SEPARATOR}${Tickets.LIST_ITEM_PREFIX}${Pipeline.ticketInput.dod[0]}`,
-      ].join(Tickets.SECTION_SEPARATOR);
+      const { data: instructions }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, run.id);
 
-      const instructions: Types.RunInstructions = await Pipeline.getRunInstructions('plan');
+      const edited: Types.Ticket = { ...running, title };
 
-      expect({ status, body, prompt }).toEqual({
+      expect({ status, body, instructions }).toEqual({
         status: HttpStatusCodes.OK,
         body: { ...running, title, modified: expect.any(String) },
-        prompt: { task, instructions },
+        instructions: await Pipeline.getInstructions('plan', edited),
       });
     });
 

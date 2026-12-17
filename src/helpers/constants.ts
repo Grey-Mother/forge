@@ -1,5 +1,6 @@
 import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.types';
-import type { ReviewVerdict, AgentStation } from '../servers/tickets/tickets.types';
+import type { ReviewVerdict } from '../servers/tickets/tickets.types';
+import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 
 export const Headers = {
@@ -35,10 +36,10 @@ export const Common = {
   DEGRADED: 'degraded',
   HEALTHY: 'healthy',
   UNHEALTHY: 'unhealthy',
-  // NOTE: bodies not logged: run reports, run prompts and GitHub hook payloads run to megabytes
+  // NOTE: bodies not logged: run reports, run instructions and GitHub hook payloads run to megabytes
   UNLOGGED_BODY_ROUTES: [
     '/v1/tickets/:id/runs/:run_id',
-    '/v1/tickets/:id/runs/:run_id/prompt',
+    '/v1/tickets/:id/runs/:run_id/instructions',
     '/v1/hooks/github',
     // NOTE: a pipeline carries every prompt, tens of KB
     '/v1/pipeline',
@@ -141,14 +142,22 @@ export const Kafka = {
 };
 
 export const Tickets = {
-  // NOTE: the markdown of a plan run's task
-  TITLE_PREFIX: '# ',
-  DOD_HEADING: '## Done when',
-  CHANGES_HEADING: '## Changes requested on the last plan',
-  REVIEW_CHANGES_HEADING: '## Changes requested at code review',
+  // NOTE: how a ticket's values are written into a run's task: its lists, and its task from its changes
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
   NEWLINE: '\n',
+  TAG_SEPARATOR: ', ',
+  // NOTE: what an empty text or list fills in as, so a heading never ends in nothing
+  NONE: '(none)',
+  // NOTE: a decision in {comments}: LIST_ITEM_PREFIX, its comment or NO_COMMENT, then who decided and when between these
+  NO_COMMENT: '(no comment)',
+  // NOTE: percent-encoded in {plan_url}, so a stored url cannot carry a new line or free text into a task
+  WHITESPACE: /\s/g,
+  // NOTE: what starts a comment's later lines, so a comment of several lines stays one list item
+  COMMENT_CONTINUATION: '\n  ',
+  DECIDED_OPEN: ' (',
+  DECIDED_SEPARATOR: ', ',
+  DECIDED_CLOSE: ')',
 };
 
 export const Artifacts = {
@@ -227,19 +236,60 @@ export const Pipelines = {
   CONFIG_ENCODING: 'hex',
   PATH_SEPARATOR: '.',
   PROBLEM_PREFIX: '- ',
-  // NOTE: between an agent's system prompt and its role's brief in a run's instructions
-  BRIEF_SEPARATOR: '\n\n',
-  // NOTE: a placeholder in a brief; forge fills only BRIEF_PLACEHOLDERS, so no other may reach an agent
+  // NOTE: a station's system prompt, the same for every ticket, may not pass this at load
+  MAX_PROMPT_BYTES: 204_800,
+  // NOTE: a placeholder in a text forge fills; each text takes only its own lists below, so no other may reach an agent
   PLACEHOLDER: /\{([A-Za-z0-9_]+)\}/g,
-  BRIEF_PLACEHOLDERS: ['station', 'max_rounds', 'check_count'],
+  // NOTE: of an agent's system prompt and of every brief
+  RUN_PLACEHOLDERS: ['station', 'max_rounds', 'check_count'],
+  // NOTE: of briefs.station only: the blocks forge assembles from the station's agents
+  BLOCK_PLACEHOLDERS: ['worker', 'checks', 'advisors', 'skills'],
+  // NOTE: of a task and its changes
+  TICKET_PLACEHOLDERS: [
+    'key',
+    'title',
+    'description',
+    'dod',
+    'tags',
+    'type',
+    'priority',
+    'risk',
+    'repositories',
+    'plan_url',
+  ],
+  // NOTE: of a task's changes only
+  CHANGES_PLACEHOLDERS: ['comments'],
 } as const;
 
-// NOTE: the station whose latest succeeded output a run of this station starts from
-export const PREVIOUS_STATIONS: Record<Station, AgentStation | undefined> = {
-  intake: undefined,
-  plan: undefined,
-  build: 'plan',
-  review: 'build',
+// NOTE: the tags and separators of the blocks forge puts in a station brief; every sentence is the pipeline file's
+export const Prompts = {
+  // NOTE: between the texts of a block, and between two blocks of a kind
+  SEPARATOR: '\n\n',
+  NEWLINE: '\n',
+  // NOTE: what an empty block leaves behind in a filled station brief, collapsed to SEPARATOR
+  BLANK_RUN: /\n{3,}/g,
+  // NOTE: a block is TAG_OPEN, its tag, its attributes, TAG_CLOSE, its text, TAG_END, its tag, TAG_CLOSE
+  TAG_OPEN: '<',
+  TAG_END: '</',
+  TAG_CLOSE: '>',
+  // NOTE: a check, an advisor and a skill carry their name; an agent's block names the skills it uses
+  NAME_OPEN: ' name="',
+  // NOTE: on a check's or an advisor's tag only: the worker's model is the answer's
+  MODEL_OPEN: ' model="',
+  SKILLS_OPEN: ' skills="',
+  ATTRIBUTE_CLOSE: '"',
+  SKILL_SEPARATOR: ', ',
+  WORKER_TAG: 'worker',
+  CHECK_TAG: 'check',
+  ADVISOR_TAG: 'advisor',
+  SKILL_TAG: 'skill',
+} as const;
+
+// NOTE: the gate whose changes_requested decisions a run of this station gets in its task
+export const CHANGES_GATES: Record<StationKey, GateKind | undefined> = {
+  plan: 'plan_approval',
+  build: 'code_review',
+  review: 'code_review',
   deploy: undefined,
 };
 

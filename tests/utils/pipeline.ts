@@ -1,9 +1,8 @@
-import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
-import { PipelineAgent, PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
-import { Headers, Pipelines } from '../../src/helpers/constants';
+import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
+import { buildInstructions } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
 import githubFake from './github';
@@ -21,7 +20,7 @@ export const ticketInput: Types.CreateTicketInput = {
   dod: ['The flag is removed from the code and the config'],
 };
 
-// NOTE: the task every reported run copies into its output, as the agent does with its prompt's
+// NOTE: the task every reported run copies into its output, as the agent does with its instructions'
 export const runTask: string = '# Remove the legacy checkout flag';
 
 const results: Record<Types.AgentType, Record<string, unknown>> = {
@@ -70,81 +69,14 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
-// NOTE: an agent as a run gets it: its system prompt, then its role's brief with the run's values in it
-function runAgentOf(agent: PipelineAgent, brief: string, values: Types.BriefValues): PipelineAgent {
-  const { name, title, description, model, skills, system_prompt }: PipelineAgent = agent;
-  const filled: string = Object.entries(values).reduce(
-    (text, [key, value]) => text.replaceAll(`{${key}}`, value),
-    brief,
-  );
-
-  const runAgent: PipelineAgent = {
-    name,
-    title,
-    description,
-    ...(model && { model }),
-    skills,
-    system_prompt: `${system_prompt}${Pipelines.BRIEF_SEPARATOR}${filled}`,
-  };
-
-  return runAgent;
-}
-
-// NOTE: mirrors the service's rework rule on purpose, as the integration tests' oracle
-function hasChecks(checksOn: PipelineCheck[]): boolean {
-  const has: boolean = checksOn.length > 0;
-
-  return has;
-}
-
-function hasRework(rounds: number): boolean {
-  const rework: boolean = rounds > Pipelines.SINGLE_ROUND;
-
-  return rework;
-}
-
-function workBriefOf(
-  { work, rework }: PipelineBriefs,
-  checksOn: PipelineCheck[],
-  rounds: number,
-): string {
-  const reworks: boolean = hasChecks(checksOn) && hasRework(rounds);
-  const brief: string = reworks ? `${work}${Pipelines.BRIEF_SEPARATOR}${rework}` : work;
-
-  return brief;
-}
-
-// NOTE: a station of the loaded pipeline as a run's prompt carries it in `instructions`: without the agents that are off
-export async function getRunInstructions(key: StationKey): Promise<Types.RunInstructions> {
+// NOTE: what a run of this station gets for this ticket from the loaded pipeline, after these decisions asked for changes
+export async function getInstructions(
+  key: StationKey,
+  ticket: Types.Ticket,
+  decisions: Types.Gate[] = [],
+): Promise<Types.RunInstructions> {
   const pipeline: Pipeline = await getPipeline();
-  const instructions: Types.RunInstructions = instructionsOf(pipeline, key);
-
-  return instructions;
-}
-
-// NOTE: a station of this pipeline as a run's prompt carries it in `instructions`
-export function instructionsOf(pipeline: Pipeline, key: StationKey): Types.RunInstructions {
-  const { stations, briefs }: Pipeline = pipeline;
-  const [station]: PipelineStation[] = stations.filter((item) => item.key === key);
-  const { max_rounds, work, checks = [], advisors = [] }: PipelineStation = station;
-  const checksOn: PipelineCheck[] = checks.filter(({ enabled }) => enabled);
-  const advisorsOn: PipelineCheck[] = advisors.filter(({ enabled }) => enabled);
-  const workBrief: string = workBriefOf(briefs, checksOn, max_rounds);
-  const values: Types.BriefValues = {
-    station: key,
-    max_rounds: String(max_rounds),
-    check_count: String(checksOn.length),
-  };
-
-  const instructions: Types.RunInstructions = {
-    station: key,
-    max_rounds,
-    work: runAgentOf(work, workBrief, values),
-    ...(checksOn.length && { checks: checksOn.map((c) => runAgentOf(c, briefs.check, values)) }),
-    ...(advisorsOn.length && {
-      advisors: advisorsOn.map((a) => runAgentOf(a, briefs.advise, values)),
-    }),
-  };
+  const instructions: Types.RunInstructions = buildInstructions(pipeline, key, ticket, decisions);
 
   return instructions;
 }

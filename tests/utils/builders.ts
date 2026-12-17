@@ -1,8 +1,12 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
+import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
 import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 
@@ -45,6 +49,13 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       rework: 'Fix what checks find, up to {max_rounds} rounds.',
       check: 'You are one of {check_count} checks at {station}.',
       advise: 'You advise {station}.',
+      station: '# {station}\n\n{worker}\n\n{checks}\n\n{advisors}\n\n{skills}',
+    },
+    tasks: {
+      plan: { task: 'Plan {key}: {title}', changes: 'Asked:\n{comments}' },
+      build: { task: 'Build {key}', changes: 'Fix:\n{comments}' },
+      review: { task: 'Review {key}', changes: 'After a fix:\n{comments}' },
+      deploy: { task: 'Promote {key}.' },
     },
     stations: [
       {
@@ -78,6 +89,52 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   };
 
   return pipeline;
+}
+
+function isPlan({ type }: Artifact): boolean {
+  const plan: boolean = type === 'plan';
+
+  return plan;
+}
+
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values and the decisions are mirrored here
+export function buildInstructions(
+  pipeline: Pipeline,
+  key: StationKey,
+  ticket: Ticket,
+  decisions: Gate[] = [],
+): RunInstructions {
+  const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
+  const { task, changes }: PipelineTask = pipeline.tasks[key];
+  const { model }: PipelineAgent = station.work;
+  const asked: boolean = !isEmpty(decisions) && isString(changes);
+  const wording: string = asked ? `${task}\n\n${changes}` : task;
+  const values: Record<string, string> = {
+    key: ticket.key,
+    title: ticket.title,
+    description: ticket.description || '(none)',
+    dod: ticket.dod.map((item) => `- ${item}`).join('\n') || '(none)',
+    tags: ticket.tags.join(', ') || '(none)',
+    type: ticket.type,
+    priority: ticket.priority ?? '(none)',
+    risk: ticket.risk?.level ?? 'R3',
+    repositories: ticket.repositories.join('\n') || '(none)',
+    plan_url: ticket.artifacts.findLast(isPlan)?.url ?? '(none)',
+    comments: decisions
+      .map(
+        ({ comment = '(no comment)', decided_by, decided }) =>
+          `- ${comment} (${decided_by}, ${decided})`,
+      )
+      .join('\n'),
+  };
+
+  const instructions: RunInstructions = {
+    ...(model && { model }),
+    task: fill(wording, values),
+    system_prompt: toSystemPrompt(pipeline.briefs, station),
+  };
+
+  return instructions;
 }
 
 export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
