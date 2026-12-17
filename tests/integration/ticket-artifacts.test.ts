@@ -589,10 +589,6 @@ describe('Ticket artifact request headers', function () {
     call: (sent: object) => Promise<AxiosResponse<any>>;
   }
 
-  interface HeaderCase extends Endpoint {
-    header: string;
-  }
-
   const endpoints: Endpoint[] = [
     {
       endpoint: 'POST /v1/tickets/:id/artifacts',
@@ -604,38 +600,41 @@ describe('Ticket artifact request headers', function () {
     },
   ];
 
-  const cases: HeaderCase[] = endpoints.flatMap(({ endpoint, call }: Endpoint) =>
-    [Headers.X_REQUEST_ID, Headers.X_USER_ID].map((header: string) => ({ endpoint, call, header })),
-  );
-
   let headers: Record<string, string>;
 
   beforeEach(function () {
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
   });
 
-  it.each(cases)(
-    'should reject $endpoint without $header with 400',
-    async function ({ call, header }) {
-      const { [header]: _missing, ...rest }: Record<string, string> = headers;
+  it.each(endpoints)(
+    'should reject $endpoint without x-request-id with 400',
+    async function ({ call }) {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest }: Record<string, string> = headers;
       const { status, data: body }: AxiosResponse<any> = await call(rest);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers should have required property '${header}'"]` },
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
       });
     },
   );
 
-  it.each(cases)(
-    'should reject $endpoint with an empty $header with 400',
-    async function ({ call, header }) {
-      const sent: Record<string, string> = { ...headers, [header]: Common.EMPTY_STRING };
+  it.each(endpoints)(
+    'should reject $endpoint with an empty x-request-id with 400',
+    async function ({ call }) {
+      const sent: Record<string, string> = {
+        ...headers,
+        [Headers.X_REQUEST_ID]: Common.EMPTY_STRING,
+      };
       const { status, data: body }: AxiosResponse<any> = await call(sent);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers/${header} should NOT be shorter than 1 characters"]` },
+        body: {
+          description: `["headers/${Headers.X_REQUEST_ID} should NOT be shorter than 1 characters"]`,
+        },
       });
     },
   );

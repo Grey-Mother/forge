@@ -4,6 +4,7 @@ import { ArtifactsService } from './artifacts.service';
 import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { ArtifactsModel } from './artifacts.model';
+import { allow } from '../../middlewares/allow';
 import { Middleware, Context } from 'koa';
 import Router from '@koa/router';
 
@@ -13,7 +14,7 @@ export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
   const artifactsController: ArtifactsController = new ArtifactsController(artifactsService);
   const artifactById: Middleware = ArtifactById(artifactsModel);
 
-  router.post('/', validate, (ctx: Context): Promise<void> =>
+  router.post('/', allow('artifacts:write'), validate, (ctx: Context): Promise<void> =>
     artifactsController.createArtifact(ctx),
   );
 
@@ -25,7 +26,7 @@ export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
     artifactsController.getArtifactById(ctx),
   );
 
-  router.delete('/:id', validate, (ctx: Context): Promise<void> =>
+  router.delete('/:id', allow('artifacts:delete'), validate, (ctx: Context): Promise<void> =>
     artifactsController.deleteArtifactById(ctx),
   );
 

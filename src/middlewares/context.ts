@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 export interface RequestContext {
   [Headers.X_REQUEST_ID]?: string;
   [Headers.IDEMPOTENCY_KEY]?: string;
+  // NOTE: set by the identity middleware, never from what the caller sent
   [Headers.X_USER_ID]?: string;
   ticket_id?: string;
   run_id?: string;
@@ -27,12 +28,10 @@ export function context(): Middleware {
     ctx.set(Headers.X_REQUEST_ID, requestId);
 
     const idempotencyKey: string = ctx.get(Headers.IDEMPOTENCY_KEY);
-    const userId: string = ctx.get(Headers.X_USER_ID);
 
     ctx.context = {
       [Headers.X_REQUEST_ID]: requestId,
       ...(isSent(idempotencyKey) && { [Headers.IDEMPOTENCY_KEY]: idempotencyKey }),
-      ...(isSent(userId) && { [Headers.X_USER_ID]: userId }),
     };
 
     await next();

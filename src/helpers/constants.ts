@@ -6,6 +6,7 @@ export const Headers = {
   X_REQUEST_ID: 'x-request-id',
   IDEMPOTENCY_KEY: 'idempotency-key',
   X_USER_ID: 'x-user-id',
+  ORIGIN: 'origin',
   CONTENT_TYPE: 'Content-Type',
   AUTHORIZATION: 'Authorization',
   ACCEPT: 'Accept',
@@ -42,7 +43,13 @@ export const Common = {
     '/v1/hooks/github',
     // NOTE: a pipeline carries every prompt, tens of KB
     '/v1/pipeline',
+    // NOTE: people's names and emails
+    '/v1/users',
+    '/v1/users/me',
+    '/v1/users/:id',
   ],
+  // NOTE: what prometheus-api-metrics answers
+  METRICS_PATHS: ['/metrics', '/metrics.json'],
   JSON_TYPE: 'application/json',
   PROCESS_ERROR_EVENTS: ['unhandledRejection', 'uncaughtException'],
   SHUTDOWN_SIGNALS: ['SIGINT', 'SIGTERM'],
@@ -50,6 +57,10 @@ export const Common = {
   POSTGRES: 'postgres',
   RETRY_DELAY_MS: 100,
   HTTPS_PROTOCOL: 'https:',
+  LOCALHOST: 'localhost',
+  LIST_SEPARATOR: ',',
+  TRUE: 'true',
+  FALSE: 'false',
   // NOTE: Postgres text and jsonb cannot hold U+0000
   NUL: '\u0000',
   // NOTE: the longest delay setTimeout and setInterval keep
@@ -81,6 +92,8 @@ export const EnvDefaults = {
   RUN_RUNNING_TIMEOUT: 3_600_000,
   RUN_MERGE_TIMEOUT: 300_000,
   GITHUB_API_URL: 'https://api.github.com',
+  OIDC_ISSUER_URL: 'https://accounts.google.com',
+  AUTH_DISABLED: false,
 };
 
 // NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
@@ -97,6 +110,14 @@ export const Logs = {
     'request.headers.authorization',
     'request.headers.cookie',
     'request.headers["x-hub-signature-256"]',
+    // NOTE: the signed-in person's email; the request context has their id
+    'request.headers["x-user-id"]',
+    'response.headers["set-cookie"]',
+    // NOTE: the fields of tickets, gates and artifacts that hold a person's email
+    'response.body.user_id',
+    'response.body.decided_by',
+    'response.body.data[*].user_id',
+    'response.body.artifacts[*].user_id',
   ],
   CENSOR: '******',
   // NOTE: probes and browser noise, never logged
@@ -105,6 +126,37 @@ export const Logs = {
   EMPTY_QUERY: /\?$/,
   LEVELS: { ERROR: 'error', INFO: 'info' } as const,
 };
+
+export const Auth = {
+  // NOTE: served by the UI's proxy under PUBLIC_URL, so the cookie belongs to the UI's origin
+  CALLBACK_PATH: '/api/v1/auth/callback',
+  // NOTE: its query carries the one-time code, so it is never logged
+  CALLBACK_ROUTE: '/v1/auth/callback',
+  SCOPE: 'openid email profile',
+  // NOTE: lets a person whose account has no access pick another one
+  PROMPT: 'select_account',
+  CODE_CHALLENGE_METHOD: 'S256',
+  SESSION_COOKIE: 'forge-session',
+  LOGIN_COOKIE: 'forge-login',
+  // NOTE: the browser takes a cookie with this prefix only over https, for this host alone
+  SECURE_PREFIX: '__Host-',
+  SESSION_TTL_MS: 86_400_000,
+  MS_PER_SECOND: 1_000,
+  LOGIN_TTL_MS: 600_000,
+  TOKEN_BYTES: 32,
+  TOKEN_ENCODING: 'base64url',
+  HASH_ALGORITHM: 'sha256',
+  HASH_ENCODING: 'hex',
+  // NOTE: between the values of the login cookie; none of them can contain it
+  SEPARATOR: '.',
+  // NOTE: the query parameter the UI reads to say why a sign-in did not work
+  PROBLEM_PARAMETER: 'signin',
+  // NOTE: who a request acts as with AUTH_DISABLED and no X-User-Id
+  LOCAL_USER: 'local',
+  SAFE_METHODS: ['GET', 'HEAD', 'OPTIONS'],
+  // NOTE: the one read forge-controller and the agent pods make that people make too
+  TICKET_PATH: /^\/v1\/tickets\/[^/]+\/?$/i,
+} as const;
 
 export const Database = {
   // NOTE: bounds the wait for a pool connection, as DATABASE_STATEMENT_TIMEOUT bounds every statement
@@ -141,6 +193,8 @@ export const Kafka = {
 };
 
 export const Tickets = {
+  // NOTE: what a ticket asks the agents to do, which its approval was for
+  WORK_FIELDS: ['title', 'description', 'repositories', 'dod'],
   // NOTE: the markdown of a plan run's task
   TITLE_PREFIX: '# ',
   DOD_HEADING: '## Done when',
@@ -153,7 +207,7 @@ export const Tickets = {
 
 export const Artifacts = {
   MAX_PER_TICKET: 20,
-  // NOTE: marks an artifact or link saved from an agent's run report
+  // NOTE: what agents send as X-User-Id; marks an artifact or link saved from an agent's run report
   AGENT_USER_ID: '*',
 };
 

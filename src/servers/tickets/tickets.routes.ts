@@ -3,6 +3,7 @@ import TicketById from '../../middlewares/ticket-by-id';
 import { paginate } from '../../middlewares/paginate';
 import { validate } from '../../middlewares/swagger';
 import { TicketsService } from './tickets.service';
+import { allow } from '../../middlewares/allow';
 import { Middleware, Context, Next } from 'koa';
 import { TicketsModel } from './tickets.model';
 import Router from '@koa/router';
@@ -15,6 +16,34 @@ async function context(ctx: Context, next: Next): Promise<void> {
   await next();
 }
 
+// NOTE: the agent pod's State API, which takes no session: forge-ui's proxy keeps browsers off it
+export function agentRouter(
+  ticketsModel: TicketsModel,
+  ticketsService: TicketsService,
+): Middleware {
+  const router: Router = new Router({ prefix: '/v1/tickets' });
+  const ticketsController: TicketsController = new TicketsController(ticketsService);
+  const ticketById: Middleware = TicketById(ticketsModel);
+
+  router.get(
+    '/:id/runs/:run_id/prompt',
+    context,
+    validate,
+    ticketById,
+    (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
+  );
+
+  router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
+    ticketsController.reportRun(ctx),
+  );
+
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const routes: Middleware = router.routes() as Middleware;
+
+  return routes;
+}
+
 export function ticketsRouter(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
@@ -23,7 +52,9 @@ export function ticketsRouter(
   const ticketsController: TicketsController = new TicketsController(ticketsService);
   const ticketById: Middleware = TicketById(ticketsModel);
 
-  router.post('/', validate, (ctx: Context): Promise<void> => ticketsController.createTicket(ctx));
+  router.post('/', allow('tickets:write'), validate, (ctx: Context): Promise<void> =>
+    ticketsController.createTicket(ctx),
+  );
 
   router.get('/', validate, paginate, (ctx: Context): Promise<void> =>
     ticketsController.listTickets(ctx),
@@ -33,37 +64,27 @@ export function ticketsRouter(
     ticketsController.getTicketById(ctx),
   );
 
-  router.patch('/:id', context, validate, (ctx: Context): Promise<void> =>
+  router.patch('/:id', context, allow('tickets:write'), validate, (ctx: Context): Promise<void> =>
     ticketsController.updateTicket(ctx),
   );
 
-  router.delete('/:id', validate, (ctx: Context): Promise<void> =>
+  router.delete('/:id', allow('tickets:delete'), validate, (ctx: Context): Promise<void> =>
     ticketsController.deleteTicketById(ctx),
   );
 
-  router.post('/:id/artifacts', validate, (ctx: Context): Promise<void> =>
+  router.post('/:id/artifacts', allow('artifacts:write'), validate, (ctx: Context): Promise<void> =>
     ticketsController.attachArtifact(ctx),
   );
 
-  router.delete('/:id/artifacts/:artifact_id', validate, (ctx: Context): Promise<void> =>
-    ticketsController.detachArtifact(ctx),
-  );
-
-  // NOTE: the agent pod's State API
-  router.get(
-    '/:id/runs/:run_id/prompt',
-    context,
+  router.delete(
+    '/:id/artifacts/:artifact_id',
+    allow('artifacts:write'),
     validate,
-    ticketById,
-    (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
+    (ctx: Context): Promise<void> => ticketsController.detachArtifact(ctx),
   );
 
   router.get('/:id/runs/:run_id', context, validate, ticketById, (ctx: Context): Promise<void> =>
     ticketsController.getRun(ctx),
-  );
-
-  router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
-    ticketsController.reportRun(ctx),
   );
 
   // NOTE: @koa/router's composed middleware type does not match koa's Middleware context

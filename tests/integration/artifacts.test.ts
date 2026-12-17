@@ -662,10 +662,6 @@ describe('Artifact request headers', function () {
     call: (sent: object) => Promise<AxiosResponse<any>>;
   }
 
-  interface HeaderCase extends Endpoint {
-    header: string;
-  }
-
   const endpoints: Endpoint[] = [
     {
       endpoint: 'POST /v1/artifacts',
@@ -683,31 +679,34 @@ describe('Artifact request headers', function () {
     },
   ];
 
-  const cases: HeaderCase[] = endpoints.flatMap(({ endpoint, call }: Endpoint) =>
-    [Headers.X_REQUEST_ID, Headers.X_USER_ID].map((header: string) => ({ endpoint, call, header })),
-  );
-
-  it.each(cases)(
-    'should reject $endpoint without $header with 400',
-    async function ({ call, header }) {
-      const { [header]: _missing, ...rest }: Record<string, string> = headers;
+  it.each(endpoints)(
+    'should reject $endpoint without x-request-id with 400',
+    async function ({ call }) {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest }: Record<string, string> = headers;
       const { status, data: body } = await call(rest);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers should have required property '${header}'"]` },
+        body: {
+          description: `["headers should have required property '${Headers.X_REQUEST_ID}'"]`,
+        },
       });
     },
   );
 
-  it.each(cases)(
-    'should reject $endpoint with an empty $header with 400',
-    async function ({ call, header }) {
-      const { status, data: body } = await call({ ...headers, [header]: Common.EMPTY_STRING });
+  it.each(endpoints)(
+    'should reject $endpoint with an empty x-request-id with 400',
+    async function ({ call }) {
+      const { status, data: body } = await call({
+        ...headers,
+        [Headers.X_REQUEST_ID]: Common.EMPTY_STRING,
+      });
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: `["headers/${header} should NOT be shorter than 1 characters"]` },
+        body: {
+          description: `["headers/${Headers.X_REQUEST_ID} should NOT be shorter than 1 characters"]`,
+        },
       });
     },
   );

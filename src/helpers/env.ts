@@ -1,5 +1,6 @@
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
 import { EnvDefaults, EnvBounds, LogLevels, Common, Kafka } from './constants';
+import { isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -43,14 +44,64 @@ function isLocal(): boolean {
   return isLocalCluster;
 }
 
-// NOTE: forge sends the App's tokens here, so only the local fake may be plain http
-const githubApiUrl = makeValidator<string>((input: string): string => {
+// NOTE: forge sends secrets here, so only a local fake may be plain http
+const secureUrl = makeValidator<string>((input: string): string => {
   const { protocol }: URL = new URL(input);
 
   if (!isHttps(protocol) && !isLocal()) throw new Error(`Expected an https URL, got "${input}"`);
 
   return input;
 });
+
+// NOTE: the address people open: https, so the session cookie is never sent in the clear
+const publicUrl = makeValidator<string>((input: string): string => {
+  const { protocol, hostname, origin }: URL = new URL(input);
+  const isThisMachine: boolean = hostname === Common.LOCALHOST;
+
+  if (!isHttps(protocol) && !isLocal() && !isThisMachine)
+    throw new Error(`Expected an https URL, got "${input}"`);
+
+  return origin;
+});
+
+const emails = makeValidator<string[]>((input: string): string[] => {
+  const list: string[] = input
+    .split(Common.LIST_SEPARATOR)
+    .map((email) => email.trim().toLowerCase())
+    .filter(isSent);
+
+  const isValid: boolean = !isEmpty(list) && list.every((email) => /^[^\s@]+@[^\s@]+$/.test(email));
+
+  if (!isValid) throw new Error(`Expected emails separated by commas, got "${input}"`);
+
+  return list;
+});
+
+// NOTE: without sign-in anyone who reaches forge is an admin, so only a local run may turn it off
+const authDisabled = makeValidator<boolean>((input: string): boolean => {
+  const isDisabled: boolean = input === Common.TRUE;
+
+  if (!isDisabled && input !== Common.FALSE)
+    throw new Error(`Expected true or false, got "${input}"`);
+
+  if (isDisabled && !isLocal()) throw new Error('Expected false, as CLUSTER is not local');
+
+  return isDisabled;
+});
+
+// NOTE: only "true" counts, so any other value keeps the sign-in settings required
+function isAuthDisabled(): boolean {
+  const isDisabled: boolean = process.env.AUTH_DISABLED === Common.TRUE;
+
+  return isDisabled;
+}
+
+// NOTE: required, unless sign-in is off and nothing reads it
+function forSignIn<T>(unused: T): { default?: T } {
+  const spec: { default?: T } = isAuthDisabled() ? { default: unused } : {};
+
+  return spec;
+}
 
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
 const env = cleanEnv(process.env, {
@@ -81,11 +132,19 @@ const env = cleanEnv(process.env, {
   GITHUB_APP_ID: str(),
   GITHUB_ORG: str(),
   GITHUB_APP_PRIVATE_KEY: str(),
-  GITHUB_API_URL: githubApiUrl({ default: EnvDefaults.GITHUB_API_URL }),
+  GITHUB_API_URL: secureUrl({ default: EnvDefaults.GITHUB_API_URL }),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
+  PUBLIC_URL: publicUrl(forSignIn(Common.EMPTY_STRING)),
+  OIDC_ISSUER_URL: secureUrl({ default: EnvDefaults.OIDC_ISSUER_URL }),
+  OIDC_CLIENT_ID: str(forSignIn(Common.EMPTY_STRING)),
+  OIDC_CLIENT_SECRET: str(forSignIn(Common.EMPTY_STRING)),
+  // NOTE: always active admins: the first ones, and the way back in if no other is left
+  ADMIN_EMAILS: emails(forSignIn<string[]>([])),
+  // NOTE: every request is then an admin, named by X-User-Id
+  AUTH_DISABLED: authDisabled({ default: EnvDefaults.AUTH_DISABLED }),
 });
 
 export { env };

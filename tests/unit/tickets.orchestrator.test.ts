@@ -116,7 +116,12 @@ describe('TicketsOrchestrator', function () {
 
   // NOTE: the request of a run's pod, or of the person who creates a ticket
   function requestFor(ticketId: string = randomUUID(), runId: string = randomUUID()): Context {
-    const ctx = { context, params: { id: ticketId, run_id: runId }, get: () => userId };
+    const ctx = {
+      context,
+      params: { id: ticketId, run_id: runId },
+      state: { user: { role: 'approver' } },
+      get: () => userId,
+    };
 
     return ctx as unknown as Context;
   }

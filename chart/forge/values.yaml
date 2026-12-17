@@ -7,6 +7,7 @@
 #   - The Kafka topic named in kafka.stationRequestedTopic. Forge does not create it and does not
 #     start without it.
 #   - The GitHub App's Secret in the release's namespace (see github.appSecret).
+#   - The sign-in settings' Secret in the release's namespace (see auth.secret).
 
 # Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
@@ -102,9 +103,18 @@ github:
   # https://api.github.com, or https://<host>/api/v3 for GitHub Enterprise.
   apiUrl: https://api.github.com
 
+# How people sign in: an OpenID Connect client of your identity provider, e.g. Google Workspace.
+auth:
+  # Secret, in the release's namespace, with keys client-id and client-secret, the provider's client;
+  # public-url, the address people open forge-ui at (https, or http://localhost:<port> for a
+  # port-forward); and admin-emails, the emails of the people who are always admins, separated by
+  # commas. The pods do not start without it.
+  secret: forge-auth
+  issuerUrl: https://accounts.google.com
+
 # Exposes only the GitHub webhook, POST /v1/hooks/github, so GitHub can tell Forge a pull request
-# was merged. Every other route stays inside the cluster: the API trusts X-User-Id and the run
-# routes have no auth. Without it, Forge still merges R0 tickets and approved code reviews itself;
+# was merged. Every other route stays inside the cluster: people reach the API through forge-ui, and
+# the run routes have no auth. Without it, Forge still merges R0 tickets and approved code reviews itself;
 # only pull requests merged by hand on GitHub go unseen.
 ingress:
   enabled: false
@@ -117,8 +127,8 @@ ingress:
   # Kubernetes Ingress tls entries, e.g. [{ hosts: [forge.example.com], secretName: forge-tls }].
   tls: []
 
-# A NetworkPolicy that lets into Forge's port only the peers below. Forge's API trusts X-User-Id
-# and its run routes have no auth, so anything that reaches the port can act as anyone. Works only
+# A NetworkPolicy that lets into Forge's port only the peers below. Forge's run
+# routes have no auth, so anything that reaches the port can read a run's prompt and report on it. Works only
 # with a network plugin (CNI) that enforces NetworkPolicy; the others ignore it. Most still let the
 # kubelet's probes through, but not all: check yours.
 # Each peer is a namespaceSelector and a podSelector. An empty namespaceSelector means the
@@ -132,6 +142,12 @@ networkPolicy:
     namespaceSelector: {}
     podSelector:
       matchLabels: { app.kubernetes.io/name: agent }
+  # forge-controller, which reads a ticket before it starts an agent Job. The default matches its
+  # chart's pods in the release's namespace. To drop this peer, set its podSelector to null.
+  controller:
+    namespaceSelector: {}
+    podSelector:
+      matchLabels: { app.kubernetes.io/name: forge-controller }
   # forge-ui's nginx, which sends the UI's API calls to Forge. Empty by default: enabling the
   # policy cuts the UI off until this is set. For example:
   #   podSelector: { matchLabels: { app.kubernetes.io/name: forge-ui } }
