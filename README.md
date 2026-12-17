@@ -71,7 +71,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
 - **Created by:** `user_id` is who created the ticket. It comes from the required `X-User-Id` header, not
   from the body, and never changes. A ticket is not assigned to anyone: agents do the work, and people
-  only decide its gates (`decided_by`).
+  decide its gates (`decided_by`).
 - **Headers:** every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
   included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts

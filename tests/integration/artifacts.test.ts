@@ -248,7 +248,7 @@ describe('GET /v1/artifacts', function () {
   let seeded: Artifact[];
   let userId: string;
 
-  // NOTE: the table holds artifacts of other tests, so the lists are narrowed to this run's owner
+  // NOTE: the table holds artifacts of other tests, so the lists are narrowed to this run's user
   const listArtifacts = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listArtifacts({ user_id: userId, ...params }, headers);
 

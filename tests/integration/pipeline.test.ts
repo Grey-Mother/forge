@@ -66,7 +66,7 @@ describe('GET /v1/pipeline', function () {
 describe("A ticket's pipeline copy", function () {
   let loaded: Pipeline;
 
-  // NOTE: the ticket as the list answers it to its owner, who has this one ticket
+  // NOTE: the ticket as the list answers it to its creator, who has this one ticket
   async function listOf(ticket: Ticket): Promise<AxiosResponse<TicketList>> {
     const response: AxiosResponse<TicketList> = await API.listTickets(
       { user_id: ticket.user_id },
