@@ -27,7 +27,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts, keeping its runs' cost records; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `system_prompt`, who the agent is, from the ticket's pipeline; `task`, what to do in this run, from the pipeline's task wording and the ticket; and `model`, when the pipeline sets one (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model`, when the pipeline sets one; `task`, what to do in this run, from the pipeline's task wording and the ticket; and `system_prompt`, who the agent is, from the ticket's pipeline (agent pod)
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
@@ -217,13 +217,13 @@ nothing waits) is refused with `409` and changes nothing.
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run:
 
-- `GET .../runs/:run_id/instructions` answers `{ model, system_prompt, task }`. `system_prompt` is
+- `GET .../runs/:run_id/instructions` answers `{ model, task, system_prompt }`, in that order. `system_prompt` is
   who the agent is, from the ticket's pipeline alone; `task` is what to do in this run, from the
   pipeline's task wording and the ticket; `model` is the model of the station's worker, or the
   pipeline's default, and is left out when neither is set (see
   [Pipeline config](#pipeline-config)). `context` is declared in the contract and not sent yet.
   Forge passes no earlier run's output: the agent reads the ticket for its repositories, pull
-  requests and artifacts, and opens the plan from the plan artifact's URL. A run that ended, or a
+  requests and artifacts, and opens the plan from the URL its task names. A run that ended, or a
   run of a done or cancelled ticket, is `404`, and so is a run of a ticket whose pipeline has no
   task for the run's station (one created before pipelines had `tasks`); forge logs that one.
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
@@ -406,17 +406,18 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   with a `task` and an optional `changes`. `task` in the answer is the entry's `task`, filled from
   the ticket as it is when the instructions are asked for, so a retry after an edit sees the edit:
 
-  | Placeholder      | Filled with                                                           |
-  | ---------------- | --------------------------------------------------------------------- |
-  | `{key}`          | The ticket's key, e.g. `GM-042`                                       |
-  | `{title}`        | As stored                                                             |
-  | `{description}`  | As stored                                                             |
-  | `{dod}`          | One `- ` line per item                                                |
-  | `{tags}`         | Comma-separated                                                       |
-  | `{type}`         | As stored                                                             |
-  | `{priority}`     | As stored                                                             |
-  | `{risk}`         | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it |
-  | `{repositories}` | One `owner/name` per line                                             |
+  | Placeholder      | Filled with                                                              |
+  | ---------------- | ------------------------------------------------------------------------ |
+  | `{key}`          | The ticket's key, e.g. `GM-042`                                          |
+  | `{title}`        | As stored                                                                |
+  | `{description}`  | As stored                                                                |
+  | `{dod}`          | One `- ` line per item                                                   |
+  | `{tags}`         | Comma-separated                                                          |
+  | `{type}`         | As stored                                                                |
+  | `{priority}`     | As stored                                                                |
+  | `{risk}`         | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it    |
+  | `{repositories}` | One `owner/name` per line                                                |
+  | `{plan_url}`     | The `url` of the ticket's artifact of type `plan`, the one attached last |
 
   The values go in as plain text, with nothing around them: the task is the message where the
   agent expects the ticket. An empty text or list fills in as `(none)`.
@@ -433,8 +434,10 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   ```
 
   The default plan task names no repositories: the plan agent finds them and sets the ticket's
-  `repositories`, which the build task lists. Forge passes no plan text: the build task sends the
-  agent to the plan artifact on the ticket.
+  `repositories`, which the build task lists. Forge passes no plan text: the build and review
+  tasks name the ticket by `{key}` and the plan by `{plan_url}`, so the checks, which are handed
+  the task, get both too. A task is not capped, since every comment is sent: forge logs a warning
+  for one over 200 KB and still answers.
 
 - **A run's model.** `model` in the answer is the `model` of the station's worker, or
   `defaults.model`, and is left out when neither is set. The chart's pipeline sets
