@@ -3,8 +3,8 @@ import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifact
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PipelineAgent, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
+import { Pipelines, GitHub } from '../../helpers/constants';
 import { RequestContext } from '../../middlewares/context';
-import type { Pipelines } from '../../helpers/constants';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -214,7 +214,7 @@ export const createTicketSchema = ticketSchema
     project_id: true,
   })
   .partial()
-  .required({ title: true, description: true, origin: true, repositories: true, dod: true })
+  .required({ title: true, description: true, origin: true, dod: true })
   .extend({ status: z.enum(CREATE_STATUSES).optional() });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
@@ -333,6 +333,19 @@ export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
 export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
   .loose();
+
+// NOTE: the part of a plan run's output forge reads: the build run may change those with access write
+export const planOutputSchema = z
+  .object({
+    result: z
+      .object({
+        repos: z.array(z.object({ repo: z.string().regex(GitHub.REPO_NAME), access: z.string() })),
+      })
+      .loose(),
+  })
+  .loose();
+
+export type PlanOutput = z.infer<typeof planOutputSchema>;
 
 // NOTE: a pull request a build run opened, as its output lists it
 export const reportedPullRequestSchema = z.object({
@@ -551,6 +564,7 @@ export interface CheckedReport {
   report: RunReport;
   verdicts?: ReviewVerdict[];
   pullRequests?: ReportedPullRequest[];
+  repositories?: string[];
   risk?: Risk;
 }
 

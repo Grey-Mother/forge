@@ -60,16 +60,22 @@ A check that returns `false` or throws counts as `unhealthy`. To add a dependenc
 The contract lives in `src/docs/swagger.yaml` (`Ticket`, `CreateTicket`, `StationRecord`) and is
 mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 
-- **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, `origin`, at
-  least one repository and at least one `dod` item are required; a miss is a `400` and nothing is
-  saved. A ticket is saved as `ready` at the `intake` station, stamped with the loaded pipeline
+- **Submit:** the request schema is the intake gate. `title`, a non-empty `description`, `origin` and
+  at least one `dod` item are required; a miss is a `400` and nothing is saved. `repositories` is
+  optional: see Repositories. A ticket is saved as `ready` at the `intake` station, stamped with the loaded pipeline
   (`pipeline` in the response; see [Pipeline config](#pipeline-config)), and with
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
-  already shows the ticket `in_progress` at `plan` (`build` for `R0`) with one `requested` run.
+  already shows the ticket `in_progress` at `plan` (`build` for an `R0` ticket sent with
+  `repositories`) with one `requested` run.
   With `status: ready` it is saved to the backlog instead: `ready` at `intake`, with no run, until
   `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
-- **Owner:** `user_id` comes from the required `X-User-Id` header, not from the body.
-- **Headers:** every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
+- **Repositories:** the ones a build run may open pull requests in. The plan run names them: when it
+  succeeds, the `result.repos` with `access: write` replace the ticket's `repositories`, before the
+  ticket moves. A plan that names none leaves them as they are. A ticket without any is always
+  planned, on `R0` too, since nothing else can name them.
+- **Owner:** `user_id` comes from the `X-User-Id` header, not from the body. A submit without the
+  header is saved as `anonymous`.
+- **Headers:** apart from that, every ticket request needs a non-empty `X-Request-Id` and `X-User-Id`, `GET /v1/tickets/:id`
   included. `X-User-Id` is any non-empty string; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
   attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
@@ -132,7 +138,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
 | When                                              | Then                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Created, or a backlog ticket started              | Request plan; `R0` skips plan and requests build                         |
+| Created, or a backlog ticket started              | Request plan; `R0` with `repositories` requests build instead            |
 | Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
 | Build succeeded                                   | Request review                                                           |
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
@@ -165,14 +171,14 @@ stateDiagram-v2
 
     backlog: intake · ready<br/>saved with status ready
 
-    [*] --> plan: created, R1 to R3 or no risk
-    [*] --> build: created, R0
+    [*] --> plan: created, R1 to R3, no risk or no repositories
+    [*] --> build: created, R0 with repositories
     [*] --> backlog: created, status ready
-    backlog --> plan: started, R1 to R3 or no risk
-    backlog --> build: started, R0
+    backlog --> plan: started, R1 to R3, no risk or no repositories
+    backlog --> build: started, R0 with repositories
 
     plan --> planGate: succeeded, R2 R3 or no risk
-    plan --> build: succeeded, R1
+    plan --> build: succeeded, R0 R1
     plan --> plan: first miss, retry
     plan --> failed: second miss, agent failed
     plan --> person: second miss, incomplete or timeout

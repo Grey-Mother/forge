@@ -139,6 +139,8 @@ export const Kafka = {
 };
 
 export const Tickets = {
+  // NOTE: the user_id of a ticket created without X-User-Id; forge-ui sends the same word
+  NO_USER_ID: 'anonymous',
   // NOTE: the markdown of a plan run's task
   TITLE_PREFIX: '# ',
   DOD_HEADING: '## Done when',
@@ -261,6 +263,8 @@ export const GitHub = {
   PEM_PREFIX: '-----BEGIN',
   KEY_ENCODING: 'base64',
   REPO_SEPARATOR: '/',
+  // NOTE: owner/name, as CreateTicket in swagger.yaml takes it
+  REPO_NAME: /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/,
   // NOTE: joins a repo and a number into a pull request's key, e.g. owner/repo#12
   PULL_KEY_SEPARATOR: '#',
   TRAILING_SLASHES: /\/+$/,

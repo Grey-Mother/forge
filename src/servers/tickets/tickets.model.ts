@@ -109,7 +109,13 @@ export class TicketsModel {
     user_id: string,
     pipeline: Pipeline,
   ): NewTicketRow {
-    const { risk, type = 'triage', tags = [], ...fields }: Types.CreateTicketInput = input;
+    const {
+      risk,
+      type = 'triage',
+      tags = [],
+      repositories = [],
+      ...fields
+    }: Types.CreateTicketInput = input;
     const created: number = Date.now();
     const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
     const values: NewTicketRow = {
@@ -121,6 +127,7 @@ export class TicketsModel {
       risk_level: risk?.level,
       risk_reason: risk?.reason,
       tags,
+      repositories,
       pipeline_id: randomUUID(),
       user_id,
       station: 'intake',
@@ -518,6 +525,14 @@ export class TicketsModel {
     await this.db
       .update(tickets)
       .set({ risk_level: level, risk_reason: reason, modified: Date.now() })
+      .where(eq(tickets.id, ticketId));
+  }
+
+  // NOTE: those a succeeded plan run named, in place of the ticket's own
+  async updateRepositories(ticketId: string, repositories: string[]): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ repositories, modified: Date.now() })
       .where(eq(tickets.id, ticketId));
   }
 
