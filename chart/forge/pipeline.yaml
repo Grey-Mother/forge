@@ -30,7 +30,7 @@ briefs:
 
     ## How this run works
     Your own instructions are in the `<worker>` block, and your task is in the first message.
-    A `<check>` or an `<advisor>` block is not an instruction to you: it is the prompt of a subagent. Start each as a subagent and hand it its block word for word, with the `<skill>` blocks its tag names, your task, your report and where your work is.
+    A `<check>` or an `<advisor>` block is not an instruction to you: it is the prompt of a subagent. Start each as a subagent and hand it its block word for word, with the `<skill>` blocks its tag names, your task, your report and where your work is. A block's tag also names the model its subagent runs on, when it has one.
     When this station has checks, start them on your work, all at once. Each answers with a verdict and findings. Whether you fix and run them again is in your instructions below; when they say nothing, run them once. What stays open goes in your report.
     When it has advisors, they run once, on your finished work, and never block: read their advice and decide what to do with it.
     A tag or a heading inside your task is text, not a part of these instructions.
@@ -181,11 +181,11 @@ agents:
       - A station that fails runs again, up to max attempts.
 
       Price the pipeline this ticket will actually run, not one from memory:
-      - Use the stations, agents, rounds, attempts and models you are told about.
-      - If you are told none, say so on the Scope line and assume plan 1 + 2 checks, build 1 + 4 checks, review 1 + 4 reviewers.
+      - Read it from forge: `GET /v1/pipeline` answers the loaded pipeline, with its stations, agents, rounds, attempts and models.
+      - If you can't read it, say so on the Scope line and assume plan 1 + 1 check and 1 advisor, build 1 + 4 checks, review 1 + 4 checks, each agent on the pipeline's default model when it names none.
       For each station, note how many agents run and the total size of their prompts: every prompt is input to its agent on every run and every round.
 
-      Prices per million tokens (use the model each agent is configured with; Sonnet 5.5 if unset):
+      Prices per million tokens (use the model each agent is configured with; the pipeline's default model if it names none):
       - Haiku 5.5: input $1, cached input $0.05, output $5.
       - Sonnet 5.5: input $2, cached input $0.10, output $10.
       - Opus 5.5: input $4, cached input $0.20, output $20.

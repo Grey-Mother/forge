@@ -151,6 +151,8 @@ export const Tickets = {
   NONE: '(none)',
   // NOTE: a decision in {comments}: LIST_ITEM_PREFIX, its comment or NO_COMMENT, then who decided and when between these
   NO_COMMENT: '(no comment)',
+  // NOTE: percent-encoded in {plan_url}, so a stored url cannot carry a new line or free text into a task
+  WHITESPACE: /\s/g,
   // NOTE: what starts a comment's later lines, so a comment of several lines stays one list item
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
@@ -272,6 +274,8 @@ export const Prompts = {
   TAG_CLOSE: '>',
   // NOTE: a check, an advisor and a skill carry their name; an agent's block names the skills it uses
   NAME_OPEN: ' name="',
+  // NOTE: on a check's or an advisor's tag only: the worker's model is the answer's
+  MODEL_OPEN: ' model="',
   SKILLS_OPEN: ' skills="',
   ATTRIBUTE_CLOSE: '"',
   SKILL_SEPARATOR: ', ',

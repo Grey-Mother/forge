@@ -112,6 +112,13 @@ export interface PipelineCheck extends PipelineAgent {
   enabled: boolean;
 }
 
+// NOTE: what the opening tag of a block in a run's system prompt may carry
+export interface BlockAttributes {
+  name?: string;
+  model?: string;
+  skills?: string[];
+}
+
 export interface PipelineStation {
   key: StationKey;
   max_rounds: number;

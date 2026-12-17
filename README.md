@@ -374,13 +374,13 @@ from the risk levels `R0` to `R3` and the free-text `title`.
                <the rework brief>
                </worker>
 
-  {checks}     <check name="…" skills="…">
+  {checks}     <check name="…" model="…" skills="…">
                <its system_prompt>
 
                <the check brief>
                </check>
 
-  {advisors}   <advisor name="…" skills="…">
+  {advisors}   <advisor name="…" model="…" skills="…">
                <its system_prompt>
 
                <the advise brief>
@@ -397,7 +397,9 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   empty block leaves no gap and the prompt does not end in blank lines (the same goes for such a
   run inside an agent's own text). `{skills}`
   holds each skill those agents name, once, in name order. A block's tag names the skills its
-  agent uses, and has no `skills` when it uses none. The worker starts each check and advisor as
+  agent uses, and has no `skills` when it uses none. A check's or an advisor's tag also names
+  the model it runs on, after its name, when it has one (its own or `defaults.model`); the
+  worker's tag does not, since its model is the answer's `model`. The worker starts each check and advisor as
   its own subagent and hands it its block, as the template tells it to; the rounds are the
   worker's to keep, not forge's. Headings inside an agent's own text are left as they are: the
   blocks, not the heading levels, mark where a part starts and ends.
@@ -406,18 +408,18 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   with a `task` and an optional `changes`. `task` in the answer is the entry's `task`, filled from
   the ticket as it is when the instructions are asked for, so a retry after an edit sees the edit:
 
-  | Placeholder      | Filled with                                                              |
-  | ---------------- | ------------------------------------------------------------------------ |
-  | `{key}`          | The ticket's key, e.g. `GM-042`                                          |
-  | `{title}`        | As stored                                                                |
-  | `{description}`  | As stored                                                                |
-  | `{dod}`          | One `- ` line per item                                                   |
-  | `{tags}`         | Comma-separated                                                          |
-  | `{type}`         | As stored                                                                |
-  | `{priority}`     | As stored                                                                |
-  | `{risk}`         | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it    |
-  | `{repositories}` | One `owner/name` per line                                                |
-  | `{plan_url}`     | The `url` of the ticket's artifact of type `plan`, the one attached last |
+  | Placeholder      | Filled with                                                                                              |
+  | ---------------- | -------------------------------------------------------------------------------------------------------- |
+  | `{key}`          | The ticket's key, e.g. `GM-042`                                                                          |
+  | `{title}`        | As stored                                                                                                |
+  | `{description}`  | As stored                                                                                                |
+  | `{dod}`          | One `- ` line per item                                                                                   |
+  | `{tags}`         | Comma-separated                                                                                          |
+  | `{type}`         | As stored                                                                                                |
+  | `{priority}`     | As stored                                                                                                |
+  | `{risk}`         | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it                                    |
+  | `{repositories}` | One `owner/name` per line                                                                                |
+  | `{plan_url}`     | The `url` of the ticket's artifact of type `plan`, the one attached last, its whitespace percent-encoded |
 
   The values go in as plain text, with nothing around them: the task is the message where the
   agent expects the ticket. An empty text or list fills in as `(none)`.
@@ -436,7 +438,9 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   The default plan task names no repositories: the plan agent finds them and sets the ticket's
   `repositories`, which the build task lists. Forge passes no plan text: the build and review
   tasks name the ticket by `{key}` and the plan by `{plan_url}`, so the checks, which are handed
-  the task, get both too. A task is not capped, since every comment is sent: forge logs a warning
+  the task, get both too. A build or a review run of a
+  ticket whose risk does not skip plan, and which has no plan artifact, still gets its task, and
+  forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
   for one over 200 KB and still answers.
 
 - **A run's model.** `model` in the answer is the `model` of the station's worker, or

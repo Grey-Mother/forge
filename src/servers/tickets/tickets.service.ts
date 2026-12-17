@@ -65,6 +65,7 @@ export class TicketsService {
     const task: string = await this.getTask(ticket, station.key, entry);
 
     this.warnOversized(ctx.context, ticket, run, task);
+    this.warnPlanless(ctx.context, ticket, run, pipeline);
 
     const context: Types.RunContext | undefined = this.getContext();
     const instructions: Types.RunInstructions = {
@@ -423,9 +424,30 @@ export class TicketsService {
       this.isPlanArtifact(artifact),
     );
 
-    const url: string = plan?.url ?? Constants.Tickets.NONE;
+    const url: string = plan
+      ? plan.url.replace(Constants.Tickets.WHITESPACE, (space: string) => encodeURIComponent(space))
+      : Constants.Tickets.NONE;
 
     return url;
+  }
+
+  // NOTE: a build or a review of a ticket whose risk does not skip plan follows a plan: without one it still gets its task, and the gap is logged
+  private warnPlanless(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.StationRecord,
+    pipeline: Pipeline,
+  ): void {
+    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
+    const followsPlan: boolean = this.isBuild(run.name) || this.isReview(run.name);
+    const hasPlan: boolean = ticket.artifacts.some((artifact) => this.isPlanArtifact(artifact));
+
+    if (!followsPlan || skipPlan || hasPlan) return;
+
+    logger.warn(
+      { ...this.logFields(context, ticket), run_id: run.id, station: run.name },
+      'A run follows a plan, and its ticket has no plan artifact',
+    );
   }
 
   private isPlanArtifact({ type }: Artifact): boolean {

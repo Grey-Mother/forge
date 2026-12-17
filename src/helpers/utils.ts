@@ -1,5 +1,5 @@
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
-import { PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
+import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
@@ -161,40 +161,45 @@ function hasRework(maxRounds: number): boolean {
   return rework;
 }
 
-// NOTE: a block's tag carries its name and the skills its agent uses, when it has them
-function toBlock(tag: string, text: string, name?: string, skills: string[] = []): string {
+// NOTE: a block's tag carries its name, its model and the skills its agent uses, when it has them
+function toBlock(tag: string, text: string, attributes: BlockAttributes = {}): string {
+  const { name, model, skills = [] }: BlockAttributes = attributes;
   const named: string = name
     ? `${Prompts.NAME_OPEN}${name}${Prompts.ATTRIBUTE_CLOSE}`
+    : Common.EMPTY_STRING;
+
+  const modelled: string = model
+    ? `${Prompts.MODEL_OPEN}${model}${Prompts.ATTRIBUTE_CLOSE}`
     : Common.EMPTY_STRING;
 
   const skilled: string = isEmpty(skills)
     ? Common.EMPTY_STRING
     : `${Prompts.SKILLS_OPEN}${skills.join(Prompts.SKILL_SEPARATOR)}${Prompts.ATTRIBUTE_CLOSE}`;
 
-  const open: string = `${Prompts.TAG_OPEN}${tag}${named}${skilled}${Prompts.TAG_CLOSE}`;
+  const open: string = `${Prompts.TAG_OPEN}${tag}${named}${modelled}${skilled}${Prompts.TAG_CLOSE}`;
   const close: string = `${Prompts.TAG_END}${tag}${Prompts.TAG_CLOSE}`;
   const block: string = [open, text, close].join(Prompts.NEWLINE);
 
   return block;
 }
 
-// NOTE: the agent's own system prompt, then its role's briefs; the worker's block has no name
+// NOTE: the agent's own system prompt, then its role's briefs; the worker's block has no name and no model, which is the answer's
 function toAgentBlock(
   tag: string,
   agent: PipelineAgent,
   briefs: string[],
   run: RunValues,
-  name?: string,
+  attributes: BlockAttributes = {},
 ): string {
   const skills: string[] = agent.skills.map((skill) => skill.name);
   const texts: string[] = [agent.system_prompt, ...briefs].map((text) => fill(text, run));
   const text: string = texts.join(Prompts.SEPARATOR);
-  const block: string = toBlock(tag, text, name, skills);
+  const block: string = toBlock(tag, text, { ...attributes, skills });
 
   return block;
 }
 
-// NOTE: one block per agent, each a prompt a subagent gets whole; an empty text when none is on
+// NOTE: one block per agent, each a prompt a subagent gets whole, its tag naming the model it runs on; an empty text when none is on
 function toAgentBlocks(
   tag: string,
   agents: PipelineCheck[],
@@ -202,7 +207,7 @@ function toAgentBlocks(
   run: RunValues,
 ): string {
   const blocks: string[] = agents.map((agent) =>
-    toAgentBlock(tag, agent, [brief], run, agent.name),
+    toAgentBlock(tag, agent, [brief], run, { name: agent.name, model: agent.model }),
   );
 
   const text: string = blocks.join(Prompts.SEPARATOR);
@@ -220,7 +225,7 @@ function toSkillBlocks(agents: PipelineAgent[]): string {
   );
 
   const blocks: string[] = skills.map(({ name, content }) =>
-    toBlock(Prompts.SKILL_TAG, content, name),
+    toBlock(Prompts.SKILL_TAG, content, { name }),
   );
 
   const text: string = blocks.join(Prompts.SEPARATOR);
