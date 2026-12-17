@@ -151,6 +151,7 @@ export const ticketSchema = z
     pull_requests: z.array(ticketPullRequestSchema),
     artifacts: z.array(artifactSummarySchema),
     gate: openGateSchema.optional(),
+    gates: z.array(gateSchema),
     auto_approve: z.boolean(),
     rank: z.number(),
     cost_usd: z.number(),
@@ -161,14 +162,19 @@ export const ticketSchema = z
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
-// NOTE: a ticket as the list returns it, without its station records and its artifacts
-export const ticketSummarySchema = ticketSchema.omit({ stations: true, artifacts: true });
+// NOTE: a ticket as the list returns it, without its station records, its gates and its artifacts
+export const ticketSummarySchema = ticketSchema.omit({
+  stations: true,
+  artifacts: true,
+  gates: true,
+});
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
 // NOTE: a ticket's own fields, without what other tables hold for it
 export const ticketFieldsSchema = ticketSchema.omit({
   stations: true,
+  gates: true,
   pull_requests: true,
   artifacts: true,
   cost_usd: true,

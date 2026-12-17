@@ -97,7 +97,12 @@ describe("A ticket's pipeline copy", function () {
   }
 
   function summaryOf(ticket: Ticket): TicketSummary {
-    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = ticket;
+    const {
+      stations: _stations,
+      gates: _gates,
+      artifacts: _artifacts,
+      ...summary
+    }: Ticket = ticket;
 
     return summary;
   }

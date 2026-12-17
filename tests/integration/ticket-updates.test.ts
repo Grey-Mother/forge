@@ -551,6 +551,7 @@ describe('PATCH /v1/tickets/:id', function () {
           ...waiting.stations,
           { id: expect.any(String), name: 'build', status: 'requested', attempt: 1 },
         ],
+        gates: Pipeline.decidedGatesOf(waiting, 'approved'),
         rank: expect.any(Number),
         modified: expect.any(String),
       };
@@ -768,6 +769,7 @@ describe('PATCH /v1/tickets/:id', function () {
         ...rest,
         status: 'done',
         station: 'deploy',
+        gates: Pipeline.decidedGatesOf(waiting, 'approved'),
         pull_requests: [Pipeline.shownPullRequestOf(pull, { merged: expect.any(String) })],
         rank: expect.any(Number),
         modified: expect.any(String),

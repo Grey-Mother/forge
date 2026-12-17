@@ -84,6 +84,7 @@ describe('POST /v1/tickets', function () {
             attempt: 1,
           },
         ],
+        gates: [],
         pull_requests: [],
         artifacts: [],
         auto_approve: false,
@@ -183,6 +184,7 @@ describe('POST /v1/tickets', function () {
           user_id: userId,
           station: 'intake',
           stations: [],
+          gates: [],
           pull_requests: [],
           artifacts: [],
           cost_usd: 0,
@@ -391,7 +393,12 @@ describe('GET /v1/tickets', function () {
     API.listTickets({ user_id: userId, ...params }, headers);
 
   const toSummary = (ticket: Ticket): TicketSummary => {
-    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = ticket;
+    const {
+      stations: _stations,
+      gates: _gates,
+      artifacts: _artifacts,
+      ...summary
+    }: Ticket = ticket;
 
     return summary;
   };

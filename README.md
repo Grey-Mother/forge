@@ -116,7 +116,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   A `reason` a person sends, on create or `PATCH`, is 1 to 500 characters and not only whitespace.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
 - **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
-  the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
+  the list, so a person can find the gate to decide. The ticket (not the list) also has `gates`: every
+  gate it came to, the oldest first, with who decided it, when and the comment. Deciding it (`PATCH /v1/gates/:id`, with
   `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
   `code_review` with changes requested keeps its comment on the gate and requests a build run whose
   `task` carries it. At most one gate of a kind is open per ticket (a partial unique index).

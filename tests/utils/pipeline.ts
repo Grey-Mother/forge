@@ -363,6 +363,23 @@ export function decidedGateOf(
   return decided;
 }
 
+// NOTE: the ticket's gates once its open one is decided
+export function decidedGatesOf({ gates }: Types.Ticket, status: Types.GateDecision): Types.Gate[] {
+  const decided: Types.Gate[] = gates.map((gate): Types.Gate =>
+    gate.status === 'open'
+      ? {
+          ...gate,
+          status,
+          decided_by: expect.any(String),
+          decided: expect.any(String),
+          modified: expect.any(String),
+        }
+      : gate,
+  );
+
+  return decided;
+}
+
 // NOTE: a backlog ticket as a start answers it: in progress with one requested run, at the top
 export function startedOf(ticket: Types.Ticket, station: Types.AgentStation): Types.Ticket {
   const started: Types.Ticket = {
@@ -394,6 +411,7 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
     ...rest,
     status: 'cancelled',
     stations,
+    gates: decidedGatesOf(before, 'rejected'),
     modified: expect.any(String),
   };
 

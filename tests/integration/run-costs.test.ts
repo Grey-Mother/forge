@@ -58,8 +58,8 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
     return data.data;
   }
 
-  function summaryOf(shown: Ticket): Omit<Ticket, 'stations' | 'artifacts'> {
-    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = shown;
+  function summaryOf(shown: Ticket): Omit<Ticket, 'stations' | 'gates' | 'artifacts'> {
+    const { stations: _stations, gates: _gates, artifacts: _artifacts, ...summary }: Ticket = shown;
 
     return summary;
   }

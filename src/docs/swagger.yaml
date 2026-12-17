@@ -1554,12 +1554,13 @@ components:
       example: ready
 
     Ticket:
-      description: A ticket with its station records and its artifacts
+      description: A ticket with its station records, its gates and its artifacts
       allOf:
         - $ref: '#/components/schemas/TicketSummary'
         - type: object
           required:
             - stations
+            - gates
             - artifacts
           properties:
             stations:
@@ -1567,6 +1568,11 @@ components:
               description: One record per station run
               items:
                 $ref: '#/components/schemas/StationRecord'
+            gates:
+              type: array
+              description: Every gate the ticket came to, open or decided, the oldest first
+              items:
+                $ref: '#/components/schemas/Gate'
             artifacts:
               type: array
               maxItems: 20
@@ -1576,7 +1582,7 @@ components:
 
     TicketSummary:
       type: object
-      description: A ticket without its station records and its artifacts, as the list returns it
+      description: A ticket without its station records, its gates and its artifacts, as the list returns it
       required:
         - id
         - key
