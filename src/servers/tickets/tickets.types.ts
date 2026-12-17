@@ -1,7 +1,7 @@
 import { StationRow, TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
-import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
 import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
+import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
+import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import type { Pipelines } from '../../helpers/constants';
 import { Pipeline } from '../pipeline/pipeline.types';
@@ -149,7 +149,7 @@ export const ticketSchema = z
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
     pull_requests: z.array(ticketPullRequestSchema),
-    artifacts: z.array(artifactSchema),
+    artifacts: z.array(artifactSummarySchema),
     gate: openGateSchema.optional(),
     auto_approve: z.boolean(),
     rank: z.number(),
@@ -283,7 +283,7 @@ export type AttachArtifactInput = z.infer<typeof attachArtifactSchema>;
 
 // NOTE: created is false when the artifact was already attached to the ticket
 export interface AttachedArtifact {
-  artifact: Artifact;
+  artifact: ArtifactSummary;
   created: boolean;
 }
 
@@ -315,9 +315,9 @@ export const runReportSchema = z
 
 export type RunReportBody = z.infer<typeof runReportSchema>;
 
-// NOTE: the part of a report's `result` forge saves; a result that is not an object carries none
+// NOTE: the part of a report's `result` forge saves, each the id of an artifact; a result that is not an object carries none
 export const reportedArtifactsSchema = z
-  .object({ artifacts: z.array(createArtifactSchema).optional() })
+  .object({ artifacts: z.array(attachArtifactSchema).optional() })
   .loose();
 
 export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
@@ -409,13 +409,31 @@ export type StationValues = RunValues &
 // NOTE: who the agent is and what to do in this run; model is left out when the pipeline sets none
 export interface RunInstructions {
   model?: string;
-  context?: RunContext;
+  context: RunContext;
   task: string;
   system_prompt: string;
 }
 
-// NOTE: open on purpose: what a run's context holds is decided in a later change
-export type RunContext = Record<string, unknown>;
+// NOTE: what a run reads besides its task; a field with nothing is left out
+export interface RunContext {
+  ticket: ContextTicket;
+  artifacts?: ContextArtifact[];
+  // NOTE: what the latest succeeded build run reported, without its artifacts, pull_requests and risk
+  build?: Record<string, unknown>;
+  pull_requests?: ContextPullRequest[];
+}
+
+// NOTE: risk is the ticket's risk level
+export interface ContextTicket extends Pick<
+  Ticket,
+  'key' | 'type' | 'priority' | 'tags' | 'repositories'
+> {
+  risk?: RiskLevel;
+}
+
+export type ContextArtifact = Pick<Artifact, 'id' | 'type' | 'name' | 'content'>;
+
+export type ContextPullRequest = Omit<TicketPullRequest, 'merge_error'>;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
@@ -540,10 +558,8 @@ export interface DecidedGate {
   applied: Applied;
 }
 
-// NOTE: an item of a stored `result.artifacts`: the artifact as saved (for a reused url, the saved values)
-export interface RunArtifact extends CreateArtifactInput {
-  id: string;
-}
+// NOTE: an item of a stored `result.artifacts`: the attached artifact, never its content
+export type RunArtifact = Pick<ArtifactSummary, 'id' | 'type' | 'name'>;
 
 // NOTE: what a run's row keeps of its reports; null or absent when it has none
 export interface RunOutcome {
@@ -646,8 +662,13 @@ export interface CountedTicket extends CostedTicket {
   total: number;
 }
 
-// NOTE: an artifact row of a join with ticket_artifacts
+// NOTE: an artifact row of a join with ticket_artifacts, without its content
 export interface JoinedArtifact {
+  artifact: ArtifactSummaryRow;
+}
+
+// NOTE: an artifact row of a join with ticket_artifacts
+export interface JoinedArtifactContent {
   artifact: ArtifactRow;
 }
 

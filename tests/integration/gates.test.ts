@@ -308,12 +308,14 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect({ status: fix.status, body: fix.data }).toEqual({
           status: HttpStatusCodes.OK,
-          body: await Pipeline.getInstructions('build', fixing, [asked]),
+          body: await Pipeline.getInstructions('build', fixing, [asked], {
+            build: Pipeline.builtContext,
+          }),
         });
 
         expect(fix.data.task).toBe(
           [
-            `Implement ticket ${fixing.key}. When it has a plan, follow it: (none)`,
+            `Implement ticket ${fixing.key}. When it has a plan, follow it: the artifact of type \`plan\` in your context.`,
             '',
             `# ${fixing.title}`,
             fixing.description,
@@ -338,7 +340,9 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect({ status: review.status, body: review.data }).toEqual({
           status: HttpStatusCodes.OK,
-          body: await Pipeline.getInstructions('review', fixed, [asked]),
+          body: await Pipeline.getInstructions('review', fixed, [asked], {
+            build: Pipeline.builtContext,
+          }),
         });
 
         const reviewed: Ticket = await Pipeline.succeed(fixed, 'review', reviewResult);

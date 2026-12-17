@@ -437,7 +437,7 @@ describe('When loading the pipeline file', function () {
     it('should accept in each text every placeholder forge fills there', async function () {
       const run: string = '{station} {max_rounds} {check_count}';
       const ticket: string =
-        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories} {plan_url}';
+        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories}';
 
       const file: unknown = {
         ...valid,
@@ -763,6 +763,14 @@ describe('When loading the pipeline file', function () {
           tasks: { ...valid.tasks, build: { task: 'Build at {station}.' } },
         }),
         problem: "tasks.build.task: placeholder '{station}' is not one forge fills here",
+      },
+      {
+        name: 'a task with {plan_url}, since a run reads its plan from its context',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, build: { task: 'Follow {plan_url}.' } },
+        }),
+        problem: "tasks.build.task: placeholder '{plan_url}' is not one forge fills here",
       },
       {
         name: 'changes with a placeholder forge does not fill',
@@ -1142,10 +1150,10 @@ describe("When loading the chart's pipeline.yaml", function () {
     { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments'] },
     {
       station: 'build',
-      task: ['description', 'key', 'plan_url', 'repositories', 'title'],
+      task: ['description', 'key', 'repositories', 'title'],
       changes: ['comments'],
     },
-    { station: 'review', task: ['description', 'key', 'plan_url', 'title'], changes: ['comments'] },
+    { station: 'review', task: ['description', 'key', 'title'], changes: ['comments'] },
     { station: 'deploy', task: ['key'], changes: [] },
   ] as const)(
     'should give the $station run the ticket in its task through exactly $task, and $changes in its changes',
@@ -1154,6 +1162,16 @@ describe("When loading the chart's pipeline.yaml", function () {
 
       expect(placeholdersOf(entry.task)).toEqual(task);
       expect(placeholdersOf(entry.changes ?? '')).toEqual(changes);
+    },
+  );
+
+  it.each(['build', 'review'] as const)(
+    'should point the %s run at the plan in its context',
+    function (station) {
+      const { task }: PipelineFile['tasks'][StationKey] = file.tasks[station];
+
+      expect(task).toContain('When it has a plan, ');
+      expect(task).toContain('the artifact of type `plan` in your context.');
     },
   );
 

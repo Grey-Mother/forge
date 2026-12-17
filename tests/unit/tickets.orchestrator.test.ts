@@ -1,5 +1,6 @@
 import {
   ReportedPullRequest,
+  AttachArtifactInput,
   CreateTicketInput,
   MergedPullRequest,
   UpdateTicketInput,
@@ -20,7 +21,6 @@ import {
 } from '../../src/servers/tickets/tickets.types';
 import {
   buildPipelineTicket,
-  buildArtifactInput,
   buildPipeline,
   buildPullRequest,
   buildTicketInput,
@@ -29,7 +29,6 @@ import {
   buildRun,
 } from '../utils/builders';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
-import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -937,27 +936,25 @@ describe('TicketsOrchestrator', function () {
     });
 
     describe('with result.artifacts', function () {
-      let item: CreateArtifactInput;
+      let item: AttachArtifactInput;
       let run: Run;
 
       beforeEach(function () {
-        item = buildArtifactInput();
+        item = { id: randomUUID() };
         run = buildRun({ name: 'plan', status: 'running' });
       });
 
-      it('should save them before it updates the run, and store and answer each with its id', async function () {
+      it('should attach them before it updates the run, and store and answer each with its type and name', async function () {
         const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
-        const other: CreateArtifactInput = buildArtifactInput();
+        const other: AttachArtifactInput = { id: randomUUID() };
         const body: RunReportBody = {
           status: 'succeeded',
           result: { title: 'Plan', artifacts: [item, other, item] },
         };
-        const itemId: string = randomUUID();
-        const otherId: string = randomUUID();
         const saved: RunArtifact[] = [
-          { id: itemId, ...item },
-          { id: otherId, ...other },
-          { id: itemId, ...item },
+          { ...item, type: 'plan', name: 'Plan' },
+          { ...other, type: 'design', name: 'Design' },
+          { ...item, type: 'plan', name: 'Plan' },
         ];
         const result: Record<string, unknown> = { title: 'Plan', artifacts: saved };
 
@@ -970,9 +967,9 @@ describe('TicketsOrchestrator', function () {
         const [updateOrder]: number[] = model.updateRun.mock.invocationCallOrder;
 
         expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [
-          item,
-          other,
-          item,
+          item.id,
+          other.id,
+          item.id,
         ]);
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
           run.id,
@@ -1008,21 +1005,6 @@ describe('TicketsOrchestrator', function () {
         );
       });
 
-      it('should drop U+0000 from the name and url of each', async function () {
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
-        const withNul: CreateArtifactInput = {
-          type: item.type,
-          name: `\u0000${item.name}\u0000`,
-          url: `${item.url}\u0000`,
-        };
-
-        reads(ticket);
-
-        await report(ticket, run, { status: 'succeeded', result: { artifacts: [withNul] } });
-
-        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
-      });
-
       it.each([
         { name: 'no result', result: undefined },
         { name: 'a result without artifacts', result: { title: 'Plan' } },
@@ -1045,7 +1027,7 @@ describe('TicketsOrchestrator', function () {
         'should refuse a running report with $name, and record nothing',
         async function ({ count }) {
           const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
-          const artifacts: CreateArtifactInput[] = [item].slice(0, count);
+          const artifacts: AttachArtifactInput[] = [item].slice(0, count);
           const expected: BadRequestError = new BadRequestError(
             'A running report cannot have result.artifacts',
           );
@@ -1108,7 +1090,7 @@ describe('TicketsOrchestrator', function () {
           stations: [run],
         });
 
-        const saved: RunArtifact[] = [{ id: randomUUID(), ...item }];
+        const saved: RunArtifact[] = [{ ...item, type: 'plan', name: 'Plan' }];
 
         reads(ticket);
         saveRunArtifacts.mockResolvedValue(saved);
@@ -1122,7 +1104,7 @@ describe('TicketsOrchestrator', function () {
           run: resourceOf(ticket, { ...run, status: 'succeeded' }, undefined, { artifacts: saved }),
           changed: true,
         });
-        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item]);
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [item.id]);
         expect(model.updateState).not.toHaveBeenCalled();
       });
     });

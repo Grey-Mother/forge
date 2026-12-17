@@ -2,9 +2,9 @@ import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '.
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
-import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
+import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
@@ -63,24 +63,80 @@ export class TicketsService {
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
-
-    this.warnOversized(ctx.context, ticket, run, task);
-    this.warnPlanless(ctx.context, ticket, run, pipeline);
-
-    const context: Types.RunContext | undefined = this.getContext();
+    const context: Types.RunContext = await this.getContext(ticket);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
-      ...(context && { context }),
+      context,
       task,
       system_prompt: systemPrompt,
     };
 
+    this.warnOversized(ctx.context, ticket, run, instructions);
+    this.warnPlanless(ctx.context, ticket, run, pipeline);
+
     return instructions;
   }
 
-  // TODO: build the run's context from the ticket and its earlier runs; none is sent until its fields are decided
-  private getContext(): Types.RunContext | undefined {
-    return undefined;
+  // NOTE: what a run reads besides its task, read when asked; every run gets every field that has data
+  // TODO: add `run` (attempt, previous_error) and `review` (the latest review run's verdicts)
+  private async getContext(ticket: Types.Ticket): Promise<Types.RunContext> {
+    const attached: Artifact[] = await this.ticketsModel.listArtifactContents(ticket.id);
+    const build: Record<string, unknown> | undefined = await this.getBuildResult(ticket);
+    const contextTicket: Types.ContextTicket = this.toContextTicket(ticket);
+    const artifacts: Types.ContextArtifact[] = attached.map(({ id, type, name, content }) => ({
+      id,
+      type,
+      name,
+      content,
+    }));
+
+    const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
+      ({ repo, number, url, merged }) => ({ repo, number, url, ...(merged && { merged }) }),
+    );
+
+    const context: Types.RunContext = {
+      ticket: contextTicket,
+      ...(!isEmpty(artifacts) && { artifacts }),
+      ...(build && { build }),
+      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
+    };
+
+    return context;
+  }
+
+  private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
+    const { key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+    const contextTicket: Types.ContextTicket = {
+      key,
+      type,
+      ...(priority && { priority }),
+      ...(risk && { risk: risk.level }),
+      tags,
+      repositories,
+    };
+
+    return contextTicket;
+  }
+
+  // NOTE: what the latest succeeded build run reported, without what forge keeps on the ticket; undefined when nothing remains
+  private async getBuildResult(ticket: Types.Ticket): Promise<Record<string, unknown> | undefined> {
+    const build: Types.StationRecord | undefined = ticket.stations.findLast(
+      (run) => this.isBuild(run.name) && this.isSucceeded(run),
+    );
+
+    if (!build) return undefined;
+
+    const { output }: Types.RunOutcome = await this.ticketsModel.getRunOutcome(build.id);
+    const result: unknown = output?.result;
+
+    if (!isDocument(result)) return undefined;
+
+    const { artifacts: _artifacts, pull_requests: _pulls, risk: _risk, ...rest } = result;
+    const reported: Record<string, unknown> | undefined = isEmpty(Object.keys(rest))
+      ? undefined
+      : rest;
+
+    return reported;
   }
 
   // NOTE: an ended run too, as the same Run its report answers
@@ -147,7 +203,9 @@ export class TicketsService {
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
     const { id: artifactId }: Types.AttachArtifactInput = input;
     // NOTE: read before the transaction, so an attach never holds two connections of the pool
-    const artifact: Artifact | undefined = await this.artifactsModel.getById(artifactId);
+    const [artifact]: ArtifactSummary[] = await this.artifactsModel.listSummariesByIds([
+      artifactId,
+    ]);
 
     const attached: Types.AttachedArtifact = await this.ticketsModel.transaction(
       async (model: TicketsModel): Promise<Types.AttachedArtifact> => {
@@ -180,36 +238,38 @@ export class TicketsService {
     }
   }
 
-  // NOTE: in the report's transaction, so going over Artifacts.MAX_PER_TICKET rolls it all back
+  // NOTE: in the report's transaction, so an unknown id or going over Artifacts.MAX_PER_TICKET rolls it all back
   async saveRunArtifacts(
     model: TicketsModel,
     ticketId: string,
-    items: CreateArtifactInput[],
+    artifactIds: string[],
   ): Promise<Types.RunArtifact[]> {
-    const artifactsModel: ArtifactsModel = model.artifacts();
-    const inUrlOrder: CreateArtifactInput[] = this.uniqueByUrl(items);
-    const saved: Artifact[] = [];
+    if (isEmpty(artifactIds)) return [];
 
-    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
-    for (const item of inUrlOrder) {
-      // NOTE: calls the model directly because it must use the transaction's model
-      const artifact: Artifact = await artifactsModel.createOrGet(
-        item,
-        Constants.Artifacts.AGENT_USER_ID,
-      );
+    const ids: string[] = [...new Set(artifactIds)];
+    // NOTE: calls the model directly because it must use the transaction's model
+    const found: ArtifactSummary[] = await model.artifacts().listSummariesByIds(ids);
 
-      await this.attachOnce(model, ticketId, artifact.id, Constants.Artifacts.AGENT_USER_ID);
+    this.assertArtifactsExist(ids, found);
 
-      saved.push(artifact);
+    // NOTE: sequential on purpose: the links are written on the transaction's one connection
+    for (const id of ids) {
+      await this.attachOnce(model, ticketId, id, Constants.Artifacts.AGENT_USER_ID);
     }
 
-    const asSaved: Types.RunArtifact[] = items.flatMap((item) =>
-      saved
-        .filter(({ url }) => url === item.url)
-        .map(({ id, type, name, url }) => ({ id, type, name, url })),
+    const asSaved: Types.RunArtifact[] = artifactIds.flatMap((artifactId) =>
+      found.filter(({ id }) => id === artifactId).map(({ id, type, name }) => ({ id, type, name })),
     );
 
     return asSaved;
+  }
+
+  // NOTE: a report only attaches artifacts the agent created first; it never creates one
+  private assertArtifactsExist(ids: string[], found: ArtifactSummary[]): void {
+    const foundIds: string[] = found.map(({ id }) => id);
+    const missing: string | undefined = ids.find((id) => !foundIds.includes(id));
+
+    if (missing) throw new BadRequestError(`Artifact '${missing}' does not exist`);
   }
 
   // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
@@ -282,16 +342,6 @@ export class TicketsService {
     const isFull: boolean = count >= Constants.Artifacts.MAX_PER_TICKET;
 
     return isFull;
-  }
-
-  // NOTE: sorted by url, first of each url kept, so every report takes the unique-index locks in one order and cannot deadlock
-  private uniqueByUrl(items: CreateArtifactInput[]): CreateArtifactInput[] {
-    const urls: string[] = [...new Set(items.map(({ url }) => url))].toSorted();
-    const sorted: CreateArtifactInput[] = urls.flatMap(
-      (url) => items.find((item) => item.url === url) ?? [],
-    );
-
-    return sorted;
   }
 
   private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
@@ -395,40 +445,34 @@ export class TicketsService {
     return item;
   }
 
-  // NOTE: a task is not capped, since every comment is sent; one over the size a prompt may be is logged, as this route's body is not
+  // NOTE: a task and a context are not capped, since every comment and artifact is sent; one over the size a prompt may be is logged, as this route's body is not
   private warnOversized(
     context: RequestContext,
     ticket: Types.Ticket,
     run: Types.StationRecord,
-    task: string,
+    { task, context: runContext }: Types.RunInstructions,
   ): void {
-    const bytes: number = Buffer.byteLength(task);
+    const log: Record<string, unknown> = { ...this.logFields(context, ticket), run_id: run.id };
+    const taskBytes: number = Buffer.byteLength(task);
+    const contextText: string = JSON.stringify(runContext);
+    const contextBytes: number = Buffer.byteLength(contextText);
 
-    if (!this.isOversized(bytes)) return;
+    if (this.isOversized(taskBytes)) {
+      logger.warn({ ...log, bytes: taskBytes }, "A run's task is over the size a prompt may be");
+    }
 
-    logger.warn(
-      { ...this.logFields(context, ticket), run_id: run.id, bytes },
-      "A run's task is over the size a prompt may be",
-    );
+    if (this.isOversized(contextBytes)) {
+      logger.warn(
+        { ...log, bytes: contextBytes },
+        "A run's context is over the size a prompt may be",
+      );
+    }
   }
 
   private isOversized(bytes: number): boolean {
     const oversized: boolean = bytes > Constants.Pipelines.MAX_PROMPT_BYTES;
 
     return oversized;
-  }
-
-  // NOTE: the plan attached last, since planning again attaches a new one; artifacts come in the order they were attached
-  private planUrlOf(artifacts: Artifact[]): string {
-    const plan: Artifact | undefined = artifacts.findLast((artifact) =>
-      this.isPlanArtifact(artifact),
-    );
-
-    const url: string = plan
-      ? plan.url.replace(Constants.Tickets.WHITESPACE, (space: string) => encodeURIComponent(space))
-      : Constants.Tickets.NONE;
-
-    return url;
   }
 
   // NOTE: a build or a review of a ticket whose risk does not skip plan follows a plan: without one it still gets its task, and the gap is logged
@@ -450,7 +494,7 @@ export class TicketsService {
     );
   }
 
-  private isPlanArtifact({ type }: Artifact): boolean {
+  private isPlanArtifact({ type }: ArtifactSummary): boolean {
     const plan: boolean = type === 'plan';
 
     return plan;
@@ -475,7 +519,6 @@ export class TicketsService {
       priority: priority ?? Constants.Tickets.NONE,
       risk: risk?.level ?? Constants.UNSET_RISK,
       repositories: this.orNone(repos),
-      plan_url: this.planUrlOf(ticket.artifacts),
     };
 
     return values;
@@ -2142,7 +2185,7 @@ export class TicketsService {
     const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
     const log: Record<string, unknown> = { context, ticket_id: ticketId, run_id: runId };
     const report: Types.RunReport = this.toReport(body, log);
-    const artifacts: CreateArtifactInput[] = this.readArtifacts(body);
+    const artifactIds: string[] = this.readArtifactIds(body);
 
     const recorded: Types.Recorded = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
@@ -2156,7 +2199,7 @@ export class TicketsService {
         ticket,
         run,
         report,
-        artifacts,
+        artifactIds,
       );
 
       return result;
@@ -2292,7 +2335,7 @@ export class TicketsService {
     ticket: Types.PipelineTicket,
     run: Types.Run,
     reported: Types.RunReport,
-    artifacts: CreateArtifactInput[],
+    artifactIds: string[],
     countsAs?: Types.EndedRunStatus,
   ): Promise<Types.Recorded> {
     const log: Record<string, unknown> = {
@@ -2308,7 +2351,7 @@ export class TicketsService {
       return ignored;
     }
 
-    const withIds: Types.RunReport = await this.saveArtifacts(model, ticket, reported, artifacts);
+    const withIds: Types.RunReport = await this.saveArtifacts(model, ticket, reported, artifactIds);
     const checked: Types.CheckedReport = await this.checkReport(model, ticket, run, withIds, log);
     const updated: Types.Run = await this.saveRun(model, run, checked.report);
     const resource: Types.RunResource = this.toResource(ticket.id, updated, checked.report);
@@ -2524,15 +2567,15 @@ export class TicketsService {
     model: TicketsModel,
     ticket: Types.PipelineTicket,
     reported: Types.RunReport,
-    artifacts: CreateArtifactInput[],
+    artifactIds: string[],
   ): Promise<Types.RunReport> {
-    const saved: Types.RunArtifact[] = await this.saveRunArtifacts(model, ticket.id, artifacts);
+    const saved: Types.RunArtifact[] = await this.saveRunArtifacts(model, ticket.id, artifactIds);
     const withIds: Types.RunReport = this.withArtifactIds(reported, saved);
 
     return withIds;
   }
 
-  // NOTE: the output document with each item of result.artifacts as saved: the artifact's id, then the item
+  // NOTE: the output document with each item of result.artifacts as attached: its id, type and name
   private withArtifactIds(reported: Types.RunReport, saved: Types.RunArtifact[]): Types.RunReport {
     const { output = {} }: Types.RunReport = reported;
     const { result }: Record<string, unknown> = output;
@@ -2669,7 +2712,7 @@ export class TicketsService {
   }
 
   // NOTE: swagger cannot tie result to status, so a running report with result.artifacts is a 400 here
-  private readArtifacts({ status, result }: Types.RunReportBody): CreateArtifactInput[] {
+  private readArtifactIds({ status, result }: Types.RunReportBody): string[] {
     const { data }: ZodSafeParseResult<Types.ReportedArtifacts> =
       Types.reportedArtifactsSchema.safeParse(result);
 
@@ -2680,13 +2723,9 @@ export class TicketsService {
     }
 
     const { artifacts = [] }: Types.ReportedArtifacts = data ?? {};
-    const items: CreateArtifactInput[] = artifacts.map(({ type, name, url }) => ({
-      type,
-      name: stripNul(name),
-      url: stripNul(url),
-    }));
+    const ids: string[] = artifacts.map(({ id }) => id);
 
-    return items;
+    return ids;
   }
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one

@@ -57,7 +57,7 @@ tasks:
       {comments}
   build:
     task: |-
-      Implement ticket {key}. When it has a plan, follow it: {plan_url}
+      Implement ticket {key}. When it has a plan, follow it: the artifact of type `plan` in your context.
 
       # {title}
       {description}
@@ -71,7 +71,7 @@ tasks:
       Push your fixes to the ticket's existing pull requests. Open no new pull request.
   review:
     task: |-
-      Review the pull requests of ticket {key} against it. When it has a plan, the work follows it: {plan_url}
+      Review the pull requests of ticket {key} against it. When it has a plan, the work follows it: the artifact of type `plan` in your context.
 
       # {title}
       {description}
