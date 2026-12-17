@@ -2951,7 +2951,7 @@
                 {
                   "key": "user_id",
                   "value": "{{user_id}}",
-                  "description": "The ticket owner"
+                  "description": "Who created the ticket"
                 },
                 {
                   "key": "status",
@@ -3034,7 +3034,7 @@
                 {
                   "key": "user_id",
                   "value": "{{user_id}}",
-                  "description": "The ticket owner"
+                  "description": "Who created the ticket"
                 },
                 {
                   "key": "status",

@@ -365,7 +365,7 @@ describe('GET /v1/tickets', function () {
   let userId: string;
   let tag: string;
 
-  // NOTE: the table holds tickets of other tests, so every list is narrowed to this run's owner
+  // NOTE: the table holds tickets of other tests, so every list is narrowed to this run's user
   const listTickets = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listTickets({ user_id: userId, ...params }, headers);
 
