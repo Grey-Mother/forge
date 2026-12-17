@@ -1,13 +1,14 @@
-import { TicketSummary, StationRecord, RunPrompt } from '../../src/servers/tickets/tickets.types';
+import { TicketSummary, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { getSystemPrompt, getPipeline, createTicket } from '../utils/pipeline';
+import { getInstructions, getPipeline, createTicket } from '../utils/pipeline';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
-import { buildPipelineConfig, buildSystemPrompt } from '../utils/builders';
+import { buildPipelineConfig, buildInstructions } from '../utils/builders';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
-import { getTicket, suffixOf } from '../utils/pipeline';
+import { getTicket } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -31,6 +32,31 @@ describe('GET /v1/pipeline', function () {
       const { status, data: body }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+    });
+
+    it('should keep every key it had, and add only tasks and briefs.station', async function () {
+      const { data: body }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
+
+      expect(Object.keys(body).toSorted()).toEqual([
+        'briefs',
+        'config',
+        'defaults',
+        'gates',
+        'risks',
+        'stations',
+        'tasks',
+        'version',
+      ]);
+
+      expect(Object.keys(body.briefs).toSorted()).toEqual([
+        'advise',
+        'check',
+        'rework',
+        'station',
+        'work',
+      ]);
+
+      expect(Object.keys(body.tasks).toSorted()).toEqual(['build', 'deploy', 'plan', 'review']);
     });
   });
 
@@ -109,20 +135,16 @@ describe("A ticket's pipeline copy", function () {
       });
     });
 
-    it("should give the plan run the system prompt of its station of the ticket's pipeline, and no results", async function () {
+    it("should give the plan run the instructions of its station of the ticket's pipeline", async function () {
       const ticket: Ticket = await createTicket('R2');
       const [planRun]: StationRecord[] = ticket.stations;
-      const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
+      const expected: RunInstructions = await getInstructions('plan', ticket);
+      const { status, data: body }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         ticket.id,
         planRun.id,
       );
 
-      const expected: string = await getSystemPrompt('plan', ticket, body.system_prompt);
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { system_prompt: expected },
-      });
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
     });
   });
 
@@ -174,19 +196,32 @@ describe("A ticket's pipeline copy", function () {
     it("should give the plan run the copy's station, without the check the copy turns off", async function () {
       const [planRun]: StationRecord[] = ticket.stations;
 
-      const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
+      const planWithoutOff: RunInstructions = buildInstructions(copy, 'plan', ticket);
+      const { status, data: body }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         ticket.id,
         planRun.id,
       );
 
-      const suffix: string = suffixOf(body.system_prompt);
-      const planWithoutOff: string = buildSystemPrompt(copy, 'plan', ticket, suffix);
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: planWithoutOff });
+      expect(body.system_prompt).not.toContain('<check name="');
+    });
+
+    it('should return 404 for the plan run once the copy has no tasks, as one stamped before tasks existed', async function () {
+      const [planRun]: StationRecord[] = ticket.stations;
+      const { tasks: _tasks, ...stamped }: Pipeline = copy;
+
+      // NOTE: through the database, since no API can stamp a ticket with an older pipeline
+      await DB.setTicketPipeline(ticket.id, stamped as Pipeline);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInstructions(
+        ticket.id,
+        planRun.id,
+      );
 
       expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { system_prompt: planWithoutOff },
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Ticket '${ticket.id}' has a pipeline without tasks` },
       });
-      expect(planWithoutOff).not.toContain('## Checks');
     });
 
     it('should request build with no plan_approval gate once the plan succeeds on R2, as the copy says', async function () {

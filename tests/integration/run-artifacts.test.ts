@@ -2,7 +2,7 @@ import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tick
 import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
-import { RunPrompt, OpenGate } from '../../src/servers/tickets/tickets.types';
+import { RunInstructions, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { buildAgentArtifact } from '../utils/builders';
@@ -666,38 +666,6 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     });
   });
 
-  it('should keep result.artifacts, each with its id, in the output document the next run reads', async function () {
-    const created: Ticket = await PipelineUtils.createTicket('R0');
-    const [run]: StationRecord[] = created.stations;
-    const report: object = codeReportOf(pull, input);
-
-    await API.reportRun(created.id, run.id, report);
-
-    const { stations, artifacts }: Ticket = await PipelineUtils.getTicket(created.id);
-    const [, review]: StationRecord[] = stations;
-    const [artifact]: Artifact[] = artifacts;
-    const result: Record<string, unknown> = {
-      ...PipelineUtils.codeResultOf([pull]),
-      artifacts: [itemOf(artifact)],
-    };
-
-    const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
-      created.id,
-      review.id,
-    );
-
-    const systemPrompt: string = await PipelineUtils.getSystemPrompt(
-      'review',
-      created,
-      body.system_prompt,
-    );
-
-    expect({ status, body }).toEqual({
-      status: HttpStatusCodes.OK,
-      body: { system_prompt: systemPrompt, results: result },
-    });
-  });
-
   it('should save no artifact and no link for a report on a cancelled ticket', async function () {
     const waiting: Ticket = await PipelineUtils.atPlanApproval();
     const gate: OpenGate = PipelineUtils.openGateOf(waiting);
@@ -777,8 +745,8 @@ describe('When a run route is called without a request id', function () {
 
   const cases: { endpoint: string; call: Call }[] = [
     {
-      endpoint: 'GET /v1/tickets/:id/runs/:run_id/prompt',
-      call: (sent: Record<string, string>) => API.getRunPrompt(ticket.id, run.id, sent),
+      endpoint: 'GET /v1/tickets/:id/runs/:run_id/instructions',
+      call: (sent: Record<string, string>) => API.getRunInstructions(ticket.id, run.id, sent),
     },
     {
       endpoint: 'PATCH /v1/tickets/:id/runs/:run_id',
@@ -830,11 +798,11 @@ describe('When a run route is called without a request id', function () {
 
     await API.reportRun(ticket.id, run.id, report, {});
 
-    const prompt: AxiosResponse<RunPrompt> = await API.getRunPrompt(ticket.id, run.id, sent);
-    const systemPrompt: string = await PipelineUtils.getSystemPrompt(
-      'plan',
-      ticket,
-      prompt.data.system_prompt,
+    const expected: RunInstructions = await PipelineUtils.getInstructions('plan', ticket);
+    const instructions: AxiosResponse<RunInstructions> = await API.getRunInstructions(
+      ticket.id,
+      run.id,
+      sent,
     );
 
     const reported: AxiosResponse<RunResource> = await API.reportRun(
@@ -844,9 +812,9 @@ describe('When a run route is called without a request id', function () {
       sent,
     );
 
-    expect({ status: prompt.status, body: prompt.data }).toEqual({
+    expect({ status: instructions.status, body: instructions.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { system_prompt: systemPrompt },
+      body: expected,
     });
 
     expect({ status: reported.status, body: reported.data }).toEqual({

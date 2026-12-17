@@ -174,22 +174,15 @@ describe('PATCH /v1/tickets/:id', function () {
         headers,
       );
 
-      const { data: prompt }: AxiosResponse<Types.RunPrompt> = await API.getRunPrompt(
-        ticket.id,
-        run.id,
-      );
+      const { data: instructions }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, run.id);
 
       const edited: Types.Ticket = { ...running, title };
-      const systemPrompt: string = await Pipeline.getSystemPrompt(
-        'plan',
-        edited,
-        prompt.system_prompt,
-      );
 
-      expect({ status, body, prompt }).toEqual({
+      expect({ status, body, instructions }).toEqual({
         status: HttpStatusCodes.OK,
         body: { ...running, title, modified: expect.any(String) },
-        prompt: { system_prompt: systemPrompt },
+        instructions: await Pipeline.getInstructions('plan', edited),
       });
     });
 

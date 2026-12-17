@@ -2,7 +2,7 @@ import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types'
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
-import { buildSystemPrompt } from './builders';
+import { buildInstructions } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
 import githubFake from './github';
@@ -20,7 +20,7 @@ export const ticketInput: Types.CreateTicketInput = {
   dod: ['The flag is removed from the code and the config'],
 };
 
-// NOTE: the task every reported run copies into its output, as the agent does with its prompt's
+// NOTE: the task every reported run copies into its output, as the agent does with its instructions'
 export const runTask: string = '# Remove the legacy checkout flag';
 
 const results: Record<Types.AgentType, Record<string, unknown>> = {
@@ -69,25 +69,16 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
-// NOTE: the random end of the data tag of the system prompt forge sent, which the expected prompt takes
-export function suffixOf(sent: string): string {
-  const [, suffix = '']: string[] = sent.match(/<ticket_data_([0-9a-f]+)>/) ?? [];
-
-  return suffix;
-}
-
-// NOTE: the system prompt a run of this station gets for this ticket from the loaded pipeline, with the data tag of the one forge sent
-export async function getSystemPrompt(
+// NOTE: what a run of this station gets for this ticket from the loaded pipeline, after these decisions asked for changes
+export async function getInstructions(
   key: StationKey,
   ticket: Types.Ticket,
-  sent: string,
-  changes?: string,
-): Promise<string> {
+  decisions: Types.Gate[] = [],
+): Promise<Types.RunInstructions> {
   const pipeline: Pipeline = await getPipeline();
-  const suffix: string = suffixOf(sent);
-  const prompt: string = buildSystemPrompt(pipeline, key, ticket, suffix, changes);
+  const instructions: Types.RunInstructions = buildInstructions(pipeline, key, ticket, decisions);
 
-  return prompt;
+  return instructions;
 }
 
 // NOTE: status ready saves it to the backlog instead of starting it
