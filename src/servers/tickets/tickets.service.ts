@@ -131,10 +131,15 @@ export class TicketsService {
 
     if (!isDocument(result)) return undefined;
 
-    const { artifacts: _artifacts, pull_requests: _pulls, risk: _risk, ...rest } = result;
-    const reported: Record<string, unknown> | undefined = isEmpty(Object.keys(rest))
-      ? undefined
-      : rest;
+    const {
+      artifacts: _artifacts,
+      pull_requests: _pulls,
+      risk: _risk,
+      ...rest
+    }: Record<string, unknown> = result;
+
+    const keys: string[] = Object.keys(rest);
+    const reported: Record<string, unknown> | undefined = isEmpty(keys) ? undefined : rest;
 
     return reported;
   }
@@ -257,9 +262,12 @@ export class TicketsService {
       await this.attachOnce(model, ticketId, id, Constants.Artifacts.AGENT_USER_ID);
     }
 
-    const asSaved: Types.RunArtifact[] = artifactIds.flatMap((artifactId) =>
-      found.filter(({ id }) => id === artifactId).map(({ id, type, name }) => ({ id, type, name })),
-    );
+    // NOTE: found holds each id once, and assertArtifactsExist made sure every id is in it
+    const asSaved: Types.RunArtifact[] = artifactIds.flatMap((artifactId) => {
+      const artifact: ArtifactSummary | undefined = found.find(({ id }) => id === artifactId);
+
+      return artifact ? [{ id: artifact.id, type: artifact.type, name: artifact.name }] : [];
+    });
 
     return asSaved;
   }

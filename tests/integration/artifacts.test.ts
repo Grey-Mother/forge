@@ -587,6 +587,11 @@ describe('PATCH /v1/artifacts/:id', function () {
         sent: { content: '' },
         description: '["body/content should NOT be shorter than 1 characters"]',
       },
+      {
+        name: 'content over 1 MB',
+        sent: { content: 'a'.repeat(1_048_577) },
+        description: '["body/content should NOT be longer than 1048576 characters"]',
+      },
     ])('should reject $name with 400 and change nothing', async function ({ sent, description }) {
       const { status, data: body } = await API.updateArtifact(artifact.id, sent, headers);
       const { data: read } = await API.getArtifactById(artifact.id, headers);
@@ -596,6 +601,19 @@ describe('PATCH /v1/artifacts/:id', function () {
         body: { description },
       });
       expect(read).toEqual(artifact);
+    });
+
+    it('should reject a non-uuid id with 400', async function () {
+      const { status, data: body } = await API.updateArtifact(
+        '__not_a_uuid__',
+        { content },
+        headers,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description: '["path/id should match format \\"uuid\\""]' },
+      });
     });
 
     it('should return 404 for an artifact that does not exist', async function () {

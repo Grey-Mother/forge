@@ -3,6 +3,7 @@ import { AttachArtifactInput, RunInstructions } from '../../src/servers/tickets/
 import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
@@ -86,7 +87,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
   // NOTE: every artifact forge has, so a test can tell that a report created none
   async function countArtifacts(): Promise<number> {
-    const { data: list }: AxiosResponse<any> = await API.listArtifacts({ limit: 1 }, headers);
+    const { data: list }: AxiosResponse<ArtifactList> = await API.listArtifacts(
+      { limit: 1 },
+      headers,
+    );
+
     const total: number = list.metadata.total;
 
     return total;
@@ -130,7 +135,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
       await expectTicket(waitingWith([artifact]));
 
-      expect(await countArtifacts()).toBe(before);
+      const after: number = await countArtifacts();
+
+      expect(after).toBe(before);
     });
 
     it('should answer the same items when the run is read', async function () {
@@ -360,7 +367,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
         await expectTicket(ticket);
 
-        expect(await countArtifacts()).toBe(before);
+        const after: number = await countArtifacts();
+
+        expect(after).toBe(before);
       },
     );
 
@@ -388,7 +397,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
       await expectTicket(ticket);
 
-      expect(await countArtifacts()).toBe(before);
+      const after: number = await countArtifacts();
+
+      expect(after).toBe(before);
     });
 
     it('should reject an id that is not a uuid with 400 and keep the run open', async function () {
