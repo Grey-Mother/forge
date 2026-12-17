@@ -73,7 +73,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Repositories:** the ones a build run may open pull requests in. The plan run names them: when it
   succeeds, the `result.repos` with `access: write` replace the ticket's `repositories`, before the
   ticket moves. A plan that names none leaves them as they are. A ticket without any is always
-  planned, on `R0` too, since nothing else can name them.
+  planned, on `R0` too, since nothing else can name them. `R0` has no approval gates, so such a ticket
+  can go from submit to merge with no person involved, in repositories only the plan chose.
 - **Owner:** `user_id` comes from the `X-User-Id` header, not from the body. A submit without the
   header is saved as `anonymous`.
 - **Headers:** every ticket request needs a non-empty `X-Request-Id`, and all but a submit a non-empty
@@ -630,7 +631,9 @@ merged by hand:
 
 Branch protection blocks Forge's merge like anyone's: a rule that requires a review, or required
 status checks still pending when review ends. The merge then fails, and a `code_review` gate opens
-for a person. To let `R0` tickets merge on their own, add the App to the rule's bypass list.
+for a person. To let `R0` tickets merge on their own, add the App to the rule's bypass list. That
+lets an `R0` ticket merge into that repository even when only the plan chose it, so do it only where
+that is fine.
 
 GitHub does not redeliver a failed delivery on its own. Redeliver it from the App's **Advanced >
 Recent deliveries** page; Forge applies each delivery once.
