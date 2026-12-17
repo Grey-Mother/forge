@@ -116,8 +116,8 @@ github:
 auth:
   # Secret, in the release's namespace, with keys client-id and client-secret, the provider's client;
   # public-url, the address people open forge-ui at (https, or http://localhost:<port> for a
-  # port-forward); and admin-emails, the emails of the people who are always admins, separated by
-  # commas. The pods do not start without it.
+  # port-forward); and admin-emails, the emails of the people who are admins once they sign in,
+  # separated by commas. The pods do not start without it.
   secret: forge-auth
   issuerUrl: https://accounts.google.com
 

@@ -1,5 +1,5 @@
 {
-  "id": "51a7cd15-6a77-4291-9d2b-9cdbaae5b6f5",
+  "id": "377d8c40-ef49-4964-82f6-1b4beb19b871",
   "prevId": "531c91cd-6afc-4467-8d64-7046fcad5002",
   "version": "7",
   "dialect": "postgresql",
@@ -1009,7 +1009,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "users_email_lower_check": {
+          "name": "users_email_lower_check",
+          "value": "\"users\".\"email\" = lower(\"users\".\"email\")"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.webhook_deliveries": {

@@ -13,5 +13,8 @@ export interface LoginStart {
 // NOTE: why a sign-in did not work, for the UI: the person was not invited, or the sign-in itself failed
 export type SignInProblem = 'no_access' | 'failed';
 
-// NOTE: the new session's token, or why there is none
-export type SignInResult = { token: string } | { problem: SignInProblem };
+// NOTE: where a step of the sign-in sends the browser, and the value of the cookie it sets, if any
+export interface SignInStep {
+  url: string;
+  cookie?: string;
+}

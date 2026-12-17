@@ -1,5 +1,6 @@
 import { generateKeyPairSync, createHash, createSign, randomUUID, KeyObject } from 'crypto';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
+import HttpStatusCodes from 'http-status-codes';
 import { text } from 'stream/consumers';
 import { AddressInfo } from 'net';
 
@@ -18,6 +19,9 @@ interface Grant {
   clientId: string;
 }
 
+const MS_PER_SECOND: number = 1_000;
+const TOKEN_TTL_S: number = 300;
+
 // NOTE: a fake OpenID Connect provider over HTTP: whoever opens /authorize signs in as `person`
 export class OidcFake {
   readonly clientId: string = 'forge-test';
@@ -33,15 +37,15 @@ export class OidcFake {
   private server?: Server;
   private url: string = '';
 
-  async start(port: number = 0): Promise<string> {
+  async start(): Promise<string> {
     const server: Server = createServer((req, res) => void this.handle(req, res));
 
     this.server = server;
-    await new Promise<void>((resolve) => server.listen(port, resolve));
+    await new Promise<void>((resolve) => server.listen(0, resolve));
 
-    const { port: taken } = server.address() as AddressInfo;
+    const { port } = server.address() as AddressInfo;
 
-    this.url = `http://localhost:${taken}`;
+    this.url = `http://localhost:${port}`;
 
     return this.url;
   }
@@ -53,11 +57,28 @@ export class OidcFake {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url: URL = new URL(req.url ?? '/', this.url);
 
-    if (url.pathname === '/authorize') return this.authorize(url, res);
+    if (this.isPath(url, '/authorize')) {
+      this.authorize(url, res);
 
-    if (url.pathname === '/token') return this.token(new URLSearchParams(await text(req)), res);
+      return;
+    }
 
-    if (url.pathname === '/jwks') return this.answer(res, { keys: [this.jwk()] });
+    if (this.isPath(url, '/token')) {
+      const body: string = await text(req);
+      const form: URLSearchParams = new URLSearchParams(body);
+
+      this.token(form, res);
+
+      return;
+    }
+
+    if (this.isPath(url, '/jwks')) {
+      const jwk: object = this.jwk();
+
+      this.answer(res, { keys: [jwk] });
+
+      return;
+    }
 
     this.answer(res, {
       issuer: this.url,
@@ -68,6 +89,12 @@ export class OidcFake {
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['RS256'],
     });
+  }
+
+  private isPath({ pathname }: URL, path: string): boolean {
+    const isSame: boolean = pathname === path;
+
+    return isSame;
   }
 
   private authorize({ searchParams: query }: URL, res: ServerResponse): void {
@@ -83,7 +110,7 @@ export class OidcFake {
 
     back.searchParams.set('code', code);
     back.searchParams.set('state', query.get('state') ?? '');
-    res.writeHead(302, { location: back.href }).end();
+    res.writeHead(HttpStatusCodes.MOVED_TEMPORARILY, { location: back.href }).end();
   }
 
   // NOTE: a code works once, and only with the verifier of its challenge, as a real provider checks
@@ -96,23 +123,24 @@ export class OidcFake {
 
     this.grants.delete(code);
 
-    if (!grant || grant.challenge !== challenge)
-      return this.answer(res, { error: 'invalid_grant' }, 400);
+    if (!grant || grant.challenge !== challenge) {
+      this.answer(res, { error: 'invalid_grant' }, HttpStatusCodes.BAD_REQUEST);
 
-    this.answer(res, {
-      access_token: randomUUID(),
-      token_type: 'Bearer',
-      id_token: this.idToken(grant),
-    });
+      return;
+    }
+
+    const id_token: string = this.idToken(grant);
+
+    this.answer(res, { access_token: randomUUID(), token_type: 'Bearer', id_token });
   }
 
   private idToken({ person, nonce, clientId }: Grant): string {
-    const now: number = Math.floor(Date.now() / 1000);
+    const now: number = Math.floor(Date.now() / MS_PER_SECOND);
     const claims: object = {
       iss: this.url,
       aud: clientId,
       iat: now,
-      exp: now + 300,
+      exp: now + TOKEN_TTL_S,
       nonce,
       ...person,
     };
@@ -125,16 +153,21 @@ export class OidcFake {
       .update(signed)
       .sign(this.keys.privateKey, 'base64url');
 
-    return `${signed}.${signature}`;
+    const token: string = `${signed}.${signature}`;
+
+    return token;
   }
 
   private jwk(): object {
-    const jwk: object = this.keys.publicKey.export({ format: 'jwk' });
+    const key: object = this.keys.publicKey.export({ format: 'jwk' });
+    const jwk: object = { ...key, kid: 'fake', alg: 'RS256', use: 'sig' };
 
-    return { ...jwk, kid: 'fake', alg: 'RS256', use: 'sig' };
+    return jwk;
   }
 
-  private answer(res: ServerResponse, body: object, status: number = 200): void {
-    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  private answer(res: ServerResponse, body: object, status: number = HttpStatusCodes.OK): void {
+    const json: string = JSON.stringify(body);
+
+    res.writeHead(status, { 'content-type': 'application/json' }).end(json);
   }
 }

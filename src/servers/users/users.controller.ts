@@ -1,5 +1,5 @@
-import { inviteUserSchema, updateUserSchema } from './users.types';
-import { InviteUserInput, UpdateUserInput } from './users.types';
+import { createUserSchema, updateUserSchema } from './users.types';
+import { CreateUserInput, UpdateUserInput } from './users.types';
 import HttpStatusCodes from 'http-status-codes';
 import { UsersService } from './users.service';
 import { Context } from 'koa';
@@ -18,7 +18,7 @@ export class UsersController {
   }
 
   async inviteUser(ctx: Context): Promise<void> {
-    const input: InviteUserInput = inviteUserSchema.parse(ctx.request.body);
+    const input: CreateUserInput = createUserSchema.parse(ctx.request.body);
 
     ctx.body = await this.usersService.invite(ctx, input);
     ctx.status = HttpStatusCodes.CREATED;

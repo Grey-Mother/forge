@@ -15,7 +15,8 @@ function toName(name: string): string {
 }
 
 export function readCookie(ctx: Context, name: string): string {
-  const value: string = ctx.cookies.get(toName(name)) ?? Common.EMPTY_STRING;
+  const cookie: string = toName(name);
+  const value: string = ctx.cookies.get(cookie) ?? Common.EMPTY_STRING;
 
   return value;
 }
@@ -23,10 +24,11 @@ export function readCookie(ctx: Context, name: string): string {
 // NOTE: lax, not strict, or the browser would not send it on the way back from the provider
 export function setCookie(ctx: Context, name: string, value: string, maxAge: number): void {
   const secure: boolean = isSecure();
+  const cookie: string = toName(name);
 
   // NOTE: TLS ends before forge, which would otherwise refuse to send a secure cookie over http
   ctx.cookies.secure = secure;
-  ctx.cookies.set(toName(name), value, {
+  ctx.cookies.set(cookie, value, {
     secure,
     maxAge,
     httpOnly: true,

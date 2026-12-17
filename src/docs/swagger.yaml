@@ -22,10 +22,12 @@ info:
     - viewer: read everything.
     - member: also create, edit, reorder, start and cancel tickets, and add, attach and detach
       artifacts.
-    - approver: also decide gates, and set a risk whose tickets open no gate (R0).
+    - approver: also decide gates, set a risk whose tickets open no gate (R0), and change what such a
+      ticket asks for, the artifacts attached to it included.
     - admin: also delete tickets and artifacts, and invite people, change their role and remove them.
 
-    A request that changes something must come from a page of `PUBLIC_URL` (its `Origin`), else it is 403.
+    A signed-in person's change, except signing out, must come from a page of `PUBLIC_URL` (its
+    `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
     Two callers have no session. The agent pod's `GET .../prompt` and `PATCH` of a run
     (`/v1/tickets/{id}/runs/...`) take none, and `GET /v1/tickets/{id}` takes `X-User-Id: *` instead;
@@ -347,8 +349,9 @@ paths:
 
         Idempotent: when the ticket already has the artifact, it is returned with `200` and nothing
         changes. A new link on a ticket that has 20 artifacts is a `409` and nothing is saved. The
-        ticket's status is not checked. 503 when the ticket stays locked or the database is too
-        slow; the request can be sent again.
+        ticket's status is not checked. On a ticket whose risk opens no gate (R0) only an approver or
+        an admin can attach, else it is a `403`: nobody would approve the ticket before it merges.
+        503 when the ticket stays locked or the database is too slow; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -387,7 +390,9 @@ paths:
       summary: Remove an artifact from a ticket
       description: >-
         Deletes the link only. The artifact is kept, and so are its links to other tickets. 404 when
-        the ticket does not exist or does not have the artifact.
+        the ticket does not exist or does not have the artifact. On a ticket whose risk opens no gate
+        (R0) only an approver or an admin can do this, else it is a 403. 503 when the ticket stays
+        locked or the database is too slow; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -911,7 +916,9 @@ paths:
         - Auth
       responses:
         '302':
-          description: To the sign-in provider, or back to `PUBLIC_URL`
+          $ref: '#/components/responses/Redirect'
+        '404':
+          $ref: '#/components/responses/SignInOff'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -920,7 +927,7 @@ paths:
       operationId: finishLogin
       summary: Finish a sign-in
       description: |
-        Where the provider sends the browser back. Redirects to `PUBLIC_URL` in every case:
+        Where the provider sends the browser back. With sign-in on it always redirects to `PUBLIC_URL`:
 
         - Signed in: with the session cookie, which lasts 24 hours.
         - `?signin=no_access`: the person was not invited or was removed, or their email now belongs
@@ -942,7 +949,9 @@ paths:
             type: string
       responses:
         '302':
-          description: To `PUBLIC_URL`
+          $ref: '#/components/responses/Redirect'
+        '404':
+          $ref: '#/components/responses/SignInOff'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1028,7 +1037,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/InviteUser'
+              $ref: '#/components/schemas/CreateUser'
       responses:
         '201':
           description: The invited person
@@ -1043,11 +1052,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: The email was already invited
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+          $ref: '#/components/responses/EmailTaken'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1060,6 +1065,9 @@ paths:
 
         - `status` disabled removes them: they are signed out everywhere and cannot sign in again.
         - `status` active restores them: they are `invited` again until they sign in.
+
+        A `status` ends the person's sessions also when it is the one they have: send only `role` to
+        change the role of someone who should stay signed in.
 
         Nobody can change their own access, or that of an admin of forge's `ADMIN_EMAILS` setting
         while they are in it: both are 409.
@@ -1096,11 +1104,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: It is your own access, or that of an admin of `ADMIN_EMAILS`
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+          $ref: '#/components/responses/AccessFixed'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1229,6 +1233,30 @@ components:
         default: 25
 
   responses:
+    Redirect:
+      description: To the sign-in provider, or to `PUBLIC_URL`, as the operation says
+
+    SignInOff:
+      description: There is no sign-in, as `AUTH_DISABLED` is `true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    EmailTaken:
+      description: The email was already invited
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    AccessFixed:
+      description: It is your own access, or that of an admin of `ADMIN_EMAILS`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
     SignInNeeded:
       description: No session, or it ended
       content:
@@ -2435,7 +2463,7 @@ components:
             $ref: '#/components/schemas/User'
       additionalProperties: false
 
-    InviteUser:
+    CreateUser:
       type: object
       required:
         - email

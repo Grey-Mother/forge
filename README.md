@@ -73,25 +73,38 @@ only those who were invited get in. Forge keeps the session in Postgres for 24 h
 holds only its token, in an `HttpOnly` cookie. `src/middlewares/identity.ts` puts the person on the
 request; every router mounted after it in `src/app.ts` needs one, else the answer is `401`.
 
-| Role       | Can do                                                                                                    |
-| ---------- | --------------------------------------------------------------------------------------------------------- |
-| `viewer`   | Read everything.                                                                                          |
-| `member`   | Also create, edit, reorder, start and cancel tickets; add artifacts, attach and detach them.              |
-| `approver` | Also decide gates, and set a risk that opens no gate (`R0`), since such a ticket merges without a person. |
-| `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.         |
+| Role       | Can do                                                                                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `viewer`   | Read everything.                                                                                                                                          |
+| `member`   | Also create, edit, reorder, start and cancel tickets; add artifacts, attach and detach them.                                                              |
+| `approver` | Also decide gates, set a risk that opens no gate (`R0`), and change the work or the artifacts of a ticket that has one, since it merges without a person. |
+| `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                         |
 
 `ROLE_PERMISSIONS` in `src/servers/users/users.types.ts` is the one list of what a role can do, and
 `allow(permission)` on a route checks it (`403`).
 
 - **First admins:** the emails in `ADMIN_EMAILS` become active admins when they next sign in, and nobody
   can change them on the People page while they are listed. They invite the others. Taking an email off
-  the list does not lower the role: change or remove the person on the People page afterwards.
+  the list does not lower the role: change or remove the person on the People page afterwards. If no
+  admin is left, add the email of someone whose account did not change: they become one.
 - **Invites:** `POST /v1/users` saves the email with a role. Forge sends no email: tell the person to
   open `PUBLIC_URL`. Their first sign-in ties the invite to their account at the provider, so another
-  account that later gets the same email is refused.
+  account that later gets the same email is refused, also for an email in `ADMIN_EMAILS`. The log then
+  says `not the account this person first signed in with`, with the person's ID.
 - **Removing a person** ends their sessions at once. Restoring them is a fresh invite, tied to the account
-  they next sign in with: so remove and restore someone whose account was created again. A role change
-  counts from their next request.
+  they next sign in with. A role change counts from their next request.
+- **An account created again** at the provider is refused until an admin removes and restores the person.
+  For someone in `ADMIN_EMAILS`, first take the email off the list and restart forge; another admin
+  then removes and restores them, and you can list the email again. With no other admin, add a
+  second email to the list first and let that person sign in: they are the other admin.
+- **Another provider** (`OIDC_ISSUER_URL`) gives everyone a new account, so every stored one is void and
+  everyone who signed in before is refused, admins included. Clear them all once, after forge restarted
+  with the new provider:
+
+  ```sql
+  UPDATE users SET subject = NULL;
+  ```
+
 - **Who did it:** `user_id`, `decided_by` and the like are the email of the signed-in person. Forge
   overwrites the `X-User-Id` a caller sends with it.
 - **Changes from other sites:** a request that changes something must have `PUBLIC_URL` as its
@@ -104,7 +117,8 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
   `<PUBLIC_URL>/api/v1/auth/callback`. Its ID and secret are `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 - **Locally:** `AUTH_DISABLED=true` (what `loadEnv.sh` writes) turns sign-in off: every request acts
-  as an admin, named by `X-User-Id`. It is refused unless `CLUSTER` is `local`.
+  as an admin, named by `X-User-Id`, and the two sign-in routes answer `404`. It is refused unless
+  `CLUSTER` is `local`.
 
 ## Tickets
 
@@ -680,10 +694,11 @@ tickets, and a ticket has at most 20 artifacts.
 - **Attach:** `POST /v1/tickets/:id/artifacts` with `{ id }`. A new link answers `201` with
   the artifact, without its content, and saves the signed-in person as who attached it. An artifact the ticket already has
   answers `200` and changes nothing. A new link on a ticket with 20 artifacts is a `409`. An unknown
-  ticket or artifact is a `404`. The attach runs under the ticket's row lock, so parallel attaches
-  cannot pass the limit.
+  ticket or artifact is a `404`. On a ticket whose risk opens no gate (`R0`), a `member` gets a `403`
+  (see [Signing in and roles](#signing-in-and-roles)). The attach runs under the ticket's row lock, so
+  parallel attaches cannot pass the limit.
 - **Remove:** `DELETE /v1/tickets/:id/artifacts/:artifact_id` deletes the link and keeps the
-  artifact; `404` when the ticket or the link does not exist.
+  artifact; `404` when the ticket or the link does not exist, and the same `403` as an attach.
 - **Delete an artifact:** `DELETE /v1/artifacts/:id` is a `409` while one or more tickets have the
   artifact. Remove it from those tickets first.
 - **Delete a ticket:** its links go with it; its artifacts stay and can then be deleted.
@@ -910,7 +925,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `PUBLIC_URL`                    | required | none                          | an https URL; http on `localhost` or when `CLUSTER` is `local` | The address people open forge-ui at. The sign-in comes back to `<PUBLIC_URL>/api/v1/auth/callback`.                                             |
 | `OIDC_CLIENT_ID`                | required | none                          | any string                                                     | The client of the sign-in provider.                                                                                                             |
 | `OIDC_CLIENT_SECRET`            | required | none                          | any string                                                     | That client's secret.                                                                                                                           |
-| `ADMIN_EMAILS`                  | required | none                          | emails, comma-separated                                        | People who are always admins (see [Signing in and roles](#signing-in-and-roles)).                                                               |
+| `ADMIN_EMAILS`                  | required | none                          | emails, comma-separated                                        | People who become admins when they sign in (see [Signing in and roles](#signing-in-and-roles)).                                                 |
 | `CLUSTER`                       | optional | `production`                  | any string                                                     | `local` allows plain http for `GITHUB_API_URL`, `OIDC_ISSUER_URL` and `PUBLIC_URL`, and `AUTH_DISABLED`.                                        |
 | `LOG_LEVEL`                     | optional | `info`                        | a pino level: `trace` to `fatal`, `silent`                     | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                   |
 | `APP_NAME`                      | optional | `forge`                       | any string                                                     | Service name in logs.                                                                                                                           |
@@ -1146,7 +1161,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `stations`         | One row per run (attempt of a station)                                                                                                                                                                          | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                               |
 | `runs`             | One row per run, with the `id` of its `stations` row: its `status` (kept in step with the station's, so it outlives it), job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`. |
 | `gates`            | One row per human decision point on a ticket                                                                                                                                                                    | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                     |
-| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `role`, `status` and the provider's `subject`                                                                                              | `email` is unique, in lower case.                                                                                                                                    |
+| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `role`, `status` and the provider's `subject`                                                                                              | `email` is unique, in lower case (a CHECK).                                                                                                                          |
 | `sessions`         | One row per signed-in browser                                                                                                                                                                                   | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                 |
 | `artifacts`        | One row per artifact                                                                                                                                                                                            | `url` is unique.                                                                                                                                                     |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                               | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                |

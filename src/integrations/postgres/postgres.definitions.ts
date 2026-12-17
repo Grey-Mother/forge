@@ -209,19 +209,24 @@ export const ticketArtifacts = pgTable(
 );
 
 // NOTE: an invite is a row with status invited; subject is the provider's id, set at the first sign-in
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey(),
-  // NOTE: lower case, so one person is one row
-  email: text('email').notNull().unique(),
-  name: text('name'),
-  role: text('role').notNull(),
-  status: text('status').notNull(),
-  subject: text('subject'),
-  // NOTE: the inviting admin's email; null for an admin of ADMIN_EMAILS
-  invited_by: text('invited_by'),
-  created: bigint('created', { mode: 'number' }).notNull(),
-  modified: bigint('modified', { mode: 'number' }).notNull(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey(),
+    // NOTE: lower case, so one person is one row
+    email: text('email').notNull().unique(),
+    name: text('name'),
+    role: text('role').notNull(),
+    status: text('status').notNull(),
+    subject: text('subject'),
+    // NOTE: the inviting admin's email; null for an admin of ADMIN_EMAILS
+    invited_by: text('invited_by'),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  // NOTE: sign-in looks the email up in lower case, so the database refuses any other, whatever writes it
+  (table) => [check('users_email_lower_check', sql`${table.email} = lower(${table.email})`)],
+);
 
 // NOTE: id is the sha256 of the cookie's token, so a leaked table signs nobody in
 export const sessions = pgTable(

@@ -1,6 +1,6 @@
+import { EnvDefaults, EnvBounds, LogLevels, Budgets, Common, Kafka, Auth } from './constants';
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
-import { EnvDefaults, EnvBounds, LogLevels, Budgets, Common, Kafka } from './constants';
-import { isEmpty, isSent } from './utils';
+import { isHttps, isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -54,10 +54,28 @@ function isNotNegative(amount: number): boolean {
   return isNotBelow;
 }
 
-function isHttps(protocol: string): boolean {
-  const isSecure: boolean = protocol === Common.HTTPS_PROTOCOL;
+function isLocalhost(hostname: string): boolean {
+  const isThisMachine: boolean = hostname === Common.LOCALHOST;
 
-  return isSecure;
+  return isThisMachine;
+}
+
+function isEmail(text: string): boolean {
+  const isValid: boolean = Auth.EMAIL.test(text);
+
+  return isValid;
+}
+
+function isTrue(input?: string): boolean {
+  const isOn: boolean = input === Common.TRUE;
+
+  return isOn;
+}
+
+function isFalse(input: string): boolean {
+  const isOff: boolean = input === Common.FALSE;
+
+  return isOff;
 }
 
 function isLocal(): boolean {
@@ -78,9 +96,8 @@ const secureUrl = makeValidator<string>((input: string): string => {
 // NOTE: the address people open: https, so the session cookie is never sent in the clear
 const publicUrl = makeValidator<string>((input: string): string => {
   const { protocol, hostname, origin }: URL = new URL(input);
-  const isThisMachine: boolean = hostname === Common.LOCALHOST;
 
-  if (!isHttps(protocol) && !isLocal() && !isThisMachine)
+  if (!isHttps(protocol) && !isLocal() && !isLocalhost(hostname))
     throw new Error(`Expected an https URL, got "${input}"`);
 
   return origin;
@@ -92,7 +109,7 @@ const emails = makeValidator<string[]>((input: string): string[] => {
     .map((email) => email.trim().toLowerCase())
     .filter(isSent);
 
-  const isValid: boolean = !isEmpty(list) && list.every((email) => /^[^\s@]+@[^\s@]+$/.test(email));
+  const isValid: boolean = !isEmpty(list) && list.every(isEmail);
 
   if (!isValid) throw new Error(`Expected emails separated by commas, got "${input}"`);
 
@@ -101,10 +118,9 @@ const emails = makeValidator<string[]>((input: string): string[] => {
 
 // NOTE: without sign-in anyone who reaches forge is an admin, so only a local run may turn it off
 const authDisabled = makeValidator<boolean>((input: string): boolean => {
-  const isDisabled: boolean = input === Common.TRUE;
+  const isDisabled: boolean = isTrue(input);
 
-  if (!isDisabled && input !== Common.FALSE)
-    throw new Error(`Expected true or false, got "${input}"`);
+  if (!isDisabled && !isFalse(input)) throw new Error(`Expected true or false, got "${input}"`);
 
   if (isDisabled && !isLocal()) throw new Error('Expected false, as CLUSTER is not local');
 
@@ -113,7 +129,7 @@ const authDisabled = makeValidator<boolean>((input: string): boolean => {
 
 // NOTE: only "true" counts, so any other value keeps the sign-in settings required
 function isAuthDisabled(): boolean {
-  const isDisabled: boolean = process.env.AUTH_DISABLED === Common.TRUE;
+  const isDisabled: boolean = isTrue(process.env.AUTH_DISABLED);
 
   return isDisabled;
 }
@@ -167,7 +183,7 @@ const env = cleanEnv(process.env, {
   OIDC_ISSUER_URL: secureUrl({ default: EnvDefaults.OIDC_ISSUER_URL }),
   OIDC_CLIENT_ID: str(forSignIn(Common.EMPTY_STRING)),
   OIDC_CLIENT_SECRET: str(forSignIn(Common.EMPTY_STRING)),
-  // NOTE: always active admins: the first ones, and the way back in if no other is left
+  // NOTE: active admins once they sign in: the first ones, and, with a new email, the way back in
   ADMIN_EMAILS: emails(forSignIn<string[]>([])),
   // NOTE: every request is then an admin, named by X-User-Id
   AUTH_DISABLED: authDisabled({ default: EnvDefaults.AUTH_DISABLED }),

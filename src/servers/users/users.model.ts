@@ -1,5 +1,5 @@
 import { sessions, users } from '../../integrations/postgres/postgres.definitions';
-import { InviteUserInput, UpdateUserInput, CountedUser } from './users.types';
+import { CreateUserInput, UpdateUserInput, CountedUser } from './users.types';
 import { userSchema, UserPage, Identity, User } from './users.types';
 import { UserRow } from '../../integrations/postgres/postgres.types';
 import { isNull, and, asc, SQL, sql, eq, ne, or } from 'drizzle-orm';
@@ -11,7 +11,7 @@ export class UsersModel {
   constructor(private readonly db: Postgres) {}
 
   // NOTE: a taken email throws the unique violation; the constraint decides, also in parallel invites
-  async invite({ email, role }: InviteUserInput, invited_by: string): Promise<User> {
+  async invite({ email, role }: CreateUserInput, invited_by: string): Promise<User> {
     const created: number = Date.now();
 
     const [row]: UserRow[] = await this.db
@@ -33,20 +33,26 @@ export class UsersModel {
   }
 
   async getById(userId: string): Promise<User | undefined> {
-    const [row]: UserRow[] = await this.db.select().from(users).where(eq(users.id, userId));
+    const where: SQL = eq(users.id, userId);
+    const user: User | undefined = await this.findOne(where);
 
-    if (!row) return undefined;
+    return user;
+  }
 
-    const user: User = this.toUser(row);
+  // NOTE: the person an invite lets in with this email, whether they signed in yet or not
+  async getInvited(email: string): Promise<User | undefined> {
+    const where: SQL | undefined = this.whereInvited(email);
+    const user: User | undefined = await this.findOne(where);
 
     return user;
   }
 
   async list({ limit, offset }: Pagination): Promise<UserPage> {
+    const byEmail: SQL = asc(users.email);
     const rows: CountedUser[] = await this.db
       .select({ user: users, total: sql<number>`count(*) over()`.mapWith(Number) })
       .from(users)
-      .orderBy(asc(users.email))
+      .orderBy(byEmail)
       .limit(limit)
       .offset(offset);
 
@@ -57,25 +63,27 @@ export class UsersModel {
     return { data, total };
   }
 
-  // NOTE: disabling forgets the person's account at the provider, so restoring them is a fresh invite,
-  // also for a new account with the same email. Both end their sessions: one saved by a sign-in that
-  // ran next to the disabling must not come back with them
+  // NOTE: both end the sessions: one a sign-in saved next to the disabling must not come back on a restore
   async update(userId: string, input: UpdateUserInput): Promise<User | undefined> {
     const { role, status }: UpdateUserInput = input;
+    const where: SQL = eq(users.id, userId);
+    const isTheirs: SQL = eq(sessions.user_id, userId);
+    const restored: SQL = this.toRestoredStatus();
+    const modified: number = Date.now();
 
     const row: UserRow | undefined = await this.db.transaction(async (tx) => {
       const [updated]: UserRow[] = await tx
         .update(users)
         .set({
           ...(role && { role }),
-          ...(status && { status: this.toStatus(status) }),
-          ...(status === 'disabled' && { subject: null }),
-          modified: Date.now(),
+          ...(this.isDisabled(status) && { status, subject: null }),
+          ...(this.isActive(status) && { status: restored }),
+          modified,
         })
-        .where(eq(users.id, userId))
+        .where(where)
         .returning();
 
-      if (status) await tx.delete(sessions).where(eq(sessions.user_id, userId));
+      if (status) await tx.delete(sessions).where(isTheirs);
 
       return updated;
     });
@@ -89,12 +97,15 @@ export class UsersModel {
 
   // NOTE: one statement, so it never brings back a person disabled meanwhile; no row means no access
   async signIn({ subject, email, name }: Identity): Promise<User | undefined> {
-    const isSamePerson: SQL | undefined = or(isNull(users.subject), eq(users.subject, subject));
+    const isInvited: SQL | undefined = this.whereInvited(email);
+    const isSameAccount: SQL | undefined = this.whereSameAccount(subject);
+    const where: SQL | undefined = and(isInvited, isSameAccount);
+    const modified: number = Date.now();
 
     const [row]: UserRow[] = await this.db
       .update(users)
-      .set({ status: 'active', subject, ...(name && { name }), modified: Date.now() })
-      .where(and(eq(users.email, email), ne(users.status, 'disabled'), isSamePerson))
+      .set({ status: 'active', subject, ...(name && { name }), modified })
+      .where(where)
       .returning();
 
     if (!row) return undefined;
@@ -104,9 +115,10 @@ export class UsersModel {
     return user;
   }
 
-  // NOTE: for ADMIN_EMAILS: an admin whatever the row said before
-  async ensureAdmin(email: string): Promise<void> {
+  // NOTE: for ADMIN_EMAILS: an admin whatever the row said before, unless signIn will refuse the account
+  async ensureAdmin({ email, subject }: Identity): Promise<void> {
     const created: number = Date.now();
+    const setWhere: SQL | undefined = this.whereSameAccount(subject);
 
     await this.db
       .insert(users)
@@ -121,16 +133,52 @@ export class UsersModel {
       .onConflictDoUpdate({
         target: users.email,
         set: { role: 'admin', status: 'active' },
+        setWhere,
       });
   }
 
-  // NOTE: a person restored is invited until they sign in again
-  private toStatus(status: 'active' | 'disabled'): SQL | 'disabled' {
-    if (status === 'disabled') return status;
+  private async findOne(where?: SQL): Promise<User | undefined> {
+    const [row]: UserRow[] = await this.db.select().from(users).where(where);
 
+    if (!row) return undefined;
+
+    const user: User = this.toUser(row);
+
+    return user;
+  }
+
+  private whereInvited(email: string): SQL | undefined {
+    const conditions: SQL[] = [eq(users.email, email), ne(users.status, 'disabled')];
+    const where: SQL | undefined = and(...conditions);
+
+    return where;
+  }
+
+  // NOTE: the first sign-in ties a person to their account at the provider
+  private whereSameAccount(subject: string): SQL | undefined {
+    const conditions: SQL[] = [isNull(users.subject), eq(users.subject, subject)];
+    const where: SQL | undefined = or(...conditions);
+
+    return where;
+  }
+
+  // NOTE: disabling forgot the provider's account, so a restored person is invited until they sign in
+  private toRestoredStatus(): SQL {
     const restored: SQL = sql`case when ${users.subject} is null then 'invited' else 'active' end`;
 
     return restored;
+  }
+
+  private isDisabled(status?: string): boolean {
+    const disabled: boolean = status === 'disabled';
+
+    return disabled;
+  }
+
+  private isActive(status?: string): boolean {
+    const active: boolean = status === 'active';
+
+    return active;
   }
 
   // NOTE: the provider's subject stays in the database
