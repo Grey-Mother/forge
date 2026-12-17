@@ -86,7 +86,7 @@ paths:
           example: cleanup
         - in: query
           name: user_id
-          description: Only tickets owned by this user
+          description: Only tickets created by this user
           schema:
             type: string
             minLength: 1
@@ -1538,7 +1538,7 @@ components:
           $ref: '#/components/schemas/TicketPipeline'
         user_id:
           type: string
-          description: The ticket owner
+          description: Who created the ticket. It never changes, and a ticket is not assigned to anyone
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         station:
           $ref: '#/components/schemas/Station'
