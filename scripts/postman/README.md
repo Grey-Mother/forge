@@ -50,7 +50,7 @@ Every request sends a new `X-Request-Id` (`{{$guid}}`), except the GitHub hook r
 
 The first folder, **Ticket to done (run this folder)**, takes a new ticket all the way to done. Right-click it, choose **Run folder** and keep the order. Its first step reads the pipeline, as **0. Setup → Pipeline: get** does. It follows the environment's `risk` and skips the steps that risk does not take, so the same folder works for R0 to R3.
 
-After each move a **Ticket: get** step reads the ticket by id, so you can open it at every stage, and checks where it is (`waiting at plan, gate plan_approval`, `in_progress at review`, …), so the run report reads as the ticket's journey. After the plan, **Plan artifact: get by id** reads the plan's Claude artifact, and the next ticket read checks the ticket shows that same artifact. After build, the ticket read checks it shows the pull request. The last step checks the ticket is done at deploy, with no gate, its pull request merged, every run succeeded and, except at R0, its plan attached as a Claude artifact.
+After each move a **Ticket: get** step reads the ticket by id, so you can open it at every stage, and checks where it is (`waiting at plan, gate plan_approval`, `in_progress at review`, …), so the run report reads as the ticket's journey. After the plan, **Plan artifact: get by id** reads the plan artifact with its content, and the next ticket read checks the ticket shows that same artifact, without its content. After build, the ticket read checks it shows the pull request. The last step checks the ticket is done at deploy, with no gate, its pull request merged, every run succeeded and, except at R0, its plan artifact attached.
 
 The other folders are the same steps one by one, plus the moves off the happy path.
 
@@ -68,7 +68,7 @@ Other moves to try:
 
 - **3. Plan gate: request changes** asks for plan again, with the comment in its task. **Reject** cancels the ticket.
 - **Incomplete reports**, as the agents send them: a plan that changes no repository, a build run with unpublished commits, a review missing on GitHub. The first retries the station; the second leaves the ticket waiting with no gate.
-- **Build: report failed after opening a pull request** carries the pull request, as a run that timed out does.
+- **Build: report failed after opening a pull request** sends only its `error` and `usage`: forge reads no `result` of a run that did not succeed, so the pull request it opened is not recorded.
 - **5. Review: report request_changes** leaves the ticket waiting with no gate.
 - **6. Code gate: approve** makes forge merge on GitHub. The pull request is fake, so the merge fails and a new code_review gate opens. Use **7. GitHub** to finish the ticket instead. **Request changes** starts a fix build, with the comment in its task. **Reject** cancels it and closes the pull requests.
 - **7. GitHub** also sends the events the agents' work causes: pull request opened, review submitted, synchronize (a fix pushed) and closed without merge. Forge answers 200 and changes nothing. **Pull request merged, redelivered** sends the merge's delivery again, which changes nothing either.

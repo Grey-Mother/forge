@@ -234,11 +234,12 @@ plan, build and review stations). The pod only reports on that run:
   | `build`  | The `result` the latest succeeded build run reported, without its `artifacts`, `pull_requests` and `risk`                                                                                                                                                                                                                    |
 
   A run reads an artifact's content with `GET /v1/artifacts/:id`; the build task carries the
-  plan's content itself (`{plan}`). `repositories` are the ticket's own, as `PATCH /v1/tickets/:id` sets them. The context is not capped: forge logs a
-  warning for one over 200 KB and still answers. `run` (attempt, previous error) and `review` (the
-  latest review's verdicts) are not sent yet. A run that ended, or a
-  run of a done or cancelled ticket, is `404`, and so is a run of a ticket whose pipeline has no
-  task for the run's station (one created before pipelines had `tasks`); forge logs that one.
+  plan's content itself (`{plan}`). `repositories` are the ticket's own, as
+  `PATCH /v1/tickets/:id` sets them. The context is not capped: forge logs a warning for one over
+  200 KB and still answers. `run` (attempt, previous error) and `review` (the latest review's
+  verdicts) are not sent yet. A run that ended, or a run of a done or cancelled ticket, is `404`,
+  and so is a run of a ticket whose pipeline has no task for the run's station (one created before
+  pipelines had `tasks`); forge logs that one.
 
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
