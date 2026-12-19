@@ -33,16 +33,16 @@ Run it with no forge controller listening on Kafka, or a real pod reports the ru
 | `repository`            | `Grey-Mother/forge-sandbox` | The ticket's repository and its fake pull request's               |
 | `github_webhook_secret` | `local-webhook-secret`      | Signs the GitHub hook; must equal forge's `GITHUB_WEBHOOK_SECRET` |
 
-The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `task_json` (the run's task), `artifact_id`, `pr_number` and `delivery_id` itself. **0. Setup → Pipeline: get** reads `GET /v1/pipeline` and keeps its `config` and `version` as `pipeline_config` and `pipeline_version`: every ticket read then checks the ticket's `pipeline` is `{ id, config, version }` with those values (and no `pipeline_id`, `config_version` or `pipeline_source`). After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
+The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `artifact_id`, `pr_number` and `delivery_id` itself. **0. Setup → Pipeline: get** reads `GET /v1/pipeline` and keeps its `config` and `version` as `pipeline_config` and `pipeline_version`: every ticket read then checks the ticket's `pipeline` is `{ id, config, version }` with those values (and no `pipeline_id`, `config_version` or `pipeline_source`). After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
 
 ## What the pod sends
 
 The run folders send what the agent pod sends ([Grey-Mother/agent](https://github.com/Grey-Mother/agent), `src/engine/forge-api.ts`), in its order:
 
-1. **prepare:** `GET /v1/tickets/{id}` as user `*`, for the ticket's artifacts.
-2. **get instructions:** `GET .../runs/{run_id}/instructions`. The collection keeps its `task` for the report. Its tests check the answer: a `system_prompt` and a `task`, a `model` only when the pipeline sets one, and no `context` yet; one `<worker>` block holding its brief (`## Your place in this run`); no placeholder of the run or of a block left in the system prompt (forge sends it finished). The console logs a summary such as `GM-12 plan run: worker + 1 check, 1 advisor, 0 skills`, and the response's **Visualize** tab shows the task and the system prompt.
+1. **check the open run:** `GET /v1/tickets/{id}`, to check the ticket has an open run of the station.
+2. **get instructions:** `GET .../runs/{run_id}/instructions`. Its tests check the answer: a `context`, a `system_prompt` and a `task`, and a `model` only when the pipeline sets one; one `<worker>` block holding its brief (`## Your place in this run`); no placeholder of the run or of a block left in the system prompt (forge sends it finished). The console logs a summary such as `GM-12 plan run: worker + 1 check, 1 advisor, 0 skills`, and the response's **Visualize** tab shows the task and the system prompt. The context is checked per station: a plan run's is the ticket alone (`id`, `key`, ...); a build run's task carries the plan's content under `## Plan` (`(none)` on R0), and its `context.ticket.artifacts` lists the plan by `id`, `type` and `name`, without content; a review run's `context.ticket.pull_requests` has the build's pull request, `context.build.branch` is set, and its task has no plan.
 3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
-4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it. A succeeded plan also reports its plan as a Claude artifact in `result.artifacts` (`type: plan`, a `https://claude.ai/artifact/...` url); forge saves it and attaches it to the ticket.
+4. **report the end:** `PATCH .../runs/{run_id}` with the contract only (`RunReport`): `status`, `error` when it did not succeed, `result` when forge reads it, and `usage`. `result` holds only what forge checks: a plan's `artifacts` (the id of the plan artifact it created with `POST /v1/artifacts`, which forge attaches to the ticket), a build's `branch` and `pull_requests`, a review's `reviews`.
 
 Every request sends a new `X-Request-Id` (`{{$guid}}`), except the GitHub hook requests, whose request id is `X-GitHub-Delivery` as on GitHub. No body carries a `null`: a field with no value is left out.
 
@@ -62,7 +62,7 @@ The other folders are the same steps one by one, plus the moves off the happy pa
 | R1      | plan → build → review → code_review gate                                                                                                                                          |
 | R2 / R3 | plan → plan_approval gate → build → review → code_review gate                                                                                                                     |
 
-Happy path for R2: **1. Submit** → **2. Plan run** (prepare, instructions, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, instructions, running, succeeded) → **5. Review run** (prepare, instructions, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
+Happy path for R2: **1. Submit** → **2. Plan run** (check the open run, instructions, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (check the open run, instructions, running, succeeded) → **5. Review run** (check the open run, instructions, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
 
 Other moves to try:
 
