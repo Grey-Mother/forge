@@ -745,7 +745,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       });
       expect(body.task).toBe(
         [
-          `Implement ticket ${ticket.key}. Follow its plan.`,
+          `Implement ticket ${ticket.key}. Follow its plan, when it has one.`,
           'Read an artifact in your context with `GET /v1/artifacts/:id`.',
           '',
           `# ${ticket.title}`,

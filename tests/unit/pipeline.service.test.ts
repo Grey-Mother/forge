@@ -765,7 +765,7 @@ describe('When loading the pipeline file', function () {
         problem: "tasks.build.task: placeholder '{station}' is not one forge fills here",
       },
       {
-        name: 'a task with {plan_url}, since a run reads its plan from its context',
+        name: 'a task with {plan_url}, since the plan is in the task as {plan}',
         file: (valid) => ({
           ...valid,
           tasks: { ...valid.tasks, build: { task: 'Follow {plan_url}.' } },

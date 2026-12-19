@@ -430,7 +430,7 @@ export interface ContextTicket extends Pick<
   artifacts?: ContextArtifact[];
 }
 
-// NOTE: an artifact without its content, which GET /v1/artifacts/{id} reads
+// NOTE: an artifact without its content, which GET /v1/artifacts/:id reads
 export type ContextArtifact = Pick<ArtifactSummary, 'id' | 'type' | 'name'>;
 
 export type ContextPullRequest = Omit<TicketPullRequest, 'merge_error'>;

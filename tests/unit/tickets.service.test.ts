@@ -517,6 +517,20 @@ describe('When getting the instructions of a run', function () {
     const instructions: RunInstructions = await instructionsOf(run, { artifacts: [plan] });
 
     expect(instructions.task).toBe('Follow {plan_url}');
+    expect(artifactsModel.getById).not.toHaveBeenCalled();
+  });
+
+  it('should fill {plan} with (none) when the plan the ticket lists no longer exists', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const copy: Pipeline = copyWithTask('build', { task: 'Plan:\n{plan}' });
+
+    model.getPipeline.mockResolvedValue(copy);
+    artifactsModel.getById.mockResolvedValue(undefined);
+
+    const instructions: RunInstructions = await instructionsOf(run, { artifacts: [planArtifact] });
+
+    expect(instructions.task).toBe('Plan:\n(none)');
+    expect(artifactsModel.getById).toHaveBeenCalledExactlyOnceWith(planArtifact.id);
   });
 
   it.each([
@@ -1014,6 +1028,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     name: 'Plan',
     content: '## Goal\nNo flag.',
   });
+
   const ticket: Ticket = buildTicket({
     key: 'GM-042',
     title: 'Remove the legacy checkout flag',
@@ -1139,7 +1154,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     {
       station: 'build',
       task: [
-        'Implement ticket GM-042. Follow its plan.',
+        'Implement ticket GM-042. Follow its plan, when it has one.',
         'Read an artifact in your context with `GET /v1/artifacts/:id`.',
         '',
         '# Remove the legacy checkout flag',

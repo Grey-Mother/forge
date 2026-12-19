@@ -90,7 +90,7 @@ export class TicketsService {
     return context;
   }
 
-  // NOTE: the ticket cut down to what a run reads; an agent reads an artifact's content with GET /v1/artifacts/{id}
+  // NOTE: the ticket cut down to what a run reads; an agent reads an artifact's content with GET /v1/artifacts/:id
   private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
     const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
     const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
@@ -398,7 +398,11 @@ export class TicketsService {
     station: StationKey,
     entry: PipelineTask,
   ): Promise<string> {
-    const plan: string = await this.getPlanContent(ticket);
+    // NOTE: the plan's content can be large, so it is read only for a task whose wording takes it
+    const plan: string = this.takesPlan(entry)
+      ? await this.getPlanContent(ticket)
+      : Constants.Common.EMPTY_STRING;
+
     const values: Types.TicketValues = this.ticketValuesOf(ticket, plan);
     const decisions: Types.Gate[] = await this.listChangesRequested(ticket.id, station);
     const sections: string[] = [
@@ -409,6 +413,14 @@ export class TicketsService {
     const task: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
 
     return task;
+  }
+
+  private takesPlan({ task, changes }: PipelineTask): boolean {
+    const takes: boolean = [task, changes].some((text) =>
+      text?.includes(Constants.Pipelines.PLAN_PLACEHOLDER),
+    );
+
+    return takes;
   }
 
   // NOTE: every decision that asked for changes at the station's gate, oldest first; none for a station without one
@@ -460,7 +472,7 @@ export class TicketsService {
     return item;
   }
 
-  // NOTE: a task and a context are not capped, since every comment and artifact is sent; one over the size a prompt may be is logged, as this route's body is not
+  // NOTE: a task and a context are not capped, since every comment, the plan and every pull request are sent; one over the size a prompt may be is logged, as this route's body is not
   private warnOversized(
     context: RequestContext,
     ticket: Types.Ticket,
@@ -499,9 +511,9 @@ export class TicketsService {
   ): void {
     const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
     const followsPlan: boolean = this.isBuild(run.name) || this.isReview(run.name);
-    const hasPlan: boolean = ticket.artifacts.some((artifact) => this.isPlanArtifact(artifact));
+    const plan: ArtifactSummary | undefined = this.findPlan(ticket);
 
-    if (!followsPlan || skipPlan || hasPlan) return;
+    if (!followsPlan || skipPlan || plan) return;
 
     logger.warn(
       { ...this.logFields(context, ticket), run_id: run.id, station: run.name },
@@ -509,11 +521,18 @@ export class TicketsService {
     );
   }
 
-  // NOTE: the content of the ticket's latest plan, the last one attached; empty without one
-  private async getPlanContent(ticket: Types.Ticket): Promise<string> {
+  // NOTE: the ticket's latest plan is the last artifact of type plan attached
+  private findPlan(ticket: Types.Ticket): ArtifactSummary | undefined {
     const latest: ArtifactSummary | undefined = ticket.artifacts.findLast((artifact) =>
       this.isPlanArtifact(artifact),
     );
+
+    return latest;
+  }
+
+  // NOTE: the content of the ticket's latest plan; empty without one, or when it was deleted since the ticket was read
+  private async getPlanContent(ticket: Types.Ticket): Promise<string> {
+    const latest: ArtifactSummary | undefined = this.findPlan(ticket);
 
     if (!latest) return Constants.Common.EMPTY_STRING;
 

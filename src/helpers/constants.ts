@@ -255,6 +255,8 @@ export const Pipelines = {
     // NOTE: the content of the ticket's latest plan
     'plan',
   ],
+  // NOTE: the one placeholder whose value forge reads from the database, so only a task that takes it pays for the read
+  PLAN_PLACEHOLDER: '{plan}',
   // NOTE: of a task's changes only
   CHANGES_PLACEHOLDERS: ['comments'],
 } as const;

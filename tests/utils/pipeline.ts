@@ -72,17 +72,22 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
+function isPlan({ type }: ArtifactSummary): boolean {
+  const plan: boolean = type === 'plan';
+
+  return plan;
+}
+
 // NOTE: the content of the ticket's latest plan, the last one attached; empty without one
 export async function getPlanContent(ticket: Types.Ticket): Promise<string> {
-  const latest: ArtifactSummary | undefined = ticket.artifacts.findLast(
-    ({ type }) => type === 'plan',
-  );
+  const latest: ArtifactSummary | undefined = ticket.artifacts.findLast(isPlan);
 
   if (!latest) return '';
 
   const { data: plan }: AxiosResponse<Artifact> = await API.getArtifactById(latest.id, headers());
+  const content: string = plan.content;
 
-  return plan.content;
+  return content;
 }
 
 // NOTE: what a run of this station gets for this ticket from the loaded pipeline, after these decisions asked for changes
