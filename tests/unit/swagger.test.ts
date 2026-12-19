@@ -53,14 +53,28 @@ describe('The swagger contract of the run routes', function () {
     expect(schema.trimEnd().endsWith('\n      additionalProperties: false')).toBe(true);
   });
 
-  it('should describe a run context as an open object of a required ticket and optional artifacts, build and pull_requests, without run and review', function () {
+  it('should describe a run context as an open object of a required ticket and an optional build, without artifacts, pull_requests, run and review', function () {
     const schema: string = schemaOf('RunContext');
     const fields: string[] = [...schema.matchAll(/^ {8}([a-z_]+):\n/gm)].map(([, name]) => name);
 
     expect(schema).toContain('      required:\n        - ticket\n      properties:\n');
-    expect(fields).toEqual(['ticket', 'artifacts', 'build', 'pull_requests']);
+    expect(fields).toEqual(['ticket', 'build']);
     expect(schema).not.toContain('nullable');
     expect(schema.trimEnd().endsWith('\n      additionalProperties: true')).toBe(true);
+  });
+
+  it("should describe the context's ticket with its id, its risk as the Risk object, and artifacts without content", function () {
+    const schema: string = schemaOf('RunContext');
+    const ticket: string = schema.slice(0, schema.indexOf('\n        build:\n'));
+    const artifacts: string = ticket.slice(ticket.indexOf('\n            artifacts:\n'));
+
+    expect(ticket).toContain('required: [id, key, type, tags, repositories]');
+    expect(ticket).toContain(
+      "            risk:\n              $ref: '#/components/schemas/Risk'\n",
+    );
+    expect(ticket).toContain('\n            pull_requests:\n');
+    expect(artifacts).toContain('required: [id, type, name]');
+    expect(artifacts).not.toContain('content:');
   });
 
   it('should hold the instructions route and no prompt route, RunPrompt, FixRunPrompt or results field', function () {

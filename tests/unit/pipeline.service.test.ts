@@ -1147,10 +1147,10 @@ describe("When loading the chart's pipeline.yaml", function () {
   });
 
   it.each([
-    { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments'] },
+    { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments', 'plan'] },
     {
       station: 'build',
-      task: ['description', 'key', 'repositories', 'title'],
+      task: ['description', 'key', 'plan', 'repositories', 'title'],
       changes: ['comments'],
     },
     { station: 'review', task: ['description', 'key', 'title'], changes: ['comments'] },
@@ -1166,12 +1166,11 @@ describe("When loading the chart's pipeline.yaml", function () {
   );
 
   it.each(['build', 'review'] as const)(
-    'should point the %s run at the plan in its context',
+    'should tell the %s run how to read an artifact in its context',
     function (station) {
       const { task }: PipelineFile['tasks'][StationKey] = file.tasks[station];
 
-      expect(task).toContain('When it has a plan, ');
-      expect(task).toContain('the artifact of type `plan` in your context.');
+      expect(task).toContain('Read an artifact in your context with `GET /v1/artifacts/:id`.');
     },
   );
 

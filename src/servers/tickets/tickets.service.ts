@@ -80,39 +80,41 @@ export class TicketsService {
   // NOTE: what a run reads besides its task, read when asked; every run gets every field that has data
   // TODO: add `run` (attempt, previous_error) and `review` (the latest review run's verdicts)
   private async getContext(ticket: Types.Ticket): Promise<Types.RunContext> {
-    const attached: Artifact[] = await this.ticketsModel.listArtifactContents(ticket.id);
     const build: Record<string, unknown> | undefined = await this.getBuildResult(ticket);
     const contextTicket: Types.ContextTicket = this.toContextTicket(ticket);
-    const artifacts: Types.ContextArtifact[] = attached.map(({ id, type, name, content }) => ({
-      id,
-      type,
-      name,
-      content,
-    }));
-
-    const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
-      ({ repo, number, url, merged }) => ({ repo, number, url, ...(merged && { merged }) }),
-    );
-
     const context: Types.RunContext = {
       ticket: contextTicket,
-      ...(!isEmpty(artifacts) && { artifacts }),
       ...(build && { build }),
-      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
     };
 
     return context;
   }
 
+  // NOTE: the ticket cut down to what a run reads; an agent reads an artifact's content with GET /v1/artifacts/{id}
   private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
-    const { key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+    const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+    const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
+      ({ repo, number, url, merged }) => ({ repo, number, url, ...(merged && { merged }) }),
+    );
+
+    const artifacts: Types.ContextArtifact[] = ticket.artifacts.map(
+      ({ id: artifactId, type: artifactType, name }) => ({
+        id: artifactId,
+        type: artifactType,
+        name,
+      }),
+    );
+
     const contextTicket: Types.ContextTicket = {
+      id,
       key,
       type,
       ...(priority && { priority }),
-      ...(risk && { risk: risk.level }),
+      ...(risk && { risk }),
       tags,
       repositories,
+      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
+      ...(!isEmpty(artifacts) && { artifacts }),
     };
 
     return contextTicket;
@@ -396,7 +398,8 @@ export class TicketsService {
     station: StationKey,
     entry: PipelineTask,
   ): Promise<string> {
-    const values: Types.TicketValues = this.ticketValuesOf(ticket);
+    const plan: string = await this.getPlanContent(ticket);
+    const values: Types.TicketValues = this.ticketValuesOf(ticket, plan);
     const decisions: Types.Gate[] = await this.listChangesRequested(ticket.id, station);
     const sections: string[] = [
       fill(entry.task, values),
@@ -506,14 +509,28 @@ export class TicketsService {
     );
   }
 
+  // NOTE: the content of the ticket's latest plan, the last one attached; empty without one
+  private async getPlanContent(ticket: Types.Ticket): Promise<string> {
+    const latest: ArtifactSummary | undefined = ticket.artifacts.findLast((artifact) =>
+      this.isPlanArtifact(artifact),
+    );
+
+    if (!latest) return Constants.Common.EMPTY_STRING;
+
+    const plan: Artifact | undefined = await this.artifactsModel.getById(latest.id);
+    const content: string = plan?.content ?? Constants.Common.EMPTY_STRING;
+
+    return content;
+  }
+
   private isPlanArtifact({ type }: ArtifactSummary): boolean {
     const plan: boolean = type === 'plan';
 
     return plan;
   }
 
-  // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so
-  private ticketValuesOf(ticket: Types.Ticket): Types.TicketValues {
+  // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so, as does no plan
+  private ticketValuesOf(ticket: Types.Ticket, plan: string): Types.TicketValues {
     const { key, title, description, type, priority, dod, repositories, risk, tags }: Types.Ticket =
       ticket;
 
@@ -531,6 +548,7 @@ export class TicketsService {
       priority: priority ?? Constants.Tickets.NONE,
       risk: risk?.level ?? Constants.UNSET_RISK,
       repositories: this.orNone(repos),
+      plan: this.orNone(plan),
     };
 
     return values;

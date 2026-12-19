@@ -16,9 +16,9 @@ import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, lt, ne, or } from 
 import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'drizzle-orm';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
-import { toArtifactSummary, toArtifact, isEmpty } from '../../helpers/utils';
-import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { toArtifactSummary, isEmpty } from '../../helpers/utils';
+import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
@@ -270,23 +270,6 @@ export class TicketsModel {
       .orderBy(ticketArtifacts.created, ticketArtifacts.artifact_id);
 
     const attached: ArtifactSummary[] = rows.map(({ artifact }) => toArtifactSummary(artifact));
-
-    return attached;
-  }
-
-  // NOTE: the ticket's artifacts with their content, in the order listArtifacts has them
-  async listArtifactContents(ticketId: string): Promise<Artifact[]> {
-    const on: SQL = eq(artifacts.id, ticketArtifacts.artifact_id);
-    const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
-
-    const rows: Types.JoinedArtifactContent[] = await this.db
-      .select({ artifact: artifacts })
-      .from(ticketArtifacts)
-      .innerJoin(artifacts, on)
-      .where(where)
-      .orderBy(ticketArtifacts.created, ticketArtifacts.artifact_id);
-
-    const attached: Artifact[] = rows.map(({ artifact }) => toArtifact(artifact));
 
     return attached;
   }

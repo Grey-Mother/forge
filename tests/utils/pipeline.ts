@@ -1,3 +1,4 @@
+import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
@@ -71,6 +72,19 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
+// NOTE: the content of the ticket's latest plan, the last one attached; empty without one
+export async function getPlanContent(ticket: Types.Ticket): Promise<string> {
+  const latest: ArtifactSummary | undefined = ticket.artifacts.findLast(
+    ({ type }) => type === 'plan',
+  );
+
+  if (!latest) return '';
+
+  const { data: plan }: AxiosResponse<Artifact> = await API.getArtifactById(latest.id, headers());
+
+  return plan.content;
+}
+
 // NOTE: what a run of this station gets for this ticket from the loaded pipeline, after these decisions asked for changes
 export async function getInstructions(
   key: StationKey,
@@ -79,12 +93,14 @@ export async function getInstructions(
   context: Partial<Types.RunContext> = {},
 ): Promise<Types.RunInstructions> {
   const pipeline: Pipeline = await getPipeline();
+  const plan: string = await getPlanContent(ticket);
   const instructions: Types.RunInstructions = buildInstructions(
     pipeline,
     key,
     ticket,
     decisions,
     context,
+    plan,
   );
 
   return instructions;

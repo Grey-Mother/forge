@@ -1,7 +1,11 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { AttachArtifactInput, RunContext } from '../../src/servers/tickets/tickets.types';
+import {
+  AttachArtifactInput,
+  ContextArtifact,
+  RunContext,
+} from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
 import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
@@ -93,36 +97,47 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
-// NOTE: the context forge sends for this ticket alone: its fields and its pull requests; a test adds what its artifacts and runs bring
+// NOTE: the context forge sends for this ticket alone: its fields, pull requests and artifacts without content; a test adds what its runs bring
 export function buildRunContext(ticket: Ticket, extra: Partial<RunContext> = {}): RunContext {
-  const { key, type, priority, risk, tags, repositories }: Ticket = ticket;
+  const { id, key, type, priority, risk, tags, repositories }: Ticket = ticket;
   const pullRequests: TicketPullRequest[] = ticket.pull_requests.map(
     ({ merge_error: _mergeError, ...shown }) => shown,
   );
 
+  const artifacts: ContextArtifact[] = ticket.artifacts.map(
+    ({ id: artifactId, type: artifactType, name }) => ({
+      id: artifactId,
+      type: artifactType,
+      name,
+    }),
+  );
+
   const context: RunContext = {
     ticket: {
+      id,
       key,
       type,
       ...(priority && { priority }),
-      ...(risk && { risk: risk.level }),
+      ...(risk && { risk }),
       tags,
       repositories,
+      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
+      ...(!isEmpty(artifacts) && { artifacts }),
     },
-    ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
     ...extra,
   };
 
   return context;
 }
 
-// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values and the decisions are mirrored here
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values, its latest plan's content and the decisions are mirrored here
 export function buildInstructions(
   pipeline: Pipeline,
   key: StationKey,
   ticket: Ticket,
   decisions: Gate[] = [],
   context: Partial<RunContext> = {},
+  plan: string = '',
 ): RunInstructions {
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
   const { task, changes }: PipelineTask = pipeline.tasks[key];
@@ -139,6 +154,7 @@ export function buildInstructions(
     priority: ticket.priority ?? '(none)',
     risk: ticket.risk?.level ?? 'R3',
     repositories: ticket.repositories.join('\n') || '(none)',
+    plan: plan || '(none)',
     comments: decisions
       .map(
         ({ comment = '(no comment)', decided_by, decided }) =>

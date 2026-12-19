@@ -382,8 +382,8 @@ paths:
         changes_requested (plan_approval for a plan run, code_review for a build or a review run),
         with every such decision, oldest first. `model` is the model of the station's worker, or the
         pipeline's default, and is left out when neither is set. `context` is what the run reads
-        besides its task, read when asked (see RunInstructions): the ticket, its artifacts with their
-        content, the latest succeeded build run's report and the ticket's pull requests. A context
+        besides its task, read when asked (see RunInstructions): the ticket with its pull requests and
+        its artifacts without their content, and the latest succeeded build run's report. A context
         larger than a prompt may be is logged, not cut. 404 for a run that has ended or a run of a done or cancelled ticket,
         so a stale pod does not start work; for a run whose station is not in the ticket's pipeline;
         and for a ticket created before pipelines had `tasks`.
@@ -989,6 +989,7 @@ components:
               value:
                 context:
                   ticket:
+                    id: 5d1c7a2e-3f4b-4e8a-9c6d-2b7e1f0a8c93
                     key: GM-042
                     type: chore
                     tags: [cleanup]
@@ -1045,28 +1046,36 @@ components:
                 model: claude-opus-5-5
                 context:
                   ticket:
+                    id: 5d1c7a2e-3f4b-4e8a-9c6d-2b7e1f0a8c93
                     key: GM-042
                     type: chore
                     priority: medium
-                    risk: R2
+                    risk:
+                      level: R2
+                      reason: Changes the checkout flow
                     tags: [cleanup]
                     repositories: [Grey-Mother/checkout]
-                  artifacts:
-                    - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
-                      type: plan
-                      name: Plan for the checkout flag removal
-                      content: "# Plan\n\nRemove the checkout flag."
+                    pull_requests:
+                      - repo: grey-mother/checkout
+                        number: 87
+                        url: https://github.com/Grey-Mother/checkout/pull/87
+                    artifacts:
+                      - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+                        type: plan
+                        name: Plan for the checkout flag removal
                   build:
                     branch: gm-042-remove-checkout-flag
-                  pull_requests:
-                    - repo: grey-mother/checkout
-                      number: 87
-                      url: https://github.com/Grey-Mother/checkout/pull/87
                 task: |-
-                  Implement ticket GM-042. When it has a plan, follow it: the artifact of type `plan` in your context.
+                  Implement ticket GM-042. Follow its plan.
+                  Read an artifact in your context with `GET /v1/artifacts/:id`.
 
                   # Remove the legacy checkout flag
                   The flag has been fully rolled out since March.
+
+                  ## Plan
+                  # Plan
+
+                  Remove the checkout flag.
 
                   ## Repositories
                   Grey-Mother/checkout
@@ -1131,12 +1140,12 @@ components:
             tasks:
               plan:
                 task: "Plan this ticket.\n\n# {title}\n{description}\n\n## Done when\n{dod}"
-                changes: "## Changes people asked for on earlier plans\n{comments}"
+                changes: "## The earlier plan\n{plan}\n\n## Changes people asked for on earlier plans\n{comments}"
               build:
-                task: "Implement ticket {key}. When it has a plan, follow it: the artifact of type `plan` in your context.\n\n# {title}\n{description}\n\n## Repositories\n{repositories}"
+                task: "Implement ticket {key}. Follow its plan.\nRead an artifact in your context with `GET /v1/artifacts/:id`.\n\n# {title}\n{description}\n\n## Plan\n{plan}\n\n## Repositories\n{repositories}"
                 changes: "## Changes requested at code review\n{comments}\n\nPush your fixes to the ticket's existing pull requests. Open no new pull request."
               review:
-                task: "Review the pull requests of ticket {key} against it. When it has a plan, the work follows it: the artifact of type `plan` in your context.\n\n# {title}\n{description}"
+                task: "Review the pull requests of ticket {key} against it.\nRead an artifact in your context with `GET /v1/artifacts/:id`.\n\n# {title}\n{description}"
                 changes: "## This review follows a fix round. The fix was asked to make these changes\n{comments}"
               deploy:
                 task: Promote {key}.
@@ -2392,7 +2401,8 @@ components:
           description: >-
             What to do in this run: the `task` of the station's entry of the pipeline's `tasks`,
             filled from the ticket as it is now, in one pass. An empty text or list fills in as
-            `(none)`, and a ticket with no risk as `R3`. It is not capped: forge logs a warning for one
+            `(none)`, a ticket with no risk as `R3`, and `{plan}` with the content of the ticket's
+            latest artifact of type `plan`, `(none)` without one. It is not capped: forge logs a warning for one
             over 200 KB and still answers. Once a person decided the station's gate
             changes_requested (plan_approval for plan; code_review for build and review), the entry's
             `changes` follows after a blank line, with `{comments}` filled: one `- ` item per such
@@ -2429,9 +2439,14 @@ components:
       properties:
         ticket:
           type: object
-          description: The ticket as it is now; `priority` and `risk` (its level) are left out when not set
-          required: [key, type, tags, repositories]
+          description: >-
+            The ticket as it is now, cut down to what a run reads; `priority`, `risk`,
+            `pull_requests` and `artifacts` are left out when it has none
+          required: [id, key, type, tags, repositories]
           properties:
+            id:
+              type: string
+              format: uuid
             key:
               type: string
               example: GM-042
@@ -2440,7 +2455,7 @@ components:
             priority:
               $ref: '#/components/schemas/TicketPriority'
             risk:
-              $ref: '#/components/schemas/RiskLevel'
+              $ref: '#/components/schemas/Risk'
             tags:
               type: array
               items:
@@ -2450,46 +2465,44 @@ components:
               description: The ticket's own repositories, as `PATCH /v1/tickets/{id}` sets them
               items:
                 type: string
-        artifacts:
-          type: array
-          description: >-
-            The ticket's artifacts with their content, the oldest attach first. The plan is the
-            latest artifact of type `plan`
-          items:
-            type: object
-            required: [id, type, name, content]
-            properties:
-              id:
-                type: string
-                format: uuid
-              type:
-                $ref: '#/components/schemas/ArtifactType'
-              name:
-                type: string
-              content:
-                type: string
+            pull_requests:
+              type: array
+              description: The ticket's pull requests, as the ticket shows them; `merged` once merged
+              items:
+                type: object
+                required: [repo, number, url]
+                properties:
+                  repo:
+                    type: string
+                  number:
+                    type: integer
+                  url:
+                    type: string
+                  merged:
+                    type: string
+                    format: date-time
+            artifacts:
+              type: array
+              description: >-
+                The ticket's artifacts without their content, the oldest attach first;
+                `GET /v1/artifacts/{id}` has an artifact's content
+              items:
+                type: object
+                required: [id, type, name]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  type:
+                    $ref: '#/components/schemas/ArtifactType'
+                  name:
+                    type: string
         build:
           type: object
           description: >-
             The `result` the ticket's latest succeeded build run reported, without its `artifacts`,
             `pull_requests` and `risk`; left out when nothing remains
           additionalProperties: true
-        pull_requests:
-          type: array
-          description: The ticket's pull requests, as the ticket shows them; `merged` once merged
-          items:
-            type: object
-            required: [repo, number, url]
-            properties:
-              repo:
-                type: string
-              number:
-                type: integer
-              url:
-                type: string
-              merged:
-                type: string
-                format: date-time
       additionalProperties: true
 
     TicketPipeline:
@@ -2547,8 +2560,9 @@ components:
           description: >-
             What a run of each station is asked to do, which becomes its `task`. Forge fills the
             ticket's `{key}`, `{title}`, `{description}`, `{dod}`, `{tags}`, `{type}`, `{priority}`,
-            `{risk}` and `{repositories}`, and no other placeholder; a run reads the plan from its
-            context
+            `{risk}` and `{repositories}`, and `{plan}`, the content of the ticket's latest artifact
+            of type `plan` (`(none)` without one), and no other placeholder. A run reads any other
+            artifact in its context with `GET /v1/artifacts/{id}`
           required: [plan, build, review, deploy]
           properties:
             plan:

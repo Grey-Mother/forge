@@ -735,19 +735,24 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
       expect(body.context).toEqual({
         ticket: {
+          id: ticket.id,
           key: ticket.key,
           type: ticket.type,
-          risk: 'R0',
+          risk: ticket.risk,
           tags: [],
           repositories: ticket.repositories,
         },
       });
       expect(body.task).toBe(
         [
-          `Implement ticket ${ticket.key}. When it has a plan, follow it: the artifact of type \`plan\` in your context.`,
+          `Implement ticket ${ticket.key}. Follow its plan.`,
+          'Read an artifact in your context with `GET /v1/artifacts/:id`.',
           '',
           `# ${ticket.title}`,
           ticket.description,
+          '',
+          '## Plan',
+          '(none)',
           '',
           '## Repositories',
           ...ticket.repositories,
@@ -755,7 +760,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       );
     });
 
-    it("should give a run the ticket's artifacts with their content in attach order, and the repositories the ticket has now, with no build or pull requests before a build", async function () {
+    it('should give a plan run a context of the ticket alone, with its artifacts without their content in attach order and the repositories it has now', async function () {
       const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
       const repositories: string[] = ['Grey-Mother/forge-ui'];
@@ -771,16 +776,43 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       expect({ status, context: body.context }).toEqual({
         status: HttpStatusCodes.OK,
         context: {
-          ticket: { key: ticket.key, type: ticket.type, risk: 'R1', tags: [], repositories },
-          artifacts: [second, first].map(({ id, type, name, content }) => ({
-            id,
-            type,
-            name,
-            content,
-          })),
+          ticket: {
+            id: ticket.id,
+            key: ticket.key,
+            type: ticket.type,
+            risk: ticket.risk,
+            tags: [],
+            repositories,
+            artifacts: [second, first].map(({ id, type, name }) => ({ id, type, name })),
+          },
         },
       });
-      expect(Object.keys(body.context)).toEqual(['ticket', 'artifacts']);
+      expect(Object.keys(body.context)).toEqual(['ticket']);
+    });
+
+    it('should give a build run the content of the latest plan attached under its Plan', async function () {
+      const ticket: Types.Ticket = await createTicket('R0');
+      const [buildRun] = ticket.stations;
+      const { data: earlier }: AxiosResponse<Artifact> = await API.createArtifact(
+        { type: 'plan', name: 'Old plan', content: '## Goal\nKeep the flag.' },
+        headers(),
+      );
+
+      const { data: latest }: AxiosResponse<Artifact> = await API.createArtifact(
+        { type: 'plan', name: 'Plan', content: '## Goal\nNo flag.' },
+        headers(),
+      );
+
+      await API.attachArtifacts(ticket.id, [earlier, latest], headers());
+
+      const attached: Types.Ticket = await getTicket(ticket.id);
+      const expected: Types.RunInstructions = await getInstructions('build', attached);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, buildRun.id);
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+      expect(body.task).toContain('## Plan\n## Goal\nNo flag.\n\n## Repositories');
+      expect(body.task).not.toContain('Keep the flag.');
     });
 
     it('should give the review run the latest succeeded build without its pull requests, and the pull requests the ticket has', async function () {
@@ -803,14 +835,15 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
         status: HttpStatusCodes.OK,
         context: {
           ticket: {
+            id: ticket.id,
             key: ticket.key,
             type: ticket.type,
-            risk: 'R0',
+            risk: ticket.risk,
             tags: [],
             repositories: ticket.repositories,
+            pull_requests: [shownPullRequestOf(pull)],
           },
           build: builtContext,
-          pull_requests: [shownPullRequestOf(pull)],
         },
       });
     });

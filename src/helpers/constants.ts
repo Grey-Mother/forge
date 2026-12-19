@@ -252,6 +252,8 @@ export const Pipelines = {
     'priority',
     'risk',
     'repositories',
+    // NOTE: the content of the ticket's latest plan
+    'plan',
   ],
   // NOTE: of a task's changes only
   CHANGES_PLACEHOLDERS: ['comments'],

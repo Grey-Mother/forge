@@ -149,15 +149,16 @@ describe('When getting the instructions of a run', function () {
   const model = {
     getPipeline: vi.fn(),
     listGates: vi.fn(),
-    listArtifactContents: vi.fn(),
     getRunOutcome: vi.fn(),
   };
+
+  const artifactsModel = { getById: vi.fn() };
 
   // NOTE: the ticket's copy, which is also the loaded pipeline unless a test stamps another
   const loaded: Pipeline = buildPipeline();
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
-    {} as ArtifactsModel,
+    artifactsModel as unknown as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
     loaded,
@@ -190,6 +191,9 @@ describe('When getting the instructions of a run', function () {
     '- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
     '- (no comment) (github:octocat, 2026-12-17T11:00:00.000Z)',
   ].join('\n');
+
+  // NOTE: a plan the ticket has attached, which {plan} reads
+  const planArtifact: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
 
   // NOTE: buildPipeline's plan station in its station brief, written out by hand
   const planPrompt: string = [
@@ -246,14 +250,19 @@ describe('When getting the instructions of a run', function () {
     vi.resetAllMocks();
     model.getPipeline.mockResolvedValue(loaded);
     model.listGates.mockResolvedValue([]);
-    model.listArtifactContents.mockResolvedValue([]);
   });
 
   it("should give a plan run its station's brief filled as its system prompt, its task filled from the ticket and a context of the ticket alone, with no model", async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
     const expected: RunInstructions = {
       context: {
-        ticket: { key: 'GM-042', type: 'chore', tags: [], repositories: ['Grey-Mother/forge'] },
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge'],
+        },
       },
       system_prompt: planPrompt,
       task: 'Plan GM-042: Remove the legacy checkout flag',
@@ -264,11 +273,11 @@ describe('When getting the instructions of a run', function () {
     expect(instructions).toStrictEqual(expected);
     expect(Object.keys(instructions)).toEqual(['context', 'task', 'system_prompt']);
     expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
-    expect(model.listArtifactContents).toHaveBeenCalledWith(ticket.id);
+    expect(artifactsModel.getById).not.toHaveBeenCalled();
     expect(model.getRunOutcome).not.toHaveBeenCalled();
   });
 
-  it('should give a run every context field that has data: the ticket, its artifacts with their content, the latest succeeded build and its pull requests', async function () {
+  it('should give a run every context field that has data: the ticket with its risk, pull requests and artifacts without their content, and the latest succeeded build', async function () {
     const run: StationRecord = buildRun({ name: 'review' });
     const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
     const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
@@ -284,7 +293,6 @@ describe('When getting the instructions of a run', function () {
       risk: { level: 'R2', reason: 'Touches billing' },
     };
 
-    model.listArtifactContents.mockResolvedValue([plan, design]);
     model.getRunOutcome.mockResolvedValue({ output: { status: 'succeeded', result } });
 
     const instructions: RunInstructions = await instructionsOf(run, {
@@ -292,6 +300,7 @@ describe('When getting the instructions of a run', function () {
       priority: 'high',
       risk: { level: 'R1', reason: 'Small' },
       stations: [earlier, failed, latest],
+      artifacts: [plan, design].map(({ content: _content, ...summary }) => summary),
       pull_requests: [
         { repo: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
         { repo: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2', merge_error: 'closed' },
@@ -300,22 +309,23 @@ describe('When getting the instructions of a run', function () {
 
     expect(instructions.context).toStrictEqual({
       ticket: {
+        id: ticket.id,
         key: 'GM-042',
         type: 'chore',
         priority: 'high',
-        risk: 'R1',
+        risk: { level: 'R1', reason: 'Small' },
         tags: ['cleanup'],
         repositories: ['Grey-Mother/forge'],
+        pull_requests: [
+          { repo: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
+          { repo: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2' },
+        ],
+        artifacts: [
+          { id: plan.id, type: 'plan', name: 'Plan' },
+          { id: design.id, type: 'design', name: 'Design' },
+        ],
       },
-      artifacts: [
-        { id: plan.id, type: 'plan', name: 'Plan', content: '# Plan' },
-        { id: design.id, type: 'design', name: 'Design', content: 'figma' },
-      ],
       build: { branch: 'gm-042', notes: ['done'] },
-      pull_requests: [
-        { repo: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
-        { repo: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2' },
-      ],
     });
     expect(model.getRunOutcome).toHaveBeenCalledExactlyOnceWith(latest.id);
   });
@@ -351,17 +361,12 @@ describe('When getting the instructions of a run', function () {
 
   it('should still answer a context over 200 KB, and warn with its size', async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
-    const content: string = 'x'.repeat(Pipelines.MAX_PROMPT_BYTES);
-    const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content });
+    const tags: string[] = ['x'.repeat(Pipelines.MAX_PROMPT_BYTES)];
 
-    model.listArtifactContents.mockResolvedValue([plan]);
-
-    const instructions: RunInstructions = await instructionsOf(run);
+    const instructions: RunInstructions = await instructionsOf(run, { tags });
     const bytes: number = Buffer.byteLength(JSON.stringify(instructions.context));
 
-    expect(instructions.context.artifacts).toEqual([
-      { id: plan.id, type: 'plan', name: 'Plan', content },
-    ]);
+    expect(instructions.context.ticket.tags).toEqual(tags);
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
       { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, bytes },
       "A run's context is over the size a prompt may be",
@@ -439,8 +444,9 @@ describe('When getting the instructions of a run', function () {
         priority: 'high',
         risk: { level: 'R1', reason: 'Small' },
         repositories: ['o/a', 'o/b'],
+        artifacts: [planArtifact],
       },
-      task: 'key=GM-042\ntitle=T\ndescription=D\ndod=- a\n- b\ntags=x, y\ntype=bug\npriority=high\nrisk=R1\nrepositories=o/a\no/b',
+      task: 'key=GM-042\ntitle=T\ndescription=D\ndod=- a\n- b\ntags=x, y\ntype=bug\npriority=high\nrisk=R1\nrepositories=o/a\no/b\nplan=# Plan',
     },
     {
       name: 'a ticket with no description, done criteria, tags, priority, risk or repositories',
@@ -453,25 +459,52 @@ describe('When getting the instructions of a run', function () {
         priority: undefined,
         risk: undefined,
         repositories: [],
+        artifacts: [],
       },
-      task: 'key=GM-042\ntitle=T\ndescription=(none)\ndod=(none)\ntags=(none)\ntype=chore\npriority=(none)\nrisk=R3\nrepositories=(none)',
+      task: 'key=GM-042\ntitle=T\ndescription=(none)\ndod=(none)\ntags=(none)\ntype=chore\npriority=(none)\nrisk=R3\nrepositories=(none)\nplan=(none)',
     },
   ] as const)('should fill every ticket placeholder for $name', async function ({ changes, task }) {
     const run: StationRecord = buildRun({ name: 'plan' });
     const copy: Pipeline = copyWithTask('plan', {
-      task: 'key={key}\ntitle={title}\ndescription={description}\ndod={dod}\ntags={tags}\ntype={type}\npriority={priority}\nrisk={risk}\nrepositories={repositories}',
+      task: 'key={key}\ntitle={title}\ndescription={description}\ndod={dod}\ntags={tags}\ntype={type}\npriority={priority}\nrisk={risk}\nrepositories={repositories}\nplan={plan}',
     });
 
     model.getPipeline.mockResolvedValue(copy);
+    artifactsModel.getById.mockResolvedValue(planArtifact);
 
     const instructions: RunInstructions = await instructionsOf(run, {
       ...changes,
       dod: [...changes.dod],
       tags: [...changes.tags],
       repositories: [...changes.repositories],
+      artifacts: [...changes.artifacts],
     });
 
     expect(instructions.task).toBe(task);
+  });
+
+  it('should fill {plan} with the content of the latest plan attached, read once, in the task and in its changes', async function () {
+    const run: StationRecord = buildRun({ name: 'plan' });
+    const earlier: Artifact = buildArtifact({ type: 'plan', name: 'Old', content: '# Old' });
+    const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
+    const latest: Artifact = buildArtifact({ type: 'plan', name: 'New', content: '# New' });
+    const copy: Pipeline = copyWithTask('plan', {
+      task: 'Plan {key}: {plan}',
+      changes: 'Earlier:\n{plan}\n{comments}',
+    });
+
+    model.getPipeline.mockResolvedValue(copy);
+    model.listGates.mockResolvedValue([decisions[0]]);
+    artifactsModel.getById.mockResolvedValue(latest);
+
+    const instructions: RunInstructions = await instructionsOf(run, {
+      artifacts: [earlier, latest, design],
+    });
+
+    expect(instructions.task).toBe(
+      'Plan GM-042: # New\n\nEarlier:\n# New\n- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
+    );
+    expect(artifactsModel.getById).toHaveBeenCalledExactlyOnceWith(latest.id);
   });
 
   it('should leave {plan_url} as written, since it is no ticket placeholder', async function () {
@@ -596,7 +629,13 @@ describe('When getting the instructions of a run', function () {
     const expected: RunInstructions = {
       model: 'claude-sonnet-5-5',
       context: {
-        ticket: { key: 'GM-042', type: 'chore', tags: [], repositories: ['Grey-Mother/forge'] },
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge'],
+        },
       },
       system_prompt: [
         '# deploy',
@@ -638,7 +677,13 @@ describe('When getting the instructions of a run', function () {
 
     const expected: RunInstructions = {
       context: {
-        ticket: { key: 'GM-042', type: 'chore', tags: [], repositories: ['Grey-Mother/forge'] },
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge'],
+        },
       },
       system_prompt: [
         '# build',
@@ -962,13 +1007,20 @@ describe('When filling a station brief', function () {
 
 describe("When getting the instructions of a run from the chart's pipeline.yaml", function () {
   const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
-  const model = { getPipeline: vi.fn(), listGates: vi.fn(), listArtifactContents: vi.fn() };
+  const model = { getPipeline: vi.fn(), listGates: vi.fn() };
+  const artifactsModel = { getById: vi.fn() };
+  const plan: Artifact = buildArtifact({
+    type: 'plan',
+    name: 'Plan',
+    content: '## Goal\nNo flag.',
+  });
   const ticket: Ticket = buildTicket({
     key: 'GM-042',
     title: 'Remove the legacy checkout flag',
     description: 'The flag has been fully rolled out since March.',
     dod: ['The flag is removed', 'The config is cleaned up'],
     repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
+    artifacts: [plan],
   });
 
   // NOTE: two decisions that asked for changes, oldest first as the model lists them; the second left no comment
@@ -998,7 +1050,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     seed = await new PipelineService().load(seedPath);
     ticketsService = new TicketsService(
       model as unknown as TicketsModel,
-      {} as ArtifactsModel,
+      artifactsModel as unknown as ArtifactsModel,
       {} as KafkaProducer,
       {} as GitHubClient,
       seed,
@@ -1009,7 +1061,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     vi.resetAllMocks();
     model.getPipeline.mockResolvedValue(seed);
     model.listGates.mockResolvedValue([]);
-    model.listArtifactContents.mockResolvedValue([]);
+    artifactsModel.getById.mockResolvedValue(plan);
   });
 
   function instructionsOf(name: StationRecord['name']): Promise<RunInstructions> {
@@ -1034,10 +1086,12 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       model: 'claude-opus-5-5',
       context: {
         ticket: {
+          id: ticket.id,
           key: 'GM-042',
           type: 'chore',
           tags: [],
           repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
+          artifacts: [{ id: plan.id, type: 'plan', name: 'Plan' }],
         },
       },
       system_prompt: [
@@ -1080,15 +1134,20 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
         '- The flag is removed',
         '- The config is cleaned up',
       ].join('\n'),
-      changes: `## Changes people asked for on earlier plans\n${comments}`,
+      changes: `## The earlier plan\n## Goal\nNo flag.\n\n## Changes people asked for on earlier plans\n${comments}`,
     },
     {
       station: 'build',
       task: [
-        'Implement ticket GM-042. When it has a plan, follow it: the artifact of type `plan` in your context.',
+        'Implement ticket GM-042. Follow its plan.',
+        'Read an artifact in your context with `GET /v1/artifacts/:id`.',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',
+        '',
+        '## Plan',
+        '## Goal',
+        'No flag.',
         '',
         '## Repositories',
         'Grey-Mother/forge',
@@ -1099,7 +1158,8 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     {
       station: 'review',
       task: [
-        'Review the pull requests of ticket GM-042 against it. When it has a plan, the work follows it: the artifact of type `plan` in your context.',
+        'Review the pull requests of ticket GM-042 against it.',
+        'Read an artifact in your context with `GET /v1/artifacts/:id`.',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',
@@ -1120,6 +1180,27 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       expect(again.system_prompt).toBe(first.system_prompt);
     },
   );
+
+  it('should give a build run of a ticket with no plan, as on R0, (none) under its Plan', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const read: Ticket = { ...ticket, artifacts: [], stations: [run] };
+    const ctx = { context: {}, state: { ticket: read }, params: { id: read.id, run_id: run.id } };
+
+    const instructions: RunInstructions = await ticketsService.getRunInstructions(
+      ctx as unknown as Context,
+    );
+
+    expect(instructions.task).toContain('## Plan\n(none)\n\n## Repositories');
+    expect(artifactsModel.getById).not.toHaveBeenCalled();
+  });
+
+  it('should give neither a plan run nor a review run the plan in its task', async function () {
+    const planned: RunInstructions = await instructionsOf('plan');
+    const reviewed: RunInstructions = await instructionsOf('review');
+
+    expect(planned.task).not.toContain('No flag.');
+    expect(reviewed.task).not.toContain('No flag.');
+  });
 
   it.each([
     { station: 'plan', checks: 1, advisors: 1, skills: [], rework: true },

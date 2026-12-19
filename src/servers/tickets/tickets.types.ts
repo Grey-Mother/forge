@@ -1,7 +1,7 @@
 import { StationRow, TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
-import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
-import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import type { Pipelines } from '../../helpers/constants';
 import { Pipeline } from '../pipeline/pipeline.types';
@@ -417,21 +417,21 @@ export interface RunInstructions {
 // NOTE: what a run reads besides its task; a field with nothing is left out
 export interface RunContext {
   ticket: ContextTicket;
-  artifacts?: ContextArtifact[];
   // NOTE: what the latest succeeded build run reported, without its artifacts, pull_requests and risk
   build?: Record<string, unknown>;
-  pull_requests?: ContextPullRequest[];
 }
 
-// NOTE: risk is the ticket's risk level
+// NOTE: the ticket cut down to what a run reads; pull_requests and artifacts are left out until it has one
 export interface ContextTicket extends Pick<
   Ticket,
-  'key' | 'type' | 'priority' | 'tags' | 'repositories'
+  'id' | 'key' | 'type' | 'priority' | 'risk' | 'tags' | 'repositories'
 > {
-  risk?: RiskLevel;
+  pull_requests?: ContextPullRequest[];
+  artifacts?: ContextArtifact[];
 }
 
-export type ContextArtifact = Pick<Artifact, 'id' | 'type' | 'name' | 'content'>;
+// NOTE: an artifact without its content, which GET /v1/artifacts/{id} reads
+export type ContextArtifact = Pick<ArtifactSummary, 'id' | 'type' | 'name'>;
 
 export type ContextPullRequest = Omit<TicketPullRequest, 'merge_error'>;
 
@@ -665,11 +665,6 @@ export interface CountedTicket extends CostedTicket {
 // NOTE: an artifact row of a join with ticket_artifacts, without its content
 export interface JoinedArtifact {
   artifact: ArtifactSummaryRow;
-}
-
-// NOTE: an artifact row of a join with ticket_artifacts
-export interface JoinedArtifactContent {
-  artifact: ArtifactRow;
 }
 
 // NOTE: a pull request row of a join with tickets
