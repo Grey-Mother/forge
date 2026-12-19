@@ -7,10 +7,3 @@ export function isForeignKeyViolation(err: unknown): boolean {
 
   return isViolation;
 }
-
-// NOTE: Postgres refused a write because of a unique constraint
-export function isUniqueViolation(err: unknown): boolean {
-  const isViolation: boolean = databaseErrorCode(err) === Database.UNIQUE_VIOLATION;
-
-  return isViolation;
-}

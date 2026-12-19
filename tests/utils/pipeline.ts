@@ -1,3 +1,4 @@
+import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
@@ -23,10 +24,13 @@ export const ticketInput: Types.CreateTicketInput = {
 // NOTE: the task every reported run copies into its output, as the agent does with its instructions'
 export const runTask: string = '# Remove the legacy checkout flag';
 
+// NOTE: what a succeeded build run of results.code puts in the context: its result without its pull requests
+export const builtContext: Record<string, unknown> = { branch: 'agent/code-1', unpublished: [] };
+
 const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
-    branch: 'agent/code-1',
+    ...builtContext,
     pull_requests: [
       {
         repo: 'Grey-Mother/forge',
@@ -34,7 +38,6 @@ const results: Record<Types.AgentType, Record<string, unknown>> = {
         url: 'https://github.com/Grey-Mother/forge/pull/87',
       },
     ],
-    unpublished: [],
   },
   review: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
 };
@@ -69,14 +72,41 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
+function isPlan({ type }: ArtifactSummary): boolean {
+  const plan: boolean = type === 'plan';
+
+  return plan;
+}
+
+// NOTE: the content of the ticket's latest plan, the last one attached; empty without one
+export async function getPlanContent(ticket: Types.Ticket): Promise<string> {
+  const latest: ArtifactSummary | undefined = ticket.artifacts.findLast(isPlan);
+
+  if (!latest) return '';
+
+  const { data: plan }: AxiosResponse<Artifact> = await API.getArtifactById(latest.id, headers());
+  const content: string = plan.content;
+
+  return content;
+}
+
 // NOTE: what a run of this station gets for this ticket from the loaded pipeline, after these decisions asked for changes
 export async function getInstructions(
   key: StationKey,
   ticket: Types.Ticket,
   decisions: Types.Gate[] = [],
+  context: Partial<Types.RunContext> = {},
 ): Promise<Types.RunInstructions> {
   const pipeline: Pipeline = await getPipeline();
-  const instructions: Types.RunInstructions = buildInstructions(pipeline, key, ticket, decisions);
+  const plan: string = await getPlanContent(ticket);
+  const instructions: Types.RunInstructions = buildInstructions(
+    pipeline,
+    key,
+    ticket,
+    decisions,
+    context,
+    plan,
+  );
 
   return instructions;
 }

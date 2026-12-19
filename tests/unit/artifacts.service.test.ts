@@ -1,12 +1,14 @@
 import { ArtifactFilters, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
-import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import {
+  CreateArtifactInput,
+  UpdateArtifactInput,
+} from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Database } from '../../src/helpers/constants';
-import { DrizzleQueryError } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { DatabaseError } from 'pg';
 import { Mock, vi } from 'vitest';
@@ -25,46 +27,18 @@ describe('When creating an artifact', function () {
     vi.resetAllMocks();
 
     userId = randomUUID();
-    input = { type: 'plan', name: 'Plan', url: `https://docs.example.com/${randomUUID()}` };
+    input = { type: 'plan', name: 'Plan', content: `# Plan ${randomUUID()}` };
     artifact = { id: randomUUID(), ...input } as Artifact;
     ctx = { get: () => userId } as unknown as Context;
   });
 
-  it('should save a new url for the user in X-User-Id', async function () {
+  it('should save the artifact for the user in X-User-Id', async function () {
     create.mockResolvedValue(artifact);
 
     const result: Artifact = await artifactsService.createArtifact(ctx, input);
 
     expect(result).toEqual(artifact);
     expect(create).toHaveBeenCalledWith(input, userId);
-  });
-
-  it('should answer 409 when Postgres refuses a taken url', async function () {
-    const expected: ConflictError = new ConflictError('An artifact with this url already exists');
-    const refused: DatabaseError = Object.assign(new DatabaseError('unique', 0, 'error'), {
-      code: Database.UNIQUE_VIOLATION,
-    });
-
-    create.mockRejectedValue(refused);
-
-    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
-
-    await expect(result).rejects.toEqual(expected);
-  });
-
-  it('should answer 409 when the taken url arrives wrapped in a DrizzleQueryError', async function () {
-    const expected: ConflictError = new ConflictError('An artifact with this url already exists');
-    const cause: DatabaseError = Object.assign(new DatabaseError('unique', 0, 'error'), {
-      code: Database.UNIQUE_VIOLATION,
-    });
-
-    const refused: DrizzleQueryError = new DrizzleQueryError('insert', [], cause);
-
-    create.mockRejectedValue(refused);
-
-    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
-
-    await expect(result).rejects.toEqual(expected);
   });
 
   it('should let a database error reach the caller', async function () {
@@ -74,6 +48,44 @@ describe('When creating an artifact', function () {
     const result: Promise<Artifact> = artifactsService.createArtifact(ctx, input);
 
     await expect(result).rejects.toBe(err);
+  });
+});
+
+describe('When updating an artifact', function () {
+  const update: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { update } as unknown as ArtifactsModel;
+  const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
+  let input: UpdateArtifactInput;
+  let artifactId: string;
+  let ctx: Context;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    artifactId = randomUUID();
+    input = { content: `# Plan ${randomUUID()}` };
+    ctx = { params: { id: artifactId } } as unknown as Context;
+  });
+
+  it('should update the artifact of the id in the path', async function () {
+    const artifact: Artifact = { id: artifactId, ...input } as Artifact;
+
+    update.mockResolvedValue(artifact);
+
+    const result: Artifact = await artifactsService.updateArtifact(ctx, input);
+
+    expect(result).toEqual(artifact);
+    expect(update).toHaveBeenCalledWith(artifactId, input);
+  });
+
+  it('should reject with NotFoundError when no artifact has the id', async function () {
+    const expected: NotFoundError = new NotFoundError(`Artifact '${artifactId}' does not exist`);
+
+    update.mockResolvedValue(undefined);
+
+    const result: Promise<Artifact> = artifactsService.updateArtifact(ctx, input);
+
+    await expect(result).rejects.toEqual(expected);
   });
 });
 

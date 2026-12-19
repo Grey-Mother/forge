@@ -53,14 +53,21 @@ tasks:
       ## Done when
       {dod}
     changes: |-
+      ## The earlier plan
+      {plan}
+
       ## Changes people asked for on earlier plans
       {comments}
   build:
     task: |-
-      Implement ticket {key}. When it has a plan, follow it: {plan_url}
+      Implement ticket {key}. Follow its plan, when it has one.
+      Read an artifact in your context with `GET /v1/artifacts/:id`.
 
       # {title}
       {description}
+
+      ## Plan
+      {plan}
 
       ## Repositories
       {repositories}
@@ -71,7 +78,8 @@ tasks:
       Push your fixes to the ticket's existing pull requests. Open no new pull request.
   review:
     task: |-
-      Review the pull requests of ticket {key} against it. When it has a plan, the work follows it: {plan_url}
+      Review the pull requests of ticket {key} against it.
+      Read an artifact in your context with `GET /v1/artifacts/:id`.
 
       # {title}
       {description}

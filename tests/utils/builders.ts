@@ -1,13 +1,16 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import { AttachArtifactInput, RunContext } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
 import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
+import { TicketPullRequest } from '../../src/servers/tickets/tickets.types';
+import { ContextArtifact } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
-import { Artifacts } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
 
 // NOTE: a pipeline's config as forge computes it: the hex sha256 of its file
@@ -91,18 +94,47 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
-function isPlan({ type }: Artifact): boolean {
-  const plan: boolean = type === 'plan';
+// NOTE: the context forge sends for this ticket alone: its fields, pull requests and artifacts without content; a test adds what its runs bring
+export function buildRunContext(ticket: Ticket, extra: Partial<RunContext> = {}): RunContext {
+  const { id, key, type, priority, risk, tags, repositories }: Ticket = ticket;
+  const pullRequests: TicketPullRequest[] = ticket.pull_requests.map(
+    ({ merge_error: _mergeError, ...shown }) => shown,
+  );
 
-  return plan;
+  const artifacts: ContextArtifact[] = ticket.artifacts.map(
+    ({ id: artifactId, type: artifactType, name }) => ({
+      id: artifactId,
+      type: artifactType,
+      name,
+    }),
+  );
+
+  const context: RunContext = {
+    ticket: {
+      id,
+      key,
+      type,
+      ...(priority && { priority }),
+      ...(risk && { risk }),
+      tags,
+      repositories,
+      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
+      ...(!isEmpty(artifacts) && { artifacts }),
+    },
+    ...extra,
+  };
+
+  return context;
 }
 
-// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values and the decisions are mirrored here
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values, its latest plan's content and the decisions are mirrored here
 export function buildInstructions(
   pipeline: Pipeline,
   key: StationKey,
   ticket: Ticket,
   decisions: Gate[] = [],
+  context: Partial<RunContext> = {},
+  plan: string = '',
 ): RunInstructions {
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
   const { task, changes }: PipelineTask = pipeline.tasks[key];
@@ -119,7 +151,7 @@ export function buildInstructions(
     priority: ticket.priority ?? '(none)',
     risk: ticket.risk?.level ?? 'R3',
     repositories: ticket.repositories.join('\n') || '(none)',
-    plan_url: ticket.artifacts.findLast(isPlan)?.url ?? '(none)',
+    plan: plan || '(none)',
     comments: decisions
       .map(
         ({ comment = '(no comment)', decided_by, decided }) =>
@@ -130,6 +162,7 @@ export function buildInstructions(
 
   const instructions: RunInstructions = {
     ...(model && { model }),
+    context: buildRunContext(ticket, context),
     task: fill(wording, values),
     system_prompt: toSystemPrompt(pipeline.briefs, station),
   };
@@ -215,11 +248,11 @@ export function buildGate(overrides: Partial<Gate> = {}): Gate {
   };
 }
 
-// NOTE: a url no other artifact has, since artifact urls are unique
-export function buildArtifactUrl(): string {
-  const url: string = `https://docs.example.com/plans/${randomUUID()}`;
+// NOTE: content no other artifact has, so a test can tell its artifacts apart
+export function buildArtifactContent(): string {
+  const content: string = `# Plan ${randomUUID()}\n\nRemove the checkout flag.`;
 
-  return url;
+  return content;
 }
 
 // NOTE: a pull request row of a build run, open and not merged yet
@@ -243,8 +276,8 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
 }
 
 export function buildArtifactInput(): CreateArtifactInput {
-  const url: string = buildArtifactUrl();
-  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', url };
+  const content: string = buildArtifactContent();
+  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', content };
 
   return input;
 }
@@ -261,27 +294,19 @@ export function buildTicketInput(): CreateTicketInput {
   return input;
 }
 
-// NOTE: a run report as the agent pod sends it: with `artifacts`, they are in its `result`
+// NOTE: a run report as the agent pod sends it: with `artifacts`, their ids are in its `result`
 export function buildRunReport(
   status: RunReport['status'],
-  artifacts?: CreateArtifactInput[],
+  artifacts?: AttachArtifactInput[],
 ): Record<string, unknown> {
   const report: Record<string, unknown> = { status, ...(artifacts && { result: { artifacts } }) };
 
   return report;
 }
 
-// NOTE: what a test expects of an artifact a run report created: the agent owns it, forge sets the rest
-export function buildAgentArtifact(item: CreateArtifactInput): Artifact {
-  const artifact: Artifact = {
-    id: expect.any(String),
-    ...item,
-    user_id: Artifacts.AGENT_USER_ID,
-    created: expect.any(String),
-    modified: expect.any(String),
-  };
-
-  return artifact;
+// NOTE: an artifact as the list, a ticket and an attach answer it: without its content
+export function buildArtifactSummary({ content: _content, ...summary }: Artifact): ArtifactSummary {
+  return summary;
 }
 
 // NOTE: an artifact as forge stores it, for a test that needs no database

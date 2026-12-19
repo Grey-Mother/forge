@@ -1,4 +1,5 @@
 import { createArtifactSchema, CreateArtifactInput } from './artifacts.types';
+import { updateArtifactSchema, UpdateArtifactInput } from './artifacts.types';
 import { artifactFiltersSchema, ArtifactFilters } from './artifacts.types';
 import { ArtifactsService } from './artifacts.service';
 import HttpStatusCodes from 'http-status-codes';
@@ -14,6 +15,16 @@ export class ArtifactsController {
 
     ctx.body = artifact;
     ctx.status = HttpStatusCodes.CREATED;
+  }
+
+  async updateArtifact(ctx: Context): Promise<void> {
+    ctx.context.artifact_id = ctx.params.id;
+
+    const input: UpdateArtifactInput = updateArtifactSchema.parse(ctx.request.body);
+    const artifact: Artifact = await this.artifactsService.updateArtifact(ctx, input);
+
+    ctx.body = artifact;
+    ctx.status = HttpStatusCodes.OK;
   }
 
   async listArtifacts(ctx: Context): Promise<void> {

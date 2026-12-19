@@ -1,4 +1,5 @@
 import {
+  artifactSummaryColumns,
   webhookDeliveries,
   ticketArtifacts,
   ticketsKeySeq,
@@ -16,10 +17,10 @@ import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'driz
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { toArtifactSummary, isEmpty } from '../../helpers/utils';
+import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { toArtifact, isEmpty } from '../../helpers/utils';
 import { Database, Runs } from '../../helpers/constants';
-import { Artifact } from '../artifacts/artifacts.types';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import * as Types from './tickets.types';
@@ -256,19 +257,19 @@ export class TicketsModel {
     return listed;
   }
 
-  // NOTE: the ticket's artifacts in the order they were attached; ties are ordered by artifact id
-  private async listArtifacts(ticketId: string): Promise<Artifact[]> {
+  // NOTE: the ticket's artifacts in the order they were attached, without their content; ties are ordered by artifact id
+  private async listArtifacts(ticketId: string): Promise<ArtifactSummary[]> {
     const on: SQL = eq(artifacts.id, ticketArtifacts.artifact_id);
     const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
 
     const rows: Types.JoinedArtifact[] = await this.db
-      .select({ artifact: artifacts })
+      .select({ artifact: artifactSummaryColumns })
       .from(ticketArtifacts)
       .innerJoin(artifacts, on)
       .where(where)
       .orderBy(ticketArtifacts.created, ticketArtifacts.artifact_id);
 
-    const attached: Artifact[] = rows.map(({ artifact }) => toArtifact(artifact));
+    const attached: ArtifactSummary[] = rows.map(({ artifact }) => toArtifactSummary(artifact));
 
     return attached;
   }
@@ -427,7 +428,7 @@ export class TicketsModel {
   private async withRelations(row: Types.TicketColumns, runs: Types.Run[]): Promise<Types.Ticket> {
     const gate: GateRow | null = await this.getOpenGate(row.id);
     const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
-    const attached: Artifact[] = await this.listArtifacts(row.id);
+    const attached: ArtifactSummary[] = await this.listArtifacts(row.id);
     const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
     const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
@@ -1093,7 +1094,7 @@ export class TicketsModel {
     row: Types.CostedTicket,
     runs: Types.Run[],
     pulls: PullRequestRow[],
-    attached: Artifact[],
+    attached: ArtifactSummary[],
   ): Types.Ticket {
     const stationRecords: Types.StationRecord[] = runs.map((run) => this.toStationRecord(run));
     const summary: Types.TicketSummary = this.toSummary(row, pulls);
