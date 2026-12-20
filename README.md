@@ -612,6 +612,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
+| `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`, each set only when given. |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
 | `ingress.enabled`                                   | `false`                          | `true`: expose only `POST /v1/hooks/github` (pathType `Exact`).             |
@@ -773,6 +774,8 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                  | whole number, `60000` to `2147483647`        | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
 | `GITHUB_API_URL`                | optional | `https://api.github.com`  | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                     | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
+| `BUDGET_MONTHLY_USD`            | optional | unset                     | a number, `0` or more                        | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |
+| `BUDGET_TICKET_CAP_USD`         | optional | unset                     | a number, `0` or more                        | The spend allowed on one ticket (US dollars). Unset, there is no limit. Reported by `GET /v1/budget`; not enforced yet (GM-036).                |
 
 Notes:
 

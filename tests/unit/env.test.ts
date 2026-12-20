@@ -35,6 +35,8 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: undefined,
     GITHUB_API_URL: undefined,
     GITHUB_WEBHOOK_SECRET: undefined,
+    BUDGET_MONTHLY_USD: undefined,
+    BUDGET_TICKET_CAP_USD: undefined,
   };
 
   const valid: Record<string, string> = {
@@ -58,6 +60,8 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: '300000',
     GITHUB_API_URL: 'http://localhost:4501',
     GITHUB_WEBHOOK_SECRET: 'local-webhook-secret',
+    BUDGET_MONTHLY_USD: '500',
+    BUDGET_TICKET_CAP_USD: '25.5',
     PIPELINE_CONFIG_PATH: 'chart/forge/pipeline.yaml',
   };
 
@@ -82,6 +86,8 @@ describe('When loading the environment', function () {
     RUN_MERGE_TIMEOUT: 300_000,
     GITHUB_API_URL: 'https://api.github.com',
     GITHUB_WEBHOOK_SECRET: undefined,
+    BUDGET_MONTHLY_USD: undefined,
+    BUDGET_TICKET_CAP_USD: undefined,
   };
 
   // NOTE: every setting is stubbed, so a value from the shell's environment never leaks in
@@ -163,10 +169,31 @@ describe('When loading the environment', function () {
       RUN_SWEEP_INTERVAL: 60_000,
       RUN_REQUESTED_TIMEOUT: 900_000,
       RUN_RUNNING_TIMEOUT: 3_600_000,
+      BUDGET_MONTHLY_USD: 500,
+      BUDGET_TICKET_CAP_USD: 25.5,
     };
 
     await expect(loadEnv({})).resolves.toMatchObject(expected);
   });
+
+  it.each([
+    { name: 'unset', monthly: undefined, cap: undefined, expected: undefined },
+    { name: 'empty', monthly: '', cap: '', expected: undefined },
+    { name: '0', monthly: '0', cap: '0', expected: 0 },
+  ])(
+    'should load the budget limits $name as $expected',
+    async function ({ monthly, cap, expected }) {
+      const overrides: Record<string, string | undefined> = {
+        BUDGET_MONTHLY_USD: monthly,
+        BUDGET_TICKET_CAP_USD: cap,
+      };
+
+      await expect(loadEnv(overrides)).resolves.toMatchObject({
+        BUDGET_MONTHLY_USD: expected,
+        BUDGET_TICKET_CAP_USD: expected,
+      });
+    },
+  );
 
   it('should accept the run sweep values at their lower bounds', async function () {
     const bounds = {
@@ -274,6 +301,13 @@ describe('When loading the environment', function () {
     { name: 'a KAFKA_ACKS that is not a number', overrides: { KAFKA_ACKS: 'all' } },
     { name: 'a KAFKA_ACKS that Kafka does not support', overrides: { KAFKA_ACKS: '2' } },
     { name: 'KAFKA_ACKS=0, which confirms nothing', overrides: { KAFKA_ACKS: '0' } },
+    { name: 'a negative BUDGET_MONTHLY_USD', overrides: { BUDGET_MONTHLY_USD: '-1' } },
+    { name: 'a BUDGET_MONTHLY_USD that is not a number', overrides: { BUDGET_MONTHLY_USD: 'ten' } },
+    { name: 'a negative BUDGET_TICKET_CAP_USD', overrides: { BUDGET_TICKET_CAP_USD: '-0.5' } },
+    {
+      name: 'a BUDGET_TICKET_CAP_USD that is not a number',
+      overrides: { BUDGET_TICKET_CAP_USD: 'Infinity' },
+    },
   ])('should exit with code 1 on $name', async function ({ overrides }) {
     await expect(loadEnv(overrides)).rejects.toBe(exitError);
 

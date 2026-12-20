@@ -31,6 +31,19 @@ function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number>
   return validator;
 }
 
+// NOTE: a limit in US dollars, 0 or more; 0 allows no spend
+const usd = makeValidator<number>((input: string): number => {
+  const coerced: number = Number(input);
+  if (!isUsd(coerced)) throw new Error(`Expected a number of 0 or more, got "${input}"`);
+  return coerced;
+});
+
+function isUsd(amount: number): boolean {
+  const isAmount: boolean = Number.isFinite(amount) && amount >= 0;
+
+  return isAmount;
+}
+
 function isHttps(protocol: string): boolean {
   const isSecure: boolean = protocol === Common.HTTPS_PROTOCOL;
 
@@ -84,6 +97,10 @@ const env = cleanEnv(process.env, {
   GITHUB_API_URL: githubApiUrl({ default: EnvDefaults.GITHUB_API_URL }),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
+  // NOTE: optional: unset, a month's spend has no limit
+  BUDGET_MONTHLY_USD: usd({ default: EnvDefaults.BUDGET_MONTHLY_USD }),
+  // NOTE: optional: unset, a ticket's spend has no limit
+  BUDGET_TICKET_CAP_USD: usd({ default: EnvDefaults.BUDGET_TICKET_CAP_USD }),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
 });

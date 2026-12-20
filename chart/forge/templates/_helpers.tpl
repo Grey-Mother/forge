@@ -137,6 +137,13 @@ not the code's defaults, are what runs.
 - { name: RUN_REQUESTED_TIMEOUT, value: {{ int64 .Values.runs.requestedTimeoutMs | quote }} }
 - { name: RUN_RUNNING_TIMEOUT, value: {{ int64 .Values.runs.runningTimeoutMs | quote }} }
 - { name: RUN_MERGE_TIMEOUT, value: {{ int64 .Values.runs.mergeTimeoutMs | quote }} }
+{{- /* Each set only when given; 0 is a limit, so the test is for nil, not for empty. */}}
+{{- if not (kindIs "invalid" .Values.budget.monthlyUsd) }}
+- { name: BUDGET_MONTHLY_USD, value: {{ .Values.budget.monthlyUsd | quote }} }
+{{- end }}
+{{- if not (kindIs "invalid" .Values.budget.ticketCapUsd) }}
+- { name: BUDGET_TICKET_CAP_USD, value: {{ .Values.budget.ticketCapUsd | quote }} }
+{{- end }}
 - { name: GITHUB_API_URL, value: {{ required "github.apiUrl is required" .Values.github.apiUrl | quote }} }
 {{- $appSecret := required "github.appSecret is required: the Secret of the GitHub App" .Values.github.appSecret }}
 - name: GITHUB_APP_ID
