@@ -130,7 +130,7 @@ export const gates = pgTable(
   ],
 );
 
-// NOTE: repo is stored lower-case, since GitHub names are case-insensitive
+// NOTE: repository is stored lower-case in the column `repo`, since GitHub names are case-insensitive
 export const pullRequests = pgTable(
   'pull_requests',
   {
@@ -141,7 +141,7 @@ export const pullRequests = pgTable(
     run_id: uuid('run_id')
       .notNull()
       .references(() => stations.id, { onDelete: 'cascade' }),
-    repo: text('repo').notNull(),
+    repository: text('repo').notNull(),
     number: integer('number').notNull(),
     url: text('url').notNull(),
     merged: bigint('merged', { mode: 'number' }),
@@ -151,7 +151,7 @@ export const pullRequests = pgTable(
   },
   // NOTE: both for listPullRequests (every merge, hook and close) and cascade deletes
   (table) => [
-    unique().on(table.repo, table.number),
+    unique().on(table.repository, table.number),
     index('pull_requests_run_id_idx').on(table.run_id),
     index('pull_requests_ticket_id_idx').on(table.ticket_id),
   ],

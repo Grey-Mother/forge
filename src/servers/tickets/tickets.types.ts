@@ -111,7 +111,7 @@ export type DecideGateInput = z.infer<typeof decideGateSchema>;
 // NOTE: a pull request of the ticket's latest succeeded build run, or merged before it, as the ticket shows it
 export const ticketPullRequestSchema = z
   .object({
-    repo: z.string(),
+    repository: z.string(),
     number: z.number().int().positive(),
     url: z.string(),
     merged: z.iso.datetime().optional(),
@@ -272,7 +272,7 @@ export interface LatePullRequests {
 
 // NOTE: what names a pull request on GitHub
 export interface PullRequestKey {
-  repo: string;
+  repository: string;
   number: number;
 }
 
@@ -350,10 +350,11 @@ export interface RunReport extends RunUsage {
 export type RunTimes = Pick<RunReport, 'started' | 'finished'>;
 
 // NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
-// NOTE: the report's `repository` is read as `repo`, the name forge's pull requests use
-export const pullRequestReviewSchema = z
-  .object({ repository: z.string(), number: z.number(), verdict: z.enum(REVIEW_VERDICTS) })
-  .transform(({ repository, number, verdict }) => ({ repo: repository, number, verdict }));
+export const pullRequestReviewSchema = z.object({
+  repository: z.string(),
+  number: z.number(),
+  verdict: z.enum(REVIEW_VERDICTS),
+});
 
 export type PullRequestReview = z.infer<typeof pullRequestReviewSchema>;
 
@@ -362,12 +363,14 @@ export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
   .loose();
 
-// NOTE: a pull request a build run opened, as its output lists it, its `repository` read as `repo`
-export const reportedPullRequestSchema = z
-  .object({ repository: z.string(), number: z.number(), url: z.string() })
-  .transform(({ repository, number, url }) => ({ repo: repository, number, url }));
+// NOTE: a pull request a build run opened, as its output lists it
+export const reportedPullRequestSchema = z.object({
+  repository: z.string(),
+  number: z.number(),
+  url: z.string(),
+});
 
-export type ReportedPullRequest = z.output<typeof reportedPullRequestSchema>;
+export type ReportedPullRequest = z.infer<typeof reportedPullRequestSchema>;
 
 // NOTE: the part of a build run's output forge reads: the pull requests it opened, one per repository
 export const codeOutputSchema = z
@@ -389,7 +392,7 @@ export const riskOutputSchema = z
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
 
-// NOTE: the repositories any succeeded agent run may report; optional, and they replace the ticket's
+// NOTE: the repositories a succeeded plan run may report; optional, and they replace the ticket's
 export const repositoriesOutputSchema = z
   .object({ result: z.object({ repositories: z.array(z.string()) }).loose() })
   .loose();
@@ -539,7 +542,7 @@ export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
 // NOTE: a pull request merged on GitHub, as its hook delivery reports it; merged_by is GitHub's login
 export interface MergedPullRequest {
   delivery_id: string;
-  repo: string;
+  repository: string;
   number: number;
   merged_by: string | null;
 }

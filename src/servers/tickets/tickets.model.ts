@@ -697,7 +697,7 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
   }
 
-  // NOTE: only TicketsService calls it, with the repositories a succeeded agent run reported
+  // NOTE: only TicketsService calls it, with the repositories a succeeded plan run reported
   async updateRepositories(ticketId: string, repositories: string[]): Promise<void> {
     await this.db
       .update(tickets)
@@ -705,7 +705,7 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
   }
 
-  // NOTE: one an earlier run reported moves to this run, so a report never fails on unique (repo, number)
+  // NOTE: one an earlier run reported moves to this run, so a report never fails on unique (repository, number)
   async upsertPullRequests(
     ticketId: string,
     runId: string,
@@ -713,11 +713,11 @@ export class TicketsModel {
   ): Promise<PullRequestRow[]> {
     const taken: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported);
     const now: number = Date.now();
-    const rows: NewPullRequestRow[] = reported.map(({ repo, number, url }) => ({
+    const rows: NewPullRequestRow[] = reported.map(({ repository, number, url }) => ({
       id: randomUUID(),
       ticket_id: ticketId,
       run_id: runId,
-      repo: repo.toLowerCase(),
+      repository: repository.toLowerCase(),
       number,
       url,
       created: now,
@@ -728,7 +728,7 @@ export class TicketsModel {
       .insert(pullRequests)
       .values(rows)
       .onConflictDoUpdate({
-        target: [pullRequests.repo, pullRequests.number],
+        target: [pullRequests.repository, pullRequests.number],
         // NOTE: an ended ticket's merge error is not the new run's; merged stays, it is GitHub's fact
         set: {
           ticket_id: ticketId,
@@ -759,7 +759,7 @@ export class TicketsModel {
     reported: Types.ReportedPullRequest[],
     where?: SQL,
   ): Promise<PullRequestRow[]> {
-    const repos: string[] = reported.map(({ repo }) => repo.toLowerCase());
+    const repos: string[] = reported.map(({ repository }) => repository.toLowerCase());
     const numbers: number[] = reported.map(({ number }) => number);
 
     const joined: Types.JoinedPullRequest[] = await this.db
@@ -768,7 +768,7 @@ export class TicketsModel {
       .innerJoin(tickets, eq(tickets.id, pullRequests.ticket_id))
       .where(
         and(
-          inArray(pullRequests.repo, repos),
+          inArray(pullRequests.repository, repos),
           inArray(pullRequests.number, numbers),
           ne(pullRequests.ticket_id, ticketId),
           where,
@@ -777,9 +777,12 @@ export class TicketsModel {
 
     const rows: PullRequestRow[] = joined.map(({ pull_requests }) => pull_requests);
 
-    // NOTE: the query matches every repo with every number; keep the pairs reported
+    // NOTE: the query matches every repository with every number; keep the pairs reported
     const held: PullRequestRow[] = rows.filter((row) =>
-      reported.some(({ repo, number }) => row.repo === repo.toLowerCase() && row.number === number),
+      reported.some(
+        ({ repository, number }) =>
+          row.repository === repository.toLowerCase() && row.number === number,
+      ),
     );
 
     return held;
@@ -792,7 +795,7 @@ export class TicketsModel {
     return rows;
   }
 
-  // NOTE: in one query, by repo then number. A fix run reports only what was unmerged, so one merged before it
+  // NOTE: in one query, by repository then number. A fix run reports only what was unmerged, so one merged before it
   // is kept; an unmerged one it did not report was replaced, and is dropped
   private async listPullRequestsOf(ticketIds: string[]): Promise<PullRequestRow[]> {
     if (isEmpty(ticketIds)) return [];
@@ -818,17 +821,19 @@ export class TicketsModel {
           or(isNotNull(pullRequests.merged), inArray(pullRequests.run_id, builds)),
         ),
       )
-      .orderBy(pullRequests.repo, pullRequests.number);
+      .orderBy(pullRequests.repository, pullRequests.number);
 
     return rows;
   }
 
-  // NOTE: repo is matched lower-cased, as it is stored
-  async getPullRequest(repo: string, number: number): Promise<PullRequestRow | undefined> {
+  // NOTE: repository is matched lower-cased, as it is stored
+  async getPullRequest(repository: string, number: number): Promise<PullRequestRow | undefined> {
     const [row]: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(and(eq(pullRequests.repo, repo.toLowerCase()), eq(pullRequests.number, number)));
+      .where(
+        and(eq(pullRequests.repository, repository.toLowerCase()), eq(pullRequests.number, number)),
+      );
 
     return row;
   }
@@ -1133,14 +1138,14 @@ export class TicketsModel {
   }
 
   private toTicketPullRequest({
-    repo,
+    repository,
     number,
     url,
     merged,
     merge_error,
   }: PullRequestRow): Types.TicketPullRequest {
     const pull: Types.TicketPullRequest = Types.ticketPullRequestSchema.parse({
-      repo,
+      repository,
       number,
       url,
       ...(merged && { merged: new Date(merged).toISOString() }),

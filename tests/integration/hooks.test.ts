@@ -316,7 +316,7 @@ describe('POST /v1/hooks/github', function () {
           JSON.stringify({
             action: 'closed',
             pull_request: { number: sent.number },
-            repository: { full_name: sent.repo },
+            repository: { full_name: sent.repository },
           }),
       },
       {

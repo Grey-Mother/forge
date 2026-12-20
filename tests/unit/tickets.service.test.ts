@@ -289,7 +289,7 @@ describe('When getting the instructions of a run', function () {
       branch: 'gm-042',
       notes: ['done'],
       artifacts: [{ id: plan.id, type: 'plan', name: 'Plan' }],
-      pull_requests: [{ repo: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1' }],
+      pull_requests: [{ repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1' }],
       risk: { level: 'R2', reason: 'Touches billing' },
     };
 
@@ -302,8 +302,13 @@ describe('When getting the instructions of a run', function () {
       stations: [earlier, failed, latest],
       artifacts: [plan, design].map(({ content: _content, ...summary }) => summary),
       pull_requests: [
-        { repo: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
-        { repo: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2', merge_error: 'closed' },
+        { repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
+        {
+          repository: 'o/b',
+          number: 2,
+          url: 'https://github.com/o/b/pull/2',
+          merge_error: 'closed',
+        },
       ],
     });
 
@@ -317,8 +322,8 @@ describe('When getting the instructions of a run', function () {
         tags: ['cleanup'],
         repositories: ['Grey-Mother/forge'],
         pull_requests: [
-          { repo: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
-          { repo: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2' },
+          { repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
+          { repository: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2' },
         ],
         artifacts: [
           { id: plan.id, type: 'plan', name: 'Plan' },

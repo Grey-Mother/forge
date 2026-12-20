@@ -28,7 +28,7 @@ export function sign(
 
 // NOTE: a pull_request event's body, by default for a pull request `login` merged
 export function pullRequestEvent(
-  { repo, number }: PullRequestRef,
+  { repository, number }: PullRequestRef,
   login: string | null,
   { action = 'closed', merged = true }: { action?: string; merged?: boolean } = {},
 ): string {
@@ -37,7 +37,7 @@ export function pullRequestEvent(
     action,
     number,
     pull_request: { number, merged, merged_by: mergedBy },
-    repository: { full_name: repo },
+    repository: { full_name: repository },
     sender: { login: login ?? 'web-flow' },
   });
 

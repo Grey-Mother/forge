@@ -94,7 +94,12 @@ export class TicketsService {
   private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
     const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
     const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
-      ({ repo, number, url, merged }) => ({ repo, number, url, ...(merged && { merged }) }),
+      ({ repository, number, url, merged }) => ({
+        repository,
+        number,
+        url,
+        ...(merged && { merged }),
+      }),
     );
 
     const artifacts: Types.ContextArtifact[] = ticket.artifacts.map(
@@ -1157,7 +1162,7 @@ export class TicketsService {
     return fields;
   }
 
-  // NOTE: what forge reads from the run's output, and the risk it may report
+  // NOTE: what forge reads from the run's output: the risk it may raise and, from a plan run, the repositories
   private async checkReport(
     model: TicketsModel,
     ticket: Types.PipelineTicket,
@@ -1165,25 +1170,13 @@ export class TicketsService {
     reported: Types.RunReport,
     log: object,
   ): Promise<Types.CheckedReport> {
-    const repositories: string[] | undefined = this.readRepositories(run, reported);
-    const reportedTicket: Types.PipelineTicket = repositories
-      ? { ...ticket, repositories }
-      : ticket;
-
-    const checked: Types.CheckedReport = await this.checkOutput(
-      model,
-      reportedTicket,
-      run,
-      reported,
-      log,
-    );
-
+    const checked: Types.CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
     const risk: Types.Risk | undefined = this.readRisk(run, checked.report);
-    const kept: string[] | undefined = this.isSucceeded(checked.report) ? repositories : undefined;
+    const repositories: string[] | undefined = this.readRepositories(run, checked.report);
     const withOutput: Types.CheckedReport = {
       ...checked,
       ...(risk && { risk }),
-      ...(kept && { repositories: kept }),
+      ...(repositories && { repositories }),
     };
 
     return withOutput;
@@ -1308,7 +1301,7 @@ export class TicketsService {
 
     if (isEmpty(given)) {
       logger.info(
-        { ...log, repo: pull.repo, number: pull.number },
+        { ...log, repo: pull.repository, number: pull.number },
         'The review left out a pull request of the run; counted as changes requested',
       );
 
@@ -1329,8 +1322,8 @@ export class TicketsService {
     return worse;
   }
 
-  private isOf({ repo, number }: Types.PullRequestKey, pull: PullRequestRow): boolean {
-    const same: boolean = repo.toLowerCase() === pull.repo && number === pull.number;
+  private isOf({ repository, number }: Types.PullRequestKey, pull: PullRequestRow): boolean {
+    const same: boolean = repository.toLowerCase() === pull.repository && number === pull.number;
 
     return same;
   }
@@ -1360,14 +1353,14 @@ export class TicketsService {
     const repositories: Set<string> = this.repositoriesOf(ticket);
     const keys: Set<string> = new Set(
       pulls.map(
-        ({ repo, number }) =>
-          `${repo.toLowerCase()}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`,
+        ({ repository, number }) =>
+          `${repository.toLowerCase()}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`,
       ),
     );
 
     if (isEmpty(pulls)) return Constants.CodeOutputProblems.NO_PULL_REQUESTS;
 
-    if (!pulls.every(({ repo }) => repositories.has(repo.toLowerCase())))
+    if (!pulls.every(({ repository }) => repositories.has(repository.toLowerCase())))
       return Constants.CodeOutputProblems.OUTSIDE_REPOSITORIES;
 
     if (keys.size < pulls.length) return Constants.CodeOutputProblems.DUPLICATE;
@@ -1402,12 +1395,13 @@ export class TicketsService {
     return risk;
   }
 
-  // NOTE: optional: a run that reports none leaves the ticket's repositories as they are
+  // NOTE: only the plan run decides the repositories; one that reports none leaves them as they are
   private readRepositories(run: Types.Run, report: Types.RunReport): string[] | undefined {
-    if (!this.isSucceeded(report) || !this.isAgentStation(run.name)) return undefined;
+    if (!this.isSucceeded(report) || !this.isPlan(run.name)) return undefined;
 
     const parsed: ZodSafeParseResult<Types.RepositoriesOutput> =
       Types.repositoriesOutputSchema.safeParse(report.output);
+
     const repositories: string[] | undefined = parsed.success
       ? parsed.data.result.repositories
       : undefined;
@@ -1490,8 +1484,8 @@ export class TicketsService {
   }
 
   // NOTE: read first: one already merged on GitHub is only recorded, and REST cannot merge a draft
-  private async squashMerge({ repo, number }: PullRequestRow): Promise<void> {
-    const remote: GitHubPullRequest = await this.github.getPullRequest(repo, number);
+  private async squashMerge({ repository, number }: PullRequestRow): Promise<void> {
+    const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
 
     if (remote.merged) return;
 
@@ -1499,7 +1493,7 @@ export class TicketsService {
 
     if (remote.draft) await this.github.markReadyForReview(remote.node_id);
 
-    await this.github.squashMerge(repo, number, remote.title);
+    await this.github.squashMerge(repository, number, remote.title);
   }
 
   // NOTE: an agent may report any number in the ticket's repositories; forge merges only its own
@@ -1518,7 +1512,7 @@ export class TicketsService {
 
   // NOTE: another replica or a person may have merged it first, so it counts as merged if it is now
   private async recordFailure(log: object, pull: PullRequestRow, err: unknown): Promise<boolean> {
-    const { id, repo, number }: PullRequestRow = pull;
+    const { id, repository, number }: PullRequestRow = pull;
     const merged: boolean = await this.isMergedOnGitHub(log, pull);
 
     if (merged) {
@@ -1529,22 +1523,28 @@ export class TicketsService {
 
     const error: string = toGitHubError(err);
 
-    logger.warn({ ...log, repo, number, error }, 'Failed to merge a pull request');
+    logger.warn({ ...log, repo: repository, number, error }, 'Failed to merge a pull request');
     await this.ticketsModel.setMergeError(id, error);
 
     return merged;
   }
 
   // NOTE: a read that fails counts as not merged
-  private async isMergedOnGitHub(log: object, { repo, number }: PullRequestRow): Promise<boolean> {
+  private async isMergedOnGitHub(
+    log: object,
+    { repository, number }: PullRequestRow,
+  ): Promise<boolean> {
     try {
-      const { merged }: GitHubPullRequest = await this.github.getPullRequest(repo, number);
+      const { merged }: GitHubPullRequest = await this.github.getPullRequest(repository, number);
 
       return merged;
     } catch (err) {
       const error: string = toGitHubError(err);
 
-      logger.warn({ ...log, repo, number, error }, 'Failed to read whether a pull request merged');
+      logger.warn(
+        { ...log, repo: repository, number, error },
+        'Failed to read whether a pull request merged',
+      );
 
       return false;
     }
@@ -1553,15 +1553,15 @@ export class TicketsService {
   // NOTE: a late close is never retried, so its failure is logged at error: someone closes it by hand
   private async closeOne(
     log: object,
-    { repo, number }: Types.PullRequestKey,
+    { repository, number }: Types.PullRequestKey,
     level: 'warn' | 'error' = 'warn',
   ): Promise<void> {
     try {
-      await this.github.closePullRequest(repo, number);
+      await this.github.closePullRequest(repository, number);
     } catch (err) {
       const error: string = toGitHubError(err);
 
-      logger[level]({ ...log, repo, number, error }, 'Failed to close a pull request');
+      logger[level]({ ...log, repo: repository, number, error }, 'Failed to close a pull request');
     }
   }
 
@@ -1878,7 +1878,11 @@ export class TicketsService {
     context: RequestContext,
     merged: Types.MergedPullRequest,
   ): Promise<Types.Applied | undefined> {
-    const log: Record<string, unknown> = { context, repo: merged.repo, number: merged.number };
+    const log: Record<string, unknown> = {
+      context,
+      repo: merged.repository,
+      number: merged.number,
+    };
     const held: Types.HeldPullRequest | undefined = await this.lockPullRequestTicket(model, merged);
 
     if (!held) {
@@ -1935,7 +1939,10 @@ export class TicketsService {
     model: TicketsModel,
     merged: Types.MergedPullRequest,
   ): Promise<Types.HeldPullRequest | undefined> {
-    const pull: PullRequestRow | undefined = await model.getPullRequest(merged.repo, merged.number);
+    const pull: PullRequestRow | undefined = await model.getPullRequest(
+      merged.repository,
+      merged.number,
+    );
 
     if (!pull) return undefined;
 
@@ -1964,7 +1971,11 @@ export class TicketsService {
   }
 
   private async hasMoved(model: TicketsModel, pull: PullRequestRow): Promise<boolean> {
-    const current: PullRequestRow | undefined = await model.getPullRequest(pull.repo, pull.number);
+    const current: PullRequestRow | undefined = await model.getPullRequest(
+      pull.repository,
+      pull.number,
+    );
+
     const moved: boolean = current?.ticket_id !== pull.ticket_id;
 
     return moved;
@@ -2515,8 +2526,8 @@ export class TicketsService {
     reported: Types.ReportedPullRequest[] = [],
   ): Promise<Types.ReportedPullRequest[]> {
     const repositories: Set<string> = this.repositoriesOf(ticket);
-    const inRepositories: Types.ReportedPullRequest[] = reported.filter(({ repo }) =>
-      repositories.has(repo.toLowerCase()),
+    const inRepositories: Types.ReportedPullRequest[] = reported.filter(({ repository }) =>
+      repositories.has(repository.toLowerCase()),
     );
 
     if (isEmpty(inRepositories)) return inRepositories;
@@ -2547,8 +2558,8 @@ export class TicketsService {
     pull: Types.ReportedPullRequest,
     level: 'warn' | 'error' = 'warn',
   ): Promise<void> {
-    const { repo, number, url }: Types.ReportedPullRequest = pull;
-    const pullLog: object = { ...log, repo, number, url };
+    const { repository, number, url }: Types.ReportedPullRequest = pull;
+    const pullLog: object = { ...log, repo: repository, number, url };
     const refusal: string | undefined = await this.readRefusal(pullLog, pull);
 
     if (refusal) {
@@ -2564,10 +2575,10 @@ export class TicketsService {
   // NOTE: a read that fails is a refusal, so nothing is closed on a guess
   private async readRefusal(
     log: object,
-    { repo, number }: Types.PullRequestKey,
+    { repository, number }: Types.PullRequestKey,
   ): Promise<string | undefined> {
     try {
-      const remote: GitHubPullRequest = await this.github.getPullRequest(repo, number);
+      const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
       const refusal: string | undefined = await this.findPullRefusal(remote);
 
       return refusal;
@@ -2957,9 +2968,9 @@ export class TicketsService {
   ): Promise<void> {
     const taken: PullRequestRow[] = await model.upsertPullRequests(log.ticket_id, run.id, reported);
 
-    for (const { repo, number, ticket_id } of taken) {
+    for (const { repository, number, ticket_id } of taken) {
       logger.warn(
-        { ...log, repo, number, from_ticket_id: ticket_id },
+        { ...log, repo: repository, number, from_ticket_id: ticket_id },
         'Moved a pull request an ended ticket held to this one',
       );
     }

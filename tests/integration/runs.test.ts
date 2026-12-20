@@ -418,13 +418,13 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       { name: 'with an empty pull_requests list', result: { pull_requests: [] } },
       {
         name: "with a pull request outside the ticket's repositories",
-        result: codeResultOf([{ repo: 'Grey-Mother/billing', number: 1 }]),
+        result: codeResultOf([{ repository: 'Grey-Mother/billing', number: 1 }]),
       },
       {
         name: 'with a pull request listed twice, in other letters',
         result: codeResultOf([
-          { repo: 'Grey-Mother/forge', number: 1 },
-          { repo: 'grey-mother/FORGE', number: 1 },
+          { repository: 'Grey-Mother/forge', number: 1 },
+          { repository: 'grey-mother/FORGE', number: 1 },
         ]),
       },
     ])(
@@ -456,8 +456,8 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     );
 
     it('should save the pull requests of a build run, and refuse them to another live ticket', async function () {
-      const { repo, number }: PullRequestRef = pull;
-      const url: string = `https://github.com/${repo}/pull/${number}`;
+      const { repository, number }: PullRequestRef = pull;
+      const url: string = `https://github.com/${repository}/pull/${number}`;
       const result: Record<string, unknown> = codeResultOf([pull]);
 
       const first: Types.Ticket = await createTicket('R0');
@@ -537,6 +537,25 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const read: Types.Ticket = await getTicket(ticket.id);
 
       expect(read.repositories).toEqual(repositories);
+    });
+
+    it("should leave the ticket's repositories as they are when a build run reports repositories", async function () {
+      const r0: Types.Ticket = await createTicket('R0');
+      const [buildRun] = r0.stations;
+      const result: Record<string, unknown> = {
+        ...codeResultOf([newPullRequest()]),
+        repositories: ['Grey-Mother/forge', 'Grey-Mother/billing'],
+      };
+
+      await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', result));
+
+      const read: Types.Ticket = await getTicket(r0.id);
+
+      expect(read.repositories).toEqual(r0.repositories);
+      expect(read.stations.map(({ name, status }) => ({ name, status }))).toEqual([
+        { name: 'build', status: 'succeeded' },
+        { name: 'review', status: 'requested' },
+      ]);
     });
 
     it('should take a report over 1 MB, and store a long error cut to 2,000 characters', async function () {

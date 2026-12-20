@@ -147,23 +147,23 @@ export async function getTicket(id: string): Promise<Types.Ticket> {
 
 // NOTE: a pull request a build run opened, as the hook and GitHub name it
 export interface PullRequestRef {
-  repo: string;
+  repository: string;
   number: number;
 }
 
 // NOTE: a pull request no other test reports, so its row and GitHub calls are the test's own
-export function newPullRequest(repo: string = 'Grey-Mother/forge'): PullRequestRef {
-  const pull: PullRequestRef = { repo, number: randomInt(1, 2_000_000_000) };
+export function newPullRequest(repository: string = 'Grey-Mother/forge'): PullRequestRef {
+  const pull: PullRequestRef = { repository, number: randomInt(1, 2_000_000_000) };
 
   return pull;
 }
 
 // NOTE: a build run's result that opened these pull requests
 export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
-  const pullRequests: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
-    repository: repo,
+  const pullRequests: Record<string, unknown>[] = pulls.map(({ repository, number }) => ({
+    repository,
     number,
-    url: `https://github.com/${repo}/pull/${number}`,
+    url: `https://github.com/${repository}/pull/${number}`,
   }));
 
   const result: Record<string, unknown> = { ...results.code, pull_requests: pullRequests };
@@ -171,15 +171,15 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   return result;
 }
 
-// NOTE: a pull request as the ticket shows it, by its repo lower-cased
+// NOTE: a pull request as the ticket shows it, by its repository lower-cased
 export function shownPullRequestOf(
-  { repo, number }: PullRequestRef,
+  { repository, number }: PullRequestRef,
   merge: Pick<Types.TicketPullRequest, 'merged' | 'merge_error'> = {},
 ): Types.TicketPullRequest {
   const shown: Types.TicketPullRequest = {
-    repo: repo.toLowerCase(),
+    repository: repository.toLowerCase(),
     number,
-    url: `https://github.com/${repo}/pull/${number}`,
+    url: `https://github.com/${repository}/pull/${number}`,
     ...merge,
   };
 
@@ -188,8 +188,8 @@ export function shownPullRequestOf(
 
 // NOTE: a review run's result that approves each of these pull requests
 export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
-  const reviews: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
-    repository: repo,
+  const reviews: Record<string, unknown>[] = pulls.map(({ repository, number }) => ({
+    repository,
     number,
     verdict: 'approve',
   }));
@@ -289,7 +289,7 @@ export async function mergeFailed(
   const created: Types.Ticket = await createTicket('R0');
   const built: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
-  githubFake.setPull(failing.repo, failing.number, {
+  githubFake.setPull(failing.repository, failing.number, {
     failMerge: { status: HttpStatusCodes.METHOD_NOT_ALLOWED, message: 'Required status check' },
   });
 

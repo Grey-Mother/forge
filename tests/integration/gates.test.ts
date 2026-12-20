@@ -454,7 +454,7 @@ describe('PATCH /v1/gates/:id', function () {
       });
 
       it('should merge the rest when the review approves only what was fixed', async function () {
-        githubFake.setPull(failing.repo, failing.number, { failMerge: undefined });
+        githubFake.setPull(failing.repository, failing.number, { failMerge: undefined });
 
         const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([failing]);
         const done: Ticket = await Pipeline.succeed(reviewing, 'review', reviewResult);

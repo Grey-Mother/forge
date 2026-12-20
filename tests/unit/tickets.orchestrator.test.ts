@@ -97,7 +97,7 @@ describe('TicketsOrchestrator', function () {
   const saveRunArtifacts = vi.fn();
   // NOTE: the pull request a build run reports by default, and a review's approval of it
   const reportedPull: ReportedPullRequest = {
-    repo: 'Grey-Mother/forge',
+    repository: 'Grey-Mother/forge',
     number: 87,
     url: 'https://github.com/Grey-Mother/forge/pull/87',
   };
@@ -107,12 +107,6 @@ describe('TicketsOrchestrator', function () {
     verdict: 'approve',
   };
 
-  // NOTE: a pull request as a report sends it, with `repository` for its `repo`
-  function sentOf({ repo, number, url }: ReportedPullRequest): Record<string, unknown> {
-    const sent: Record<string, unknown> = { repository: repo, number, url };
-
-    return sent;
-  }
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
   // NOTE: the pipeline forge loaded, which a new ticket is stamped with
   const loaded: Pipeline = buildPipeline();
@@ -1182,7 +1176,7 @@ describe('TicketsOrchestrator', function () {
       const output: Record<string, unknown> = {
         status: 'succeeded',
         result: {
-          pull_requests: [{ repository: taken.repo, number: taken.number, url: taken.url }],
+          pull_requests: [{ repository: taken.repository, number: taken.number, url: taken.url }],
         },
       };
 
@@ -1196,7 +1190,7 @@ describe('TicketsOrchestrator', function () {
           context,
           ticket_id: ticket.id,
           ticket_key: ticket.key,
-          repo: taken.repo,
+          repo: taken.repository,
           number: taken.number,
           from_ticket_id: taken.ticket_id,
         },
@@ -1212,13 +1206,13 @@ describe('TicketsOrchestrator', function () {
         stations: [run],
       });
       const pullRequest: ReportedPullRequest = {
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         number: 87,
         url: 'https://github.com/Grey-Mother/forge/pull/87',
       };
       const output: Record<string, unknown> = {
         status: 'succeeded',
-        result: { pull_requests: [sentOf(pullRequest)] },
+        result: { pull_requests: [pullRequest] },
       };
 
       reads(ticket);
@@ -1621,12 +1615,12 @@ describe('TicketsOrchestrator', function () {
       { name: 'an empty pull_requests list', pulls: [], problem: 'no pull requests' },
       {
         name: "a pull request outside the ticket's repositories",
-        pulls: [sentOf({ ...reportedPull, repo: 'Grey-Mother/billing' })],
+        pulls: [{ ...reportedPull, repository: 'Grey-Mother/billing' }],
         problem: "a pull request outside the ticket's repositories",
       },
       {
         name: 'a pull request listed twice, in other letters',
-        pulls: [sentOf(reportedPull), sentOf({ ...reportedPull, repo: 'grey-mother/FORGE' })],
+        pulls: [reportedPull, { ...reportedPull, repository: 'grey-mother/FORGE' }],
         problem: 'a pull request listed twice',
       },
     ])(
@@ -1663,7 +1657,7 @@ describe('TicketsOrchestrator', function () {
     it('should record a build run as failed when another live ticket holds its pull request', async function () {
       const run: Run = buildRun({ name: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
-      const output: Record<string, unknown> = { result: { pull_requests: [sentOf(reportedPull)] } };
+      const output: Record<string, unknown> = { result: { pull_requests: [reportedPull] } };
 
       reads(ticket);
       model.listHeldByLiveTickets.mockResolvedValue([buildPullRequest()]);
@@ -2042,7 +2036,7 @@ describe('TicketsOrchestrator', function () {
   describe('When a run reports a risk', function () {
     const pullRequests: ReportedPullRequest[] = [
       {
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         number: 87,
         url: 'https://github.com/Grey-Mother/forge/pull/87',
       },
@@ -2128,7 +2122,7 @@ describe('TicketsOrchestrator', function () {
         stations: [codeRun],
       });
       const output: Record<string, unknown> = outputWith(
-        { pull_requests: pullRequests.map(sentOf) },
+        { pull_requests: pullRequests },
         { level: 'R2', reason: 'It changes billing' },
       );
       const raised: Risk = { level: 'R2', reason: 'raised by the code agent: It changes billing' };
@@ -2250,21 +2244,54 @@ describe('TicketsOrchestrator', function () {
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
     });
 
-    it('should take a build pull request in a repository the same report sets', async function () {
+    it.each([
+      { name: 'build', result: { repositories, pull_requests: [reportedPull] } },
+      { name: 'review', result: { repositories, reviews: [approve] } },
+    ] as const)(
+      'should ignore the repositories a succeeded $name run reports',
+      async function ({ name, result }) {
+        const run: Run = buildRun({ name, status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: name, stations: [run] });
+
+        reads(ticket);
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+        await report(ticket, run, { status: 'succeeded', result });
+
+        expect(model.updateRepositories).not.toHaveBeenCalled();
+        expect(model.updateRun).toHaveBeenCalledWith(
+          run.id,
+          expect.objectContaining({ status: 'succeeded' }),
+          expect.any(Number),
+        );
+      },
+    );
+
+    it("should refuse a build pull request outside the ticket's repositories, though the report names its repository", async function () {
       const run: Run = buildRun({ name: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
-      const pull: ReportedPullRequest = { ...reportedPull, repo: 'Grey-Mother/billing' };
+      const pull: ReportedPullRequest = { ...reportedPull, repository: 'Grey-Mother/billing' };
       const output: Record<string, unknown> = {
-        result: { repositories, pull_requests: [sentOf(pull)] },
+        result: { repositories, pull_requests: [pull] },
       };
 
       reads(ticket);
 
       await report(ticket, run, { ...output, status: 'succeeded' });
 
-      expect(model.upsertPullRequests).toHaveBeenCalledExactlyOnceWith(ticket.id, run.id, [pull]);
-      expect(model.updateRepositories).toHaveBeenCalledExactlyOnceWith(ticket.id, repositories);
-      expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'review', 1);
+      expect(model.updateRun).toHaveBeenCalledWith(
+        run.id,
+        {
+          status: 'failed',
+          output: { ...output, status: 'succeeded' },
+          reason: 'invalid code output',
+          finished: expect.any(Number),
+        },
+        expect.any(Number),
+      );
+      expect(model.upsertPullRequests).not.toHaveBeenCalled();
+      expect(model.updateRepositories).not.toHaveBeenCalled();
+      expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'build', 2);
     });
 
     it.each([
@@ -2539,7 +2566,7 @@ describe('TicketsOrchestrator', function () {
   describe('When GitHub reports a merged pull request', function () {
     const merged: MergedPullRequest = {
       delivery_id: randomUUID(),
-      repo: 'Grey-Mother/Forge',
+      repository: 'Grey-Mother/Forge',
       number: 87,
       merged_by: 'octocat',
     };

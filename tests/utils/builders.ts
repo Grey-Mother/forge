@@ -264,7 +264,7 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     id: randomUUID(),
     ticket_id: randomUUID(),
     run_id: randomUUID(),
-    repo: 'grey-mother/forge',
+    repository: 'grey-mother/forge',
     number,
     url: `https://github.com/grey-mother/forge/pull/${number}`,
     merged: null,

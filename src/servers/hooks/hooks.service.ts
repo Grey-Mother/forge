@@ -70,7 +70,7 @@ export class HooksService {
   ): MergedPullRequest {
     const merged: MergedPullRequest = {
       delivery_id: ctx.get(Headers.X_GITHUB_DELIVERY),
-      repo: repository.full_name,
+      repository: repository.full_name,
       number: pull_request.number,
       merged_by: pull_request.merged_by?.login ?? null,
     };
