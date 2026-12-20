@@ -456,7 +456,7 @@ export interface PipelineTicket extends TicketFields {
   stations: Run[];
   // NOTE: the pipeline stamped at submit
   copy: Pipeline;
-  // NOTE: left out until a budget gate is approved; BUDGET_TICKET_CAP_USD is the cap until then
+  // NOTE: left out until a budget gate is approved; the cap is the higher of it and BUDGET_TICKET_CAP_USD
   cost_cap_usd?: number;
 }
 
@@ -497,10 +497,6 @@ export interface GateDecidedInput {
   decision: GateDecision;
 }
 
-export interface BudgetDecidedInput extends GateDecidedInput {
-  kind: 'budget';
-}
-
 // NOTE: the inputs a person causes: a ticket created or started, and a ticket cancelled
 export type PersonInput = { type: 'created' } | { type: 'cancelled' };
 
@@ -514,6 +510,9 @@ export type PipelineAction =
   | { type: 'close_pull_requests' }
   // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
   | { type: 'raise_cap' };
+
+// NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
+export type MovedState = Omit<PipelineState, 'pipeline' | 'maxAttempts' | 'overCap'>;
 
 export interface Transition {
   state: PipelineState;

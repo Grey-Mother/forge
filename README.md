@@ -500,8 +500,9 @@ run, and waits while `allowed` is false.
 - **The ticket cap.** With `BUDGET_TICKET_CAP_USD` set, a move that would start a run (the next
   station, a retry, a gate approval that starts one) checks the ticket's `cost_usd` first. Once it
   has reached the ticket's cap, the ticket waits at a new `budget` gate at the station of the run it
-  holds, and no run is requested. The cap is `tickets.cost_cap_usd`, or `BUDGET_TICKET_CAP_USD` while
-  that is null.
+  holds, and no run is requested. The cap is the higher of `tickets.cost_cap_usd` (null until a
+  `budget` gate is approved) and `BUDGET_TICKET_CAP_USD`, so raising the setting lifts the caps
+  approved under a lower one.
   - Approving the gate requests the held run and sets `cost_cap_usd` to the ticket's spend then plus
     `BUDGET_TICKET_CAP_USD`, so the ticket gets one more cap's worth of spend.
   - Rejecting it cancels the ticket like a person's cancel: its unmerged pull requests are closed,

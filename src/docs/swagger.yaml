@@ -971,7 +971,9 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     GateDecided:
-      description: The gate was already decided
+      description: >-
+        The gate was already decided, or it is a budget gate whose rejection would cancel a ticket
+        with a merged pull request
       content:
         application/json:
           schema:

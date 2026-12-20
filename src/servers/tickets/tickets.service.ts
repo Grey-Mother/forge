@@ -582,7 +582,7 @@ export class TicketsService {
     return held;
   }
 
-  private isBudgetDecided(input: Types.PipelineInput): input is Types.BudgetDecidedInput {
+  private isBudgetDecided(input: Types.PipelineInput): input is Types.GateDecidedInput {
     const budget: boolean = this.isGateDecided(input) && this.isBudget(input.kind);
 
     return budget;
@@ -995,19 +995,12 @@ export class TicketsService {
     }
 
     // NOTE: a person's cancel and a rejected budget gate: a rejected code_review still cancels, closing the unmerged rest
-    if (this.isCancelByPerson(input)) await this.checkNoneMerged(model, ticket);
+    if (this.isGuardedCancel(input)) await this.checkNoneMerged(model, ticket);
 
     const requested: Types.RequestedRun[] = await this.performAll(model, ticket, next.actions);
     const runs: Types.Run[] = [...ticket.stations, ...requested];
     const rank: number = this.rankAfter(ticket, next.state);
-    // NOTE: the move is saved without the pipeline rules and the budget it was decided by
-    const {
-      pipeline: _pipeline,
-      maxAttempts: _maxAttempts,
-      overCap: _overCap,
-      ...moved
-    }: Types.PipelineState = next.state;
-
+    const moved: Types.MovedState = this.toMoved(next.state);
     const updated: Types.Ticket = await model.updateState(ticket.id, moved, runs, rank);
 
     this.logMove(log, ticket, next);
@@ -1015,7 +1008,18 @@ export class TicketsService {
     return { ticket: updated, requested, actions: next.actions };
   }
 
-  private isCancelByPerson(input: Types.PipelineInput): boolean {
+  private toMoved(state: Types.PipelineState): Types.MovedState {
+    const {
+      pipeline: _pipeline,
+      maxAttempts: _maxAttempts,
+      overCap: _overCap,
+      ...moved
+    }: Types.PipelineState = state;
+
+    return moved;
+  }
+
+  private isGuardedCancel(input: Types.PipelineInput): boolean {
     const cancel: boolean = this.isCancel(input) || this.isBudgetRejected(input);
 
     return cancel;
@@ -1069,15 +1073,16 @@ export class TicketsService {
     return state;
   }
 
-  // NOTE: the cost is read after this move's run saved its own; without BUDGET_TICKET_CAP_USD no ticket has a cap
+  // NOTE: read after this move's run saved its cost; unset BUDGET_TICKET_CAP_USD means no cap, a raised one lifts a lower approved cap
   private async isOverCap(model: TicketsModel, ticket: Types.PipelineTicket): Promise<boolean> {
     const step: number | undefined = env.BUDGET_TICKET_CAP_USD;
 
     if (!isNumber(step)) return false;
 
     const { cost_cap_usd = step }: Types.PipelineTicket = ticket;
+    const cap: number = Math.max(cost_cap_usd, step);
     const cost: number = await model.getCost(ticket.id);
-    const over: boolean = cost >= cost_cap_usd;
+    const over: boolean = cost >= cap;
 
     return over;
   }

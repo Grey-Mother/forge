@@ -32,7 +32,7 @@ export const tickets = pgTable('tickets', {
   rank: doublePrecision('rank')
     .notNull()
     .default(sql`-floor(extract(epoch from clock_timestamp()) * 1000)`),
-  // NOTE: no run starts once the ticket's spend reaches it; null counts as BUDGET_TICKET_CAP_USD until a budget gate is approved
+  // NOTE: set when a budget gate is approved; no run starts once the spend reaches it or BUDGET_TICKET_CAP_USD, the higher
   cost_cap_usd: numeric('cost_cap_usd', { ...Database.COST_USD, mode: 'number' }),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
