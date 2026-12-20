@@ -623,7 +623,7 @@ describe('PATCH /v1/tickets/:id', function () {
         description: `["body should NOT have additional properties 'key'"]`,
       },
       {
-        name: 'the owner',
+        name: 'the creator',
         change: { user_id: uuid() },
         description: `["body should NOT have additional properties 'user_id'"]`,
       },

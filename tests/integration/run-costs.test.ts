@@ -1,6 +1,6 @@
 import { RunResource, StationRecord, TicketList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { RunRow } from '../../src/integrations/postgres/postgres.types';
+import { RunRow, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
 import { deleteTickets } from '../utils/teardown';
@@ -50,7 +50,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
     return data;
   }
 
-  // NOTE: the ticket as the list shows it, found by its owner, who has only this ticket
+  // NOTE: the ticket as the list shows it, found by its creator, who has only this ticket
   async function listTicket(): Promise<TicketList['data']> {
     const { user_id }: Ticket = ticket;
     const { data }: AxiosResponse<TicketList> = await API.listTickets({ user_id }, headers);
@@ -289,91 +289,6 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       });
     });
 
-    // NOTE: deleting the runs row is how the previous version's runs look, as only it skips the row
-    describe('a run the previous version of forge wrote', function () {
-      it('should give it its runs row and its cost on its first report', async function () {
-        await DB.deleteRunRow(run.id);
-
-        const reported: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
-          status: 'succeeded',
-          job_name: 'agent-1',
-          usage,
-        });
-
-        const read: AxiosResponse<RunResource> = await API.getRun(ticket.id, run.id);
-
-        expect({ status: reported.status, body: reported.data }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: runOf(run, {
-            status: 'succeeded',
-            job_name: 'agent-1',
-            cost_usd: 1.25,
-            usage: storedUsage,
-            finished: expect.any(String),
-          }),
-        });
-        expect({ status: read.status, body: read.data }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: reported.data,
-        });
-      });
-
-      it('should finish a run it ended when its station ended', async function () {
-        const { data: failed }: AxiosResponse<RunResource> = await API.reportRun(
-          ticket.id,
-          run.id,
-          { status: 'failed', error: 'crashed' },
-        );
-
-        await DB.deleteRunRow(run.id);
-        await API.reportRun(ticket.id, run.id, { status: 'succeeded', usage });
-
-        const { status, data: body }: AxiosResponse<RunResource> = await API.getRun(
-          ticket.id,
-          run.id,
-        );
-
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: runOf(run, {
-            status: 'failed',
-            error: 'crashed',
-            cost_usd: 1.25,
-            usage: storedUsage,
-            finished: failed.modified,
-            modified: failed.modified,
-          }),
-        });
-      });
-
-      it('should keep when a run it started began, once a report ends it', async function () {
-        const { data: running }: AxiosResponse<RunResource> = await API.reportRun(
-          ticket.id,
-          run.id,
-          { status: 'running' },
-        );
-
-        await DB.deleteRunRow(run.id);
-
-        const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
-          ticket.id,
-          run.id,
-          { status: 'succeeded', usage },
-        );
-
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.OK,
-          body: runOf(run, {
-            status: 'succeeded',
-            cost_usd: 1.25,
-            usage: storedUsage,
-            started: running.modified,
-            finished: body.modified,
-          }),
-        });
-      });
-    });
-
     describe('a usage field that does not fit', function () {
       it.each([
         { name: 'a negative cost', sent: { cost: -1 }, stored: undefined },
@@ -488,6 +403,29 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       });
     });
   });
+
+  describe('5xx', function () {
+    it('should answer a report on a run without its runs row with 500 and leave its station as it was', async function () {
+      await API.reportRun(ticket.id, run.id, { status: 'running' });
+      await DB.deleteRunRow(run.id);
+
+      const before: StationRow = await DB.getRun(run.id);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
+        ticket.id,
+        run.id,
+        { status: 'succeeded', usage },
+      );
+
+      const after: StationRow = await DB.getRun(run.id);
+
+      expect({ status, body, after }).toEqual({
+        status: HttpStatusCodes.INTERNAL_SERVER_ERROR,
+        body: { description: 'Internal Server Error' },
+        after: before,
+      });
+    });
+  });
 });
 
 describe('DELETE /v1/tickets/:id with an open run', function () {
@@ -541,7 +479,7 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
     });
   });
 
-  // NOTE: the previous version of forge ends a run without its runs row, which only the database can stage
+  // NOTE: an open runs row under an ended station, which only the database can stage, checks finishRuns' own end
   it('should keep the status and end of a run its station ended, though its runs row was left open', async function () {
     const { data: ended }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',
