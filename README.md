@@ -75,8 +75,9 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   ticket moves. A plan that names none leaves them as they are. A ticket without any is always
   planned, on `R0` too, since nothing else can name them. `R0` has no approval gates, so such a ticket
   can go from submit to merge with no person involved, in repositories only the plan chose.
-- **Owner:** `user_id` comes from the `X-User-Id` header, not from the body. A submit without the
-  header is saved as `anonymous`.
+- **Created by:** `user_id` is who created the ticket. It comes from the `X-User-Id` header, not from
+  the body, and never changes; a submit without the header is saved as `anonymous`. A ticket is not
+  assigned to anyone: agents do the work, and people decide its gates (`decided_by`).
 - **Headers:** every ticket request needs a non-empty `X-Request-Id`, and all but a submit a non-empty
   `X-User-Id`, `GET /v1/tickets/:id` included. `X-User-Id` is any non-empty string of at most 200 characters; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
@@ -534,7 +535,7 @@ in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the
   `400` and nothing is saved. Do not use a presigned S3 link. It expires.
 - **Unique `url`:** `url` is unique and compared as sent, so a different case or a trailing `/` is
   another `url`. Creating a `url` that is already saved answers `409` and changes nothing. A run report that names a saved `url` reuses its artifact instead.
-- **Owner:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
+- **Created by:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.
 - **No edit:** there is no endpoint that changes an artifact. No access check, and no Kafka event.

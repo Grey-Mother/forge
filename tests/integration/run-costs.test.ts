@@ -50,7 +50,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
     return data;
   }
 
-  // NOTE: the ticket as the list shows it, found by its owner, who has only this ticket
+  // NOTE: the ticket as the list shows it, found by its creator, who has only this ticket
   async function listTicket(): Promise<TicketList['data']> {
     const { user_id }: Ticket = ticket;
     const { data }: AxiosResponse<TicketList> = await API.listTickets({ user_id }, headers);
