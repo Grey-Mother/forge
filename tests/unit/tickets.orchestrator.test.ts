@@ -29,6 +29,7 @@ import {
   buildRun,
 } from '../utils/builders';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { ForbiddenError } from '../../src/helpers/errors';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
@@ -2585,6 +2586,18 @@ describe('TicketsOrchestrator', function () {
         expect(pullRequests.close).not.toHaveBeenCalled();
       });
 
+      it('should answer forbidden to the agent, and not lock the ticket', async function () {
+        const { gate } = waitingAt('budget');
+        const ctx: Context = decisionFor(gate);
+        const byAgent: Context = { ...ctx, get: () => Artifacts.AGENT_USER_ID } as Context;
+
+        await expect(orchestrator.decideGate(byAgent, { status: 'approved' })).rejects.toEqual(
+          new ForbiddenError(`Gate '${gate.id}' is a budget gate; the agent cannot decide it`),
+        );
+        expect(model.transaction).not.toHaveBeenCalled();
+        expect(model.decideGate).not.toHaveBeenCalled();
+      });
+
       it('should answer bad request for changes_requested, and not lock the ticket', async function () {
         const { gate } = waitingAt('budget');
 
@@ -2641,6 +2654,10 @@ describe('TicketsOrchestrator', function () {
       );
       expect(model.updateRun.mock.invocationCallOrder[0]).toBeLessThan(
         model.getCost.mock.invocationCallOrder[0],
+      );
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({ ticket_id: ticket.id, cost_usd: 1.5, cap_usd: 1 }),
+        'Ticket moved',
       );
     });
 

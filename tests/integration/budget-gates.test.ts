@@ -1,6 +1,6 @@
 import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { Artifacts, Headers } from '../../src/helpers/constants';
 import { deliver, pullRequestEvent } from '../utils/hooks';
-import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
@@ -53,6 +53,7 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
         station: 'build',
         gate: { id: expect.any(String), kind: 'budget', created: expect.any(String) },
       });
+
       expect(runsOf(waiting)).toEqual([{ name: 'plan', status: 'succeeded' }]);
     });
 
@@ -179,6 +180,33 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
 
       expect(Pipeline.stateOf(unchanged)).toEqual(Pipeline.stateOf(waiting));
     });
+
+    it.each([{ status: 'approved' }, { status: 'rejected' }] as const)(
+      'should refuse $status from the agent identity with 403 and keep the gate open',
+      async function ({ status: decision }) {
+        const waiting: Ticket = await Pipeline.atBudgetGate();
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
+        const byAgent: Record<string, string> = {
+          ...headers,
+          [Headers.X_USER_ID]: Artifacts.AGENT_USER_ID,
+        };
+
+        const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+          gate.id,
+          { status: decision },
+          byAgent,
+        );
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.FORBIDDEN,
+          body: { description: `Gate '${gate.id}' is a budget gate; the agent cannot decide it` },
+        });
+
+        const unchanged: Ticket = await Pipeline.getTicket(waiting.id);
+
+        expect(Pipeline.stateOf(unchanged)).toEqual(Pipeline.stateOf(waiting));
+      },
+    );
 
     it('should refuse to reject a budget gate with 409 once one of its pull requests is merged', async function () {
       const waiting: Ticket = await Pipeline.builtOverCap([pull, other]);

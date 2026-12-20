@@ -1,6 +1,14 @@
-import { PipelineInput, PipelineState, Transition } from '../../src/servers/tickets/tickets.types';
-import { AgentStation, GateKind, RiskLevel } from '../../src/servers/tickets/tickets.types';
-import { PipelineTicket, ReviewVerdict } from '../../src/servers/tickets/tickets.types';
+import {
+  PipelineTicket,
+  PipelineInput,
+  PipelineState,
+  BudgetedState,
+  ReviewVerdict,
+  AgentStation,
+  Transition,
+  RiskLevel,
+  GateKind,
+} from '../../src/servers/tickets/tickets.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
@@ -651,10 +659,19 @@ describe('When moving a ticket through the pipeline', function () {
   });
 
   describe('When reading whether the spend has reached its cap', function () {
+    interface CapRow {
+      name: string;
+      step: number;
+      cost: number;
+      cap?: number;
+      capUsd: number;
+      expected: boolean;
+    }
+
     const getCost: Mock = vi.fn();
     const model: TicketsModel = { getCost } as unknown as TicketsModel;
-    const isOverCap = (ticket: PipelineTicket): Promise<boolean> =>
-      service['isOverCap'](model, ticket);
+    const readState = (ticket: PipelineTicket): Promise<BudgetedState> =>
+      service['readState'](model, ticket);
 
     beforeEach(function () {
       vi.resetAllMocks();
@@ -668,23 +685,56 @@ describe('When moving a ticket through the pipeline', function () {
       env.BUDGET_TICKET_CAP_USD = undefined;
 
       const ticket: PipelineTicket = buildPipelineTicket({ cost_cap_usd: 1 });
-      const overCap: boolean = await isOverCap(ticket);
+      const { state, budget }: BudgetedState = await readState(ticket);
 
-      expect(overCap).toBe(false);
+      expect({ overCap: state.overCap, budget }).toEqual({ overCap: false, budget: undefined });
       expect(getCost).not.toHaveBeenCalled();
     });
 
-    it.each<{ name: string; step: number; cost: number; cap?: number; expected: boolean }>([
-      { name: 'a cost past BUDGET_TICKET_CAP_USD is over', step: 1, cost: 1.5, expected: true },
-      { name: 'a cost at BUDGET_TICKET_CAP_USD is over', step: 1, cost: 1, expected: true },
-      { name: 'a cost under BUDGET_TICKET_CAP_USD is not', step: 1, cost: 0.5, expected: false },
-      { name: 'a cost under a raised cap is not', step: 1, cost: 1.5, cap: 2.5, expected: false },
-      { name: 'a cost at a raised cap is over', step: 1, cost: 2.5, cap: 2.5, expected: true },
+    it.each<CapRow>([
+      {
+        name: 'a cost past BUDGET_TICKET_CAP_USD is over',
+        step: 1,
+        cost: 1.5,
+        capUsd: 1,
+        expected: true,
+      },
+      {
+        name: 'a cost at BUDGET_TICKET_CAP_USD is over',
+        step: 1,
+        cost: 1,
+        capUsd: 1,
+        expected: true,
+      },
+      {
+        name: 'a cost under BUDGET_TICKET_CAP_USD is not',
+        step: 1,
+        cost: 0.5,
+        capUsd: 1,
+        expected: false,
+      },
+      {
+        name: 'a cost under a raised cap is not',
+        step: 1,
+        cost: 1.5,
+        cap: 2.5,
+        capUsd: 2.5,
+        expected: false,
+      },
+      {
+        name: 'a cost at a raised cap is over',
+        step: 1,
+        cost: 2.5,
+        cap: 2.5,
+        capUsd: 2.5,
+        expected: true,
+      },
       {
         name: 'a cost past an older raised cap but under a higher BUDGET_TICKET_CAP_USD is not',
         step: 3,
         cost: 2.75,
         cap: 2.5,
+        capUsd: 3,
         expected: false,
       },
       {
@@ -692,17 +742,29 @@ describe('When moving a ticket through the pipeline', function () {
         step: 3,
         cost: 3,
         cap: 2.5,
+        capUsd: 3,
         expected: true,
       },
-    ])('$name', async function ({ step, cost, cap, expected }) {
+      {
+        name: 'a cost under a raised cap, past a lowered BUDGET_TICKET_CAP_USD, is not',
+        step: 0.5,
+        cost: 1,
+        cap: 2.5,
+        capUsd: 2.5,
+        expected: false,
+      },
+    ])('$name', async function ({ step, cost, cap, capUsd, expected }) {
       const ticket: PipelineTicket = buildPipelineTicket({ ...(cap && { cost_cap_usd: cap }) });
 
       env.BUDGET_TICKET_CAP_USD = step;
       getCost.mockResolvedValue(cost);
 
-      const overCap: boolean = await isOverCap(ticket);
+      const { state, budget }: BudgetedState = await readState(ticket);
 
-      expect(overCap).toBe(expected);
+      expect({ overCap: state.overCap, budget }).toEqual({
+        overCap: expected,
+        budget: { cost_usd: cost, cap_usd: capUsd },
+      });
       expect(getCost).toHaveBeenCalledExactlyOnceWith(ticket.id);
     });
   });

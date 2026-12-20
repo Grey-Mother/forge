@@ -24,7 +24,7 @@ export const ticketInput: Types.CreateTicketInput = {
 export const runTask: string = '# Remove the legacy checkout flag';
 
 // NOTE: the running forge's BUDGET_TICKET_CAP_USD (loadEnv.sh local), read from the same .env
-export const ticketCap: number = Number(process.env.BUDGET_TICKET_CAP_USD);
+export const ticketCap: number = readTicketCap();
 // NOTE: what a run past the cap costs; the cap is checked after the fact, so one run goes over
 const overCapCost: number = ticketCap + 0.5;
 
@@ -43,6 +43,17 @@ const results: Record<Types.AgentType, Record<string, unknown>> = {
   },
   review: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
 };
+
+// NOTE: fails at load, so a stale .env is named instead of every budget test failing on NaN
+function readTicketCap(): number {
+  const cap: number = Number(process.env.BUDGET_TICKET_CAP_USD);
+
+  if (!Number.isFinite(cap)) {
+    throw new Error('BUDGET_TICKET_CAP_USD is not a number in .env; rerun ./loadEnv.sh local');
+  }
+
+  return cap;
+}
 
 function isCreated(status: number): boolean {
   const created: boolean = status === HttpStatusCodes.CREATED;

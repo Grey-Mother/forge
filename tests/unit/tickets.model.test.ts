@@ -1,6 +1,7 @@
 import { RunColumns, StationRecord, Run } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
+import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { Query, SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
@@ -190,5 +191,49 @@ describe('When the model lists overdue runs', function () {
 
     expect(params).toEqual(expect.arrayContaining(['running', 2_000]));
     expect(params).not.toContain('requested');
+  });
+});
+
+describe('When the model raises a ticket cost cap', function () {
+  // NOTE: the calls raiseCostCap makes on the database, each answering the chain
+  interface Chain {
+    update: () => Chain;
+    set: (values: { cost_cap_usd: SQL }) => Chain;
+    where: () => Promise<void>;
+  }
+
+  const dialect: PgDialect = new PgDialect();
+  let cap: SQL;
+  let model: TicketsModel;
+
+  // NOTE: an update chain that keeps the cap it is set to
+  function capture(): Postgres {
+    const chain: Chain = {
+      update: (): Chain => chain,
+      set: ({ cost_cap_usd }: { cost_cap_usd: SQL }): Chain => {
+        cap = cost_cap_usd;
+
+        return chain;
+      },
+      where: async (): Promise<void> => undefined,
+    };
+
+    return chain as unknown as Postgres;
+  }
+
+  beforeEach(function () {
+    model = new TicketsModel(capture());
+  });
+
+  // NOTE: past numeric(12, 6) the update would fail, and the gate could never be approved
+  it("should add the step to the spend, at most the column's largest value", async function () {
+    await model.raiseCostCap(randomUUID(), 1_000);
+
+    const { sql: text, params }: Query = dialect.sqlToQuery(cap);
+
+    expect(text).toMatch(
+      /^least\(coalesce\(\(select sum\("runs"\."cost_usd"\) .+\), 0\) \+ \$1, \$2\)$/,
+    );
+    expect(params).toEqual([1_000, Runs.MAX_COST_USD]);
   });
 });
