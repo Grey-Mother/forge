@@ -220,6 +220,8 @@ export const Budgets = {
   MONTH_NAME_LENGTH: 7,
   FIRST_DAY: 1,
   NEXT_MONTH: 1,
+  // NOTE: the lowest a budget limit may be; 0 allows no spend
+  MIN_USD: 0,
   // NOTE: remaining_usd never goes below this, though runs already going can pass the limit
   NO_REMAINING_USD: 0,
 };

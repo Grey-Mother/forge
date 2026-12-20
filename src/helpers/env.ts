@@ -1,5 +1,5 @@
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
-import { EnvDefaults, EnvBounds, LogLevels, Common, Kafka } from './constants';
+import { EnvDefaults, EnvBounds, LogLevels, Budgets, Common, Kafka } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -39,9 +39,15 @@ const usd = makeValidator<number>((input: string): number => {
 });
 
 function isUsd(amount: number): boolean {
-  const isAmount: boolean = Number.isFinite(amount) && amount >= 0;
+  const isAmount: boolean = Number.isFinite(amount) && isNotNegative(amount);
 
   return isAmount;
+}
+
+function isNotNegative(amount: number): boolean {
+  const isNotBelow: boolean = amount >= Budgets.MIN_USD;
+
+  return isNotBelow;
 }
 
 function isHttps(protocol: string): boolean {
