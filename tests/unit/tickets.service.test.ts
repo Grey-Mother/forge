@@ -1160,7 +1160,6 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       station: 'build',
       task: [
         'Implement ticket GM-042. Follow its plan, when it has one.',
-        'Read an artifact in your context with `GET /v1/artifacts/:id`.',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',
@@ -1179,7 +1178,6 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       station: 'review',
       task: [
         'Review the pull requests of ticket GM-042 against it.',
-        'Read an artifact in your context with `GET /v1/artifacts/:id`.',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',

@@ -61,7 +61,6 @@ tasks:
   build:
     task: |-
       Implement ticket {key}. Follow its plan, when it has one.
-      Read an artifact in your context with `GET /v1/artifacts/:id`.
 
       # {title}
       {description}
@@ -79,7 +78,6 @@ tasks:
   review:
     task: |-
       Review the pull requests of ticket {key} against it.
-      Read an artifact in your context with `GET /v1/artifacts/:id`.
 
       # {title}
       {description}

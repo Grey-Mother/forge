@@ -1165,15 +1165,6 @@ describe("When loading the chart's pipeline.yaml", function () {
     },
   );
 
-  it.each(['build', 'review'] as const)(
-    'should tell the %s run how to read an artifact in its context',
-    function (station) {
-      const { task }: PipelineFile['tasks'][StationKey] = file.tasks[station];
-
-      expect(task).toContain('Read an artifact in your context with `GET /v1/artifacts/:id`.');
-    },
-  );
-
   it('should keep the ticket out of every agent prompt and brief, and send the worker to its first message', function () {
     const prompts: string[] = Object.values(file.agents).map(({ system_prompt }) => system_prompt);
     const texts: string[] = [...prompts, ...Object.values(file.briefs)];

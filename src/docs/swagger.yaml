@@ -1069,7 +1069,6 @@ components:
                     branch: gm-042-remove-checkout-flag
                 task: |-
                   Implement ticket GM-042. Follow its plan, when it has one.
-                  Read an artifact in your context with `GET /v1/artifacts/:id`.
 
                   # Remove the legacy checkout flag
                   The flag has been fully rolled out since March.
@@ -1144,10 +1143,10 @@ components:
                 task: "Plan this ticket.\n\n# {title}\n{description}\n\n## Done when\n{dod}"
                 changes: "## The earlier plan\n{plan}\n\n## Changes people asked for on earlier plans\n{comments}"
               build:
-                task: "Implement ticket {key}. Follow its plan, when it has one.\nRead an artifact in your context with `GET /v1/artifacts/:id`.\n\n# {title}\n{description}\n\n## Plan\n{plan}\n\n## Repositories\n{repositories}"
+                task: "Implement ticket {key}. Follow its plan, when it has one.\n\n# {title}\n{description}\n\n## Plan\n{plan}\n\n## Repositories\n{repositories}"
                 changes: "## Changes requested at code review\n{comments}\n\nPush your fixes to the ticket's existing pull requests. Open no new pull request."
               review:
-                task: "Review the pull requests of ticket {key} against it.\nRead an artifact in your context with `GET /v1/artifacts/:id`.\n\n# {title}\n{description}"
+                task: "Review the pull requests of ticket {key} against it.\n\n# {title}\n{description}"
                 changes: "## This review follows a fix round. The fix was asked to make these changes\n{comments}"
               deploy:
                 task: Promote {key}.
@@ -2584,8 +2583,7 @@ components:
             What a run of each station is asked to do, which becomes its `task`. Forge fills the
             ticket's `{key}`, `{title}`, `{description}`, `{dod}`, `{tags}`, `{type}`, `{priority}`,
             `{risk}` and `{repositories}`, and `{plan}`, the content of the ticket's latest artifact
-            of type `plan` (`(none)` without one), and no other placeholder. A run reads any other
-            artifact in its context with `GET /v1/artifacts/:id`
+            of type `plan` (`(none)` without one), and no other placeholder
           required: [plan, build, review, deploy]
           properties:
             plan:

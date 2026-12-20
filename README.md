@@ -461,8 +461,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   `repositories` with its report's `result.repositories`, which the build task lists. The default build task has the plan under
   `## Plan`, and the plan's `changes` has the earlier plan under `## The earlier plan`, so a
   revision sees what it changes. The review task has no plan: it reviews the pull requests
-  against the ticket. The build and review tasks tell the agent to read an artifact in its context
-  with `GET /v1/artifacts/:id`. A ticket stamped before `{plan_url}` was removed keeps it in its
+  against the ticket. A ticket stamped before `{plan_url}` was removed keeps it in its
   pipeline copy, where it stays as written. A build or a review run of a
   ticket whose risk does not skip plan, and which has no plan artifact, still gets its task, and
   forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
