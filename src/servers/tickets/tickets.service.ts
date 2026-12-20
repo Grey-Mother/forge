@@ -1166,10 +1166,10 @@ export class TicketsService {
     log: object,
   ): Promise<Types.CheckedReport> {
     const repositories: string[] | undefined = this.readRepositories(run, reported);
-    // NOTE: a build's pull requests are checked against the repositories its own report sets
     const reportedTicket: Types.PipelineTicket = repositories
       ? { ...ticket, repositories }
       : ticket;
+
     const checked: Types.CheckedReport = await this.checkOutput(
       model,
       reportedTicket,
@@ -1177,6 +1177,7 @@ export class TicketsService {
       reported,
       log,
     );
+
     const risk: Types.Risk | undefined = this.readRisk(run, checked.report);
     const kept: string[] | undefined = this.isSucceeded(checked.report) ? repositories : undefined;
     const withOutput: Types.CheckedReport = {
@@ -2789,7 +2790,7 @@ export class TicketsService {
     logger.warn({ ...log, skipped }, 'Skipped usage fields that do not fit');
   }
 
-  // NOTE: swagger cannot tie result to status, so a running report with result.artifacts is a 400 here
+  // NOTE: swagger cannot tie a result to status, so a running report with result.artifacts is a 400 here
   private readArtifactIds({ status, result }: Types.RunReportBody): string[] {
     const { data }: ZodSafeParseResult<Types.ReportedArtifacts> =
       Types.reportedArtifactsSchema.safeParse(result);
