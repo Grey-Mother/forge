@@ -27,9 +27,12 @@ import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
+// NOTE: the one status that makes a gate the ticket's open one, in SQL and in code alike
+const OPEN: GateRow['status'] = 'open';
+
 // NOTE: at most one per ticket: a gate opens only on waiting, and waiting ends at its decision
 function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
-  const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open'));
+  const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, OPEN));
 
   return where;
 }
@@ -207,7 +210,7 @@ export class TicketsModel {
     const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
-    const gate: GateRow | null = await this.getOpenGate(ticketId);
+    const gate: GateRow | null = this.openGateIn(await this.listGateRows(ticketId));
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate }),
       stations: runs,
@@ -239,13 +242,6 @@ export class TicketsModel {
     return pipeline;
   }
 
-  private async getOpenGate(ticketId: string): Promise<GateRow | null> {
-    const [row]: GateRow[] = await this.db.select().from(gates).where(openGateOf(ticketId));
-    const gate: GateRow | null = row ?? null;
-
-    return gate;
-  }
-
   // NOTE: open and decided, oldest first
   private async listGateRows(ticketId: string): Promise<GateRow[]> {
     const rows: GateRow[] = await this.db
@@ -257,10 +253,11 @@ export class TicketsModel {
     return rows;
   }
 
-  private isOpenGate({ status }: GateRow): boolean {
-    const open: boolean = status === 'open';
+  // NOTE: how the ticket read and the locked read both find `gate`, so the two cannot disagree
+  private openGateIn(rows: GateRow[]): GateRow | null {
+    const gate: GateRow | null = rows.find(({ status }) => status === OPEN) ?? null;
 
-    return open;
+    return gate;
   }
 
   private async listRuns(ticketId: string): Promise<Types.Run[]> {
@@ -447,7 +444,7 @@ export class TicketsModel {
   private async withRelations(row: Types.TicketColumns, runs: Types.Run[]): Promise<Types.Ticket> {
     // NOTE: one read for both, so `gate` and `gates` cannot disagree
     const gateRows: GateRow[] = await this.listGateRows(row.id);
-    const gate: GateRow | null = gateRows.find((gateRow) => this.isOpenGate(gateRow)) ?? null;
+    const gate: GateRow | null = this.openGateIn(gateRows);
     const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
     const attached: ArtifactSummary[] = await this.listArtifacts(row.id);
     const cost_usd: number = await this.getCost(row.id);

@@ -1570,7 +1570,10 @@ components:
                 $ref: '#/components/schemas/StationRecord'
             gates:
               type: array
-              description: Every gate the ticket came to, open or decided, the oldest first
+              description: >-
+                Every gate the ticket came to, open or decided, the oldest first. Not capped, on purpose:
+                it is the ticket's decision history, and it grows by one gate per plan approval or code review
+                the ticket reaches.
               items:
                 $ref: '#/components/schemas/Gate'
             artifacts:
