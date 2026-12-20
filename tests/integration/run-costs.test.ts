@@ -456,7 +456,7 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
     });
   });
 
-  // NOTE: the previous version of forge ends a run without its runs row, which only the database can stage
+  // NOTE: an open runs row under an ended station, which only the database can stage, checks finishRuns' own end
   it('should keep the status and end of a run its station ended, though its runs row was left open', async function () {
     const { data: ended }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',

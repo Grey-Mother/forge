@@ -99,7 +99,7 @@ class DB {
     return row;
   }
 
-  // NOTE: leaves a run as the previous version ends it during a rollout: its runs row still open
+  // NOTE: an ended run whose runs row is still open, the state finishRuns must close
   async reopenRunRow(runId: string): Promise<void> {
     await this.db.update(runs).set({ status: 'running', finished: null }).where(eq(runs.id, runId));
   }
