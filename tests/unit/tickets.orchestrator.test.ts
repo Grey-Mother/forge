@@ -39,6 +39,7 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { OverdueRun } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
@@ -3239,9 +3240,12 @@ describe('TicketsOrchestrator', function () {
         const running: Run = buildRun({ status: 'running', created: LATE, modified: LATE });
         const ticket: PipelineTicket = buildPipelineTicket({ stations: [requested, running] });
 
-        model.listOverdueRuns.mockResolvedValue(
-          [requested, running].map(({ id }) => ({ id, ticket_id: ticket.id })),
-        );
+        const listed: OverdueRun[] = [requested, running].map(({ id }) => ({
+          id,
+          ticket_id: ticket.id,
+        }));
+
+        model.listOverdueRuns.mockResolvedValue(listed);
 
         reads(ticket);
 
