@@ -109,6 +109,11 @@ class DB {
     await this.db.update(runs).set({ status: 'running', finished: null }).where(eq(runs.id, runId));
   }
 
+  // NOTE: moves when a run finished, as no API ends a run in another month
+  async setRunFinished(runId: string, finished: number): Promise<void> {
+    await this.db.update(runs).set({ finished }).where(eq(runs.id, runId));
+  }
+
   // NOTE: a deleted ticket keeps its runs rows (GM-034) and no API deletes one, so tests delete them here
   async deleteRuns(ticketKeys: string[]): Promise<void> {
     await this.db
