@@ -218,6 +218,15 @@ export const Runs = {
   ],
 };
 
+export const Budgets = {
+  // NOTE: a month is named by the first characters of an ISO date, YYYY-MM
+  MONTH_NAME_LENGTH: 7,
+  FIRST_DAY: 1,
+  NEXT_MONTH: 1,
+  // NOTE: remaining_usd never goes below this, though runs already going can pass the limit
+  NO_REMAINING_USD: 0,
+};
+
 // NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline
 export const UNSET_RISK: RiskLevel = 'R3';
 
