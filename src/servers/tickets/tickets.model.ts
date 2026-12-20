@@ -204,6 +204,7 @@ export class TicketsModel {
     if (!locked) return undefined;
 
     const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
+    // NOTE: read apart, as row keeps it: toFields takes the whole row and drops it
     const { cost_cap_usd }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
@@ -228,9 +229,9 @@ export class TicketsModel {
     return cost_usd;
   }
 
-  // NOTE: the next step counts from the spend now, read in the same statement
+  // NOTE: the next step counts from the spend now, read in the same statement; capped at the column's largest
   async raiseCostCap(ticketId: string, step: number): Promise<void> {
-    const cap: SQL = sql`${ticketCost} + ${step}`;
+    const cap: SQL = sql`least(${ticketCost} + ${step}, ${Runs.MAX_COST_USD})`;
 
     await this.db.update(tickets).set({ cost_cap_usd: cap }).where(eq(tickets.id, ticketId));
   }

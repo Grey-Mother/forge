@@ -21,6 +21,12 @@ export class NotFoundError extends AppError {
   }
 }
 
+export class ForbiddenError extends AppError {
+  constructor(message: string, detail?: string) {
+    super(HttpStatusCodes.FORBIDDEN, message, detail);
+  }
+}
+
 export class UnauthorizedError extends AppError {
   constructor(message: string, detail?: string) {
     super(HttpStatusCodes.UNAUTHORIZED, message, detail);

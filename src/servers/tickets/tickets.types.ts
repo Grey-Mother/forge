@@ -511,6 +511,18 @@ export type PipelineAction =
   // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
   | { type: 'raise_cap' };
 
+// NOTE: the ticket's spend and the cap it is held at, read only while BUDGET_TICKET_CAP_USD is set
+export interface TicketBudget {
+  cost_usd: number;
+  cap_usd: number;
+}
+
+// NOTE: the state a move is decided from, and the budget its overCap was read from
+export interface BudgetedState {
+  state: PipelineState;
+  budget?: TicketBudget;
+}
+
 // NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
 export type MovedState = Omit<PipelineState, 'pipeline' | 'maxAttempts' | 'overCap'>;
 

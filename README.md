@@ -33,7 +33,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
-- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, `403` for the agent (`X-User-Id` `*`) on one
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `409` when its `url` is already saved
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
@@ -222,8 +222,9 @@ stateDiagram-v2
 ```
 
 A person can cancel a ticket from any state but done (`PATCH /v1/tickets/:id`); the diagram leaves
-those edges out, and the `budget` gate's too (see [Budget](#budget)). Anything else (a report for a station the ticket is not at, a gate decision while
-nothing waits) is refused with `409` and changes nothing.
+those edges out, and the `budget` gate's too (see [Budget](#budget)). Anything else (a report for a
+station the ticket is not at, a gate decision while nothing waits) is refused with `409` and changes
+nothing.
 
 **Runs.** Forge saves every run (a `stations` row, `requested`, and its `runs` row) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
@@ -501,10 +502,13 @@ run, and waits while `allowed` is false.
   station, a retry, a gate approval that starts one) checks the ticket's `cost_usd` first. Once it
   has reached the ticket's cap, the ticket waits at a new `budget` gate at the station of the run it
   holds, and no run is requested. The cap is the higher of `tickets.cost_cap_usd` (null until a
-  `budget` gate is approved) and `BUDGET_TICKET_CAP_USD`, so raising the setting lifts the caps
-  approved under a lower one.
+  `budget` gate is approved) and `BUDGET_TICKET_CAP_USD`. So raising the setting lifts the caps
+  approved under a lower one, and lowering it never lowers a cap already approved. Raising it does
+  not close a `budget` gate already open: that one still needs a person's approval.
   - Approving the gate requests the held run and sets `cost_cap_usd` to the ticket's spend then plus
-    `BUDGET_TICKET_CAP_USD`, so the ticket gets one more cap's worth of spend.
+    `BUDGET_TICKET_CAP_USD`, so the ticket gets one more cap's worth of spend. It is kept at most
+    999999.999999, the column's largest value.
+  - Only a person decides it: a decision from the agent identity (`X-User-Id` `*`) is a `403`.
   - Rejecting it cancels the ticket like a person's cancel: its unmerged pull requests are closed,
     and it is a `409` once one of them is merged.
   - `changes_requested` is a `400`: there is nothing for an agent to change.
@@ -843,7 +847,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `GITHUB_API_URL`                | optional | `https://api.github.com`  | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                     | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
 | `BUDGET_MONTHLY_USD`            | optional | unset                     | a number, `0` or more                        | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |
-| `BUDGET_TICKET_CAP_USD`         | optional | unset                     | a number, `0` or more                        | The spend allowed on one ticket (US dollars); past it a run waits at a `budget` gate. Unset, there is no limit. See [Budget](#budget).          |
+| `BUDGET_TICKET_CAP_USD`         | optional | unset                     | a number, `0` or more                        | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget) |
 
 Notes:
 

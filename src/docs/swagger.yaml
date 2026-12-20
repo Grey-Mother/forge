@@ -607,7 +607,7 @@ paths:
         - `budget` approved: the run it held is requested, and the ticket's cap becomes its spend
           plus `BUDGET_TICKET_CAP_USD`. rejected: the ticket is cancelled and forge closes its
           unmerged pull requests the App opened; 409 once one of them is merged. changes_requested
-          is 400.
+          is 400. Only a person decides it: the agent identity (`X-User-Id` `*`) is 403.
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
@@ -629,6 +629,8 @@ paths:
           $ref: '#/components/responses/DecidedGate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -965,6 +967,13 @@ components:
       description: >-
         The ticket's state cannot take this report, or the report would leave the ticket with more
         than 20 artifacts
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Forbidden:
+      description: The agent identity (`X-User-Id` `*`) cannot decide a budget gate
       content:
         application/json:
           schema:

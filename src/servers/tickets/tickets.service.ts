@@ -13,6 +13,7 @@ import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { BudgetService } from '../budget/budget.service';
 import { Pagination } from '../../middlewares/paginate';
+import { ForbiddenError } from '../../helpers/errors';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import * as Types from './tickets.types';
@@ -565,7 +566,7 @@ export class TicketsService {
     }
   }
 
-  // NOTE: requestRun moves the ticket to the run's station, so it waits there; a merge or a cancel requests no run
+  // NOTE: the held run waits at its station (requestRun's); merges and cancels request none; an approved budget gate passes, as overCap is still true then
   private holdForBudget(
     state: Types.PipelineState,
     input: Types.PipelineInput,
@@ -851,10 +852,12 @@ export class TicketsService {
     }
   }
 
-  // NOTE: a gate of a kind with no station of its own waits at any
+  // NOTE: a budget gate waits at the station of the run it holds, so at any
   private isAtGateStation(state: Types.PipelineState, kind: Types.GateKind): boolean {
+    if (this.isBudget(kind)) return true;
+
     const station: Types.Station | undefined = Constants.GATE_STATIONS[kind];
-    const atStation: boolean = !station || this.isAtStation(state, station);
+    const atStation: boolean = !!station && this.isAtStation(state, station);
 
     return atStation;
   }
@@ -981,11 +984,13 @@ export class TicketsService {
     input: Types.PipelineInput,
     reason?: string,
   ): Promise<Types.Applied> {
-    const state: Types.PipelineState = await this.readState(model, ticket);
+    const { state, budget }: Types.BudgetedState = await this.readState(model, ticket);
     const next: Types.Transition | undefined = this.transition(state, input);
     const log: Record<string, unknown> = {
       ...this.logFields(context, ticket),
       reason: reason?.slice(0, Constants.Runs.LOGGED_REASON_LENGTH),
+      // NOTE: a ticket past its cap logs its spend and cap, so a held run can be traced
+      ...(state.overCap && budget),
     };
 
     if (!next) {
@@ -1066,23 +1071,34 @@ export class TicketsService {
   private async readState(
     model: TicketsModel,
     ticket: Types.PipelineTicket,
-  ): Promise<Types.PipelineState> {
-    const overCap: boolean = await this.isOverCap(model, ticket);
+  ): Promise<Types.BudgetedState> {
+    const budget: Types.TicketBudget | undefined = await this.readBudget(model, ticket);
+    const overCap: boolean = this.isOverCap(budget);
     const state: Types.PipelineState = this.toState(ticket, overCap);
+    const read: Types.BudgetedState = { state, ...(budget && { budget }) };
 
-    return state;
+    return read;
   }
 
   // NOTE: read after this move's run saved its cost; unset BUDGET_TICKET_CAP_USD means no cap, a raised one lifts a lower approved cap
-  private async isOverCap(model: TicketsModel, ticket: Types.PipelineTicket): Promise<boolean> {
+  private async readBudget(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<Types.TicketBudget | undefined> {
     const step: number | undefined = env.BUDGET_TICKET_CAP_USD;
 
-    if (!isNumber(step)) return false;
+    if (!isNumber(step)) return undefined;
 
     const { cost_cap_usd = step }: Types.PipelineTicket = ticket;
-    const cap: number = Math.max(cost_cap_usd, step);
-    const cost: number = await model.getCost(ticket.id);
-    const over: boolean = cost >= cap;
+    const cap_usd: number = Math.max(cost_cap_usd, step);
+    const cost_usd: number = await model.getCost(ticket.id);
+    const budget: Types.TicketBudget = { cost_usd, cap_usd };
+
+    return budget;
+  }
+
+  private isOverCap(budget?: Types.TicketBudget): boolean {
+    const over: boolean = budget !== undefined && budget.cost_usd >= budget.cap_usd;
 
     return over;
   }
@@ -1898,7 +1914,7 @@ export class TicketsService {
     const open: Types.Gate = ctx.state.gate;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
 
-    this.checkDecision(open, input);
+    this.checkDecision(open, input, userId);
 
     const decided: Types.DecidedGate = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockGateTicket(model, open);
@@ -1919,15 +1935,29 @@ export class TicketsService {
     return decided.gate;
   }
 
-  // NOTE: a budget gate has nothing to change: a person allows the spend or cancels the ticket
-  private checkDecision({ id, kind }: Types.Gate, { status }: Types.DecideGateInput): void {
-    const changesBudget: boolean = this.isBudget(kind) && this.isChangesRequested(status);
+  // NOTE: the agent spends the budget, so only a person decides it; and there is nothing for an agent to change
+  private checkDecision(
+    { id, kind }: Types.Gate,
+    { status }: Types.DecideGateInput,
+    userId: string,
+  ): void {
+    if (!this.isBudget(kind)) return;
 
-    if (changesBudget) {
+    if (this.isAgent(userId)) {
+      throw new ForbiddenError(`Gate '${id}' is a budget gate; the agent cannot decide it`);
+    }
+
+    if (this.isChangesRequested(status)) {
       throw new BadRequestError(
         `Gate '${id}' is a budget gate; it can only be approved or rejected`,
       );
     }
+  }
+
+  private isAgent(userId: string): boolean {
+    const agent: boolean = userId === Constants.Artifacts.AGENT_USER_ID;
+
+    return agent;
   }
 
   private isChangesRequested(status: Types.GateDecision): boolean {
@@ -2092,7 +2122,7 @@ export class TicketsService {
     { merged_by }: Types.MergedPullRequest,
   ): Promise<Types.Applied | undefined> {
     const input: Types.PipelineInput = { type: 'merged' };
-    const state: Types.PipelineState = await this.readState(model, ticket);
+    const { state }: Types.BudgetedState = await this.readState(model, ticket);
     const fits: Types.Transition | undefined = this.transition(state, input);
 
     if (!fits) {

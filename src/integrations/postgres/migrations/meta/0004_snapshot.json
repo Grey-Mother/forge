@@ -1,5 +1,5 @@
 {
-  "id": "acf37b57-95e4-47f1-b766-4506492054fb",
+  "id": "469d68cc-a8f1-4184-88f3-dd7be94890bb",
   "prevId": "7fee1df3-8f7f-4959-8009-3a4b86cbc73f",
   "version": "7",
   "dialect": "postgresql",
@@ -866,7 +866,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "tickets_cost_cap_usd_check": {
+          "name": "tickets_cost_cap_usd_check",
+          "value": "\"tickets\".\"cost_cap_usd\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.webhook_deliveries": {
