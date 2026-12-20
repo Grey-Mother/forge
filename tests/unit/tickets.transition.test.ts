@@ -58,13 +58,6 @@ function at(
   return state;
 }
 
-// NOTE: the same state once the ticket's spend has reached its cap
-function over(state: PipelineState): PipelineState {
-  const capped: PipelineState = { ...state, overCap: true };
-
-  return capped;
-}
-
 function requested(state: PipelineState, station: AgentStation): Transition {
   return {
     state: { ...state, status: 'in_progress', station },
@@ -509,6 +502,9 @@ describe('When moving a ticket through the pipeline', function () {
   });
 
   describe("When the ticket's spend has reached its cap", function () {
+    // NOTE: the same state once the ticket's spend has reached its cap
+    const over = (state: PipelineState): PipelineState => ({ ...state, overCap: true });
+
     const raised = (state: PipelineState, station: AgentStation): Transition => ({
       state: { ...state, status: 'in_progress', station },
       actions: [{ type: 'request_run', station }, { type: 'raise_cap' }],
@@ -662,8 +658,6 @@ describe('When moving a ticket through the pipeline', function () {
 
     beforeEach(function () {
       vi.resetAllMocks();
-
-      env.BUDGET_TICKET_CAP_USD = 1;
     });
 
     afterAll(function () {
@@ -674,23 +668,41 @@ describe('When moving a ticket through the pipeline', function () {
       env.BUDGET_TICKET_CAP_USD = undefined;
 
       const ticket: PipelineTicket = buildPipelineTicket({ cost_cap_usd: 1 });
+      const overCap: boolean = await isOverCap(ticket);
 
-      expect(await isOverCap(ticket)).toBe(false);
+      expect(overCap).toBe(false);
       expect(getCost).not.toHaveBeenCalled();
     });
 
-    it.each<{ name: string; cost: number; cap?: number; expected: boolean }>([
-      { name: 'a cost past BUDGET_TICKET_CAP_USD is over', cost: 1.5, expected: true },
-      { name: 'a cost at BUDGET_TICKET_CAP_USD is over', cost: 1, expected: true },
-      { name: 'a cost under BUDGET_TICKET_CAP_USD is not', cost: 0.5, expected: false },
-      { name: 'a cost under a raised cap is not', cost: 1.5, cap: 2.5, expected: false },
-      { name: 'a cost at a raised cap is over', cost: 2.5, cap: 2.5, expected: true },
-    ])('$name', async function ({ cost, cap, expected }) {
+    it.each<{ name: string; step: number; cost: number; cap?: number; expected: boolean }>([
+      { name: 'a cost past BUDGET_TICKET_CAP_USD is over', step: 1, cost: 1.5, expected: true },
+      { name: 'a cost at BUDGET_TICKET_CAP_USD is over', step: 1, cost: 1, expected: true },
+      { name: 'a cost under BUDGET_TICKET_CAP_USD is not', step: 1, cost: 0.5, expected: false },
+      { name: 'a cost under a raised cap is not', step: 1, cost: 1.5, cap: 2.5, expected: false },
+      { name: 'a cost at a raised cap is over', step: 1, cost: 2.5, cap: 2.5, expected: true },
+      {
+        name: 'a cost past an older raised cap but under a higher BUDGET_TICKET_CAP_USD is not',
+        step: 3,
+        cost: 2.75,
+        cap: 2.5,
+        expected: false,
+      },
+      {
+        name: 'a cost at a higher BUDGET_TICKET_CAP_USD than the raised cap is over',
+        step: 3,
+        cost: 3,
+        cap: 2.5,
+        expected: true,
+      },
+    ])('$name', async function ({ step, cost, cap, expected }) {
       const ticket: PipelineTicket = buildPipelineTicket({ ...(cap && { cost_cap_usd: cap }) });
 
+      env.BUDGET_TICKET_CAP_USD = step;
       getCost.mockResolvedValue(cost);
 
-      expect(await isOverCap(ticket)).toBe(expected);
+      const overCap: boolean = await isOverCap(ticket);
+
+      expect(overCap).toBe(expected);
       expect(getCost).toHaveBeenCalledExactlyOnceWith(ticket.id);
     });
   });

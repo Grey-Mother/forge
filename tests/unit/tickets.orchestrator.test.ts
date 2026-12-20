@@ -2365,8 +2365,7 @@ describe('TicketsOrchestrator', function () {
   });
 
   describe('When a person decides a gate', function () {
-    // NOTE: a ticket waiting at its open gate, as the model reads it under the lock
-    // NOTE: a budget gate waits at the station of the run it holds: build, unless a test says
+    // NOTE: a ticket waiting at its open gate as the model reads it under the lock; a budget gate's at build by default
     function waitingAt(
       kind: Gate['kind'],
       station: Run['name'] = GATE_STATIONS[kind] ?? 'build',
@@ -2509,6 +2508,7 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
     });
+
     describe('When it is a budget gate', function () {
       beforeEach(function () {
         env.BUDGET_TICKET_CAP_USD = 1;
@@ -2537,6 +2537,18 @@ describe('TicketsOrchestrator', function () {
           context,
           expect.objectContaining({ ticket_id: ticket.id, station: 'build', attempt: 2 }),
         );
+      });
+
+      it('should request the held run without raising the cap once BUDGET_TICKET_CAP_USD is unset', async function () {
+        const { gate, ticket } = waitingAt('budget');
+
+        env.BUDGET_TICKET_CAP_USD = undefined;
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
+
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 2);
+        expect(model.raiseCostCap).not.toHaveBeenCalled();
+        expect(model.getCost).not.toHaveBeenCalled();
       });
 
       it('should cancel the ticket on a rejection, then close its pull requests', async function () {
