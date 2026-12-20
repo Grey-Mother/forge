@@ -604,6 +604,10 @@ paths:
           pull requests; it does not count as a failure. Review runs again after it. When it approves, a
           new `code_review` gate opens if the ticket's pipeline has one for its risk; without one (R0)
           forge merges.
+        - `budget` approved: the run it held is requested, and the ticket's cap becomes its spend
+          plus `BUDGET_TICKET_CAP_USD`. rejected: the ticket is cancelled and forge closes its
+          unmerged pull requests the App opened; 409 once one of them is merged. changes_requested
+          is 400.
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
@@ -650,7 +654,7 @@ paths:
         A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
         request of no run, or of a done or cancelled ticket, is ignored. Once every pull request of the
         ticket's latest build run is merged, the ticket is done at deploy;
-        an open `code_review` gate closes as approved, decided by `github:<login>` of whoever merged
+        an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever merged
         (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
         A ticket whose state cannot take the merge is logged and answers 200. Any error saves
         nothing, the delivery included, and answers 5xx: redeliver it from the App's Recent
@@ -1727,7 +1731,7 @@ components:
 
     GateKind:
       type: string
-      enum: [plan_approval, code_review]
+      enum: [plan_approval, code_review, budget]
       example: code_review
 
     GateStatus:
@@ -1759,7 +1763,9 @@ components:
       type: object
       description: >-
         A decision point on a ticket: plan_approval after plan, code_review after review. Forge
-        opens it from the ticket's risk; a person decides it.
+        opens them from the ticket's risk. budget opens instead of a run once the ticket's spend
+        reaches its cap (`BUDGET_TICKET_CAP_USD`), at the station of the run it holds. A person
+        decides it.
       required:
         - id
         - ticket_id
@@ -2816,7 +2822,9 @@ components:
         ticket_cap_usd:
           type: number
           minimum: 0
-          description: The spend allowed on one ticket (`BUDGET_TICKET_CAP_USD`); left out when it is not set
+          description: >-
+            The spend allowed on one ticket (`BUDGET_TICKET_CAP_USD`); past it, its next run waits
+            at a budget gate. Left out when it is not set
           example: 25
       additionalProperties: false
 

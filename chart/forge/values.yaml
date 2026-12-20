@@ -99,7 +99,8 @@ budget:
   # BUDGET_MONTHLY_USD: the spend allowed in a UTC calendar month. GET /v1/budget answers allowed
   # false once the month's spend reaches it.
   monthlyUsd: null
-  # BUDGET_TICKET_CAP_USD: the spend allowed on one ticket.
+  # BUDGET_TICKET_CAP_USD: the spend allowed on one ticket. Past it, its next run waits at a budget
+  # gate; approving the gate allows one more cap's worth.
   ticketCapUsd: null
 
 # The GitHub App Forge merges and closes pull requests with: the one the agents already use.
