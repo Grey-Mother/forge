@@ -125,6 +125,14 @@ export async function createTicket(
   return ticket;
 }
 
+// NOTE: an R0 ticket whose plan succeeded, with its build run requested: its stations are [plan, build]
+export async function atBuild(): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R0');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+
+  return planned;
+}
+
 // NOTE: a ticket saved to the backlog: ready at intake, with no run
 export async function createBacklogTicket(
   level: Types.RiskLevel,
@@ -270,7 +278,7 @@ export async function atCodeReview(
 
 // NOTE: an R0 ticket whose build opened these pull requests, with its review run still open
 export async function inReview(pulls: PullRequestRef[]): Promise<Types.Ticket> {
-  const created: Types.Ticket = await createTicket('R0');
+  const created: Types.Ticket = await atBuild();
   const reviewing: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
   return reviewing;
@@ -282,7 +290,7 @@ export async function mergeFailed(
   failing: PullRequestRef,
 ): Promise<Types.Ticket> {
   const pulls: PullRequestRef[] = [merged, failing];
-  const created: Types.Ticket = await createTicket('R0');
+  const created: Types.Ticket = await atBuild();
   const built: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
   githubFake.setPull(failing.repository, failing.number, {
@@ -394,8 +402,8 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
 
 // NOTE: an R0 ticket a person cancelled while its build was running; its build run ended cancelled
 export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
-  const ticket: Types.Ticket = await createTicket('R0');
-  const [run]: Types.StationRecord[] = ticket.stations;
+  const ticket: Types.Ticket = await atBuild();
+  const [, run]: Types.StationRecord[] = ticket.stations;
   const sent: Record<string, string> = headers();
 
   await API.reportRun(ticket.id, run.id, { status: 'running' });

@@ -160,7 +160,7 @@ paths:
       description: >-
         Saves the ticket at intake, then starts its pipeline. A ticket is saved or not saved at all;
         there are no drafts. It needs neither `repositories` nor a user: the plan run names the
-        repositories. The saved ticket is in_progress at plan (build for R0 with `repositories`)
+        repositories. The saved ticket is in_progress at plan, whatever its risk,
         with one requested run, and station.requested is published for that run after the commit. A failed publish still
         answers 201: the run stays requested until the timeout sweep fails and retries it. With
         `status` ready the ticket is saved to the backlog instead: ready at intake, with no run and
@@ -229,8 +229,8 @@ paths:
           Send the midpoint of the two neighbours it was dropped between. A ticket that changes
           station, by the pipeline or by this request, lands at the top of its new column, unless
           this request also sends `rank`.
-        - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan,
-          or build for R0 with `repositories`, with one requested run, as after `POST /v1/tickets`.
+        - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
+          with one requested run, as after `POST /v1/tickets`.
         - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
           as rejected, decided by `X-User-Id`; the open run ends as failed with reason `cancelled`,
           so a late report from its pod changes nothing; after the commit forge closes the
@@ -1225,7 +1225,6 @@ components:
                 after: review
             risks:
               R0:
-                skip: [plan]
                 gates: []
               R1:
                 gates: [code_review]
@@ -1438,8 +1437,7 @@ components:
         repositories:
           type: array
           description: >-
-            Optional. A succeeded plan run puts those its plan changes in their place. Without any,
-            an R0 ticket is planned too.
+            Optional. A succeeded plan run puts those its plan changes in their place.
           items:
             type: string
             description: owner/name on GitHub; a name of . or .. is refused
@@ -2854,12 +2852,6 @@ components:
       required:
         - gates
       properties:
-        skip:
-          type: array
-          description: The stations a ticket of this risk skips; left out when it skips none
-          items:
-            $ref: '#/components/schemas/PipelineStationKey'
-          example: [plan]
         gates:
           type: array
           description: The names of the gates that open for a ticket of this risk

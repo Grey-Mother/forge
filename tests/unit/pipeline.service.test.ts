@@ -86,7 +86,7 @@ describe('When loading the pipeline file', function () {
         code_review: { title: 'Check and merge', after: 'review' },
       },
       risks: {
-        R0: { skip: ['plan'], gates: [] },
+        R0: { gates: [] },
         R1: { gates: ['code_review'] },
         R2: { gates: ['plan_approval', 'code_review'] },
         R3: { gates: ['plan_approval', 'code_review'] },
@@ -302,7 +302,7 @@ describe('When loading the pipeline file', function () {
           { name: 'code_review', title: 'Check and merge', after: 'review' },
         ],
         risks: {
-          R0: { skip: ['plan'], gates: [] },
+          R0: { gates: [] },
           R1: { gates: ['code_review'] },
           R2: { gates: ['plan_approval', 'code_review'] },
           R3: { gates: ['plan_approval', 'code_review'] },
@@ -817,10 +817,9 @@ describe('When loading the pipeline file', function () {
         problem: "risks.R1.gates: gate 'deploy_approval' is not defined",
       },
       {
-        name: 'a risk skipping an unknown station',
-        file: (valid) => withRisk(valid, 'R0', { skip: ['ship'] }),
-        problem:
-          'risks.R0.skip.0: Invalid option: expected one of "plan"|"build"|"review"|"deploy"',
+        name: 'a risk skipping a station, as every ticket is planned',
+        file: (valid) => withRisk(valid, 'R0', { skip: ['plan'] }),
+        problem: 'risks.R0: Unrecognized key: "skip"',
       },
       {
         name: 'a missing risk level',
@@ -1057,14 +1056,14 @@ describe("When loading the chart's pipeline.yaml", function () {
     ]);
   });
 
-  it("should reproduce today's paths: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
+  it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
     expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2, model: 'claude-opus-5-5' });
     expect(pipeline.gates).toEqual([
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
     ]);
     expect(pipeline.risks).toEqual({
-      R0: { skip: ['plan'], gates: [] },
+      R0: { gates: [] },
       R1: { gates: ['code_review'] },
       R2: { gates: ['plan_approval', 'code_review'] },
       R3: { gates: ['plan_approval', 'code_review'] },

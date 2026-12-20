@@ -142,7 +142,7 @@ describe('POST /v1/tickets', function () {
       ]);
     });
 
-    it('should start an R0 ticket at build and return 201', async function () {
+    it('should start an R0 ticket with repositories at plan and return 201', async function () {
       const input: CreateTicketInput = { ...ticketInput, risk: { level: 'R0' } };
 
       const { status, data: body } = await API.createTicket(input, headers);
@@ -151,12 +151,13 @@ describe('POST /v1/tickets', function () {
         status: HttpStatusCodes.CREATED,
         body: {
           status: 'in_progress',
-          station: 'build',
-          stations: [{ name: 'build', status: 'requested', attempt: 1 }],
+          station: 'plan',
+          repositories: ticketInput.repositories,
+          stations: [{ name: 'plan', status: 'requested', attempt: 1 }],
         },
       });
       await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
-        { run_id: body.stations[0].id, station: 'build', agent_type: 'code' },
+        { run_id: body.stations[0].id, station: 'plan', agent_type: 'plan' },
       ]);
     });
 

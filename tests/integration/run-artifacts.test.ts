@@ -597,8 +597,8 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
   });
 
   it('should attach the artifacts and save the pull requests of a build run, and move the ticket on', async function () {
-    const created: Ticket = await PipelineUtils.createTicket('R0');
-    const [run]: StationRecord[] = created.stations;
+    const created: Ticket = await PipelineUtils.atBuild();
+    const [plan, run]: StationRecord[] = created.stations;
     const report: object = codeReportOf(pull, ref);
     const review: StationRecord = {
       id: expect.any(String),
@@ -616,7 +616,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(created.id, {
       ...created,
       station: 'review',
-      stations: [{ ...run, status: 'succeeded' }, review],
+      stations: [plan, { ...run, status: 'succeeded' }, review],
       pull_requests: [PipelineUtils.shownPullRequestOf(pull)],
       artifacts: [artifact],
       // NOTE: a ticket that changes station lands at the top of its new column

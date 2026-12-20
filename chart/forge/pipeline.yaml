@@ -612,7 +612,6 @@ gates:
     after: review
 risks:
   R0:
-    skip: [plan]
     gates: []
   R1:
     gates: [code_review]

@@ -245,7 +245,7 @@ describe('TicketsOrchestrator', function () {
 
     it.each([
       { name: 'plan without repositories', repositories: [], station: 'plan' },
-      { name: 'build with them', repositories: ['Grey-Mother/forge'], station: 'build' },
+      { name: 'plan with them', repositories: ['Grey-Mother/forge'], station: 'plan' },
     ])('should start an R0 ticket at $name', async function ({ repositories, station }) {
       const saved: PipelineTicket = buildPipelineTicket({
         status: 'ready',
@@ -559,12 +559,12 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
-    it('should start an R0 ticket without repositories at plan', async function () {
+    it('should start an R0 ticket with repositories at plan', async function () {
       const ticket: PipelineTicket = locks({
         status: 'ready',
         station: 'intake',
         risk: { level: 'R0' },
-        repositories: [],
+        repositories: ['Grey-Mother/forge'],
       });
 
       await update(ticket, { status: 'in_progress' });
@@ -579,10 +579,10 @@ describe('TicketsOrchestrator', function () {
 
       await update(ticket, input);
 
-      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 1);
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'plan', 1);
       expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
         ticket.id,
-        { status: 'in_progress', station: 'build', risk: 'R0' },
+        { status: 'in_progress', station: 'plan', risk: 'R0' },
         expect.any(Array),
         expect.any(Number),
       );
@@ -597,7 +597,7 @@ describe('TicketsOrchestrator', function () {
       );
       expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
         context,
-        expect.objectContaining({ ticket_id: ticket.id, station: 'build' }),
+        expect.objectContaining({ ticket_id: ticket.id, station: 'plan' }),
       );
     });
 
@@ -1422,7 +1422,7 @@ describe('TicketsOrchestrator', function () {
     it("should follow the gates of the ticket's own copy, not of the loaded pipeline", async function () {
       const copy: Pipeline = buildPipeline({
         risks: {
-          R0: { skip: ['plan'], gates: [] },
+          R0: { gates: [] },
           R1: { gates: ['plan_approval'] },
           R2: { gates: [] },
           R3: { gates: [] },

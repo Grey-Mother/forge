@@ -133,12 +133,12 @@ describe('POST /v1/hooks/github', function () {
       await deliver(pullRequestEvent(pull, login));
 
       const done: Ticket = await getTicket(reviewing.id);
-      const reviewRun: StationRecord = done.stations[1];
+      const [plan, build, reviewRun]: StationRecord[] = done.stations;
       const after: Ticket = await succeed(done, 'review', reviewResultOf([pull]));
 
       expect(after).toEqual({
         ...done,
-        stations: [done.stations[0], { ...reviewRun, status: 'succeeded' }],
+        stations: [plan, build, { ...reviewRun, status: 'succeeded' }],
       });
 
       expect(githubFake.requests).toEqual([]);

@@ -77,7 +77,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       { name: 'code_review', title: 'Check and merge', after: 'review' },
     ],
     risks: {
-      R0: { skip: ['plan'], gates: [] },
+      R0: { gates: [] },
       R1: { gates: ['code_review'] },
       R2: { gates: ['plan_approval', 'code_review'] },
       R3: { gates: ['plan_approval', 'code_review'] },
