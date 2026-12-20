@@ -1185,7 +1185,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       station: 'review',
       checks: 4,
       advisors: 0,
-      skills: ['review_threads', 'team_standards'],
+      skills: ['team_standards'],
       rework: false,
     },
     { station: 'deploy', checks: 0, advisors: 0, skills: [], rework: false },
