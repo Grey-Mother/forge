@@ -180,6 +180,8 @@ describe('When loading the environment', function () {
     { name: 'unset', monthly: undefined, cap: undefined, expected: undefined },
     { name: 'empty', monthly: '', cap: '', expected: undefined },
     { name: '0', monthly: '0', cap: '0', expected: 0 },
+    { name: 'as Helm renders a large number', monthly: '1e+06', cap: '1e+06', expected: 1_000_000 },
+    { name: 'with no leading digit', monthly: '.5', cap: '.5', expected: 0.5 },
   ])(
     'should load the budget limits $name as $expected',
     async function ({ monthly, cap, expected }) {
@@ -312,6 +314,9 @@ describe('When loading the environment', function () {
       name: 'a BUDGET_TICKET_CAP_USD that is not a number',
       overrides: { BUDGET_TICKET_CAP_USD: 'ten' },
     },
+    { name: 'a hex BUDGET_MONTHLY_USD', overrides: { BUDGET_MONTHLY_USD: '0x500' } },
+    { name: 'a binary BUDGET_MONTHLY_USD', overrides: { BUDGET_MONTHLY_USD: '0b101' } },
+    { name: 'an octal BUDGET_TICKET_CAP_USD', overrides: { BUDGET_TICKET_CAP_USD: '0o7' } },
   ])('should exit with code 1 on $name', async function ({ overrides }) {
     await expect(loadEnv(overrides)).rejects.toBe(exitError);
 

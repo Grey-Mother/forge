@@ -222,6 +222,8 @@ export const Budgets = {
   NEXT_MONTH: 1,
   // NOTE: the lowest a budget limit may be; 0 allows no spend
   MIN_USD: 0,
+  // NOTE: how a budget limit is written: a decimal, with an optional exponent (Helm renders 1000000 as 1e+06)
+  USD: /^(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/,
   // NOTE: remaining_usd never goes below this, though runs already going can pass the limit
   NO_REMAINING_USD: 0,
 };

@@ -34,12 +34,14 @@ function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number>
 // NOTE: a limit in US dollars, 0 or more; 0 allows no spend
 const usd = makeValidator<number>((input: string): number => {
   const coerced: number = Number(input);
-  if (!isUsd(coerced)) throw new Error(`Expected a number of 0 or more, got "${input}"`);
+  if (!isUsd(input, coerced)) throw new Error(`Expected a number of 0 or more, got "${input}"`);
   return coerced;
 });
 
-function isUsd(amount: number): boolean {
-  const isAmount: boolean = Number.isFinite(amount) && isNotNegative(amount);
+// NOTE: decimal only, so Number() never reads 0x, 0b or 0o; an exponent stays, as Helm renders a large number as 1e+06
+function isUsd(input: string, amount: number): boolean {
+  const isDecimal: boolean = Budgets.USD.test(input.trim());
+  const isAmount: boolean = isDecimal && Number.isFinite(amount) && isNotNegative(amount);
 
   return isAmount;
 }
