@@ -23,6 +23,11 @@ export const ticketInput: Types.CreateTicketInput = {
 // NOTE: the task every reported run copies into its output, as the agent does with its instructions'
 export const runTask: string = '# Remove the legacy checkout flag';
 
+// NOTE: the running forge's BUDGET_TICKET_CAP_USD (loadEnv.sh local), read from the same .env
+export const ticketCap: number = Number(process.env.BUDGET_TICKET_CAP_USD);
+// NOTE: what a run past the cap costs; the cap is checked after the fact, so one run goes over
+const overCapCost: number = ticketCap + 0.5;
+
 const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
@@ -231,6 +236,27 @@ export async function succeedWithCost(cost: number): Promise<Types.Ticket> {
   return waiting;
 }
 
+// NOTE: ends the ticket's open run as succeeded with a cost that takes the ticket past its cap
+export async function succeedOverCap(
+  ticket: Types.Ticket,
+  agentType: Types.AgentType,
+  result: Record<string, unknown> = results[agentType],
+): Promise<Types.Ticket> {
+  const next: Types.Ticket = await end(ticket, agentType, 'succeeded', result, {
+    cost: overCapCost,
+  });
+
+  return next;
+}
+
+// NOTE: an R1 ticket whose plan cost past its cap, waiting at a budget gate at build
+export async function atBudgetGate(): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const waiting: Types.Ticket = await succeedOverCap(created, 'plan');
+
+  return waiting;
+}
+
 // NOTE: an R2 ticket whose plan succeeded, waiting at its plan_approval gate
 export async function atPlanApproval(): Promise<Types.Ticket> {
   const created: Types.Ticket = await createTicket('R2');
@@ -294,6 +320,7 @@ export async function doneTicket(tags: string[] = []): Promise<Types.Ticket> {
 const gateTickets: Record<Types.GateKind, () => Promise<Types.Ticket>> = {
   plan_approval: atPlanApproval,
   code_review: () => atCodeReview(),
+  budget: atBudgetGate,
 };
 
 // NOTE: a ticket waiting at an open gate of this kind

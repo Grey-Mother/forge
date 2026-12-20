@@ -652,14 +652,15 @@ describe('PATCH /v1/gates/:id', function () {
 
 describe('The gates table', function () {
   // NOTE: straight to the database: the orchestrator never opens a second gate, so no API can
-  it.each<{ kind: GateKind }>([{ kind: 'plan_approval' }, { kind: 'code_review' }])(
-    'should refuse a second open $kind gate on a ticket',
-    async function ({ kind }) {
-      const waiting: Ticket = await Pipeline.atGate(kind);
+  it.each<{ kind: GateKind }>([
+    { kind: 'plan_approval' },
+    { kind: 'code_review' },
+    { kind: 'budget' },
+  ])('should refuse a second open $kind gate on a ticket', async function ({ kind }) {
+    const waiting: Ticket = await Pipeline.atGate(kind);
 
-      await expect(DB.insertOpenGate(waiting.id, kind)).rejects.toMatchObject({
-        cause: expect.objectContaining({ code: '23505', constraint: 'gates_open_idx' }),
-      });
-    },
-  );
+    await expect(DB.insertOpenGate(waiting.id, kind)).rejects.toMatchObject({
+      cause: expect.objectContaining({ code: '23505', constraint: 'gates_open_idx' }),
+    });
+  });
 });
