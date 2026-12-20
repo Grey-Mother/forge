@@ -213,6 +213,8 @@ export const Runs = {
 // NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline
 export const UNSET_RISK: RiskLevel = 'R3';
 
+export const ADDED_REPOSITORY_SEPARATOR: string = ', ';
+
 // NOTE: the rules of the pipeline file (pipeline.yaml) that forge loads at boot
 export const Pipelines = {
   VERSION: 1,

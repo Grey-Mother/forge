@@ -188,7 +188,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
     const starts: BacklogStart[] = [
       { name: 'requests plan', level: 'R1', station: 'plan', agent_type: 'plan' },
-      { name: 'requests build on R0', level: 'R0', station: 'build', agent_type: 'code' },
+      { name: 'requests plan on R0', level: 'R0', station: 'plan', agent_type: 'plan' },
     ];
 
     it.each(starts)(
@@ -293,9 +293,10 @@ describe('PATCH /v1/tickets/:id', function () {
       {
         name: 'a ticket whose build run is running',
         setup: async (): Promise<Types.Ticket> => {
-          const ticket: Types.Ticket = await Pipeline.createTicket('R0');
+          const ticket: Types.Ticket = await Pipeline.atBuild();
+          const [, build]: Types.StationRecord[] = ticket.stations;
 
-          await API.reportRun(ticket.id, ticket.stations[0].id, { status: 'running' });
+          await API.reportRun(ticket.id, build.id, { status: 'running' });
 
           return ticket;
         },
@@ -489,7 +490,7 @@ describe('PATCH /v1/tickets/:id', function () {
         if (held) await Pipeline.inReview([pull]);
 
         const ticket: Types.Ticket = await Pipeline.cancelledWhileBuilding();
-        const [run]: Types.StationRecord[] = ticket.stations;
+        const [, run]: Types.StationRecord[] = ticket.stations;
         const result: Record<string, unknown> = readable ? Pipeline.codeResultOf([pull]) : {};
 
         const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
@@ -510,7 +511,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
     it('should close the pull requests of a late build once, though it reports again after a reopen', async function () {
       const ticket: Types.Ticket = await Pipeline.cancelledWhileBuilding();
-      const [run]: Types.StationRecord[] = ticket.stations;
+      const [, run]: Types.StationRecord[] = ticket.stations;
       const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
       const report: Record<string, unknown> = { status: 'succeeded', result };
 

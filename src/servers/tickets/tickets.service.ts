@@ -72,7 +72,7 @@ export class TicketsService {
     };
 
     this.warnOversized(ctx.context, ticket, run, instructions);
-    this.warnPlanless(ctx.context, ticket, run, pipeline);
+    this.warnPlanless(ctx.context, ticket, run);
 
     return instructions;
   }
@@ -477,18 +477,16 @@ export class TicketsService {
     return oversized;
   }
 
-  // NOTE: a build or a review of a ticket whose risk does not skip plan follows a plan: without one it still gets its task, and the gap is logged
+  // NOTE: a build or a review follows a plan: without one it still gets its task, and the gap is logged
   private warnPlanless(
     context: RequestContext,
     ticket: Types.Ticket,
     run: Types.StationRecord,
-    pipeline: Pipeline,
   ): void {
-    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
     const followsPlan: boolean = this.isBuild(run.name) || this.isReview(run.name);
     const plan: ArtifactSummary | undefined = this.findPlan(ticket);
 
-    if (!followsPlan || skipPlan || plan) return;
+    if (!followsPlan || plan) return;
 
     logger.warn(
       { ...this.logFields(context, ticket), run_id: run.id, station: run.name },
@@ -570,9 +568,8 @@ export class TicketsService {
 
   // NOTE: what a pipeline turns on for a risk; no risk counts as UNSET_RISK
   private pipelineOf(pipeline: Pipeline, risk?: Types.RiskLevel): Types.RiskPipeline {
-    const { skip = [], gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
+    const { gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
     const riskPipeline: Types.RiskPipeline = {
-      skipPlan: this.skipsPlan(skip),
       planApproval: this.hasPlanApproval(gates),
       codeReview: this.hasCodeReview(gates),
     };
@@ -702,9 +699,8 @@ export class TicketsService {
 
     if (!isNew) return undefined;
 
-    const { skipPlan }: Types.RiskPipeline = state.pipeline;
-    const first: Types.AgentStation = skipPlan ? 'build' : 'plan';
-    const next: Types.Transition = this.requestRun(state, first);
+    // NOTE: every ticket starts at plan, as only a plan names the build's repositories; a stored copy's old skip is ignored
+    const next: Types.Transition = this.requestRun(state, 'plan');
 
     return next;
   }
@@ -1001,17 +997,15 @@ export class TicketsService {
     return rank;
   }
 
-  // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
+  // NOTE: the gates and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
     const rules: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
-    // NOTE: only a plan can name the repositories of a ticket without any, so it is never skipped then
-    const skipPlan: boolean = rules.skipPlan && !isEmpty(ticket.repositories);
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,
       ...(ticket.risk && { risk: ticket.risk.level }),
-      pipeline: { ...rules, skipPlan },
+      pipeline: rules,
       maxAttempts: pipeline.defaults.max_attempts,
     };
 
@@ -1144,8 +1138,10 @@ export class TicketsService {
     log: object,
   ): Promise<Types.CheckedReport> {
     const checked: Types.CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
-    const risk: Types.Risk | undefined = this.readRisk(run, checked.report);
+    const agentRisk: Types.Risk | undefined = this.readRisk(run, checked.report);
     const repositories: string[] | undefined = this.readRepositories(run, checked.report);
+    const addedRisk: Types.Risk | undefined = this.addedRepositoryRisk(ticket, repositories);
+    const risk: Types.Risk | undefined = this.higherRisk(addedRisk, agentRisk);
     const withOutput: Types.CheckedReport = {
       ...checked,
       ...(risk && { risk }),
@@ -1186,6 +1182,41 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: R0 merges with no person, so a plan may not take it past the repositories it was sent with
+  private addedRepositoryRisk(
+    ticket: Types.PipelineTicket,
+    repositories: string[] = [],
+  ): Types.Risk | undefined {
+    const sent: Set<string> = this.repositoriesOf(ticket);
+    const added: string[] = repositories.filter((repo) => !sent.has(repo.toLowerCase()));
+    const widens: boolean = this.isR0(ticket) && !isEmpty(ticket.repositories) && !isEmpty(added);
+
+    if (!widens) return undefined;
+
+    const names: string = added.join(Constants.ADDED_REPOSITORY_SEPARATOR);
+    const reason: string = `raised by forge: the plan changes ${names}, which the ticket was not sent with`;
+    const level: Types.RiskLevel = this.reviewedLevel(ticket.copy);
+    const risk: Types.Risk = { level, reason: reason.slice(0, Constants.Runs.MAX_REASON_LENGTH) };
+
+    return risk;
+  }
+
+  // NOTE: the lowest level whose gates in the ticket's copy put a person's code_review before the merge
+  private reviewedLevel(copy: Pipeline): Types.RiskLevel {
+    const reviewed: Types.RiskLevel | undefined = Types.RISK_LEVELS.find((level) =>
+      this.hasCodeReview(copy.risks[level].gates),
+    );
+    const level: Types.RiskLevel = reviewed ?? Constants.UNSET_RISK;
+
+    return level;
+  }
+
+  private isR0({ risk }: Types.PipelineTicket): boolean {
+    const r0: boolean = risk?.level === 'R0';
+
+    return r0;
   }
 
   private async checkCode(
@@ -2965,6 +2996,15 @@ export class TicketsService {
     return raised;
   }
 
+  // NOTE: forge's own raise and the agent's, whichever is higher; the first on a tie
+  private higherRisk(first?: Types.Risk, second?: Types.Risk): Types.Risk | undefined {
+    if (!first || !second) return first ?? second;
+
+    const higher: Types.Risk = this.isHigher(second.level, first.level) ? second : first;
+
+    return higher;
+  }
+
   private isHigher(level: Types.RiskLevel, than: Types.RiskLevel): boolean {
     const higher: boolean = Types.RISK_LEVELS.indexOf(level) > Types.RISK_LEVELS.indexOf(than);
 
@@ -2982,12 +3022,6 @@ export class TicketsService {
     const plan: boolean = station === 'plan';
 
     return plan;
-  }
-
-  private skipsPlan(skip: StationKey[]): boolean {
-    const skips: boolean = skip.includes('plan');
-
-    return skips;
   }
 
   private hasPlanApproval(gates: string[]): boolean {

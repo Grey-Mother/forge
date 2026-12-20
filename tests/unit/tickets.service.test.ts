@@ -494,6 +494,7 @@ describe('When getting the instructions of a run', function () {
 
   it.each([
     { name: 'a build run on R1', station: 'build', risk: { level: 'R1', reason: 'Small' } },
+    { name: 'a build run on R0', station: 'build', risk: { level: 'R0', reason: 'Copy only' } },
     { name: 'a review run of a ticket with no risk', station: 'review', risk: undefined },
   ] as const)(
     'should still answer $name whose ticket has no plan artifact, and warn',
@@ -511,7 +512,6 @@ describe('When getting the instructions of a run', function () {
   );
 
   it.each([
-    { name: 'a build run on R0, which skips plan', station: 'build', level: 'R0', plans: 0 },
     { name: 'a plan run', station: 'plan', level: 'R2', plans: 0 },
     { name: 'a deploy run', station: 'deploy', level: 'R2', plans: 0 },
     {

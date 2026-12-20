@@ -474,7 +474,6 @@ export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
 
 // NOTE: what the pipeline turns on for a risk level; every level must decide every step
 export interface RiskPipeline {
-  skipPlan: boolean;
   planApproval: boolean;
   codeReview: boolean;
 }

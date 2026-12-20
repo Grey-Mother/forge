@@ -68,14 +68,16 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   optional: see Repositories. A ticket is saved as `ready` at the `intake` station, stamped with the loaded pipeline
   (`pipeline` in the response; see [Pipeline config](#pipeline-config)), and with
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
-  already shows the ticket `in_progress` at `plan` (`build` for an `R0` ticket sent with
-  `repositories`) with one `requested` run.
+  already shows the ticket `in_progress` at `plan`, whatever its risk, with one `requested` run.
   With `status: ready` it is saved to the backlog instead: `ready` at `intake`, with no run, until
   `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
 - **Repositories:** the ones a build run may open pull requests in. The plan run names them: when it
-  succeeds, its `result.repositories` replace the ticket's `repositories`, before the ticket moves. A plan that names none leaves them as they are. A ticket without any is always
-  planned, on `R0` too, since nothing else can name them. `R0` has no approval gates, so such a ticket
-  can go from submit to merge with no person involved, in repositories only the plan chose.
+  succeeds, its `result.repositories` replace the ticket's `repositories`, before the ticket moves.
+  A plan that names none leaves them as they are. Every ticket is planned, `R0` too. `R0` has no
+  approval gates, so its ticket can go from submit to merge with no person involved. When an `R0`
+  ticket was sent with repositories and its plan changes one it was not sent with, forge raises it
+  to the lowest level whose gates in the ticket's copy include `code_review` (`R1` in the chart's
+  pipeline), so a person approves the code before it merges.
 - **Created by:** `user_id` is who created the ticket. It comes from the `X-User-Id` header, not from
   the body, and never changes; a submit without the header is saved as `anonymous`. A ticket is not
   assigned to anyone: agents do the work, and people decide its gates (`decided_by`).
@@ -134,7 +136,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 two parts:
 
 - **`transition(state, input)`**: a pure state machine. The state carries what the ticket's own
-  pipeline turns on for its risk (skip plan, the two gates) and its `max_attempts`; a ticket with no
+  pipeline turns on for its risk (the two gates) and its `max_attempts`; a ticket with no
   copy uses the loaded pipeline. It answers the ticket's next state and the actions to take
   (request a run, open a gate, merge), or nothing for an input that does not fit the state (`409`).
 - **The runner**: each change runs in one transaction with the ticket row locked
@@ -146,7 +148,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
 | When                                              | Then                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Created, or a backlog ticket started              | Request plan; `R0` with `repositories` requests build instead            |
+| Created, or a backlog ticket started              | Request plan                                                             |
 | Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
 | Build succeeded                                   | Request review                                                           |
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
@@ -179,11 +181,9 @@ stateDiagram-v2
 
     backlog: intake · ready<br/>saved with status ready
 
-    [*] --> plan: created, R1 to R3, no risk or no repositories
-    [*] --> build: created, R0 with repositories
+    [*] --> plan: created
     [*] --> backlog: created, status ready
-    backlog --> plan: started, R1 to R3, no risk or no repositories
-    backlog --> build: started, R0 with repositories
+    backlog --> plan: started
 
     plan --> planGate: succeeded, R2 R3 or no risk
     plan --> build: succeeded, R0 R1
@@ -449,7 +449,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
   The values go in as plain text, with nothing around them: the task is the message where the
   agent expects the ticket. An empty text or list fills in as `(none)`, and so does `{plan}` for a
-  ticket with no plan (an `R0` ticket skips plan). Forge reads the plan once per instructions
+  ticket with no plan artifact. Forge reads the plan once per instructions
   request.
 
   The entry's `changes` follows its `task`, after a blank line, once a person decided the
@@ -468,9 +468,10 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   `## Plan`, and the plan's `changes` has the earlier plan under `## The earlier plan`, so a
   revision sees what it changes. The review task has no plan: it reviews the pull requests
   against the ticket. A ticket stamped before `{plan_url}` was removed keeps it in its
-  pipeline copy, where it stays as written. A build or a review run of a
-  ticket whose risk does not skip plan, and which has no plan artifact, still gets its task, and
-  forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
+  pipeline copy, where it stays as written. Every ticket starts at plan, whatever its risk: the
+  build needs the plan's repositories. A copy stamped while `R0` still had `skip: [plan]` keeps
+  that line, and forge ignores it. A build or a review run of a ticket with no plan artifact
+  still gets its task, and forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
   for one over 200 KB and still answers.
 
 - **A run's model.** `model` in the answer is the `model` of the station's worker, or
@@ -479,13 +480,13 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
-  sha256 (`config`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
+  sha256 (`config`) and schema version of the file the copy came from. From then on its gates, retries and
   its runs' instructions come from that copy: a later rollout does not change a ticket
   in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
   `promoter` are loaded, validated and written into the run's instructions; using them
-  is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),
-  the gates `plan_approval` and `code_review`, and `max_attempts`.
+  is the agent's follow-up. Forge itself reads the gates `plan_approval` and `code_review`, and
+  `max_attempts`.
 
 ## Merging and the GitHub hook
 
