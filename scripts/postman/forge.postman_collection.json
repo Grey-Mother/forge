@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Forge state machine",
-    "description": "Walks one ticket through forge's state machine (forge main), with the requests the agent pod really sends (Grey-Mother/agent main) and the GitHub events its work causes. Every request saves what the next one needs: `ticket_id`, `run_id` (the ticket's open run) and `gate_id` (its open gate). After a run report, a gate decision or a GitHub hook, the collection reads the ticket again and logs where it is in the Postman console.\n\nSet `risk` in the environment to choose the path:\n- R0: build -> review -> forge merges (no plan, no gates)\n- R1: plan -> build -> review -> code_review gate\n- R2 / R3: plan -> plan_approval gate -> build -> review -> code_review gate\n\nHappy path for R2: 1. Submit, 2. Plan (check the open run, instructions, running, succeeded), 3. Plan gate: approve, 4. Build (check the open run, instructions, running, succeeded), 5. Review (check the open run, instructions, running, approve), 7. GitHub: Pull request merged.\n\nForge publishes station.requested to Kafka for each run. Run it with no forge controller listening, or a real pod will report the runs too.",
+    "description": "Walks one ticket through forge's state machine (forge main), with the requests the agent pod really sends (Grey-Mother/agent main) and the GitHub events its work causes. Every request saves what the next one needs: `ticket_id`, `run_id` (the ticket's open run) and `gate_id` (its open gate). After a run report, a gate decision or a GitHub hook, the collection reads the ticket again and logs where it is in the Postman console.\n\nSet `risk` in the environment to choose the path:\n- R0: plan -> build -> review -> forge merges (no gates)\n- R1: plan -> build -> review -> code_review gate\n- R2 / R3: plan -> plan_approval gate -> build -> review -> code_review gate\n\nHappy path for R2: 1. Submit, 2. Plan (check the open run, instructions, running, succeeded), 3. Plan gate: approve, 4. Build (check the open run, instructions, running, succeeded), 5. Review (check the open run, instructions, running, approve), 7. GitHub: Pull request merged.\n\nForge publishes station.requested to Kafka for each run. Run it with no forge controller listening, or a real pod will report the runs too.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -243,7 +243,7 @@
                   "pm.test('answers 201', () => pm.response.to.have.status(201));",
                   "",
                   "const t = pm.response.json();",
-                  "const expected = {\"R0\":\"in_progress at build\",\"R1\":\"in_progress at plan\",\"R2\":\"in_progress at plan\",\"R3\":\"in_progress at plan\"}[pm.variables.get('risk')];",
+                  "const expected = {\"R0\":\"in_progress at plan\",\"R1\":\"in_progress at plan\",\"R2\":\"in_progress at plan\",\"R3\":\"in_progress at plan\"}[pm.variables.get('risk')];",
                   "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
                   "",
                   "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));"
@@ -284,15 +284,6 @@
           "name": "03 Plan: check the open run",
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -330,15 +321,6 @@
           "name": "04 Plan: get instructions",
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -371,15 +353,6 @@
         {
           "name": "05 Plan: report running",
           "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
-                ]
-              }
-            },
             {
               "listen": "test",
               "script": {
@@ -478,15 +451,6 @@
           "name": "06 Plan: report succeeded",
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -534,15 +498,6 @@
           "name": "07 Plan artifact: get by id",
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -579,15 +534,6 @@
           "name": "08 Ticket: get (after plan, with the plan artifact)",
           "event": [
             {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "if (![\"R1\",\"R2\",\"R3\"].includes(pm.variables.get('risk'))) pm.execution.skipRequest();"
-                ]
-              }
-            },
-            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -595,7 +541,7 @@
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "",
                   "const t = pm.response.json();",
-                  "const expected = {\"R1\":\"in_progress at build\",\"R2\":\"waiting at plan, gate plan_approval\",\"R3\":\"waiting at plan, gate plan_approval\"}[pm.variables.get('risk')];",
+                  "const expected = {\"R0\":\"in_progress at build\",\"R1\":\"in_progress at build\",\"R2\":\"waiting at plan, gate plan_approval\",\"R3\":\"waiting at plan, gate plan_approval\"}[pm.variables.get('risk')];",
                   "const state = t.status + ' at ' + t.station + (t.gate ? ', gate ' + t.gate.kind : '');",
                   "",
                   "pm.test('the ticket is ' + expected, () => pm.expect(state).to.equal(expected));",
@@ -768,18 +714,13 @@
                   "const instructions = pm.response.json();",
                   "const context = instructions.context || {};",
                   "",
-                  "// NOTE: R0 skips plan, so the task has none under Plan and the ticket no plan artifact",
-                  "if (pm.variables.get('risk') === 'R0') {",
-                  "  pm.test('the task has no plan under Plan', () => pm.expect(instructions.task).to.include('## Plan\\n(none)'));",
-                  "} else {",
-                  "  pm.test('the task carries the plan, and the ticket lists the plan artifact without its content', () => {",
-                  "    const { id, type, name } = JSON.parse(pm.collectionVariables.get('plan_artifact_json'));",
+                  "pm.test('the task carries the plan, and the ticket lists the plan artifact without its content', () => {",
+                  "  const { id, type, name } = JSON.parse(pm.collectionVariables.get('plan_artifact_json'));",
                   "",
-                  "    pm.expect(instructions.task).to.include(\"## Goal\\n\\nCheck the state machine from Postman.\");",
-                  "    pm.expect(context.ticket.artifacts).to.deep.include({ id, type, name });",
-                  "    context.ticket.artifacts.forEach((artifact) => pm.expect(artifact).to.not.have.property('content'));",
-                  "  });",
-                  "}",
+                  "  pm.expect(instructions.task).to.include(\"## Goal\\n\\nCheck the state machine from Postman.\");",
+                  "  pm.expect(context.ticket.artifacts).to.deep.include({ id, type, name });",
+                  "  context.ticket.artifacts.forEach((artifact) => pm.expect(artifact).to.not.have.property('content'));",
+                  "});",
                   "",
                   "pm.test('the first build run has no build in its context', () => pm.expect(context).to.not.have.property('build'));"
                 ]
@@ -1166,8 +1107,7 @@
                   "pm.test('every run succeeded', () => {",
                   "  pm.expect(t.stations.filter((s) => s.status !== 'succeeded')).to.eql([]);",
                   "});",
-                  "// NOTE: R0 skips plan, so it has no plan artifact",
-                  "(pm.variables.get('risk') === 'R0' ? pm.test.skip : pm.test)('the plan artifact the agent created is on the ticket', () => {",
+                  "pm.test('the plan artifact the agent created is on the ticket', () => {",
                   "  const plans = t.artifacts.filter((a) => a.type === 'plan');",
                   "",
                   "  pm.expect(plans).to.have.lengthOf(1);",
@@ -1273,7 +1213,7 @@
     },
     {
       "name": "1. Submit",
-      "description": "Submit a ticket at the `risk` from the environment. It starts in_progress at plan (build for R0) with one requested run. **Submit ticket to the backlog** sends `status: ready`: the ticket stays ready at intake with no run until **10. Tickets → Start backlog ticket**.",
+      "description": "Submit a ticket at the `risk` from the environment. It starts in_progress at plan, whatever its risk, with one requested run. **Submit ticket to the backlog** sends `status: ready`: the ticket stays ready at intake with no run until **10. Tickets → Start backlog ticket**.",
       "item": [
         {
           "name": "Submit ticket",
@@ -1862,18 +1802,13 @@
                   "const instructions = pm.response.json();",
                   "const context = instructions.context || {};",
                   "",
-                  "// NOTE: R0 skips plan, so the task has none under Plan and the ticket no plan artifact",
-                  "if (pm.variables.get('risk') === 'R0') {",
-                  "  pm.test('the task has no plan under Plan', () => pm.expect(instructions.task).to.include('## Plan\\n(none)'));",
-                  "} else {",
-                  "  pm.test('the task carries the plan, and the ticket lists the plan artifact without its content', () => {",
-                  "    const { id, type, name } = JSON.parse(pm.collectionVariables.get('plan_artifact_json'));",
+                  "pm.test('the task carries the plan, and the ticket lists the plan artifact without its content', () => {",
+                  "  const { id, type, name } = JSON.parse(pm.collectionVariables.get('plan_artifact_json'));",
                   "",
-                  "    pm.expect(instructions.task).to.include(\"## Goal\\n\\nCheck the state machine from Postman.\");",
-                  "    pm.expect(context.ticket.artifacts).to.deep.include({ id, type, name });",
-                  "    context.ticket.artifacts.forEach((artifact) => pm.expect(artifact).to.not.have.property('content'));",
-                  "  });",
-                  "}"
+                  "  pm.expect(instructions.task).to.include(\"## Goal\\n\\nCheck the state machine from Postman.\");",
+                  "  pm.expect(context.ticket.artifacts).to.deep.include({ id, type, name });",
+                  "  context.ticket.artifacts.forEach((artifact) => pm.expect(artifact).to.not.have.property('content'));",
+                  "});"
                 ]
               }
             }
@@ -3243,7 +3178,7 @@
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}",
-            "description": "Starts a ticket saved to the backlog: in_progress at plan (build for R0) with one requested run. 409 off the backlog.",
+            "description": "Starts a ticket saved to the backlog: in_progress at plan, whatever its risk, with one requested run. 409 off the backlog.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"in_progress\"\n}",

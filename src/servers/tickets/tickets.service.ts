@@ -1197,12 +1197,20 @@ export class TicketsService {
 
     const names: string = added.join(Constants.ADDED_REPOSITORY_SEPARATOR);
     const reason: string = `raised by forge: the plan changes ${names}, which the ticket was not sent with`;
-    const risk: Types.Risk = {
-      level: Constants.ADDED_REPOSITORY_RISK,
-      reason: reason.slice(0, Constants.Runs.MAX_REASON_LENGTH),
-    };
+    const level: Types.RiskLevel = this.reviewedLevel(ticket.copy);
+    const risk: Types.Risk = { level, reason: reason.slice(0, Constants.Runs.MAX_REASON_LENGTH) };
 
     return risk;
+  }
+
+  // NOTE: the lowest level whose gates in the ticket's copy put a person's code_review before the merge
+  private reviewedLevel(copy: Pipeline): Types.RiskLevel {
+    const reviewed: Types.RiskLevel | undefined = Types.RISK_LEVELS.find((level) =>
+      this.hasCodeReview(copy.risks[level].gates),
+    );
+    const level: Types.RiskLevel = reviewed ?? Constants.UNSET_RISK;
+
+    return level;
   }
 
   private isR0({ risk }: Types.PipelineTicket): boolean {

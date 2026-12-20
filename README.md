@@ -76,7 +76,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   A plan that names none leaves them as they are. Every ticket is planned, `R0` too. `R0` has no
   approval gates, so its ticket can go from submit to merge with no person involved. When an `R0`
   ticket was sent with repositories and its plan changes one it was not sent with, forge raises it
-  to `R1`, so a person approves the code before it merges.
+  to the lowest level whose gates in the ticket's copy include `code_review` (`R1` in the chart's
+  pipeline), so a person approves the code before it merges.
 - **Created by:** `user_id` is who created the ticket. It comes from the `X-User-Id` header, not from
   the body, and never changes; a submit without the header is saved as `anonymous`. A ticket is not
   assigned to anyone: agents do the work, and people decide its gates (`decided_by`).

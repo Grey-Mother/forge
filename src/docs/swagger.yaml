@@ -452,8 +452,9 @@ paths:
         raise the ticket's risk (`result.risk`), never lower it. Only a succeeded plan run sets the
         ticket's repositories (`result.repositories`), which replace the list the ticket had; a plan
         that sends none changes nothing, and a build or review run's is not read. An R0 ticket sent
-        with repositories whose plan changes one it was not sent with is raised to R1 ("raised by
-        forge: ..."). The `error` of a run that did not succeed is stored as its reason,
+        with repositories whose plan changes one it was not sent with is raised to the lowest level
+        whose gates in its copy include code_review (R1 in the chart's pipeline), with reason
+        "raised by forge: ...". The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.

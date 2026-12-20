@@ -2243,6 +2243,32 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateRisk).not.toHaveBeenCalled();
     });
 
+    it('should raise to the lowest level with code_review in the copy when R1 has none', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const pipeline: Pipeline = buildPipeline();
+      const copy: Pipeline = buildPipeline({
+        risks: { ...pipeline.risks, R1: { gates: [] }, R2: { gates: ['code_review'] } },
+      });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R0' },
+        repositories: ['Grey-Mother/forge'],
+        stations: [run],
+        copy,
+      });
+      const repositories: string[] = ['Grey-Mother/agent'];
+
+      reads(ticket);
+
+      await report(ticket, run, { ...outputWith({ repositories }), status: 'succeeded' });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R2',
+        reason:
+          'raised by forge: the plan changes Grey-Mother/agent, which the ticket was not sent with',
+      });
+    });
+
     it('should keep the agent risk when it is higher than an added repository', async function () {
       const run: Run = buildRun({ name: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
