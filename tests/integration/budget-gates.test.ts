@@ -183,7 +183,6 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
     it('should refuse to reject a budget gate with 409 once one of its pull requests is merged', async function () {
       const waiting: Ticket = await Pipeline.builtOverCap([pull, other]);
       const gate: OpenGate = Pipeline.openGateOf(waiting);
-
       const event: string = pullRequestEvent(pull, login);
 
       await deliver(event);
