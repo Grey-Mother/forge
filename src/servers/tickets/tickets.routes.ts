@@ -51,11 +51,11 @@ export function ticketsRouter(
 
   // NOTE: the agent pod's State API
   router.get(
-    '/:id/runs/:run_id/prompt',
+    '/:id/runs/:run_id/instructions',
     context,
     validate,
     ticketById,
-    (ctx: Context): Promise<void> => ticketsController.getRunPrompt(ctx),
+    (ctx: Context): Promise<void> => ticketsController.getRunInstructions(ctx),
   );
 
   router.get('/:id/runs/:run_id', context, validate, ticketById, (ctx: Context): Promise<void> =>
