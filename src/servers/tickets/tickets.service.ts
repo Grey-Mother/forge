@@ -7,8 +7,8 @@ import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { toSystemPrompt, fill } from '../../helpers/utils';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { BudgetService } from '../budget/budget.service';
@@ -3035,15 +3035,9 @@ export class TicketsService {
 
   // NOTE: never while requested runs are held, which leaves their cutoff undefined
   private isCreatedBefore(run: Types.Run, cutoff: number | undefined): boolean {
-    const before: boolean = this.isCutoff(cutoff) && run.created < cutoff;
+    const before: boolean = isNumber(cutoff) && run.created < cutoff;
 
     return before;
-  }
-
-  private isCutoff(cutoff: number | undefined): cutoff is number {
-    const isSet: boolean = cutoff !== undefined;
-
-    return isSet;
   }
 
   private isRunModifiedBefore(run: Types.Run, cutoff: number): boolean {

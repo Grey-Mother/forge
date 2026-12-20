@@ -1,4 +1,5 @@
 import { Database, Budgets } from '../../helpers/constants';
+import { isNumber } from '../../helpers/utils';
 import { BudgetModel } from './budget.model';
 import { env } from '../../helpers/env';
 import * as Types from './budget.types';
@@ -22,7 +23,7 @@ export class BudgetService {
       spent_usd,
       allowed,
       ...monthly,
-      ...(this.isSet(ticket_cap_usd) && { ticket_cap_usd }),
+      ...(isNumber(ticket_cap_usd) && { ticket_cap_usd }),
     };
 
     return budget;
@@ -30,7 +31,7 @@ export class BudgetService {
 
   // NOTE: with a monthly limit, requested runs wait while it is used up and for RUN_REQUESTED_TIMEOUT after the month or this process starts, so their timeout counts from when there was room
   async isHeld(now: number): Promise<boolean> {
-    if (!this.isSet(env.BUDGET_MONTHLY_USD)) return false;
+    if (!isNumber(env.BUDGET_MONTHLY_USD)) return false;
 
     const { start }: Types.Month = this.toMonth(now);
     const since: number = Math.max(start, this.started);
@@ -46,7 +47,7 @@ export class BudgetService {
 
   private isAllowed(spent: number): boolean {
     const monthly: number | undefined = env.BUDGET_MONTHLY_USD;
-    const allowed: boolean = !this.isSet(monthly) || spent < monthly;
+    const allowed: boolean = !isNumber(monthly) || spent < monthly;
 
     return allowed;
   }
@@ -54,7 +55,7 @@ export class BudgetService {
   private toMonthlyLimit(spent: number): Types.MonthlyLimit {
     const monthly_usd: number | undefined = env.BUDGET_MONTHLY_USD;
 
-    if (!this.isSet(monthly_usd)) return {};
+    if (!isNumber(monthly_usd)) return {};
 
     const remaining_usd: number = this.toRemaining(monthly_usd, spent);
     const limit: Types.MonthlyLimit = { monthly_usd, remaining_usd };
@@ -64,7 +65,8 @@ export class BudgetService {
 
   // NOTE: rounded to the cost's scale, so a float difference such as 0.30000000000000004 never reaches the body
   private toRemaining(monthly: number, spent: number): number {
-    const left: number = Number((monthly - spent).toFixed(Database.COST_USD.scale));
+    const fixed: string = (monthly - spent).toFixed(Database.COST_USD.scale);
+    const left: number = Number(fixed);
     const remaining: number = Math.max(Budgets.NO_REMAINING_USD, left);
 
     return remaining;
@@ -76,7 +78,8 @@ export class BudgetService {
     const index: number = date.getUTCMonth();
     const start: number = Date.UTC(year, index, Budgets.FIRST_DAY);
     // NOTE: Date.UTC carries month 12 into January of the next year
-    const end: number = Date.UTC(year, index + Budgets.NEXT_MONTH, Budgets.FIRST_DAY);
+    const next: number = index + Budgets.NEXT_MONTH;
+    const end: number = Date.UTC(year, next, Budgets.FIRST_DAY);
     const name: string = date.toISOString().slice(0, Budgets.MONTH_NAME_LENGTH);
     const month: Types.Month = { name, start, end };
 
@@ -87,11 +90,5 @@ export class BudgetService {
     const within: boolean = now - since < env.RUN_REQUESTED_TIMEOUT;
 
     return within;
-  }
-
-  private isSet(limit: number | undefined): limit is number {
-    const isSet: boolean = limit !== undefined;
-
-    return isSet;
   }
 }
