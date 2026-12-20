@@ -531,7 +531,7 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: the runs row first, so a missing one (ensureRunRow) is copied from the station before it moves
+  // NOTE: the runs row first, so a run without one throws before its station moves
   async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
     const { status, output, reason, job_name, ...data }: Types.RunReport = report;
     const values: PgUpdateSetSource<typeof runs> = {
@@ -556,53 +556,20 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: the update first; only a run without a runs row costs a second try (ensureRunRow, GM-044)
+  // NOTE: GM-034 writes a run's station and runs row together, so a missing row is a fault, not a run to repair
   private async setRunRow(
     runId: string,
     values: PgUpdateSetSource<typeof runs>,
   ): Promise<Types.RunRowSaved> {
-    const updated: Types.RunRowSaved | undefined = await this.updateRunRow(runId, values);
-
-    if (updated) return updated;
-
-    await this.ensureRunRow(runId);
-
-    const saved: Types.RunRowSaved | undefined = await this.updateRunRow(runId, values);
-
-    if (!saved) throw new Error(`Run '${runId}' has no station to take its runs row from`);
-
-    return saved;
-  }
-
-  private async updateRunRow(
-    runId: string,
-    values: PgUpdateSetSource<typeof runs>,
-  ): Promise<Types.RunRowSaved | undefined> {
-    const [saved]: Types.RunRowSaved[] = await this.db
+    const [saved]: (Types.RunRowSaved | undefined)[] = await this.db
       .update(runs)
       .set(values)
       .where(eq(runs.id, runId))
       .returning(runRowColumns);
 
+    if (!saved) throw new Error(`Run '${runId}' has no runs row`);
+
     return saved;
-  }
-
-  // NOTE: rollout bridge for runs the previous version created; GM-044 removes it with setRunRow's retry
-  private async ensureRunRow(runId: string): Promise<void> {
-    const isRunning: SQL | undefined = eq(stations.status, 'running');
-    const hasEnded: SQL | undefined = inArray(stations.status, [...Types.ENDED_RUN_STATUSES]);
-
-    // NOTE: plain SQL, as drizzle's insert from a select must name every column of the table
-    await this.db.execute(sql`
-      insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "status", "started", "finished", "created")
-      select "stations"."id", "stations"."ticket_id", "tickets"."key", "stations"."name",
-        "stations"."attempt", "stations"."status",
-        case when ${isRunning} then "stations"."modified" end,
-        case when ${hasEnded} then "stations"."modified" end,
-        "stations"."created"
-      from "stations" join "tickets" on "tickets"."id" = "stations"."ticket_id"
-      where "stations"."id" = ${runId}
-      on conflict ("id") do nothing`);
   }
 
   // NOTE: an ignored report fills only empty fields and never the times, so its cost's month stays
