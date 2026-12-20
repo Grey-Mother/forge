@@ -305,8 +305,12 @@ describe('When loading the environment', function () {
     { name: 'a BUDGET_MONTHLY_USD that is not a number', overrides: { BUDGET_MONTHLY_USD: 'ten' } },
     { name: 'a negative BUDGET_TICKET_CAP_USD', overrides: { BUDGET_TICKET_CAP_USD: '-0.5' } },
     {
-      name: 'a BUDGET_TICKET_CAP_USD that is not a number',
+      name: 'a BUDGET_TICKET_CAP_USD that is not finite',
       overrides: { BUDGET_TICKET_CAP_USD: 'Infinity' },
+    },
+    {
+      name: 'a BUDGET_TICKET_CAP_USD that is not a number',
+      overrides: { BUDGET_TICKET_CAP_USD: 'ten' },
     },
   ])('should exit with code 1 on $name', async function ({ overrides }) {
     await expect(loadEnv(overrides)).rejects.toBe(exitError);

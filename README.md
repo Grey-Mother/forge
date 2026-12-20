@@ -501,7 +501,9 @@ run, and waits while `allowed` is false.
   from then: with `BUDGET_MONTHLY_USD` set, requested runs are not timed out until
   `RUN_REQUESTED_TIMEOUT` has passed since the later of the month's start and the pod's start. Room
   comes back at the month's rollover or when the limit is raised, which is a rollout, so this needs no
-  stored state and holds on every replica. A pod that restarts while there is room also holds
+  stored state. The pod's start is each pod's own: the floor covers a raised limit only because a
+  rollout restarts every pod, and a pod that has not restarted still times requested runs out from
+  the month's start. The cost: each month start, and each pod restart while there is room, holds
   requested runs for up to one `RUN_REQUESTED_TIMEOUT`.
 - **A failed read.** When the sweep cannot read the spend it logs the error and holds requested
   runs, as the controller waits when it gets no answer; running runs and merges are swept as usual.
