@@ -13,8 +13,7 @@ afterAll(async function () {
   await tearDown();
 });
 
-// NOTE: the app under test sets no monthly limit: one would hold every later test's requested runs until the month ends.
-// Its ticket cap (loadEnv.sh local) holds only tickets that pass it
+// NOTE: no monthly limit, which would hold every later test's runs until the month ends; the ticket cap holds only tickets past it
 describe('GET /v1/budget', function () {
   let headers: Record<string, string>;
   // NOTE: the budget's only header: the runner controller sends no X-User-Id

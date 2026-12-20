@@ -583,9 +583,15 @@ export class TicketsService {
   }
 
   private isBudgetDecided(input: Types.PipelineInput): input is Types.BudgetDecidedInput {
-    const budget: boolean = input.type === 'gate_decided' && this.isBudget(input.kind);
+    const budget: boolean = this.isGateDecided(input) && this.isBudget(input.kind);
 
     return budget;
+  }
+
+  private isGateDecided(input: Types.PipelineInput): input is Types.GateDecidedInput {
+    const decided: boolean = input.type === 'gate_decided';
+
+    return decided;
   }
 
   private isBudget(kind: Types.GateKind): boolean {
@@ -1010,13 +1016,25 @@ export class TicketsService {
   }
 
   private isCancelByPerson(input: Types.PipelineInput): boolean {
-    const cancel: boolean = input.type === 'cancelled' || this.isBudgetRejected(input);
+    const cancel: boolean = this.isCancel(input) || this.isBudgetRejected(input);
+
+    return cancel;
+  }
+
+  private isCancel({ type }: Types.PipelineInput): boolean {
+    const cancel: boolean = type === 'cancelled';
 
     return cancel;
   }
 
   private isBudgetRejected(input: Types.PipelineInput): boolean {
-    const rejected: boolean = this.isBudgetDecided(input) && input.decision === 'rejected';
+    const rejected: boolean = this.isBudgetDecided(input) && this.isRejected(input.decision);
+
+    return rejected;
+  }
+
+  private isRejected(decision: Types.GateDecision): boolean {
+    const rejected: boolean = decision === 'rejected';
 
     return rejected;
   }
@@ -2083,12 +2101,31 @@ export class TicketsService {
 
     const decidedBy: string = this.toDecidedBy(merged_by);
 
-    // NOTE: a ticket the merge fits waits at build or review, so only at a code_review or a budget gate
-    if (ticket.gate) await this.closeGate(model, ticket.gate.id, { status: 'approved' }, decidedBy);
+    if (this.isClosedByMerge(ticket.gate))
+      await this.closeGate(model, ticket.gate.id, { status: 'approved' }, decidedBy);
 
     const applied: Types.Applied = await this.apply(model, context, ticket, input);
 
     return applied;
+  }
+
+  // NOTE: the gates a ticket the merge fits can wait at, at build or review
+  private isClosedByMerge(gate?: Types.OpenGate): gate is Types.OpenGate {
+    const closed: boolean = this.isCodeReview(gate) || this.isBudgetGate(gate);
+
+    return closed;
+  }
+
+  private isCodeReview(gate?: Types.OpenGate): gate is Types.OpenGate {
+    const codeReview: boolean = gate?.kind === 'code_review';
+
+    return codeReview;
+  }
+
+  private isBudgetGate(gate?: Types.OpenGate): gate is Types.OpenGate {
+    const budget: boolean = !!gate && this.isBudget(gate.kind);
+
+    return budget;
   }
 
   // NOTE: github:<login>, or github alone when GitHub names no one

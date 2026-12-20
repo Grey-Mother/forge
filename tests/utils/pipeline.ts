@@ -257,6 +257,15 @@ export async function atBudgetGate(): Promise<Types.Ticket> {
   return waiting;
 }
 
+// NOTE: an R1 ticket whose build opened these pull requests and cost past its cap, waiting at a budget gate at review
+export async function builtOverCap(pulls: PullRequestRef[]): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+  const waiting: Types.Ticket = await succeedOverCap(planned, 'code', codeResultOf(pulls));
+
+  return waiting;
+}
+
 // NOTE: an R2 ticket whose plan succeeded, waiting at its plan_approval gate
 export async function atPlanApproval(): Promise<Types.Ticket> {
   const created: Types.Ticket = await createTicket('R2');

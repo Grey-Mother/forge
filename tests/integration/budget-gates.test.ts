@@ -4,6 +4,7 @@ import {
   reviewResultOf,
   succeedOverCap,
   decidedGateOf,
+  builtOverCap,
   codeResultOf,
   atBudgetGate,
   createTicket,
@@ -45,15 +46,6 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
     }));
 
     return runs;
-  }
-
-  // NOTE: an R1 ticket whose build cost past its cap, waiting at a budget gate at review
-  async function builtOverCap(pulls: PullRequestRef[]): Promise<Ticket> {
-    const created: Ticket = await createTicket('R1');
-    const planned: Ticket = await succeed(created, 'plan');
-    const waiting: Ticket = await succeedOverCap(planned, 'code', codeResultOf(pulls));
-
-    return waiting;
   }
 
   beforeEach(function () {
