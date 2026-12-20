@@ -228,14 +228,14 @@ plan, build and review stations). The pod only reports on that run:
   when the instructions are asked for. Every run gets every field that has data, and a field with
   nothing is left out:
 
-  | Field    | Holds                                                                                                                                                                                                                                                                                                                        |
-  | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `ticket` | `id`, `key`, `type`, `priority` and `risk` (`level` and `reason`, as the ticket has it) when set, `tags`, `repositories`, `pull_requests` (each `repo`, `number`, `url`, and `merged` once merged) once it has one, and `artifacts` (each `id`, `type` and `name`, without content, the oldest attach first) once it has one |
-  | `build`  | The `result` the latest succeeded build run reported, without its `artifacts`, `pull_requests` and `risk`                                                                                                                                                                                                                    |
+  | Field    | Holds                                                                                                                                                                                                                                                                                                                              |
+  | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `ticket` | `id`, `key`, `type`, `priority` and `risk` (`level` and `reason`, as the ticket has it) when set, `tags`, `repositories`, `pull_requests` (each `repository`, `number`, `url`, and `merged` once merged) once it has one, and `artifacts` (each `id`, `type` and `name`, without content, the oldest attach first) once it has one |
+  | `build`  | The `result` the latest succeeded build run reported, without its `artifacts`, `pull_requests` and `risk`                                                                                                                                                                                                                          |
 
   A run reads an artifact's content with `GET /v1/artifacts/:id`; the build task carries the
   plan's content itself (`{plan}`). `repositories` are the ticket's own, as
-  `PATCH /v1/tickets/:id` sets them. The context is not capped: forge logs a warning for one over
+  `PATCH /v1/tickets/:id` or its plan run's `result.repositories` set them. The context is not capped: forge logs a warning for one over
   200 KB and still answers. `run` (attempt, previous error) and `review` (the latest review's
   verdicts) are not sent yet. A run that ended, or a run of a done or cancelled ticket, is `404`,
   and so is a run of a ticket whose pipeline has no task for the run's station (one created before
@@ -249,19 +249,22 @@ plan, build and review stations). The pod only reports on that run:
   reports `succeeded` late: its output is stored once, and forge closes the App's open pull requests
   it names in the ticket's repositories (see Cancel). A run of a done ticket (merged while it was still
   going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
-  The shapes of `result.reviews` (each `repo`, a positive `number` and a `verdict` of `approve`,
-  `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
-  `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
+  The shapes of `result.reviews` (each `repository`, a positive `number` and a `verdict` of `approve`,
+  `request_changes` or `comment`), `result.pull_requests` (each `repository`, a positive `number` and an
+  `https://` `url`), `result.risk` (`level` and `reason`) and `result.repositories` (one or more
+  `owner/name`, none twice) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
   as `failed` with reason `invalid review output`; an unmerged pull request the review leaves out
   counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
-  `failed` with reason `invalid code output` when its pull requests are missing, name a repo
+  `failed` with reason `invalid code output` when its pull requests are missing, name a repository
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
   ticket still in the pipeline holds. Either keeps its output and is retried like any failed run.
-  A build run's pull requests are saved, repo lower-cased; one an ended ticket held, or an older run
+  A build run's pull requests are saved, `repository` lower-cased; one an ended ticket held, or an older run
   of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk
   before it moves, so the gates follow the new level; a lower, equal or missing one is ignored, and
-  an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the
+  an unset risk stays unset (it already counts as `R3`). A succeeded plan run's
+  `result.repositories` replaces the ticket's `repositories` before it moves, so the build run gets
+  them; without one they stay as they are, and a build or review run's is not read. The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
@@ -455,7 +458,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   ```
 
   The default plan task names no repositories: the plan agent finds them and sets the ticket's
-  `repositories`, which the build task lists. The default build task has the plan under
+  `repositories` with its report's `result.repositories`, which the build task lists. The default build task has the plan under
   `## Plan`, and the plan's `changes` has the earlier plan under `## The earlier plan`, so a
   revision sees what it changes. The review task has no plan: it reviews the pull requests
   against the ticket. The build and review tasks tell the agent to read an artifact in its context
@@ -494,8 +497,8 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
-`repo` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged, or
-null) and `merge_error` (GitHub's answer to the last failed merge, or null), ordered by repo, then
+`repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged, or
+null) and `merge_error` (GitHub's answer to the last failed merge, or null), ordered by repository, then
 number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
