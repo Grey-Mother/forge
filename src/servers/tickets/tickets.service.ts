@@ -7,10 +7,11 @@ import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { toSystemPrompt, fill } from '../../helpers/utils';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
+import { BudgetService } from '../budget/budget.service';
 import { Pagination } from '../../middlewares/paginate';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
@@ -44,6 +45,7 @@ export class TicketsService {
     private readonly github: GitHubClient,
     // NOTE: the loaded pipeline, stamped on every new ticket
     private readonly pipeline: Pipeline,
+    private readonly budgetService: BudgetService,
   ) {}
 
   // NOTE: who the agent is, from the ticket's pipeline alone, and what to do in this run, from its task wording and the ticket
@@ -2318,10 +2320,8 @@ export class TicketsService {
   }
 
   private async sweepRuns(now: number): Promise<void> {
-    const cutoffs: Types.Cutoffs = {
-      requested: now - env.RUN_REQUESTED_TIMEOUT,
-      running: now - env.RUN_RUNNING_TIMEOUT,
-    };
+    const requested: number | undefined = await this.getRequestedCutoff(now);
+    const cutoffs: Types.Cutoffs = { requested, running: now - env.RUN_RUNNING_TIMEOUT };
 
     const overdue: Types.OverdueRun[] = await this.ticketsModel.listOverdueRuns(
       cutoffs.requested,
@@ -2344,6 +2344,28 @@ export class TicketsService {
       } catch (err) {
         logger.error({ err: toLoggable(err), context, run_id: run.id }, 'Failed to time out a run');
       }
+    }
+  }
+
+  // NOTE: undefined while the budget holds requested runs: the controller holds their messages, and failing them would strand their tickets
+  private async getRequestedCutoff(now: number): Promise<number | undefined> {
+    const held: boolean = await this.isRequestedHeld(now);
+    const cutoff: number = now - env.RUN_REQUESTED_TIMEOUT;
+    const requested: number | undefined = held ? undefined : cutoff;
+
+    return requested;
+  }
+
+  // NOTE: a budget that cannot be read holds them, as the controller waits when it gets no answer
+  private async isRequestedHeld(now: number): Promise<boolean> {
+    try {
+      const held: boolean = await this.budgetService.isHeld(now);
+
+      return held;
+    } catch (err) {
+      logger.error({ err: toLoggable(err) }, 'Failed to read the budget; holding requested runs');
+
+      return true;
     }
   }
 
@@ -3111,8 +3133,9 @@ export class TicketsService {
     return same;
   }
 
-  private isCreatedBefore(run: Types.Run, cutoff: number): boolean {
-    const before: boolean = run.created < cutoff;
+  // NOTE: never while requested runs are held, which leaves their cutoff undefined
+  private isCreatedBefore(run: Types.Run, cutoff: number | undefined): boolean {
+    const before: boolean = isNumber(cutoff) && run.created < cutoff;
 
     return before;
   }

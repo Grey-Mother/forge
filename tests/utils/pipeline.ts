@@ -234,6 +234,7 @@ async function end(
   agentType: Types.AgentType,
   status: EndedStatus,
   result: Record<string, unknown>,
+  usage?: Record<string, unknown>,
 ): Promise<Types.Ticket> {
   const run: Types.StationRecord = ticket.stations[ticket.stations.length - 1];
   const error: string | undefined = errors[status];
@@ -246,6 +247,7 @@ async function end(
     ...(error && { error }),
     task: runTask,
     result,
+    ...(usage && { usage }),
   };
 
   await API.reportRun(ticket.id, run.id, output);
@@ -253,6 +255,14 @@ async function end(
   const next: Types.Ticket = await getTicket(ticket.id);
 
   return next;
+}
+
+// NOTE: an R2 ticket whose plan run succeeded with this cost, waiting at its plan_approval gate
+export async function succeedWithCost(cost: number): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R2');
+  const waiting: Types.Ticket = await end(created, 'plan', 'succeeded', results.plan, { cost });
+
+  return waiting;
 }
 
 // NOTE: an R2 ticket whose plan succeeded, waiting at its plan_approval gate

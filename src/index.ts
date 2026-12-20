@@ -4,8 +4,10 @@ import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
+import { BudgetService } from './servers/budget/budget.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { Pipeline } from './servers/pipeline/pipeline.types';
+import { BudgetModel } from './servers/budget/budget.model';
 import { Postgres, Pg } from './integrations/postgres';
 import { Callback, exit } from './helpers/utils';
 import { Common } from './helpers/constants';
@@ -20,6 +22,7 @@ interface Wired {
   ticketsModel: TicketsModel;
   artifactsModel: ArtifactsModel;
   ticketsService: TicketsService;
+  budgetService: BudgetService;
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
@@ -30,12 +33,18 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 
   await producer.connect();
 
-  const { ticketsModel, artifactsModel, ticketsService }: Wired = wire(pg, producer, pipeline);
+  const { ticketsModel, artifactsModel, ticketsService, budgetService }: Wired = wire(
+    pg,
+    producer,
+    pipeline,
+  );
+
   const app: Koa = await createApplication(
     ticketsModel,
     ticketsService,
     artifactsModel,
     pipelineService,
+    budgetService,
   );
 
   const server: Server = serve(app.callback());
@@ -59,15 +68,18 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
   const github: GitHubClient = new GitHubClient();
+  const budgetModel: BudgetModel = new BudgetModel(pg);
+  const budgetService: BudgetService = new BudgetService(budgetModel);
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
     producer,
     github,
     pipeline,
+    budgetService,
   );
 
-  const wired: Wired = { ticketsModel, artifactsModel, ticketsService };
+  const wired: Wired = { ticketsModel, artifactsModel, ticketsService, budgetService };
 
   return wired;
 }

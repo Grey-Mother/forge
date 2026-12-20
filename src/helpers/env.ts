@@ -1,5 +1,5 @@
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
-import { EnvDefaults, EnvBounds, LogLevels, Common, Kafka } from './constants';
+import { EnvDefaults, EnvBounds, LogLevels, Budgets, Common, Kafka } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -29,6 +29,28 @@ function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number>
   )({ default: EnvDefaults[name] });
 
   return validator;
+}
+
+// NOTE: a limit in US dollars, 0 or more; 0 allows no spend
+const usd = makeValidator<number>((input: string): number => {
+  const coerced: number = Number(input);
+  if (!isUsd(input, coerced)) throw new Error(`Expected a number of 0 or more, got "${input}"`);
+  return coerced;
+});
+
+// NOTE: decimal only, so Number() never reads 0x, 0b or 0o; an exponent stays, as Helm renders a large number as 1e+06
+function isUsd(input: string, amount: number): boolean {
+  const trimmed: string = input.trim();
+  const isDecimal: boolean = Budgets.USD.test(trimmed);
+  const isAmount: boolean = isDecimal && Number.isFinite(amount) && isNotNegative(amount);
+
+  return isAmount;
+}
+
+function isNotNegative(amount: number): boolean {
+  const isNotBelow: boolean = amount >= Budgets.MIN_USD;
+
+  return isNotBelow;
 }
 
 function isHttps(protocol: string): boolean {
@@ -84,6 +106,10 @@ const env = cleanEnv(process.env, {
   GITHUB_API_URL: githubApiUrl({ default: EnvDefaults.GITHUB_API_URL }),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
+  // NOTE: optional: unset, a month's spend has no limit
+  BUDGET_MONTHLY_USD: usd({ default: undefined }),
+  // NOTE: optional: unset, a ticket's spend has no limit
+  BUDGET_TICKET_CAP_USD: usd({ default: undefined }),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
 });

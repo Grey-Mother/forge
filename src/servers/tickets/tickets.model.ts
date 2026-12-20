@@ -923,9 +923,18 @@ export class TicketsModel {
 
   // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in
   async listOverdueRuns(
-    requestedBefore: number,
+    requestedBefore: number | undefined,
     runningBefore: number,
   ): Promise<Types.OverdueRun[]> {
+    const conditions: (SQL | undefined)[] = [];
+
+    // NOTE: held requested runs are left out in SQL, so they never fill SWEEP_LIMIT
+    if (requestedBefore !== undefined) {
+      conditions.push(and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)));
+    }
+
+    conditions.push(and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)));
+
     const overdue: Types.OverdueRun[] = await this.db
       .select({ id: stations.id, ticket_id: tickets.id })
       .from(stations)
@@ -937,10 +946,7 @@ export class TicketsModel {
             and(eq(tickets.status, 'in_progress'), eq(tickets.station, stations.name)),
             eq(tickets.status, 'done'),
           ),
-          or(
-            and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)),
-            and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)),
-          ),
+          or(...conditions),
         ),
       )
       .limit(Runs.SWEEP_LIMIT);

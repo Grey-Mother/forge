@@ -32,6 +32,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
+- `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
@@ -334,7 +335,9 @@ waits for the next tick, and under that lock it skips a run that ended or starte
 listed, so several replicas can sweep at once. One sweep fails at most 100 runs; the next takes the
 rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
 between runs. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
-cannot hold a request or the sweep for minutes. The bounds below are checked at startup.
+cannot hold a request or the sweep for minutes. While the month's budget is used up the sweep does
+not fail runs still `requested`, and running runs time out as before (see [Budget](#budget)). The
+bounds below are checked at startup.
 
 Every TicketsService transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
@@ -490,6 +493,55 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   `promoter` are loaded, validated and written into the run's instructions; using them
   is the agent's follow-up. Forge itself reads the gates `plan_approval` and `code_review`, and
   `max_attempts`.
+
+## Budget
+
+`GET /v1/budget` answers the spend of the current UTC calendar month against the limits in
+`BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`. The runner controller reads it before it starts a
+run, and waits while `allowed` is false.
+
+```json
+{
+  "month": "2026-12",
+  "spent_usd": 503.25,
+  "allowed": false,
+  "monthly_usd": 500,
+  "remaining_usd": 0
+}
+```
+
+- **Spend.** `spent_usd` sums `runs.cost_usd` of the runs whose `finished` falls in the month, from
+  its first millisecond (UTC) up to, not including, the next month's. The runs of deleted tickets
+  count too: their rows stay.
+- **Limits.** Both settings are optional; a limit that is not set is left out of the body, and
+  `remaining_usd` with the monthly one. `allowed` is false only when `BUDGET_MONTHLY_USD` is set and
+  `spent_usd` has reached it, so with no limits it is always true. `remaining_usd` is
+  `monthly_usd - spent_usd`, never below 0. A limit of `0` allows nothing. `BUDGET_TICKET_CAP_USD`
+  is only reported for now (GM-036).
+- **Soft limit.** A run's cost is known only once it ends, so runs already going can take the month
+  past its limit. This is accepted.
+- **Headers.** `X-Request-Id` is required (`400` without it); no `X-User-Id`, like the run routes.
+- **Network.** With `networkPolicy.enabled`, the runner controller reaches `GET /v1/budget` only once
+  its pods are added under `networkPolicy.extraIngress` (see [NetworkPolicy](#networkpolicy)). Real
+  authentication and the controller as a named peer are GM-050.
+- **The sweep holds requested runs.** While `allowed` is false the controller holds their
+  `station.requested` messages on purpose, so the timeout sweep does not fail runs still
+  `requested`: failing them would strand their tickets and later start Jobs for ended runs.
+  `running` runs still time out. Once the month has room again, a requested run's timeout counts
+  from then: with `BUDGET_MONTHLY_USD` set, requested runs are not timed out until
+  `RUN_REQUESTED_TIMEOUT` has passed since the later of the month's start and the pod's start. Room
+  comes back at the month's rollover or when the limit is raised, which is a rollout, so this needs no
+  stored state. The pod's start is each pod's own: the floor covers a raised limit only because a
+  rollout restarts every pod, and a pod that has not restarted still times requested runs out from
+  the month's start. The cost: each month start, and each pod restart while there is room, holds
+  requested runs for up to one `RUN_REQUESTED_TIMEOUT`.
+- **A failed read.** When the sweep cannot read the spend it logs the error and holds requested
+  runs, as the controller waits when it gets no answer; running runs and merges are swept as usual.
+  With no monthly limit the sweep reads nothing and nothing changes.
+- **Rollout.** Older pods still fail held runs, so set a limit only once every pod runs this version.
+- **Unblocking a month.** Raise `BUDGET_MONTHLY_USD`; don't unset it. Without a limit there is no
+  restart floor, so the first sweep on the new pods fails every held requested run older than
+  `RUN_REQUESTED_TIMEOUT`.
 
 ## Merging and the GitHub hook
 
@@ -647,6 +699,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
+| `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
 | `ingress.enabled`                                   | `false`                          | `true`: expose only `POST /v1/hooks/github` (pathType `Exact`).             |
@@ -808,6 +861,8 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                  | whole number, `60000` to `2147483647`        | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
 | `GITHUB_API_URL`                | optional | `https://api.github.com`  | an https URL; http when `CLUSTER` is `local` | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                     | any string                                   | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
+| `BUDGET_MONTHLY_USD`            | optional | unset                     | a number, `0` or more                        | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |
+| `BUDGET_TICKET_CAP_USD`         | optional | unset                     | a number, `0` or more                        | The spend allowed on one ticket (US dollars). Unset, there is no limit. Reported by `GET /v1/budget`; not enforced yet (GM-036).                |
 
 Notes:
 
@@ -1143,6 +1198,7 @@ src/
     tickets/             # /v1/tickets (create, list, getById, deleteById, run instructions and reports): routes, controller, service, model, types
     pipeline/            # /v1/pipeline, and loading pipeline.yaml at boot: routes, controller, service, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
+    budget/              # /v1/budget, the month's spend against its limits, and the sweep's hold rule: routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 chart/forge/             # Helm chart, with pipeline.yaml: the pipeline it deploys

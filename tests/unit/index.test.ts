@@ -1,5 +1,6 @@
 import { closeClients, register } from '../../src/helpers/graceful-shutdown';
 import { logger } from '../../src/helpers/logger';
+import { createApplication } from '../../src/app';
 import { exit } from '../../src/helpers/utils';
 import { vi } from 'vitest';
 
@@ -8,6 +9,7 @@ const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
 const server = { on: vi.fn(), listen: vi.fn() };
 const orchestrator = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
 const pipelineService = { load: vi.fn() };
+const budgetService = { getBudget: vi.fn(), isHeld: vi.fn() };
 
 // function, not an arrow: index.ts calls it with `new`.
 vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
@@ -18,6 +20,12 @@ vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
 vi.mock('../../src/integrations/postgres', () => ({ Pg }));
 vi.mock('../../src/servers/artifacts/artifacts.model', () => ({ ArtifactsModel: vi.fn() }));
 vi.mock('../../src/servers/tickets/tickets.model', () => ({ TicketsModel: vi.fn() }));
+vi.mock('../../src/servers/budget/budget.model', () => ({ BudgetModel: vi.fn() }));
+vi.mock('../../src/servers/budget/budget.service', () => ({
+  BudgetService: vi.fn(function () {
+    return budgetService;
+  }),
+}));
 vi.mock('../../src/integrations/github/github.client', () => ({ GitHubClient: vi.fn() }));
 vi.mock('../../src/servers/tickets/tickets.service', () => ({
   TicketsService: vi.fn(function () {
@@ -63,6 +71,13 @@ describe('When booting the server', function () {
     expect(pipelineService.load).toHaveBeenCalledExactlyOnceWith('/etc/forge/pipeline.yaml');
     expect(producer.connect).toHaveBeenCalledTimes(1);
     expect(orchestrator.startSweep).toHaveBeenCalledTimes(1);
+    expect(createApplication).toHaveBeenCalledWith(
+      expect.anything(),
+      orchestrator,
+      expect.anything(),
+      pipelineService,
+      budgetService,
+    );
     expect(register).toHaveBeenCalledWith(
       expect.objectContaining({ clients: [Pg, producer, orchestrator] }),
     );

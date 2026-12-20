@@ -1208,6 +1208,41 @@
             "url": "{{base_url}}/v1/pipeline",
             "description": "The pipeline forge loaded: the stations with their agents, the briefs, the gates and the risks. Saves its `config` and `version`, which every ticket read then checks against the ticket's `pipeline`."
           }
+        },
+        {
+          "name": "Budget: get",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const b = pm.response.json();",
+                  "",
+                  "pm.test('month, spent_usd and allowed are set', () => {",
+                  "  pm.expect(b.month).to.match(/^[0-9]{4}-[0-9]{2}$/);",
+                  "  pm.expect(b.spent_usd).to.be.a('number');",
+                  "  pm.expect(b.allowed).to.be.a('boolean');",
+                  "});",
+                  "",
+                  "console.log('budget ' + b.month + ': spent ' + b.spent_usd + ' USD, ' + (b.allowed ? 'allowed' : 'used up'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": "{{base_url}}/v1/budget",
+            "description": "The UTC month's spend against the budget limits that are set, as the runner controller reads it. Takes no `X-User-Id`. With no limits set (as `./loadEnv.sh local` leaves them), `allowed` is always true."
+          }
         }
       ]
     },
