@@ -1,15 +1,22 @@
+import {
+  CreateArtifactInput,
+  UpdateArtifactInput,
+  ArtifactSummaryRow,
+  ArtifactFilters,
+  ArtifactSummary,
+  CountedArtifact,
+  DeletedArtifact,
+  ArtifactPage,
+  Artifact,
+} from './artifacts.types';
 import { artifactSummaryColumns } from '../../integrations/postgres/postgres.definitions';
-import { CreateArtifactInput, CountedArtifact, ArtifactFilters } from './artifacts.types';
-import { UpdateArtifactInput, ArtifactSummaryRow, ArtifactPage } from './artifacts.types';
 import { artifacts } from '../../integrations/postgres/postgres.definitions';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { DeletedArtifact, ArtifactSummary } from './artifacts.types';
 import { inArray, desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { toArtifactSummary, toArtifact } from '../../helpers/utils';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { Postgres } from '../../integrations/postgres';
 import { PgColumn } from 'drizzle-orm/pg-core';
-import { Artifact } from './artifacts.types';
 import { randomUUID } from 'crypto';
 
 export class ArtifactsModel {

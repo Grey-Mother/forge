@@ -49,32 +49,40 @@ describe('The swagger contract of the run routes', function () {
     expect(schema).toContain(
       "        context:\n          $ref: '#/components/schemas/RunContext'\n",
     );
+
     expect(schema).not.toContain('nullable');
     expect(schema.trimEnd().endsWith('\n      additionalProperties: false')).toBe(true);
   });
 
-  it('should describe a run context as an open object of a required ticket and an optional build, without artifacts, pull_requests, run and review', function () {
+  it('should describe a run context as an open object of a required ticket alone, without build, artifacts, pull_requests, run and review', function () {
     const schema: string = schemaOf('RunContext');
     const fields: string[] = [...schema.matchAll(/^ {8}([a-z_]+):\n/gm)].map(([, name]) => name);
 
     expect(schema).toContain('      required:\n        - ticket\n      properties:\n');
-    expect(fields).toEqual(['ticket', 'build']);
+    expect(fields).toEqual(['ticket']);
     expect(schema).not.toContain('nullable');
     expect(schema.trimEnd().endsWith('\n      additionalProperties: true')).toBe(true);
   });
 
-  it("should describe the context's ticket with its id, its risk as the Risk object, and artifacts without content", function () {
+  it("should describe the context's ticket with its id, its risk as the Risk object, and its pull requests and artifacts as the PullRequest and RunArtifact schemas", function () {
     const schema: string = schemaOf('RunContext');
-    const ticket: string = schema.slice(0, schema.indexOf('\n        build:\n'));
-    const artifacts: string = ticket.slice(ticket.indexOf('\n            artifacts:\n'));
+    const pullRequests: string = schema.slice(schema.indexOf('\n            pull_requests:\n'));
+    const artifacts: string = schema.slice(schema.indexOf('\n            artifacts:\n'));
 
-    expect(ticket).toContain('required: [id, key, type, tags, repositories]');
-    expect(ticket).toContain(
+    expect(schema).toContain('required: [id, key, type, tags, repositories]');
+    expect(schema).toContain(
       "            risk:\n              $ref: '#/components/schemas/Risk'\n",
     );
-    expect(ticket).toContain('\n            pull_requests:\n');
-    expect(artifacts).toContain('required: [id, type, name]');
-    expect(artifacts).not.toContain('content:');
+
+    expect(pullRequests).toContain(
+      "              items:\n                $ref: '#/components/schemas/PullRequest'\n",
+    );
+
+    expect(artifacts).toContain(
+      "              items:\n                $ref: '#/components/schemas/RunArtifact'\n",
+    );
+
+    expect(schemaOf('RunArtifact')).not.toContain('content:');
   });
 
   it('should hold the instructions route and no prompt route, RunPrompt, FixRunPrompt or results field', function () {

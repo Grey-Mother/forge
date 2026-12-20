@@ -1,9 +1,14 @@
-import { createArtifactSchema, CreateArtifactInput } from './artifacts.types';
-import { updateArtifactSchema, UpdateArtifactInput } from './artifacts.types';
-import { artifactFiltersSchema, ArtifactFilters } from './artifacts.types';
+import {
+  artifactFiltersSchema,
+  createArtifactSchema,
+  updateArtifactSchema,
+  CreateArtifactInput,
+  UpdateArtifactInput,
+  ArtifactFilters,
+  Artifact,
+} from './artifacts.types';
 import { ArtifactsService } from './artifacts.service';
 import HttpStatusCodes from 'http-status-codes';
-import { Artifact } from './artifacts.types';
 import { Context } from 'koa';
 
 export class ArtifactsController {

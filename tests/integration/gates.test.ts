@@ -288,6 +288,7 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.OK,
         body: await Pipeline.getInstructions('build', building),
       });
+
       expect(build.data.task).toContain('## Plan\n## Goal\nNo flag.\n');
     });
 
@@ -321,9 +322,7 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect({ status: fix.status, body: fix.data }).toEqual({
           status: HttpStatusCodes.OK,
-          body: await Pipeline.getInstructions('build', fixing, [asked], {
-            build: Pipeline.builtContext,
-          }),
+          body: await Pipeline.getInstructions('build', fixing, [asked]),
         });
 
         expect(fix.data.task).toBe(
@@ -356,9 +355,7 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect({ status: review.status, body: review.data }).toEqual({
           status: HttpStatusCodes.OK,
-          body: await Pipeline.getInstructions('review', fixed, [asked], {
-            build: Pipeline.builtContext,
-          }),
+          body: await Pipeline.getInstructions('review', fixed, [asked]),
         });
 
         const reviewed: Ticket = await Pipeline.succeed(fixed, 'review', reviewResult);

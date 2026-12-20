@@ -166,6 +166,7 @@ describe('The artifacts_content migration on a database with artifacts', functio
       url: `https://claude.ai/${uuid()}`,
       created: NOW,
     };
+
     link = {
       id: uuid(),
       type: 'link',

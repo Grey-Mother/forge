@@ -63,7 +63,7 @@ export class TicketsService {
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
-    const context: Types.RunContext = await this.getContext(ticket);
+    const context: Types.RunContext = this.getContext(ticket);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
       context,
@@ -79,18 +79,14 @@ export class TicketsService {
 
   // NOTE: what a run reads besides its task, read when asked; every run gets every field that has data
   // TODO: add `run` (attempt, previous_error) and `review` (the latest review run's verdicts)
-  private async getContext(ticket: Types.Ticket): Promise<Types.RunContext> {
-    const build: Record<string, unknown> | undefined = await this.getBuildResult(ticket);
+  private getContext(ticket: Types.Ticket): Types.RunContext {
     const contextTicket: Types.ContextTicket = this.toContextTicket(ticket);
-    const context: Types.RunContext = {
-      ticket: contextTicket,
-      ...(build && { build }),
-    };
+    const context: Types.RunContext = { ticket: contextTicket };
 
     return context;
   }
 
-  // NOTE: the ticket cut down to what a run reads; an agent reads an artifact's content with GET /v1/artifacts/:id
+  // NOTE: the ticket cut down to what a run reads; an artifact goes without its content to keep the instructions small
   private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
     const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
     const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
@@ -123,32 +119,6 @@ export class TicketsService {
     };
 
     return contextTicket;
-  }
-
-  // NOTE: what the latest succeeded build run reported, without what forge keeps on the ticket; undefined when nothing remains
-  private async getBuildResult(ticket: Types.Ticket): Promise<Record<string, unknown> | undefined> {
-    const build: Types.StationRecord | undefined = ticket.stations.findLast(
-      (run) => this.isBuild(run.name) && this.isSucceeded(run),
-    );
-
-    if (!build) return undefined;
-
-    const { output }: Types.RunOutcome = await this.ticketsModel.getRunOutcome(build.id);
-    const result: unknown = output?.result;
-
-    if (!isDocument(result)) return undefined;
-
-    const {
-      artifacts: _artifacts,
-      pull_requests: _pulls,
-      risk: _risk,
-      ...rest
-    }: Record<string, unknown> = result;
-
-    const keys: string[] = Object.keys(rest);
-    const reported: Record<string, unknown> | undefined = isEmpty(keys) ? undefined : rest;
-
-    return reported;
   }
 
   // NOTE: an ended run too, as the same Run its report answers

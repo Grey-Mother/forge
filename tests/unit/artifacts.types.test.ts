@@ -1,10 +1,11 @@
-import { Artifact, artifactSchema } from '../../src/servers/artifacts/artifacts.types';
 import {
   artifactSummarySchema,
+  createArtifactSchema,
+  CreateArtifactInput,
   ArtifactSummary,
+  artifactSchema,
+  Artifact,
 } from '../../src/servers/artifacts/artifacts.types';
-import { createArtifactSchema } from '../../src/servers/artifacts/artifacts.types';
-import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { randomUUID } from 'crypto';
 
 describe('artifactSchema', function () {

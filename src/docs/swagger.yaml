@@ -384,7 +384,7 @@ paths:
         with every such decision, oldest first. `model` is the model of the station's worker, or the
         pipeline's default, and is left out when neither is set. `context` is what the run reads
         besides its task, read when asked (see RunInstructions): the ticket with its pull requests and
-        its artifacts without their content, and the latest succeeded build run's report. A context
+        its artifacts without their content. A context
         larger than a prompt may be is logged, not cut. 404 for a run that has ended or a run of a done or cancelled ticket,
         so a stale pod does not start work; for a run whose station is not in the ticket's pipeline;
         and for a ticket created before pipelines had `tasks`.
@@ -1076,8 +1076,6 @@ components:
                       - id: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
                         type: plan
                         name: Plan for the checkout flag removal
-                  build:
-                    branch: gm-042-remove-checkout-flag
                 task: |-
                   Implement ticket GM-042. Follow its plan, when it has one.
 
@@ -2506,40 +2504,14 @@ components:
               type: array
               description: The ticket's pull requests, as the ticket shows them; `merged` once merged
               items:
-                type: object
-                required: [repository, number, url]
-                properties:
-                  repository:
-                    type: string
-                  number:
-                    type: integer
-                  url:
-                    type: string
-                  merged:
-                    type: string
-                    format: date-time
+                $ref: '#/components/schemas/PullRequest'
             artifacts:
               type: array
               description: >-
                 The ticket's artifacts without their content, the oldest attach first;
                 `GET /v1/artifacts/:id` has an artifact's content
               items:
-                type: object
-                required: [id, type, name]
-                properties:
-                  id:
-                    type: string
-                    format: uuid
-                  type:
-                    $ref: '#/components/schemas/ArtifactType'
-                  name:
-                    type: string
-        build:
-          type: object
-          description: >-
-            The `result` the ticket's latest succeeded build run reported, without its `artifacts`,
-            `pull_requests` and `risk`; left out when nothing remains
-          additionalProperties: true
+                $ref: '#/components/schemas/RunArtifact'
       additionalProperties: true
 
     TicketPipeline:

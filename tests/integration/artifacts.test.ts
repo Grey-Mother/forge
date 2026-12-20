@@ -106,6 +106,7 @@ describe('POST /v1/artifacts', function () {
         status: HttpStatusCodes.CREATED,
         body: toSaved(artifactInput),
       });
+
       expect(second.id).not.toBe(first.id);
       expect(list.metadata).toEqual({ limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 2 });
     });
@@ -529,6 +530,8 @@ describe('GET /v1/artifacts/:id', function () {
 });
 
 describe('PATCH /v1/artifacts/:id', function () {
+  const CONTENT_MAX_LENGTH: number = 1_048_576;
+
   let headers: Record<string, string>;
   let artifact: Artifact;
   let content: string;
@@ -564,6 +567,7 @@ describe('PATCH /v1/artifacts/:id', function () {
           status: HttpStatusCodes.OK,
           body: { ...artifact, ...sent, modified: expect.any(String) },
         });
+
         expect(Date.parse(body.modified)).toBeGreaterThanOrEqual(Date.parse(artifact.modified));
         expect(read).toEqual(body);
       },
@@ -589,7 +593,7 @@ describe('PATCH /v1/artifacts/:id', function () {
       },
       {
         name: 'content over 1 MB',
-        sent: { content: 'a'.repeat(1_048_577) },
+        sent: { content: 'a'.repeat(CONTENT_MAX_LENGTH + 1) },
         description: '["body/content should NOT be longer than 1048576 characters"]',
       },
     ])('should reject $name with 400 and change nothing', async function ({ sent, description }) {
@@ -600,6 +604,7 @@ describe('PATCH /v1/artifacts/:id', function () {
         status: HttpStatusCodes.BAD_REQUEST,
         body: { description },
       });
+
       expect(read).toEqual(artifact);
     });
 

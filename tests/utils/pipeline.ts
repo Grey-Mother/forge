@@ -24,13 +24,11 @@ export const ticketInput: Types.CreateTicketInput = {
 // NOTE: the task every reported run copies into its output, as the agent does with its instructions'
 export const runTask: string = '# Remove the legacy checkout flag';
 
-// NOTE: what a succeeded build run of results.code puts in the context: its result without its pull requests
-export const builtContext: Record<string, unknown> = { branch: 'agent/code-1', unpublished: [] };
-
 const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
-    ...builtContext,
+    branch: 'agent/code-1',
+    unpublished: [],
     pull_requests: [
       {
         repository: 'Grey-Mother/forge',
@@ -95,7 +93,6 @@ export async function getInstructions(
   key: StationKey,
   ticket: Types.Ticket,
   decisions: Types.Gate[] = [],
-  context: Partial<Types.RunContext> = {},
 ): Promise<Types.RunInstructions> {
   const pipeline: Pipeline = await getPipeline();
   const plan: string = await getPlanContent(ticket);
@@ -104,7 +101,6 @@ export async function getInstructions(
     key,
     ticket,
     decisions,
-    context,
     plan,
   );
 

@@ -2283,6 +2283,7 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRepositories).toHaveBeenCalledExactlyOnceWith(ticket.id, repositories);
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it.each([

@@ -1,11 +1,18 @@
-import { CreateTicketInput, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
-import { AttachArtifactInput, RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { RunArtifact, RunResource, RunStatus } from '../../src/servers/tickets/tickets.types';
+import {
+  AttachArtifactInput,
+  CreateTicketInput,
+  RunInstructions,
+  StationRecord,
+  RunArtifact,
+  RunResource,
+  RunStatus,
+  OpenGate,
+  Ticket,
+} from '../../src/servers/tickets/tickets.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
-import { OpenGate } from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { buildArtifactSummary } from '../utils/builders';
 import * as PipelineUtils from '../utils/pipeline';
@@ -470,7 +477,6 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     it('should attach neither of two new artifacts when the second passes the limit', async function () {
       const other: ArtifactSummary = await createArtifact();
       const report: Record<string, unknown> = buildRunReport('succeeded', [ref, { id: other.id }]);
-
       const [{ id: removed }, ...remaining]: ArtifactSummary[] = attached;
 
       await API.detachArtifact(ticket.id, removed, headers);

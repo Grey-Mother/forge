@@ -424,8 +424,6 @@ export interface RunInstructions {
 // NOTE: what a run reads besides its task; a field with nothing is left out
 export interface RunContext {
   ticket: ContextTicket;
-  // NOTE: what the latest succeeded build run reported, without its artifacts, pull_requests and risk
-  build?: Record<string, unknown>;
 }
 
 // NOTE: the ticket cut down to what a run reads; pull_requests and artifacts are left out until it has one

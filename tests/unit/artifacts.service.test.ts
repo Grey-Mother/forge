@@ -1,12 +1,13 @@
-import { ArtifactFilters, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import {
   CreateArtifactInput,
   UpdateArtifactInput,
+  ArtifactFilters,
+  ArtifactList,
+  Artifact,
 } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
-import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Database } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';

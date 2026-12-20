@@ -1,7 +1,6 @@
 import {
   shownPullRequestOf,
   getInstructions,
-  builtContext,
   newPullRequest,
   PullRequestRef,
   reviewResultOf,
@@ -263,7 +262,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: reviewInstructions.status, body: reviewInstructions.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: await getInstructions('review', atReview, [], { build: builtContext }),
+      body: await getInstructions('review', atReview),
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits
@@ -537,6 +536,41 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const read: Types.Ticket = await getTicket(ticket.id);
 
       expect(read.repositories).toEqual(repositories);
+    });
+
+    it("should give the next run the repositories a succeeded plan run reports, in its context's ticket", async function () {
+      const ticket: Types.Ticket = await createTicket('R1');
+      const [planRun] = ticket.stations;
+      const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/billing'];
+
+      await API.reportRun(
+        ticket.id,
+        planRun.id,
+        outputOf(ticket, planRun, 'plan', { repositories }),
+      );
+
+      const planned: Types.Ticket = await getTicket(ticket.id);
+      const buildRun: Types.StationRecord = planned.stations[1];
+      const expected: Types.RunInstructions = await getInstructions('build', planned);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, buildRun.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...expected,
+          context: {
+            ticket: {
+              id: ticket.id,
+              key: ticket.key,
+              type: ticket.type,
+              risk: ticket.risk,
+              tags: [],
+              repositories,
+            },
+          },
+        },
+      });
     });
 
     it("should leave the ticket's repositories as they are when a build run reports repositories", async function () {
@@ -825,24 +859,28 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       await API.attachArtifacts(ticket.id, [second, first], headers());
       await API.updateTicket(ticket.id, { repositories }, headers());
 
+      const updated: Types.Ticket = await getTicket(ticket.id);
+      const expected: Types.RunInstructions = await getInstructions('plan', updated);
       const { status, data: body }: AxiosResponse<Types.RunInstructions> =
         await API.getRunInstructions(ticket.id, planRun.id);
 
-      expect({ status, context: body.context }).toEqual({
+      expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        context: {
-          ticket: {
-            id: ticket.id,
-            key: ticket.key,
-            type: ticket.type,
-            risk: ticket.risk,
-            tags: [],
-            repositories,
-            artifacts: [second, first].map(({ id, type, name }) => ({ id, type, name })),
+        body: {
+          ...expected,
+          context: {
+            ticket: {
+              id: ticket.id,
+              key: ticket.key,
+              type: ticket.type,
+              risk: ticket.risk,
+              tags: [],
+              repositories,
+              artifacts: [second, first].map(({ id, type, name }) => ({ id, type, name })),
+            },
           },
         },
       });
-      expect(Object.keys(body.context)).toEqual(['ticket']);
     });
 
     it('should give a build run the content of the latest plan attached under its Plan', async function () {
@@ -870,7 +908,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
       expect(body.task).not.toContain('Keep the flag.');
     });
 
-    it('should give the review run the latest succeeded build without its pull requests, and the pull requests the ticket has', async function () {
+    it('should give the review run a context of the ticket alone, with the pull requests the ticket has', async function () {
       const pull: PullRequestRef = newPullRequest();
       const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
@@ -883,22 +921,25 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
 
       const reviewing: Types.Ticket = await getTicket(ticket.id);
       const reviewRun: Types.StationRecord = reviewing.stations[1];
+      const expected: Types.RunInstructions = await getInstructions('review', reviewing);
       const { status, data: body }: AxiosResponse<Types.RunInstructions> =
         await API.getRunInstructions(ticket.id, reviewRun.id);
 
-      expect({ status, context: body.context }).toEqual({
+      expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        context: {
-          ticket: {
-            id: ticket.id,
-            key: ticket.key,
-            type: ticket.type,
-            risk: ticket.risk,
-            tags: [],
-            repositories: ticket.repositories,
-            pull_requests: [shownPullRequestOf(pull)],
+        body: {
+          ...expected,
+          context: {
+            ticket: {
+              id: ticket.id,
+              key: ticket.key,
+              type: ticket.type,
+              risk: ticket.risk,
+              tags: [],
+              repositories: ticket.repositories,
+              pull_requests: [shownPullRequestOf(pull)],
+            },
           },
-          build: builtContext,
         },
       });
     });

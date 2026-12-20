@@ -274,32 +274,17 @@ describe('When getting the instructions of a run', function () {
     expect(Object.keys(instructions)).toEqual(['context', 'task', 'system_prompt']);
     expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
     expect(artifactsModel.getById).not.toHaveBeenCalled();
-    expect(model.getRunOutcome).not.toHaveBeenCalled();
   });
 
-  it('should give a run every context field that has data: the ticket with its risk, pull requests and artifacts without their content, and the latest succeeded build', async function () {
+  it('should give a run every context field that has data: the ticket with its risk, pull requests and artifacts without their content', async function () {
     const run: StationRecord = buildRun({ name: 'review' });
     const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
     const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
-    const earlier: StationRecord = buildRun({ name: 'build', status: 'succeeded' });
-    const failed: StationRecord = buildRun({ name: 'build', status: 'failed', attempt: 2 });
-    const latest: StationRecord = buildRun({ name: 'build', status: 'succeeded', attempt: 3 });
     const merged: string = '2026-12-17T11:00:00.000Z';
-    const result: Record<string, unknown> = {
-      branch: 'gm-042',
-      notes: ['done'],
-      artifacts: [{ id: plan.id, type: 'plan', name: 'Plan' }],
-      pull_requests: [{ repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1' }],
-      risk: { level: 'R2', reason: 'Touches billing' },
-    };
-
-    model.getRunOutcome.mockResolvedValue({ output: { status: 'succeeded', result } });
-
     const instructions: RunInstructions = await instructionsOf(run, {
       tags: ['cleanup'],
       priority: 'high',
       risk: { level: 'R1', reason: 'Small' },
-      stations: [earlier, failed, latest],
       artifacts: [plan, design].map(({ content: _content, ...summary }) => summary),
       pull_requests: [
         { repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
@@ -330,38 +315,7 @@ describe('When getting the instructions of a run', function () {
           { id: design.id, type: 'design', name: 'Design' },
         ],
       },
-      build: { branch: 'gm-042', notes: ['done'] },
     });
-    expect(model.getRunOutcome).toHaveBeenCalledExactlyOnceWith(latest.id);
-  });
-
-  it.each([
-    {
-      name: 'a build that reported only what forge keeps on the ticket',
-      output: { result: { artifacts: [], pull_requests: [], risk: { level: 'R1', reason: 'x' } } },
-    },
-    { name: 'a build whose result is not an object', output: { result: 'done' } },
-    { name: 'a build with no output', output: null },
-  ])('should leave out build for $name', async function ({ output }) {
-    const run: StationRecord = buildRun({ name: 'review' });
-    const build: StationRecord = buildRun({ name: 'build', status: 'succeeded' });
-
-    model.getRunOutcome.mockResolvedValue({ output });
-
-    const instructions: RunInstructions = await instructionsOf(run, { stations: [build] });
-
-    expect(Object.keys(instructions.context)).toEqual(['ticket']);
-  });
-
-  it('should read no build when the ticket has no succeeded build run', async function () {
-    const run: StationRecord = buildRun({ name: 'build', attempt: 2 });
-    const failed: StationRecord = buildRun({ name: 'build', status: 'failed' });
-    const plan: StationRecord = buildRun({ name: 'plan', status: 'succeeded' });
-
-    const instructions: RunInstructions = await instructionsOf(run, { stations: [plan, failed] });
-
-    expect(Object.keys(instructions.context)).toEqual(['ticket']);
-    expect(model.getRunOutcome).not.toHaveBeenCalled();
   });
 
   it('should still answer a context over 200 KB, and warn with its size', async function () {
