@@ -4,8 +4,8 @@ import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { getPipeline, succeed } from '../utils/pipeline';
 import { deleteTickets } from '../utils/teardown';
-import { getPipeline } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
@@ -23,7 +23,7 @@ describe('POST /v1/tickets', function () {
   const KEY_PATTERN: RegExp = new RegExp(`^${process.env.TICKET_KEY_PREFIX}-\\d+$`);
   const CLOCK_DRIFT_MS: number = 1_000;
 
-  let ticketInput: CreateTicketInput;
+  let ticketInput: CreateTicketInput & { repositories: string[] };
   let headers: Record<string, string>;
   let userId: string;
   let pipeline: Pipeline;
@@ -107,6 +107,43 @@ describe('POST /v1/tickets', function () {
       };
 
       expect(events).toEqual([expectedEvent]);
+    });
+
+    it.each([{ level: 'R0' }, { level: 'R3' }] as const)(
+      'should plan an $level ticket sent without repositories or a user, and return 201',
+      async function ({ level }) {
+        const { repositories: _repositories, ...rest } = ticketInput;
+        const { [Headers.X_USER_ID]: _user, ...sent } = headers;
+
+        const { status, data: body } = await API.createTicket({ ...rest, risk: { level } }, sent);
+
+        expect({ status, body }).toMatchObject({
+          status: HttpStatusCodes.CREATED,
+          body: { station: 'plan', repositories: [], user_id: 'anonymous' },
+        });
+        await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
+          { run_id: body.stations[0].id, station: 'plan', agent_type: 'plan', repositories: [] },
+        ]);
+      },
+    );
+
+    it('should give the build the repositories the plan of an R0 ticket changes', async function () {
+      const { repositories: _repositories, ...rest } = ticketInput;
+      const input: CreateTicketInput = { ...rest, risk: { level: 'R0' } };
+      const { data: created } = await API.createTicket(input, headers);
+      const repos: Record<string, string>[] = [
+        { repo: 'Grey-Mother/forge', access: 'write', changes: 'Drop the flag' },
+        { repo: 'Grey-Mother/agent', access: 'read', changes: 'Defines the types' },
+      ];
+
+      const planned: Ticket = await succeed(created, 'plan', { repos });
+
+      const repositories: string[] = ['Grey-Mother/forge'];
+      expect(planned).toMatchObject({ station: 'build', repositories });
+      await expect(listener.waitFor(created.id, 2)).resolves.toMatchObject([
+        { station: 'plan', repositories: [] },
+        { station: 'build', agent_type: 'code', repositories },
+      ]);
     });
 
     it('should start an R0 ticket at build and return 201', async function () {
@@ -232,7 +269,7 @@ describe('POST /v1/tickets', function () {
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
         body: {
-          description: `["body should have required property 'title'","body should have required property 'description'","body should have required property 'origin'","body should have required property 'repositories'","body should have required property 'dod'"]`,
+          description: `["body should have required property 'title'","body should have required property 'description'","body should have required property 'origin'","body should have required property 'dod'"]`,
         },
       });
     });
@@ -272,16 +309,6 @@ describe('POST /v1/tickets', function () {
         name: 'a missing origin',
         change: { origin: undefined },
         description: `["body should have required property 'origin'"]`,
-      },
-      {
-        name: 'missing repositories',
-        change: { repositories: undefined },
-        description: `["body should have required property 'repositories'"]`,
-      },
-      {
-        name: 'empty repositories',
-        change: { repositories: [] },
-        description: '["body/repositories should NOT have fewer than 1 items"]',
       },
       {
         name: 'a repository named ..',
@@ -338,19 +365,16 @@ describe('POST /v1/tickets', function () {
       });
     });
 
-    it.each([Headers.X_REQUEST_ID, Headers.X_USER_ID])(
-      'should reject a missing %s with 400',
-      async function (header) {
-        const { [header]: _missing, ...rest } = headers;
+    it('should reject a missing x-request-id with 400', async function () {
+      const { [Headers.X_REQUEST_ID]: _missing, ...rest } = headers;
 
-        const { status, data: body } = await API.createTicket(ticketInput, rest);
+      const { status, data: body } = await API.createTicket(ticketInput, rest);
 
-        expect({ status, body }).toEqual({
-          status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `["headers should have required property '${header}'"]` },
-        });
-      },
-    );
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description: `["headers should have required property 'x-request-id'"]` },
+      });
+    });
   });
 });
 

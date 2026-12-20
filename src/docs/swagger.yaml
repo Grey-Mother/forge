@@ -17,7 +17,7 @@ info:
 
     Every ticket, pipeline, gate and artifact request needs an `X-Request-Id` header, which is used to follow
     the request in the logs. Ticket, pipeline and artifact requests and a gate decision also need `X-User-Id`,
-    the user who makes the request: any non-empty string; an agent sends `*`. Reading a gate needs no
+    the user who makes the request: any non-empty string; an agent sends `*`. Submitting a ticket works without it. Reading a gate needs no
     `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too,
     and take no `X-User-Id`. The GitHub hook uses `X-GitHub-Delivery` as its request id and is
     checked by its signature.
@@ -159,8 +159,9 @@ paths:
       summary: Submit a ticket
       description: >-
         Saves the ticket at intake, then starts its pipeline. A ticket is saved or not saved at all;
-        there are no drafts. The saved ticket is in_progress at plan (build for R0) with one requested
-        run, and station.requested is published for that run after the commit. A failed publish still
+        there are no drafts. It needs neither `repositories` nor a user: the plan run names the
+        repositories. The saved ticket is in_progress at plan (build for R0 with `repositories`)
+        with one requested run, and station.requested is published for that run after the commit. A failed publish still
         answers 201: the run stays requested until the timeout sweep fails and retries it. With
         `status` ready the ticket is saved to the backlog instead: ready at intake, with no run and
         nothing published, until `PATCH /v1/tickets/{id}` with `status` in_progress starts it. A
@@ -169,7 +170,7 @@ paths:
         - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
-        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/OptionalUserId'
       requestBody:
         required: true
         content:
@@ -229,7 +230,7 @@ paths:
           station, by the pipeline or by this request, lands at the top of its new column, unless
           this request also sends `rank`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan,
-          or build for R0, with one requested run, as after `POST /v1/tickets`.
+          or build for R0 with `repositories`, with one requested run, as after `POST /v1/tickets`.
         - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
           as rejected, decided by `X-User-Id`; the open run ends as failed with reason `cancelled`,
           so a late report from its pod changes nothing; after the commit forge closes the
@@ -447,7 +448,9 @@ paths:
         and a succeeded build run without pull requests it may take (see RunReport) with reason
         `invalid code output`; either
         keeps its output and is retried like any failed run. A succeeded plan, build or review run may
-        raise the ticket's risk (`result.risk`), never lower it. The `error` of a run that did not succeed is stored as its reason,
+        raise the ticket's risk (`result.risk`), never lower it. The `result.repos` with `access: write`
+        of a succeeded plan run replace the ticket's `repositories`; a plan that names none, or a
+        list forge cannot read, changes nothing. The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
@@ -795,6 +798,16 @@ components:
         minLength: 1
         maxLength: 200
       description: The user who makes the request
+
+    OptionalUserId:
+      in: header
+      name: X-User-Id
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+      description: The user who makes the request; without it the ticket's `user_id` is `anonymous`
 
     GitHubDelivery:
       in: header
@@ -1350,7 +1363,6 @@ components:
         - title
         - description
         - origin
-        - repositories
         - dod
       properties:
         title:
@@ -1371,7 +1383,9 @@ components:
           $ref: '#/components/schemas/RiskInput'
         repositories:
           type: array
-          minItems: 1
+          description: >-
+            Optional. A succeeded plan run puts those its plan changes in their place. Without any,
+            an R0 ticket is planned too.
           items:
             type: string
             description: owner/name on GitHub; a name of . or .. is refused
@@ -1561,6 +1575,9 @@ components:
             person lowers it with a reason (`PATCH /v1/tickets/{id}`).
         repositories:
           type: array
+          description: >-
+            The repositories the build run may open pull requests in. A succeeded plan run that
+            names any to change replaces them.
           items:
             type: string
           example: [Grey-Mother/forge]
@@ -2126,8 +2143,9 @@ components:
         # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
           description: >-
-            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests` and `risk`; the
-            rest belongs to the agent.
+            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests` and `risk`, and
+            reads a plan's `repos`, a list of `{ repo, access }`: those with `access: write` become
+            the ticket's `repositories`, except a `repo` that is not owner/name, which is left out. The rest belongs to the agent.
           properties:
             artifacts:
               type: array
