@@ -98,9 +98,9 @@ const env = cleanEnv(process.env, {
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
   // NOTE: optional: unset, a month's spend has no limit
-  BUDGET_MONTHLY_USD: usd({ default: EnvDefaults.BUDGET_MONTHLY_USD }),
+  BUDGET_MONTHLY_USD: usd({ default: undefined }),
   // NOTE: optional: unset, a ticket's spend has no limit
-  BUDGET_TICKET_CAP_USD: usd({ default: EnvDefaults.BUDGET_TICKET_CAP_USD }),
+  BUDGET_TICKET_CAP_USD: usd({ default: undefined }),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
 });

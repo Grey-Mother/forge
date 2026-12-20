@@ -82,9 +82,6 @@ export const EnvDefaults = {
   RUN_RUNNING_TIMEOUT: 3_600_000,
   RUN_MERGE_TIMEOUT: 300_000,
   GITHUB_API_URL: 'https://api.github.com',
-  // NOTE: unset, so there is no limit
-  BUDGET_MONTHLY_USD: undefined,
-  BUDGET_TICKET_CAP_USD: undefined,
 };
 
 // NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
