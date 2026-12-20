@@ -1206,12 +1206,8 @@ export class TicketsService {
 
         return checked;
       }
-      case 'plan': {
-        const checked: Types.CheckedReport = this.checkPlan(report, log);
-
-        return checked;
-      }
       case 'intake':
+      case 'plan':
       case 'deploy':
         return { report };
       default: {
@@ -1220,49 +1216,6 @@ export class TicketsService {
         return unhandled;
       }
     }
-  }
-
-  // NOTE: never fails the run: a plan that names no repository to change leaves the ticket's as they are
-  private checkPlan(report: Types.RunReport, log: object): Types.CheckedReport {
-    const parsed: ZodSafeParseResult<Types.PlanOutput> = Types.planOutputSchema.safeParse(
-      report.output,
-    );
-
-    if (!parsed.success) {
-      const issues: object[] = parsed.error.issues.slice(0, Constants.Tickets.MAX_LOGGED_ISSUES);
-      const details: object = { ...log, issues };
-
-      logger.warn(details, 'Could not read the repositories of a succeeded plan run');
-
-      return { report };
-    }
-
-    const { repos }: Types.PlanOutput['result'] = parsed.data.result;
-    const repositories: string[] = repos
-      .filter((r) => this.isWrite(r) && this.isRepoName(r))
-      .map(({ repo }) => repo);
-
-    if (isEmpty(repositories)) {
-      logger.warn(log, 'A succeeded plan run named no valid repository to change');
-
-      return { report };
-    }
-
-    const checked: Types.CheckedReport = { report, repositories };
-
-    return checked;
-  }
-
-  private isWrite({ access }: Types.PlanOutput['result']['repos'][number]): boolean {
-    const write: boolean = access === 'write';
-
-    return write;
-  }
-
-  private isRepoName({ repo }: Types.PlanOutput['result']['repos'][number]): boolean {
-    const valid: boolean = Constants.GitHub.REPO_NAME.test(repo);
-
-    return valid;
   }
 
   private async checkCode(

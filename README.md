@@ -73,8 +73,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   With `status: ready` it is saved to the backlog instead: `ready` at `intake`, with no run, until
   `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
 - **Repositories:** the ones a build run may open pull requests in. The plan run names them: when it
-  succeeds, its `result.repositories`, or without it the `result.repos` with `access: write`, replace
-  the ticket's `repositories`, before the ticket moves. A plan that names none leaves them as they are. A ticket without any is always
+  succeeds, its `result.repositories` replace the ticket's `repositories`, before the ticket moves. A plan that names none leaves them as they are. A ticket without any is always
   planned, on `R0` too, since nothing else can name them. `R0` has no approval gates, so such a ticket
   can go from submit to merge with no person involved, in repositories only the plan chose.
 - **Created by:** `user_id` is who created the ticket. It comes from the `X-User-Id` header, not from
