@@ -81,8 +81,15 @@ describe('TicketsPullRequests', function () {
 
   describe('When merging', function () {
     it('should squash-merge each pull request with its title and record it merged', async function () {
-      const forge: PullRequestRow = buildPullRequest({ repo: 'grey-mother/forge', number: 7 });
-      const agent: PullRequestRow = buildPullRequest({ repo: 'grey-mother/agent', number: 3 });
+      const forge: PullRequestRow = buildPullRequest({
+        repository: 'grey-mother/forge',
+        number: 7,
+      });
+
+      const agent: PullRequestRow = buildPullRequest({
+        repository: 'grey-mother/agent',
+        number: 3,
+      });
 
       lists(forge, agent);
       github.setPull('grey-mother/forge', 7, { title: 'feat: remove the flag' });
@@ -118,16 +125,16 @@ describe('TicketsPullRequests', function () {
       const pull: PullRequestRow = buildPullRequest();
 
       lists(pull);
-      github.setPull(pull.repo, pull.number, { draft: true });
+      github.setPull(pull.repository, pull.number, { draft: true });
 
       await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
       expect(github.requests.slice(-2).map(({ method, path }) => `${method} ${path}`)).toEqual([
         'POST /graphql',
-        `PUT /repos/${pull.repo}/pulls/${pull.number}/merge`,
+        `PUT /repos/${pull.repository}/pulls/${pull.number}/merge`,
       ]);
 
-      expect(github.getPullState(pull.repo, pull.number)).toMatchObject({
+      expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
         draft: false,
         merged: true,
       });
@@ -146,11 +153,11 @@ describe('TicketsPullRequests', function () {
       const pull: PullRequestRow = buildPullRequest();
 
       lists(pull);
-      github.setPull(pull.repo, pull.number, { merged: true });
+      github.setPull(pull.repository, pull.number, { merged: true });
 
       await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
-      expect(github.requestsTo('PUT', pull.repo, pull.number, '/merge')).toEqual([]);
+      expect(github.requestsTo('PUT', pull.repository, pull.number, '/merge')).toEqual([]);
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(pull.id);
     });
 
@@ -158,7 +165,7 @@ describe('TicketsPullRequests', function () {
       const pull: PullRequestRow = buildPullRequest();
 
       lists(pull);
-      github.setPull(pull.repo, pull.number, {
+      github.setPull(pull.repository, pull.number, {
         failMerge: { status: 405, message: 'Base branch was modified' },
         mergedAnyway: true,
       });
@@ -170,11 +177,18 @@ describe('TicketsPullRequests', function () {
     });
 
     it("should keep GitHub's error on a pull request that failed, and still merge the others", async function () {
-      const failing: PullRequestRow = buildPullRequest({ repo: 'grey-mother/forge', number: 7 });
-      const merging: PullRequestRow = buildPullRequest({ repo: 'grey-mother/agent', number: 3 });
+      const failing: PullRequestRow = buildPullRequest({
+        repository: 'grey-mother/forge',
+        number: 7,
+      });
+
+      const merging: PullRequestRow = buildPullRequest({
+        repository: 'grey-mother/agent',
+        number: 3,
+      });
 
       lists(failing, merging);
-      github.setPull(failing.repo, failing.number, {
+      github.setPull(failing.repository, failing.number, {
         failMerge: { status: 405, message: 'Required status check "ci" is expected.' },
       });
 
@@ -189,7 +203,7 @@ describe('TicketsPullRequests', function () {
       expect(logger.warn).toHaveBeenCalledWith(
         {
           ...log,
-          repo: failing.repo,
+          repo: failing.repository,
           number: failing.number,
           error: 'Required status check "ci" is expected.',
         },
@@ -213,24 +227,27 @@ describe('TicketsPullRequests', function () {
     ])(
       'should refuse to merge a pull request $name and keep why',
       async function ({ remote, error }) {
-        const pull: PullRequestRow = buildPullRequest({ repo: 'grey-mother/forge', number: 7 });
+        const pull: PullRequestRow = buildPullRequest({
+          repository: 'grey-mother/forge',
+          number: 7,
+        });
 
         lists(pull);
-        github.setPull(pull.repo, pull.number, remote);
+        github.setPull(pull.repository, pull.number, remote);
 
         await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
 
-        expect(github.requestsTo('PUT', pull.repo, pull.number, '/merge')).toEqual([]);
+        expect(github.requestsTo('PUT', pull.repository, pull.number, '/merge')).toEqual([]);
         expect(model.setMerged).not.toHaveBeenCalled();
         expect(model.setMergeError).toHaveBeenCalledExactlyOnceWith(pull.id, error);
       },
     );
 
     it("should merge a pull request of the App's bot and of the base repo, in any letters", async function () {
-      const pull: PullRequestRow = buildPullRequest({ repo: 'grey-mother/forge', number: 7 });
+      const pull: PullRequestRow = buildPullRequest({ repository: 'grey-mother/forge', number: 7 });
 
       lists(pull);
-      github.setPull(pull.repo, pull.number, {
+      github.setPull(pull.repository, pull.number, {
         author: BOT_LOGIN.toUpperCase(),
         headRepo: 'Grey-Mother/Forge',
       });
@@ -248,8 +265,8 @@ describe('TicketsPullRequests', function () {
 
       await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
-      expect(github.requestsTo('PUT', merged.repo, 7, '/merge')).toEqual([]);
-      expect(github.requestsTo('PUT', failed.repo, 8, '/merge')).toHaveLength(1);
+      expect(github.requestsTo('PUT', merged.repository, 7, '/merge')).toEqual([]);
+      expect(github.requestsTo('PUT', failed.repository, 8, '/merge')).toHaveLength(1);
       // NOTE: setMerged clears merge_error with merged
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(failed.id);
     });
@@ -264,11 +281,11 @@ describe('TicketsPullRequests', function () {
 
       await pullRequests.close(log, ticketId);
 
-      expect(github.requestsTo('PATCH', open.repo, 7)).toEqual([
+      expect(github.requestsTo('PATCH', open.repository, 7)).toEqual([
         expect.objectContaining({ body: { state: 'closed' } }),
       ]);
 
-      expect(github.requestsTo('PATCH', merged.repo, 8)).toEqual([]);
+      expect(github.requestsTo('PATCH', merged.repository, 8)).toEqual([]);
     });
 
     it.each([
@@ -278,11 +295,11 @@ describe('TicketsPullRequests', function () {
       const pull: PullRequestRow = buildPullRequest({ number: 7 });
 
       lists(pull);
-      github.setPull(pull.repo, pull.number, remote);
+      github.setPull(pull.repository, pull.number, remote);
 
       await pullRequests.close(log, ticketId);
 
-      const updates: FakeRequest[] = github.requestsTo('PATCH', pull.repo, 7);
+      const updates: FakeRequest[] = github.requestsTo('PATCH', pull.repository, 7);
 
       expect(updates).toEqual([]);
     });
@@ -292,13 +309,19 @@ describe('TicketsPullRequests', function () {
       const closing: PullRequestRow = buildPullRequest({ number: 8 });
 
       lists(failing, closing);
-      github.setPull(failing.repo, failing.number, { failClose: true });
+      github.setPull(failing.repository, failing.number, { failClose: true });
 
       await expect(pullRequests.close(log, ticketId)).resolves.toBeUndefined();
 
-      expect(github.getPullState(closing.repo, closing.number).state).toBe('closed');
+      expect(github.getPullState(closing.repository, closing.number).state).toBe('closed');
       expect(logger.warn).toHaveBeenCalledWith(
-        { ...log, repo: failing.repo, number: 7, url: failing.url, error: 'Server Error' },
+        {
+          ...log,
+          repo: failing.repository,
+          number: 7,
+          url: failing.url,
+          error: 'Server Error',
+        },
         'Failed to close a pull request',
       );
     });

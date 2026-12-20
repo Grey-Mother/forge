@@ -1,3 +1,4 @@
+import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
@@ -32,16 +33,16 @@ const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
     branch: 'agent/code-1',
+    unpublished: [],
     pull_requests: [
       {
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         number: 87,
         url: 'https://github.com/Grey-Mother/forge/pull/87',
       },
     ],
-    unpublished: [],
   },
-  review: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
+  review: { reviews: [{ repository: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
 };
 
 // NOTE: fails at load, so a stale .env is named instead of every budget test failing on NaN
@@ -85,6 +86,24 @@ export async function getPipeline(): Promise<Pipeline> {
   return pipeline;
 }
 
+function isPlan({ type }: ArtifactSummary): boolean {
+  const plan: boolean = type === 'plan';
+
+  return plan;
+}
+
+// NOTE: the content of the ticket's latest plan, the last one attached; empty without one
+export async function getPlanContent(ticket: Types.Ticket): Promise<string> {
+  const latest: ArtifactSummary | undefined = ticket.artifacts.findLast(isPlan);
+
+  if (!latest) return '';
+
+  const { data: plan }: AxiosResponse<Artifact> = await API.getArtifactById(latest.id, headers());
+  const content: string = plan.content;
+
+  return content;
+}
+
 // NOTE: what a run of this station gets for this ticket from the loaded pipeline, after these decisions asked for changes
 export async function getInstructions(
   key: StationKey,
@@ -92,7 +111,14 @@ export async function getInstructions(
   decisions: Types.Gate[] = [],
 ): Promise<Types.RunInstructions> {
   const pipeline: Pipeline = await getPipeline();
-  const instructions: Types.RunInstructions = buildInstructions(pipeline, key, ticket, decisions);
+  const plan: string = await getPlanContent(ticket);
+  const instructions: Types.RunInstructions = buildInstructions(
+    pipeline,
+    key,
+    ticket,
+    decisions,
+    plan,
+  );
 
   return instructions;
 }
@@ -115,6 +141,14 @@ export async function createTicket(
   return ticket;
 }
 
+// NOTE: an R0 ticket whose plan succeeded, with its build run requested: its stations are [plan, build]
+export async function atBuild(): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R0');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+
+  return planned;
+}
+
 // NOTE: a ticket saved to the backlog: ready at intake, with no run
 export async function createBacklogTicket(
   level: Types.RiskLevel,
@@ -133,23 +167,23 @@ export async function getTicket(id: string): Promise<Types.Ticket> {
 
 // NOTE: a pull request a build run opened, as the hook and GitHub name it
 export interface PullRequestRef {
-  repo: string;
+  repository: string;
   number: number;
 }
 
 // NOTE: a pull request no other test reports, so its row and GitHub calls are the test's own
-export function newPullRequest(repo: string = 'Grey-Mother/forge'): PullRequestRef {
-  const pull: PullRequestRef = { repo, number: randomInt(1, 2_000_000_000) };
+export function newPullRequest(repository: string = 'Grey-Mother/forge'): PullRequestRef {
+  const pull: PullRequestRef = { repository, number: randomInt(1, 2_000_000_000) };
 
   return pull;
 }
 
 // NOTE: a build run's result that opened these pull requests
 export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
-  const pullRequests: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
-    repo,
+  const pullRequests: Record<string, unknown>[] = pulls.map(({ repository, number }) => ({
+    repository,
     number,
-    url: `https://github.com/${repo}/pull/${number}`,
+    url: `https://github.com/${repository}/pull/${number}`,
   }));
 
   const result: Record<string, unknown> = { ...results.code, pull_requests: pullRequests };
@@ -157,15 +191,15 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   return result;
 }
 
-// NOTE: a pull request as the ticket shows it, by its repo lower-cased
+// NOTE: a pull request as the ticket shows it, by its repository lower-cased
 export function shownPullRequestOf(
-  { repo, number }: PullRequestRef,
+  { repository, number }: PullRequestRef,
   merge: Pick<Types.TicketPullRequest, 'merged' | 'merge_error'> = {},
 ): Types.TicketPullRequest {
   const shown: Types.TicketPullRequest = {
-    repo: repo.toLowerCase(),
+    repository: repository.toLowerCase(),
     number,
-    url: `https://github.com/${repo}/pull/${number}`,
+    url: `https://github.com/${repository}/pull/${number}`,
     ...merge,
   };
 
@@ -174,8 +208,8 @@ export function shownPullRequestOf(
 
 // NOTE: a review run's result that approves each of these pull requests
 export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
-  const reviews: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
-    repo,
+  const reviews: Record<string, unknown>[] = pulls.map(({ repository, number }) => ({
+    repository,
     number,
     verdict: 'approve',
   }));
@@ -300,7 +334,7 @@ export async function atCodeReview(
 
 // NOTE: an R0 ticket whose build opened these pull requests, with its review run still open
 export async function inReview(pulls: PullRequestRef[]): Promise<Types.Ticket> {
-  const created: Types.Ticket = await createTicket('R0');
+  const created: Types.Ticket = await atBuild();
   const reviewing: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
   return reviewing;
@@ -312,10 +346,10 @@ export async function mergeFailed(
   failing: PullRequestRef,
 ): Promise<Types.Ticket> {
   const pulls: PullRequestRef[] = [merged, failing];
-  const created: Types.Ticket = await createTicket('R0');
+  const created: Types.Ticket = await atBuild();
   const built: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
 
-  githubFake.setPull(failing.repo, failing.number, {
+  githubFake.setPull(failing.repository, failing.number, {
     failMerge: { status: HttpStatusCodes.METHOD_NOT_ALLOWED, message: 'Required status check' },
   });
 
@@ -386,6 +420,40 @@ export function decidedGateOf(
   return decided;
 }
 
+function isOpenGate({ status }: Types.Gate): boolean {
+  const open: boolean = status === 'open';
+
+  return open;
+}
+
+// NOTE: the ticket's whole list of gates once a person decided its open one
+export function gatesAfter({ gates }: Types.Ticket, status: Types.GateDecision): Types.Gate[] {
+  const decision: Pick<Types.Gate, 'status' | 'decided_by' | 'decided' | 'modified'> = {
+    status,
+    decided_by: expect.any(String),
+    decided: expect.any(String),
+    modified: expect.any(String),
+  };
+
+  const decided: Types.Gate[] = gates.map((gate): Types.Gate =>
+    isOpenGate(gate) ? { ...gate, ...decision } : gate,
+  );
+
+  return decided;
+}
+
+// NOTE: a ticket as the list answers it
+export function summaryOf(ticket: Types.Ticket): Types.TicketSummary {
+  const {
+    stations: _stations,
+    gates: _gates,
+    artifacts: _artifacts,
+    ...summary
+  }: Types.Ticket = ticket;
+
+  return summary;
+}
+
 // NOTE: a backlog ticket as a start answers it: in progress with one requested run, at the top
 export function startedOf(ticket: Types.Ticket, station: Types.AgentStation): Types.Ticket {
   const started: Types.Ticket = {
@@ -417,6 +485,7 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
     ...rest,
     status: 'cancelled',
     stations,
+    gates: gatesAfter(before, 'rejected'),
     modified: expect.any(String),
   };
 
@@ -425,8 +494,8 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
 
 // NOTE: an R0 ticket a person cancelled while its build was running; its build run ended cancelled
 export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
-  const ticket: Types.Ticket = await createTicket('R0');
-  const [run]: Types.StationRecord[] = ticket.stations;
+  const ticket: Types.Ticket = await atBuild();
+  const [, run]: Types.StationRecord[] = ticket.stations;
   const sent: Record<string, string> = headers();
 
   await API.reportRun(ticket.id, run.id, { status: 'running' });

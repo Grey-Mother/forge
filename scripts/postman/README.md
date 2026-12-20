@@ -33,16 +33,16 @@ Run it with no forge controller listening on Kafka, or a real pod reports the ru
 | `repository`            | `Grey-Mother/forge-sandbox` | The ticket's repository and its fake pull request's               |
 | `github_webhook_secret` | `local-webhook-secret`      | Signs the GitHub hook; must equal forge's `GITHUB_WEBHOOK_SECRET` |
 
-The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `task_json` (the run's task), `artifact_id`, `pr_number` and `delivery_id` itself. **0. Setup → Pipeline: get** reads `GET /v1/pipeline` and keeps its `config` and `version` as `pipeline_config` and `pipeline_version`: every ticket read then checks the ticket's `pipeline` is `{ id, config, version }` with those values (and no `pipeline_id`, `config_version` or `pipeline_source`). **0. Setup → Budget: get** reads `GET /v1/budget`, the month's spend as the runner controller reads it. After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
+The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `artifact_id`, `pr_number` and `delivery_id` itself. **0. Setup → Pipeline: get** reads `GET /v1/pipeline` and keeps its `config` and `version` as `pipeline_config` and `pipeline_version`: every ticket read then checks the ticket's `pipeline` is `{ id, config, version }` with those values (and no `pipeline_id`, `config_version` or `pipeline_source`). **0. Setup → Budget: get** reads `GET /v1/budget`, the month's spend as the runner controller reads it. After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
 
 ## What the pod sends
 
 The run folders send what the agent pod sends ([Grey-Mother/agent](https://github.com/Grey-Mother/agent), `src/engine/forge-api.ts`), in its order:
 
-1. **prepare:** `GET /v1/tickets/{id}` as user `*`, for the ticket's artifacts.
-2. **get instructions:** `GET .../runs/{run_id}/instructions`. The collection keeps its `task` for the report. Its tests check the answer: a `system_prompt` and a `task`, a `model` only when the pipeline sets one, and no `context` yet; one `<worker>` block holding its brief (`## Your place in this run`); no placeholder of the run or of a block left in the system prompt (forge sends it finished). The console logs a summary such as `GM-12 plan run: worker + 1 check, 1 advisor, 0 skills`, and the response's **Visualize** tab shows the task and the system prompt.
+1. **check the open run:** `GET /v1/tickets/{id}`, to check the ticket has an open run of the station.
+2. **get instructions:** `GET .../runs/{run_id}/instructions`. Its tests check the answer: a `context`, a `system_prompt` and a `task`, and a `model` only when the pipeline sets one; one `<worker>` block holding its brief (`## Your place in this run`); no placeholder of the run or of a block left in the system prompt (forge sends it finished). The console logs a summary such as `GM-12 plan run: worker + 1 check, 1 advisor, 0 skills`, and the response's **Visualize** tab shows the task and the system prompt. The context is checked per station: a plan run's is the ticket alone (`id`, `key`, ...); a build run's task carries the plan's content under `## Plan`, and its `context.ticket.artifacts` lists the plan by `id`, `type` and `name`, without content; a review run's `context.ticket.pull_requests` has the build's pull request, and its task has no plan.
 3. **report running:** `PATCH .../runs/{run_id}` with `{"status": "running"}`.
-4. **report the end:** `PATCH .../runs/{run_id}` with the whole output document (`version`, `run_id`, `ticket_id`, `agent_type`, `status`, `error`, `task`, `summary`, `result`, `usage`, `started_at`, `finished_at`), and each agent type's `result` as the agent's `docs/output.md` shows it. A succeeded plan also reports its plan as a Claude artifact in `result.artifacts` (`type: plan`, a `https://claude.ai/artifact/...` url); forge saves it and attaches it to the ticket.
+4. **report the end:** `PATCH .../runs/{run_id}` with the contract only (`RunReport`): `status`, `error` when it did not succeed, `result` when forge reads it, and `usage`. `result` holds only what forge checks: a plan's `artifacts` (the id of the plan artifact it created with `POST /v1/artifacts`, which forge attaches to the ticket), a build's `pull_requests` (each with `repository`, `number` and `url`), a review's `reviews` (each with `repository`, `number` and `verdict`).
 
 Every request sends a new `X-Request-Id` (`{{$guid}}`), except the GitHub hook requests, whose request id is `X-GitHub-Delivery` as on GitHub. No body carries a `null`: a field with no value is left out.
 
@@ -50,25 +50,25 @@ Every request sends a new `X-Request-Id` (`{{$guid}}`), except the GitHub hook r
 
 The first folder, **Ticket to done (run this folder)**, takes a new ticket all the way to done. Right-click it, choose **Run folder** and keep the order. Its first step reads the pipeline, as **0. Setup → Pipeline: get** does. It follows the environment's `risk` and skips the steps that risk does not take, so the same folder works for R0 to R3.
 
-After each move a **Ticket: get** step reads the ticket by id, so you can open it at every stage, and checks where it is (`waiting at plan, gate plan_approval`, `in_progress at review`, …), so the run report reads as the ticket's journey. After the plan, **Plan artifact: get by id** reads the plan's Claude artifact, and the next ticket read checks the ticket shows that same artifact. After build, the ticket read checks it shows the pull request. The last step checks the ticket is done at deploy, with no gate, its pull request merged, every run succeeded and, except at R0, its plan attached as a Claude artifact.
+After each move a **Ticket: get** step reads the ticket by id, so you can open it at every stage, and checks where it is (`waiting at plan, gate plan_approval`, `in_progress at review`, …), so the run report reads as the ticket's journey. After the plan, **Plan artifact: get by id** reads the plan artifact with its content, and the next ticket read checks the ticket shows that same artifact, without its content. After build, the ticket read checks it shows the pull request. The last step checks the ticket is done at deploy, with no gate, its pull request merged, every run succeeded and its plan artifact attached.
 
 The other folders are the same steps one by one, plus the moves off the happy path.
 
 ## Paths
 
-| Risk    | Path                                                                                                                                                                              |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R0      | build → review → forge merges; no plan, no gates. Locally the pull request is fake, so the merge fails and a code_review gate opens; the GitHub merge request finishes the ticket |
-| R1      | plan → build → review → code_review gate                                                                                                                                          |
-| R2 / R3 | plan → plan_approval gate → build → review → code_review gate                                                                                                                     |
+| Risk    | Path                                                                                                                                                                            |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R0      | plan → build → review → forge merges; no gates. Locally the pull request is fake, so the merge fails and a code_review gate opens; the GitHub merge request finishes the ticket |
+| R1      | plan → build → review → code_review gate                                                                                                                                        |
+| R2 / R3 | plan → plan_approval gate → build → review → code_review gate                                                                                                                   |
 
-Happy path for R2: **1. Submit** → **2. Plan run** (prepare, instructions, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (prepare, instructions, running, succeeded) → **5. Review run** (prepare, instructions, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
+Happy path for R2: **1. Submit** → **2. Plan run** (check the open run, instructions, running, succeeded) → **3. Plan gate: approve** → **4. Build run** (check the open run, instructions, running, succeeded) → **5. Review run** (check the open run, instructions, running, approve) → **7. GitHub: Pull request merged**. The ticket is done at deploy.
 
 Other moves to try:
 
 - **3. Plan gate: request changes** asks for plan again, with the comment in its task. **Reject** cancels the ticket.
 - **Incomplete reports**, as the agents send them: a plan that changes no repository, a build run with unpublished commits, a review missing on GitHub. The first retries the station; the second leaves the ticket waiting with no gate.
-- **Build: report failed after opening a pull request** carries the pull request, as a run that timed out does.
+- **Build: report failed after opening a pull request** sends only its `error` and `usage`: forge reads no `result` of a run that did not succeed, so the pull request it opened is not recorded.
 - **5. Review: report request_changes** leaves the ticket waiting with no gate.
 - **6. Code gate: approve** makes forge merge on GitHub. The pull request is fake, so the merge fails and a new code_review gate opens. Use **7. GitHub** to finish the ticket instead. **Request changes** starts a fix build, with the comment in its task. **Reject** cancels it and closes the pull requests.
 - **7. GitHub** also sends the events the agents' work causes: pull request opened, review submitted, synchronize (a fix pushed) and closed without merge. Forge answers 200 and changes nothing. **Pull request merged, redelivered** sends the merge's delivery again, which changes nothing either.

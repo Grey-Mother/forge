@@ -1,19 +1,27 @@
-import { CreateArtifactInput, CountedArtifact, ArtifactFilters } from './artifacts.types';
-import { DeletedArtifact, ArtifactUrlSet, ArtifactPage } from './artifacts.types';
+import {
+  CreateArtifactInput,
+  UpdateArtifactInput,
+  ArtifactSummaryRow,
+  ArtifactFilters,
+  ArtifactSummary,
+  CountedArtifact,
+  DeletedArtifact,
+  ArtifactPage,
+  Artifact,
+} from './artifacts.types';
+import { artifactSummaryColumns } from '../../integrations/postgres/postgres.definitions';
 import { artifacts } from '../../integrations/postgres/postgres.definitions';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { inArray, desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
+import { toArtifactSummary, toArtifact } from '../../helpers/utils';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
-import { toArtifact } from '../../helpers/utils';
 import { PgColumn } from 'drizzle-orm/pg-core';
-import { Artifact } from './artifacts.types';
 import { randomUUID } from 'crypto';
 
 export class ArtifactsModel {
   constructor(private readonly db: Postgres) {}
 
-  // NOTE: a taken url throws the unique violation; the constraint decides, also in parallel creates
   async create(input: CreateArtifactInput, user_id: string): Promise<Artifact> {
     const id: string = randomUUID();
     const created: number = Date.now();
@@ -28,17 +36,18 @@ export class ArtifactsModel {
     return artifact;
   }
 
-  // NOTE: one statement, safe in a transaction; DO NOTHING returns no row, a no-op update returns and locks it
-  async createOrGet(input: CreateArtifactInput, user_id: string): Promise<Artifact> {
-    const id: string = randomUUID();
-    const created: number = Date.now();
-    const set: ArtifactUrlSet = { url: sql`excluded.url` };
+  // NOTE: undefined when no artifact has the id
+  async update(artifactId: string, input: UpdateArtifactInput): Promise<Artifact | undefined> {
+    const where: SQL = eq(artifacts.id, artifactId);
+    const modified: number = Date.now();
 
     const [row]: ArtifactRow[] = await this.db
-      .insert(artifacts)
-      .values({ id, ...input, user_id, created, modified: created })
-      .onConflictDoUpdate({ target: artifacts.url, set })
+      .update(artifacts)
+      .set({ ...input, modified })
+      .where(where)
       .returning();
+
+    if (!row) return undefined;
 
     const artifact: Artifact = toArtifact(row);
 
@@ -50,6 +59,20 @@ export class ArtifactsModel {
     const artifact: Artifact | undefined = await this.findOne(where);
 
     return artifact;
+  }
+
+  // NOTE: the artifacts of these ids that exist, without their content
+  async listSummariesByIds(artifactIds: string[]): Promise<ArtifactSummary[]> {
+    const where: SQL = inArray(artifacts.id, artifactIds);
+
+    const rows: ArtifactSummaryRow[] = await this.db
+      .select(artifactSummaryColumns)
+      .from(artifacts)
+      .where(where);
+
+    const summaries: ArtifactSummary[] = rows.map((row) => toArtifactSummary(row));
+
+    return summaries;
   }
 
   // NOTE: ties are ordered by id, so rows with the same timestamp keep a stable order between pages
@@ -64,14 +87,17 @@ export class ArtifactsModel {
     const byId: SQL = order(artifacts.id);
 
     const rows: CountedArtifact[] = await this.db
-      .select({ artifact: artifacts, total: sql<number>`count(*) over()`.mapWith(Number) })
+      .select({
+        artifact: artifactSummaryColumns,
+        total: sql<number>`count(*) over()`.mapWith(Number),
+      })
       .from(artifacts)
       .where(where)
       .orderBy(byColumn, byId)
       .limit(limit)
       .offset(offset);
 
-    const data: Artifact[] = rows.map(({ artifact }) => toArtifact(artifact));
+    const data: ArtifactSummary[] = rows.map(({ artifact }) => toArtifactSummary(artifact));
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(artifacts, where);
 

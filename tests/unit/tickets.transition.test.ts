@@ -9,6 +9,7 @@ import {
   RiskLevel,
   GateKind,
 } from '../../src/servers/tickets/tickets.types';
+import { Pipeline, PipelineRisk } from '../../src/servers/pipeline/pipeline.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
@@ -16,7 +17,6 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { Mock, vi } from 'vitest';
 
 // NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
@@ -105,10 +105,10 @@ describe('When moving a ticket through the pipeline', function () {
 
     it.each<Row>([
       ...RISKS.map((risk) => ({
-        name: `${risk ?? 'no risk'} goes to ${risk === 'R0' ? 'build' : 'plan'}`,
+        name: `${risk ?? 'no risk'} goes to plan`,
         state: intake(risk),
         input: { type: 'created' } as const,
-        expected: requested(intake(risk), risk === 'R0' ? 'build' : 'plan'),
+        expected: requested(intake(risk), 'plan'),
       })),
       {
         name: 'a ticket already in progress is refused',
@@ -453,10 +453,10 @@ describe('When moving a ticket through the pipeline', function () {
 
   describe('When reading the state of a ticket', function () {
     it.each([
-      { risk: 'R0', pipeline: { skipPlan: true, planApproval: false, codeReview: false } },
-      { risk: 'R1', pipeline: { skipPlan: false, planApproval: false, codeReview: true } },
-      { risk: 'R2', pipeline: { skipPlan: false, planApproval: true, codeReview: true } },
-      { risk: 'R3', pipeline: { skipPlan: false, planApproval: true, codeReview: true } },
+      { risk: 'R0', pipeline: { planApproval: false, codeReview: false } },
+      { risk: 'R1', pipeline: { planApproval: false, codeReview: true } },
+      { risk: 'R2', pipeline: { planApproval: true, codeReview: true } },
+      { risk: 'R3', pipeline: { planApproval: true, codeReview: true } },
     ] as const)(
       "should carry what the ticket's copy turns on for $risk",
       function ({ risk, pipeline }) {
@@ -477,7 +477,7 @@ describe('When moving a ticket through the pipeline', function () {
       const expected: PipelineState = {
         status: 'in_progress',
         station: 'plan',
-        pipeline: { skipPlan: false, planApproval: true, codeReview: true },
+        pipeline: { planApproval: true, codeReview: true },
         maxAttempts: 2,
         overCap: false,
       };
@@ -490,7 +490,7 @@ describe('When moving a ticket through the pipeline', function () {
         defaults: { max_attempts: 4, max_rounds: 2 },
         risks: {
           R0: { gates: [] },
-          R1: { skip: ['plan'], gates: ['plan_approval'] },
+          R1: { gates: ['plan_approval'] },
           R2: { gates: [] },
           R3: { gates: [] },
         },
@@ -500,7 +500,7 @@ describe('When moving a ticket through the pipeline', function () {
         status: 'in_progress',
         station: 'build',
         risk: 'R1',
-        pipeline: { skipPlan: true, planApproval: true, codeReview: false },
+        pipeline: { planApproval: true, codeReview: false },
         maxAttempts: 4,
         overCap: false,
       };
@@ -770,13 +770,15 @@ describe('When moving a ticket through the pipeline', function () {
   });
 
   describe("When the ticket's copy differs from the loaded pipeline", function () {
+    // NOTE: a copy stamped while R0 had skip: [plan]; cast, since the schema no longer has the key
+    const skipsPlan: PipelineRisk = { skip: ['plan'], gates: [] } as PipelineRisk;
     const copy: Pipeline = buildPipeline({
       defaults: { max_attempts: 1, max_rounds: 2 },
       risks: {
-        R0: { skip: ['plan'], gates: [] },
+        R0: skipsPlan,
         R1: { gates: ['plan_approval', 'code_review'] },
         R2: { gates: [] },
-        R3: { skip: ['plan'], gates: ['plan_approval', 'code_review'] },
+        R3: { gates: ['plan_approval', 'code_review'] },
       },
     });
 
@@ -812,10 +814,10 @@ describe('When moving a ticket through the pipeline', function () {
         expected: merging(own('review', 'R2')),
       },
       {
-        name: 'a new R3 ticket, whose copy skips plan, goes to build',
-        state: own('intake', 'R3', 'ready'),
+        name: 'a new R0 ticket whose copy still says skip: [plan] goes to plan',
+        state: own('intake', 'R0', 'ready'),
         input: { type: 'created' },
-        expected: requested(own('intake', 'R3', 'ready'), 'build'),
+        expected: requested(own('intake', 'R0', 'ready'), 'plan'),
       },
       {
         name: 'a first failed plan is not retried when the copy allows one attempt, and fails the ticket',

@@ -9,6 +9,7 @@ import {
   createTicket,
   openGateOf,
   getTicket,
+  atBuild,
   stateOf,
   succeed,
 } from '../utils/pipeline';
@@ -54,9 +55,9 @@ describe('Merging a ticket', function () {
   });
 
   it('should squash-merge an R0 ticket once its review approves, and finish it at deploy', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
-    const { title }: FakePullRequest = githubFake.getPullState(pull.repo, pull.number);
+    const { title }: FakePullRequest = githubFake.getPullState(pull.repository, pull.number);
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
     expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy' });
@@ -67,7 +68,7 @@ describe('Merging a ticket', function () {
   });
 
   it('should not merge an R0 run of two pull requests when its review approves only one', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
@@ -102,10 +103,10 @@ describe('Merging a ticket', function () {
   });
 
   it('should reopen code_review when a merge fails, and merge only the rest once a person approves it', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
 
-    githubFake.setPull(other.repo, other.number, {
+    githubFake.setPull(other.repository, other.number, {
       failMerge: { status: HttpStatusCodes.METHOD_NOT_ALLOWED, message: 'Required status check' },
     });
 
@@ -119,7 +120,7 @@ describe('Merging a ticket', function () {
       shownPullRequestOf(pull, { merged: expect.any(String) }),
     ]);
 
-    githubFake.setPull(other.repo, other.number, { failMerge: undefined });
+    githubFake.setPull(other.repository, other.number, { failMerge: undefined });
 
     await API.decideGate(gate.id, { status: 'approved' }, headers);
 
@@ -137,10 +138,10 @@ describe('Merging a ticket', function () {
   });
 
   it('should not merge an R0 pull request a person opened, and open code_review with why', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
 
-    githubFake.setPull(pull.repo, pull.number, { author: 'octocat' });
+    githubFake.setPull(pull.repository, pull.number, { author: 'octocat' });
 
     const refused: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
     const gate: OpenGate = openGateOf(refused);
@@ -166,8 +167,10 @@ describe('Merging a ticket', function () {
       headers,
     );
 
-    const closes: unknown[] = [pull, other].map(({ repo, number }) =>
-      githubFake.requestsTo('PATCH', repo.toLowerCase(), number).map(({ body: sent }) => sent),
+    const closes: unknown[] = [pull, other].map(({ repository, number }) =>
+      githubFake
+        .requestsTo('PATCH', repository.toLowerCase(), number)
+        .map(({ body: sent }) => sent),
     );
 
     expect({ status, body }).toEqual({
@@ -181,20 +184,20 @@ describe('Merging a ticket', function () {
     });
 
     expect(closes).toEqual([[], [{ state: 'closed' }]]);
-    expect(githubFake.getPullState(other.repo, other.number).state).toBe('closed');
+    expect(githubFake.getPullState(other.repository, other.number).state).toBe('closed');
   });
 
   it("should clear the merge error of a cancelled ticket's pull request that a new run reports", async function () {
-    githubFake.setPull(pull.repo, pull.number, { author: 'octocat' });
+    githubFake.setPull(pull.repository, pull.number, { author: 'octocat' });
 
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
     const refused: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
     const gate: OpenGate = openGateOf(refused);
 
     await API.decideGate(gate.id, { status: 'rejected' }, headers);
 
-    const next: Ticket = await createTicket('R0');
+    const next: Ticket = await atBuild();
     const taken: Ticket = await succeed(next, 'code', codeResultOf([pull]));
 
     expect(taken.pull_requests).toEqual([shownPullRequestOf(pull)]);
@@ -236,7 +239,7 @@ describe('Merging a ticket', function () {
   });
 
   it('should merge again, once, a ticket left waiting for its merge past RUN_MERGE_TIMEOUT', async function () {
-    const created: Ticket = await createTicket('R0');
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
     const reviewRun: StationRecord = built.stations[built.stations.length - 1];
 
@@ -258,13 +261,13 @@ describe('Merging a ticket', function () {
       [
         {
           merge_method: 'squash',
-          commit_title: githubFake.getPullState(pull.repo, pull.number).title,
+          commit_title: githubFake.getPullState(pull.repository, pull.number).title,
         },
       ],
       [
         {
           merge_method: 'squash',
-          commit_title: githubFake.getPullState(other.repo, other.number).title,
+          commit_title: githubFake.getPullState(other.repository, other.number).title,
         },
       ],
     ]);
@@ -297,8 +300,29 @@ describe('Raising risk from a run', function () {
     });
   });
 
-  it('should open code_review instead of merging when an R0 review reports R1', async function () {
+  it('should raise an R0 ticket to R1 when its plan changes a repository it was not sent with', async function () {
     const created: Ticket = await createTicket('R0');
+    const result: Record<string, unknown> = {
+      title: 'Remove the flag',
+      repositories: ['Grey-Mother/forge', 'Grey-Mother/forge-ui'],
+      plan_md: '## Goal',
+    };
+
+    const planned: Ticket = await succeed(created, 'plan', result);
+
+    expect({ ...stateOf(planned), risk: planned.risk }).toEqual({
+      status: 'in_progress',
+      station: 'build',
+      risk: {
+        level: 'R1',
+        reason:
+          'raised by forge: the plan changes Grey-Mother/forge-ui, which the ticket was not sent with',
+      },
+    });
+  });
+
+  it('should open code_review instead of merging when an R0 review reports R1', async function () {
+    const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));
     const result: Record<string, unknown> = {
       ...reviewResultOf([pull]),
@@ -315,7 +339,7 @@ describe('Raising risk from a run', function () {
       station: 'review',
       gate: { id: expect.any(String), kind: 'code_review', created: expect.any(String) },
       risk: { level: 'R1', reason: 'raised by the review agent: changes a public API' },
-      runs: ['build:succeeded', 'review:succeeded'],
+      runs: ['plan:succeeded', 'build:succeeded', 'review:succeeded'],
     });
 
     expect(githubFake.mergesOf(pull)).toEqual([]);

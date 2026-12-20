@@ -1,4 +1,5 @@
 import {
+  artifactSummaryColumns,
   webhookDeliveries,
   ticketArtifacts,
   ticketsKeySeq,
@@ -16,19 +17,22 @@ import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'driz
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { toArtifactSummary, isEmpty } from '../../helpers/utils';
+import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
-import { toArtifact, isEmpty } from '../../helpers/utils';
 import { Database, Runs } from '../../helpers/constants';
-import { Artifact } from '../artifacts/artifacts.types';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 
+// NOTE: the one status that makes a gate the ticket's open one, in SQL and in code alike
+const OPEN: GateRow['status'] = 'open';
+
 // NOTE: at most one per ticket: a gate opens only on waiting, and waiting ends at its decision
 function openGateOf(ticketId: string | typeof tickets.id): SQL | undefined {
-  const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open'));
+  const where: SQL | undefined = and(eq(gates.ticket_id, ticketId), eq(gates.status, OPEN));
 
   return where;
 }
@@ -208,7 +212,7 @@ export class TicketsModel {
     const { cost_cap_usd }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
-    const gate: GateRow | null = await this.getOpenGate(ticketId);
+    const gate: GateRow | null = this.openGateIn(await this.listGateRows(ticketId));
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate }),
       stations: runs,
@@ -248,9 +252,20 @@ export class TicketsModel {
     return pipeline;
   }
 
-  private async getOpenGate(ticketId: string): Promise<GateRow | null> {
-    const [row]: GateRow[] = await this.db.select().from(gates).where(openGateOf(ticketId));
-    const gate: GateRow | null = row ?? null;
+  // NOTE: open and decided, oldest first
+  private async listGateRows(ticketId: string): Promise<GateRow[]> {
+    const rows: GateRow[] = await this.db
+      .select()
+      .from(gates)
+      .where(eq(gates.ticket_id, ticketId))
+      .orderBy(asc(gates.created), asc(gates.id));
+
+    return rows;
+  }
+
+  // NOTE: how the ticket read and the locked read both find `gate`, so the two cannot disagree
+  private openGateIn(rows: GateRow[]): GateRow | null {
+    const gate: GateRow | null = rows.find(({ status }) => status === OPEN) ?? null;
 
     return gate;
   }
@@ -268,19 +283,19 @@ export class TicketsModel {
     return listed;
   }
 
-  // NOTE: the ticket's artifacts in the order they were attached; ties are ordered by artifact id
-  private async listArtifacts(ticketId: string): Promise<Artifact[]> {
+  // NOTE: the ticket's artifacts in the order they were attached, without their content; ties are ordered by artifact id
+  private async listArtifacts(ticketId: string): Promise<ArtifactSummary[]> {
     const on: SQL = eq(artifacts.id, ticketArtifacts.artifact_id);
     const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
 
     const rows: Types.JoinedArtifact[] = await this.db
-      .select({ artifact: artifacts })
+      .select({ artifact: artifactSummaryColumns })
       .from(ticketArtifacts)
       .innerJoin(artifacts, on)
       .where(where)
       .orderBy(ticketArtifacts.created, ticketArtifacts.artifact_id);
 
-    const attached: Artifact[] = rows.map(({ artifact }) => toArtifact(artifact));
+    const attached: ArtifactSummary[] = rows.map(({ artifact }) => toArtifactSummary(artifact));
 
     return attached;
   }
@@ -437,12 +452,14 @@ export class TicketsModel {
 
   // NOTE: the ticket with what other tables hold for it
   private async withRelations(row: Types.TicketColumns, runs: Types.Run[]): Promise<Types.Ticket> {
-    const gate: GateRow | null = await this.getOpenGate(row.id);
+    // NOTE: one read for both, so `gate` and `gates` cannot disagree
+    const gateRows: GateRow[] = await this.listGateRows(row.id);
+    const gate: GateRow | null = this.openGateIn(gateRows);
     const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
-    const attached: Artifact[] = await this.listArtifacts(row.id);
+    const attached: ArtifactSummary[] = await this.listArtifacts(row.id);
     const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
-    const ticket: Types.Ticket = this.toTicket(costed, runs, pulls, attached);
+    const ticket: Types.Ticket = this.toTicket(costed, runs, gateRows, pulls, attached);
 
     return ticket;
   }
@@ -675,7 +692,7 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
   }
 
-  // NOTE: those a succeeded plan run named, in place of the ticket's own
+  // NOTE: only TicketsService calls it, with the repositories a succeeded plan run reported
   async updateRepositories(ticketId: string, repositories: string[]): Promise<void> {
     await this.db
       .update(tickets)
@@ -683,7 +700,7 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
   }
 
-  // NOTE: one an earlier run reported moves to this run, so a report never fails on unique (repo, number)
+  // NOTE: one an earlier run reported moves to this run, so a report never fails on unique (repository, number)
   async upsertPullRequests(
     ticketId: string,
     runId: string,
@@ -691,11 +708,11 @@ export class TicketsModel {
   ): Promise<PullRequestRow[]> {
     const taken: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported);
     const now: number = Date.now();
-    const rows: NewPullRequestRow[] = reported.map(({ repo, number, url }) => ({
+    const rows: NewPullRequestRow[] = reported.map(({ repository, number, url }) => ({
       id: randomUUID(),
       ticket_id: ticketId,
       run_id: runId,
-      repo: repo.toLowerCase(),
+      repository: repository.toLowerCase(),
       number,
       url,
       created: now,
@@ -706,7 +723,7 @@ export class TicketsModel {
       .insert(pullRequests)
       .values(rows)
       .onConflictDoUpdate({
-        target: [pullRequests.repo, pullRequests.number],
+        target: [pullRequests.repository, pullRequests.number],
         // NOTE: an ended ticket's merge error is not the new run's; merged stays, it is GitHub's fact
         set: {
           ticket_id: ticketId,
@@ -737,7 +754,7 @@ export class TicketsModel {
     reported: Types.ReportedPullRequest[],
     where?: SQL,
   ): Promise<PullRequestRow[]> {
-    const repos: string[] = reported.map(({ repo }) => repo.toLowerCase());
+    const repos: string[] = reported.map(({ repository }) => repository.toLowerCase());
     const numbers: number[] = reported.map(({ number }) => number);
 
     const joined: Types.JoinedPullRequest[] = await this.db
@@ -746,7 +763,7 @@ export class TicketsModel {
       .innerJoin(tickets, eq(tickets.id, pullRequests.ticket_id))
       .where(
         and(
-          inArray(pullRequests.repo, repos),
+          inArray(pullRequests.repository, repos),
           inArray(pullRequests.number, numbers),
           ne(pullRequests.ticket_id, ticketId),
           where,
@@ -755,9 +772,12 @@ export class TicketsModel {
 
     const rows: PullRequestRow[] = joined.map(({ pull_requests }) => pull_requests);
 
-    // NOTE: the query matches every repo with every number; keep the pairs reported
+    // NOTE: the query matches every repository with every number; keep the pairs reported
     const held: PullRequestRow[] = rows.filter((row) =>
-      reported.some(({ repo, number }) => row.repo === repo.toLowerCase() && row.number === number),
+      reported.some(
+        ({ repository, number }) =>
+          row.repository === repository.toLowerCase() && row.number === number,
+      ),
     );
 
     return held;
@@ -770,7 +790,7 @@ export class TicketsModel {
     return rows;
   }
 
-  // NOTE: in one query, by repo then number. A fix run reports only what was unmerged, so one merged before it
+  // NOTE: in one query, by repository then number. A fix run reports only what was unmerged, so one merged before it
   // is kept; an unmerged one it did not report was replaced, and is dropped
   private async listPullRequestsOf(ticketIds: string[]): Promise<PullRequestRow[]> {
     if (isEmpty(ticketIds)) return [];
@@ -796,17 +816,19 @@ export class TicketsModel {
           or(isNotNull(pullRequests.merged), inArray(pullRequests.run_id, builds)),
         ),
       )
-      .orderBy(pullRequests.repo, pullRequests.number);
+      .orderBy(pullRequests.repository, pullRequests.number);
 
     return rows;
   }
 
-  // NOTE: repo is matched lower-cased, as it is stored
-  async getPullRequest(repo: string, number: number): Promise<PullRequestRow | undefined> {
+  // NOTE: repository is matched lower-cased, as it is stored
+  async getPullRequest(repository: string, number: number): Promise<PullRequestRow | undefined> {
     const [row]: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(and(eq(pullRequests.repo, repo.toLowerCase()), eq(pullRequests.number, number)));
+      .where(
+        and(eq(pullRequests.repository, repository.toLowerCase()), eq(pullRequests.number, number)),
+      );
 
     return row;
   }
@@ -1085,8 +1107,9 @@ export class TicketsModel {
   private toTicket(
     row: Types.CostedTicket,
     runs: Types.Run[],
+    gateRows: GateRow[],
     pulls: PullRequestRow[],
-    attached: Artifact[],
+    attached: ArtifactSummary[],
   ): Types.Ticket {
     const stationRecords: Types.StationRecord[] = runs.map((run) => this.toStationRecord(run));
     const summary: Types.TicketSummary = this.toSummary(row, pulls);
@@ -1094,6 +1117,7 @@ export class TicketsModel {
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
       stations: stationRecords,
+      gates: gateRows.map((gateRow) => this.toGate(gateRow)),
       artifacts: attached,
     });
 
@@ -1117,14 +1141,14 @@ export class TicketsModel {
   }
 
   private toTicketPullRequest({
-    repo,
+    repository,
     number,
     url,
     merged,
     merge_error,
   }: PullRequestRow): Types.TicketPullRequest {
     const pull: Types.TicketPullRequest = Types.ticketPullRequestSchema.parse({
-      repo,
+      repository,
       number,
       url,
       ...(merged && { merged: new Date(merged).toISOString() }),

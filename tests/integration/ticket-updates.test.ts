@@ -38,7 +38,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
   interface LateCase {
     name: string;
-    repo: string;
+    repository: string;
     remote: Partial<FakePullRequest>;
     // NOTE: another live ticket holds the pull request
     held: boolean;
@@ -68,7 +68,7 @@ describe('PATCH /v1/tickets/:id', function () {
   const updatesOfPull = (): (FakeBody | undefined)[] => {
     const requests: FakeRequest[] = githubFake.requestsTo(
       'PATCH',
-      pull.repo.toLowerCase(),
+      pull.repository.toLowerCase(),
       pull.number,
     );
     const updates: (FakeBody | undefined)[] = requests.map(({ body: sent }) => sent);
@@ -188,7 +188,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
     const starts: BacklogStart[] = [
       { name: 'requests plan', level: 'R1', station: 'plan', agent_type: 'plan' },
-      { name: 'requests build on R0', level: 'R0', station: 'build', agent_type: 'code' },
+      { name: 'requests plan on R0', level: 'R0', station: 'plan', agent_type: 'plan' },
     ];
 
     it.each(starts)(
@@ -293,9 +293,10 @@ describe('PATCH /v1/tickets/:id', function () {
       {
         name: 'a ticket whose build run is running',
         setup: async (): Promise<Types.Ticket> => {
-          const ticket: Types.Ticket = await Pipeline.createTicket('R0');
+          const ticket: Types.Ticket = await Pipeline.atBuild();
+          const [, build]: Types.StationRecord[] = ticket.stations;
 
-          await API.reportRun(ticket.id, ticket.stations[0].id, { status: 'running' });
+          await API.reportRun(ticket.id, build.id, { status: 'running' });
 
           return ticket;
         },
@@ -325,7 +326,7 @@ describe('PATCH /v1/tickets/:id', function () {
       {
         name: "a ticket at code_review, leaving a person's pull request open",
         setup: (): Promise<Types.Ticket> => {
-          githubFake.setPull(pull.repo, pull.number, { author: 'octocat' });
+          githubFake.setPull(pull.repository, pull.number, { author: 'octocat' });
 
           return Pipeline.atCodeReview([pull]);
         },
@@ -432,7 +433,7 @@ describe('PATCH /v1/tickets/:id', function () {
     const lates: LateCase[] = [
       {
         name: "close the App's pull request it reports",
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         remote: { author: BOT_LOGIN },
         held: false,
         readable: true,
@@ -440,7 +441,7 @@ describe('PATCH /v1/tickets/:id', function () {
       },
       {
         name: 'leave open a pull request a person opened',
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         remote: { author: 'octocat' },
         held: false,
         readable: true,
@@ -448,7 +449,7 @@ describe('PATCH /v1/tickets/:id', function () {
       },
       {
         name: "leave alone a pull request outside the ticket's repositories",
-        repo: 'Grey-Mother/elsewhere',
+        repository: 'Grey-Mother/elsewhere',
         remote: { author: BOT_LOGIN },
         held: false,
         readable: true,
@@ -456,7 +457,7 @@ describe('PATCH /v1/tickets/:id', function () {
       },
       {
         name: 'leave alone a pull request another live ticket holds',
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         remote: { author: BOT_LOGIN },
         held: true,
         readable: true,
@@ -464,7 +465,7 @@ describe('PATCH /v1/tickets/:id', function () {
       },
       {
         name: 'close nothing when GitHub cannot read the pull request',
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         remote: { failRead: true },
         held: false,
         readable: true,
@@ -472,7 +473,7 @@ describe('PATCH /v1/tickets/:id', function () {
       },
       {
         name: 'close nothing when its output cannot be read',
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         remote: { author: BOT_LOGIN },
         held: false,
         readable: false,
@@ -482,14 +483,14 @@ describe('PATCH /v1/tickets/:id', function () {
 
     it.each(lates)(
       'should $name when the build a cancel ended reports succeeded late',
-      async function ({ repo, remote, held, readable, closes }) {
-        pull = Pipeline.newPullRequest(repo);
-        githubFake.setPull(pull.repo, pull.number, remote);
+      async function ({ repository, remote, held, readable, closes }) {
+        pull = Pipeline.newPullRequest(repository);
+        githubFake.setPull(pull.repository, pull.number, remote);
 
         if (held) await Pipeline.inReview([pull]);
 
         const ticket: Types.Ticket = await Pipeline.cancelledWhileBuilding();
-        const [run]: Types.StationRecord[] = ticket.stations;
+        const [, run]: Types.StationRecord[] = ticket.stations;
         const result: Record<string, unknown> = readable ? Pipeline.codeResultOf([pull]) : {};
 
         const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
@@ -510,13 +511,13 @@ describe('PATCH /v1/tickets/:id', function () {
 
     it('should close the pull requests of a late build once, though it reports again after a reopen', async function () {
       const ticket: Types.Ticket = await Pipeline.cancelledWhileBuilding();
-      const [run]: Types.StationRecord[] = ticket.stations;
+      const [, run]: Types.StationRecord[] = ticket.stations;
       const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
       const report: Record<string, unknown> = { status: 'succeeded', result };
 
       const first: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, report);
 
-      githubFake.setPull(pull.repo, pull.number, { state: 'open' });
+      githubFake.setPull(pull.repository, pull.number, { state: 'open' });
 
       const second: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, report);
       const updates: (FakeBody | undefined)[] = updatesOfPull();
@@ -550,6 +551,7 @@ describe('PATCH /v1/tickets/:id', function () {
           ...waiting.stations,
           { id: expect.any(String), name: 'build', status: 'requested', attempt: 1 },
         ],
+        gates: Pipeline.gatesAfter(waiting, 'approved'),
         rank: expect.any(Number),
         modified: expect.any(String),
       };
@@ -623,7 +625,7 @@ describe('PATCH /v1/tickets/:id', function () {
         description: `["body should NOT have additional properties 'key'"]`,
       },
       {
-        name: 'the owner',
+        name: 'the creator',
         change: { user_id: uuid() },
         description: `["body should NOT have additional properties 'user_id'"]`,
       },
@@ -767,6 +769,7 @@ describe('PATCH /v1/tickets/:id', function () {
         ...rest,
         status: 'done',
         station: 'deploy',
+        gates: Pipeline.gatesAfter(waiting, 'approved'),
         pull_requests: [Pipeline.shownPullRequestOf(pull, { merged: expect.any(String) })],
         rank: expect.any(Number),
         modified: expect.any(String),
@@ -794,7 +797,7 @@ describe('PATCH /v1/tickets/:id', function () {
       const stored: Types.Ticket = await Pipeline.getTicket(waiting.id);
       const closes: FakeRequest[] = githubFake.requestsTo(
         'PATCH',
-        failing.repo.toLowerCase(),
+        failing.repository.toLowerCase(),
         failing.number,
       );
 

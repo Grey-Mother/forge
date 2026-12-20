@@ -51,6 +51,14 @@ export interface SeededStation {
   modified: number;
 }
 
+export interface SeededArtifact {
+  id: string;
+  type: string;
+  name: string;
+  url: string;
+  created: number;
+}
+
 // NOTE: a database of its own, since migrations name the public schema and need an empty one
 export class ScratchDatabase {
   private readonly name: string = `forge_migrations_${randomBytes(6).toString('hex')}`;
@@ -123,6 +131,26 @@ export class ScratchDatabase {
       VALUES ($1, $2, 'plan', $3, $4, $5, $6, $7)`,
       [id, ticket_id, status, attempt, output, created, modified],
     );
+  }
+
+  // NOTE: an artifact as the migrations before artifacts_content store it: a link, by its url
+  async insertArtifact(artifact: SeededArtifact): Promise<void> {
+    const { id, type, name, url, created }: SeededArtifact = artifact;
+
+    await this.query(
+      `INSERT INTO artifacts (id, type, name, url, user_id, created, modified)
+      VALUES ($1, $2, $3, $4, '*', $5, $5)`,
+      [id, type, name, url, created],
+    );
+  }
+
+  // NOTE: every column, so a test sees which the table has; pg answers bigint columns as strings
+  async listArtifacts(): Promise<Record<string, unknown>[]> {
+    const { rows }: QueryResult<Record<string, unknown>> = await this.query(
+      'SELECT * FROM artifacts ORDER BY created',
+    );
+
+    return rows;
   }
 
   async countStations(): Promise<number> {

@@ -1,5 +1,5 @@
 {
-  "id": "469d68cc-a8f1-4184-88f3-dd7be94890bb",
+  "id": "531c91cd-6afc-4467-8d64-7046fcad5002",
   "prevId": "7fee1df3-8f7f-4959-8009-3a4b86cbc73f",
   "version": "7",
   "dialect": "postgresql",
@@ -26,9 +26,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "url": {
-          "name": "url",
-          "type": "varchar(512)",
+        "content": {
+          "name": "content",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -54,15 +54,7 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "artifacts_url_unique": {
-          "name": "artifacts_url_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "url"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -834,12 +826,6 @@
           "notNull": true,
           "default": "-floor(extract(epoch from clock_timestamp()) * 1000)"
         },
-        "cost_cap_usd": {
-          "name": "cost_cap_usd",
-          "type": "numeric(12, 6)",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -866,12 +852,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "tickets_cost_cap_usd_check": {
-          "name": "tickets_cost_cap_usd_check",
-          "value": "\"tickets\".\"cost_cap_usd\" >= 0"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.webhook_deliveries": {

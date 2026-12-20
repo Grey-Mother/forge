@@ -1,13 +1,11 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { Gate, PipelineTicket, Run, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
-import { CreateTicketInput, RunReport } from '../../src/servers/tickets/tickets.types';
 import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
-import { Artifacts } from '../../src/helpers/constants';
+import * as Types from '../../src/servers/tickets/tickets.types';
 import { randomBytes, randomUUID } from 'crypto';
 
 // NOTE: a pipeline's config as forge computes it: the hex sha256 of its file
@@ -79,7 +77,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       { name: 'code_review', title: 'Check and merge', after: 'review' },
     ],
     risks: {
-      R0: { skip: ['plan'], gates: [] },
+      R0: { gates: [] },
       R1: { gates: ['code_review'] },
       R2: { gates: ['plan_approval', 'code_review'] },
       R3: { gates: ['plan_approval', 'code_review'] },
@@ -91,19 +89,46 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return pipeline;
 }
 
-function isPlan({ type }: Artifact): boolean {
-  const plan: boolean = type === 'plan';
+// NOTE: the context forge sends for this ticket alone: its fields, pull requests and artifacts without content
+export function buildRunContext(ticket: Types.Ticket): Types.RunContext {
+  const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+  const pullRequests: Types.TicketPullRequest[] = ticket.pull_requests.map(
+    ({ merge_error: _mergeError, ...shown }) => shown,
+  );
 
-  return plan;
+  const artifacts: Types.ContextArtifact[] = ticket.artifacts.map(
+    ({ id: artifactId, type: artifactType, name }) => ({
+      id: artifactId,
+      type: artifactType,
+      name,
+    }),
+  );
+
+  const context: Types.RunContext = {
+    ticket: {
+      id,
+      key,
+      type,
+      ...(priority && { priority }),
+      ...(risk && { risk }),
+      tags,
+      repositories,
+      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
+      ...(!isEmpty(artifacts) && { artifacts }),
+    },
+  };
+
+  return context;
 }
 
-// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values and the decisions are mirrored here
+// NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values, its latest plan's content and the decisions are mirrored here
 export function buildInstructions(
   pipeline: Pipeline,
   key: StationKey,
-  ticket: Ticket,
-  decisions: Gate[] = [],
-): RunInstructions {
+  ticket: Types.Ticket,
+  decisions: Types.Gate[] = [],
+  plan: string = '',
+): Types.RunInstructions {
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
   const { task, changes }: PipelineTask = pipeline.tasks[key];
   const { model }: PipelineAgent = station.work;
@@ -119,7 +144,7 @@ export function buildInstructions(
     priority: ticket.priority ?? '(none)',
     risk: ticket.risk?.level ?? 'R3',
     repositories: ticket.repositories.join('\n') || '(none)',
-    plan_url: ticket.artifacts.findLast(isPlan)?.url ?? '(none)',
+    plan: plan || '(none)',
     comments: decisions
       .map(
         ({ comment = '(no comment)', decided_by, decided }) =>
@@ -128,8 +153,9 @@ export function buildInstructions(
       .join('\n'),
   };
 
-  const instructions: RunInstructions = {
+  const instructions: Types.RunInstructions = {
     ...(model && { model }),
+    context: buildRunContext(ticket),
     task: fill(wording, values),
     system_prompt: toSystemPrompt(pipeline.briefs, station),
   };
@@ -137,7 +163,7 @@ export function buildInstructions(
   return instructions;
 }
 
-export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
+export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket {
   const now: string = new Date().toISOString();
 
   return {
@@ -155,6 +181,7 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
     user_id: randomUUID(),
     station: 'plan',
     stations: [],
+    gates: [],
     pull_requests: [],
     artifacts: [],
     auto_approve: false,
@@ -167,16 +194,19 @@ export function buildTicket(overrides: Partial<Ticket> = {}): Ticket {
 }
 
 // NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
-export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): PipelineTicket {
+export function buildPipelineTicket(
+  overrides: Partial<Types.PipelineTicket> = {},
+): Types.PipelineTicket {
   const {
     stations: _stations,
+    gates: _gates,
     pull_requests: _pulls,
     artifacts: _artifacts,
     cost_usd: _cost,
     ...ticket
   } = buildTicket();
 
-  const pipelineTicket: PipelineTicket = {
+  const pipelineTicket: Types.PipelineTicket = {
     ...ticket,
     stations: [],
     copy: buildPipeline(),
@@ -186,7 +216,7 @@ export function buildPipelineTicket(overrides: Partial<PipelineTicket> = {}): Pi
   return pipelineTicket;
 }
 
-export function buildRun(overrides: Partial<Run> = {}): Run {
+export function buildRun(overrides: Partial<Types.Run> = {}): Types.Run {
   const now: number = Date.now();
 
   return {
@@ -201,7 +231,7 @@ export function buildRun(overrides: Partial<Run> = {}): Run {
 }
 
 // NOTE: an open gate, as the model answers it
-export function buildGate(overrides: Partial<Gate> = {}): Gate {
+export function buildGate(overrides: Partial<Types.Gate> = {}): Types.Gate {
   const now: string = new Date().toISOString();
 
   return {
@@ -215,11 +245,11 @@ export function buildGate(overrides: Partial<Gate> = {}): Gate {
   };
 }
 
-// NOTE: a url no other artifact has, since artifact urls are unique
-export function buildArtifactUrl(): string {
-  const url: string = `https://docs.example.com/plans/${randomUUID()}`;
+// NOTE: content no other artifact has, so a test can tell its artifacts apart
+export function buildArtifactContent(): string {
+  const content: string = `# Plan ${randomUUID()}\n\nRemove the checkout flag.`;
 
-  return url;
+  return content;
 }
 
 // NOTE: a pull request row of a build run, open and not merged yet
@@ -231,7 +261,7 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     id: randomUUID(),
     ticket_id: randomUUID(),
     run_id: randomUUID(),
-    repo: 'grey-mother/forge',
+    repository: 'grey-mother/forge',
     number,
     url: `https://github.com/grey-mother/forge/pull/${number}`,
     merged: null,
@@ -243,14 +273,14 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
 }
 
 export function buildArtifactInput(): CreateArtifactInput {
-  const url: string = buildArtifactUrl();
-  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', url };
+  const content: string = buildArtifactContent();
+  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', content };
 
   return input;
 }
 
-export function buildTicketInput(): CreateTicketInput {
-  const input: CreateTicketInput = {
+export function buildTicketInput(): Types.CreateTicketInput {
+  const input: Types.CreateTicketInput = {
     title: 'Remove the legacy checkout flag',
     description: 'The flag has been fully rolled out since March.',
     origin: 'api',
@@ -261,27 +291,19 @@ export function buildTicketInput(): CreateTicketInput {
   return input;
 }
 
-// NOTE: a run report as the agent pod sends it: with `artifacts`, they are in its `result`
+// NOTE: a run report as the agent pod sends it: with `artifacts`, their ids are in its `result`
 export function buildRunReport(
-  status: RunReport['status'],
-  artifacts?: CreateArtifactInput[],
+  status: Types.RunReport['status'],
+  artifacts?: Types.AttachArtifactInput[],
 ): Record<string, unknown> {
   const report: Record<string, unknown> = { status, ...(artifacts && { result: { artifacts } }) };
 
   return report;
 }
 
-// NOTE: what a test expects of an artifact a run report created: the agent owns it, forge sets the rest
-export function buildAgentArtifact(item: CreateArtifactInput): Artifact {
-  const artifact: Artifact = {
-    id: expect.any(String),
-    ...item,
-    user_id: Artifacts.AGENT_USER_ID,
-    created: expect.any(String),
-    modified: expect.any(String),
-  };
-
-  return artifact;
+// NOTE: an artifact as the list, a ticket and an attach answer it: without its content
+export function buildArtifactSummary({ content: _content, ...summary }: Artifact): ArtifactSummary {
+  return summary;
 }
 
 // NOTE: an artifact as forge stores it, for a test that needs no database

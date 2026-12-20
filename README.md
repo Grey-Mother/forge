@@ -15,29 +15,31 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 > which report back through the run endpoints. People decide its gates; forge merges its pull
 > requests, and the GitHub hook sees the ones merged by hand. A ticket can be listed, read back by ID
 > and deleted.
-> Artifacts can be created, listed, read back by ID and deleted, and attached to tickets.
+> Artifacts can be created with their content, listed, read back by ID, edited and deleted, and
+> attached to tickets.
 
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
-- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records and artifacts; `404` when it does not exist
+- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records, gates and artifacts; `404` when it does not exist
 - `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket (`status: in_progress`) or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts, keeping its runs' cost records; `204`, or `404` when it does not exist
-- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
+- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
-- `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model`, when the pipeline sets one; `task`, what to do in this run, from the pipeline's task wording and the ticket; and `system_prompt`, who the agent is, from the ticket's pipeline (agent pod)
+- `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model`, when the pipeline sets one; `context`, what the run reads besides its task (the ticket with its pull requests and its artifacts without their content); `task`, what to do in this run, from the pipeline's task wording and the ticket; and `system_prompt`, who the agent is, from the ticket's pipeline (agent pod)
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
-- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the artifacts it made (agent pod); `200` with the run
+- `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, `403` for the agent (`X-User-Id` `*`) on one
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
-- `POST /v1/artifacts/`: Create an artifact; `201` with the saved artifact, or `409` when its `url` is already saved
-- `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged; `200` with `{ metadata, data }`
-- `GET /v1/artifacts/:id`: Retrieve an artifact by ID; `404` when it does not exist
+- `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
+- `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged, without their content; `200` with `{ metadata, data }`
+- `GET /v1/artifacts/:id`: Retrieve an artifact by ID, with its content; `404` when it does not exist
+- `PATCH /v1/artifacts/:id`: Change an artifact's `name` and `content`; `200` with the artifact, `404` when it does not exist
 - `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
 
@@ -67,21 +69,24 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   optional: see Repositories. A ticket is saved as `ready` at the `intake` station, stamped with the loaded pipeline
   (`pipeline` in the response; see [Pipeline config](#pipeline-config)), and with
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
-  already shows the ticket `in_progress` at `plan` (`build` for an `R0` ticket sent with
-  `repositories`) with one `requested` run.
+  already shows the ticket `in_progress` at `plan`, whatever its risk, with one `requested` run.
   With `status: ready` it is saved to the backlog instead: `ready` at `intake`, with no run, until
   `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
 - **Repositories:** the ones a build run may open pull requests in. The plan run names them: when it
-  succeeds, the `result.repos` with `access: write` replace the ticket's `repositories`, before the
-  ticket moves. A plan that names none leaves them as they are. A ticket without any is always
-  planned, on `R0` too, since nothing else can name them. `R0` has no approval gates, so such a ticket
-  can go from submit to merge with no person involved, in repositories only the plan chose.
-- **Owner:** `user_id` comes from the `X-User-Id` header, not from the body. A submit without the
-  header is saved as `anonymous`.
+  succeeds, its `result.repositories` replace the ticket's `repositories`, before the ticket moves.
+  A plan that names none leaves them as they are. Every ticket is planned, `R0` too. `R0` has no
+  approval gates, so its ticket can go from submit to merge with no person involved. When an `R0`
+  ticket was sent with repositories and its plan changes one it was not sent with, forge raises it
+  to the lowest level whose gates in the ticket's copy include `code_review` (`R1` in the chart's
+  pipeline), so a person approves the code before it merges.
+- **Created by:** `user_id` is who created the ticket. It comes from the `X-User-Id` header, not from
+  the body, and never changes; a submit without the header is saved as `anonymous`. A ticket is not
+  assigned to anyone: agents do the work, and people decide its gates (`decided_by`).
 - **Headers:** every ticket request needs a non-empty `X-Request-Id`, and all but a submit a non-empty
   `X-User-Id`, `GET /v1/tickets/:id` included. `X-User-Id` is any non-empty string of at most 200 characters; an agent sends `*`. The run routes take no `X-User-Id`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
-  attached to the ticket, the oldest attach first (`[]` when there are none). The list does not.
+  attached to the ticket without their content, the oldest attach first (`[]` when there are
+  none). The list does not.
 - **Read-only:** fields such as `key`, `pipeline`, `station` and `stations` are set by Forge;
   sending one is a `400`. `status` takes only `ready` and `in_progress` on submit, and `in_progress`
   and `cancelled` on `PATCH`.
@@ -111,12 +116,15 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   people raise it, or lower it with a `reason` (`PATCH /v1/tickets/:id`; without one it is a `400`).
   A `reason` a person sends, on create or `PATCH`, is 1 to 500 characters and not only whitespace.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
-- **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
-  the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
-  `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
-  `code_review` with changes requested keeps its comment on the gate and requests a build run whose
-  `task` carries it. A `budget` gate opens instead of a run once the ticket's spend reaches its cap
-  (see [Budget](#budget)). At most one gate of a kind is open per ticket (a partial unique index).
+- **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), left out when it waits at none;
+  on the ticket and in the list, so a person can find the gate to decide. The ticket (not the list)
+  also has `gates`: every gate it came to, the oldest first, with who decided it, when and the
+  comment. It is not capped, on purpose: it is the ticket's decision history, and grows by one gate
+  per plan approval, code review or budget gate the ticket reaches. Deciding one (`PATCH /v1/gates/:id`, with `X-User-Id` saved as `decided_by`) closes it in
+  the same transaction as the ticket's move. A `code_review` with changes requested keeps its
+  comment on the gate and requests a build run whose `task` carries it. A `budget` gate opens
+  instead of a run once the ticket's spend reaches its cap (see [Budget](#budget)). At most one gate
+  of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
   and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
@@ -124,7 +132,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `0` when none has one. The list reads it in the page's query, not once per ticket.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
   and combine with AND. `sort` is `-created` (default), `created`, `-modified`, `modified` or `rank`
-  (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
+  (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, `gates` or `artifacts`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
 ## TicketsService
@@ -133,7 +141,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 two parts:
 
 - **`transition(state, input)`**: a pure state machine. The state carries what the ticket's own
-  pipeline turns on for its risk (skip plan, the two gates) and its `max_attempts`; a ticket with no
+  pipeline turns on for its risk (the two gates) and its `max_attempts`; a ticket with no
   copy uses the loaded pipeline. It answers the ticket's next state and the actions to take
   (request a run, open a gate, merge), or nothing for an input that does not fit the state (`409`).
 - **The runner**: each change runs in one transaction with the ticket row locked
@@ -145,7 +153,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
 | When                                              | Then                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Created, or a backlog ticket started              | Request plan; `R0` with `repositories` requests build instead            |
+| Created, or a backlog ticket started              | Request plan                                                             |
 | Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
 | Build succeeded                                   | Request review                                                           |
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
@@ -181,11 +189,9 @@ stateDiagram-v2
 
     backlog: intake · ready<br/>saved with status ready
 
-    [*] --> plan: created, R1 to R3, no risk or no repositories
-    [*] --> build: created, R0 with repositories
+    [*] --> plan: created
     [*] --> backlog: created, status ready
-    backlog --> plan: started, R1 to R3, no risk or no repositories
-    backlog --> build: started, R0 with repositories
+    backlog --> plan: started
 
     plan --> planGate: succeeded, R2 R3 or no risk
     plan --> build: succeeded, R0 R1
@@ -230,15 +236,26 @@ nothing.
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
 plan, build and review stations). The pod only reports on that run:
 
-- `GET .../runs/:run_id/instructions` answers `{ model, task, system_prompt }`, in that order. `system_prompt` is
+- `GET .../runs/:run_id/instructions` answers `{ model, context, task, system_prompt }`, in that order. `system_prompt` is
   who the agent is, from the ticket's pipeline alone; `task` is what to do in this run, from the
   pipeline's task wording and the ticket; `model` is the model of the station's worker, or the
   pipeline's default, and is left out when neither is set (see
-  [Pipeline config](#pipeline-config)). `context` is declared in the contract and not sent yet.
-  Forge passes no earlier run's output: the agent reads the ticket for its repositories, pull
-  requests and artifacts, and opens the plan from the URL its task names. A run that ended, or a
-  run of a done or cancelled ticket, is `404`, and so is a run of a ticket whose pipeline has no
-  task for the run's station (one created before pipelines had `tasks`); forge logs that one.
+  [Pipeline config](#pipeline-config)). `context` is what the run reads besides its task, read
+  when the instructions are asked for. Every run gets every field that has data, and a field with
+  nothing is left out:
+
+  | Field    | Holds                                                                                                                                                                                                                                                                                                                              |
+  | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `ticket` | `id`, `key`, `type`, `priority` and `risk` (`level` and `reason`, as the ticket has it) when set, `tags`, `repositories`, `pull_requests` (each `repository`, `number`, `url`, and `merged` once merged) once it has one, and `artifacts` (each `id`, `type` and `name`, without content, the oldest attach first) once it has one |
+
+  A run reads an artifact's content with `GET /v1/artifacts/:id`; the build task carries the
+  plan's content itself (`{plan}`). `repositories` are the ticket's own, as
+  `PATCH /v1/tickets/:id` or its plan run's `result.repositories` set them. The context is not capped: forge logs a warning for one over
+  200 KB and still answers. `run` (attempt, previous error) and `review` (the latest review's
+  verdicts) are not sent yet. A run that ended, or a run of a done or cancelled ticket, is `404`,
+  and so is a run of a ticket whose pipeline has no task for the run's station (one created before
+  pipelines had `tasks`); forge logs that one.
+
 - `PATCH .../runs/:run_id` with `{ status: running }`, then with the output document when it ends.
   Only `requested` -> `running` and `requested` or `running` -> ended change anything; a run may end
   without running. The
@@ -247,19 +264,22 @@ plan, build and review stations). The pod only reports on that run:
   reports `succeeded` late: its output is stored once, and forge closes the App's open pull requests
   it names in the ticket's repositories (see Cancel). A run of a done ticket (merged while it was still
   going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
-  The shapes of `result.reviews` (each `repo`, a positive `number` and a `verdict` of `approve`,
-  `request_changes` or `comment`), `result.pull_requests` (each `repo`, a positive `number` and an
-  `https://` `url`) and `result.risk` (`level` and `reason`) are in the contract, closed like
+  The shapes of `result.reviews` (each `repository`, a positive `number` and a `verdict` of `approve`,
+  `request_changes` or `comment`), `result.pull_requests` (each `repository`, a positive `number` and an
+  `https://` `url`), `result.risk` (`level` and `reason`) and `result.repositories` (one or more
+  `owner/name`, none twice) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
   as `failed` with reason `invalid review output`; an unmerged pull request the review leaves out
   counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
-  `failed` with reason `invalid code output` when its pull requests are missing, name a repo
+  `failed` with reason `invalid code output` when its pull requests are missing, name a repository
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
   ticket still in the pipeline holds. Either keeps its output and is retried like any failed run.
-  A build run's pull requests are saved, repo lower-cased; one an ended ticket held, or an older run
+  A build run's pull requests are saved, `repository` lower-cased; one an ended ticket held, or an older run
   of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk
   before it moves, so the gates follow the new level; a lower, equal or missing one is ignored, and
-  an unset risk stays unset (it already counts as `R3`). The agent's `error` is stored as the
+  an unset risk stays unset (it already counts as `R3`). A succeeded plan run's
+  `result.repositories` replaces the ticket's `repositories` before it moves, so the build run gets
+  them; without one they stay as they are, and a build or review run's is not read. The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
   `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
@@ -268,8 +288,8 @@ plan, build and review stations). The pod only reports on that run:
 - **Response:** the `200` of a report, and of `GET /v1/tickets/:id/runs/:run_id`, is the run
   (`Run` in the contract): `id`, `ticket_id`, `name`, `attempt`, `status`, `error` (its stored
   reason), `result` (the `result` of its output document as sent, except that each
-  `result.artifacts` item is the artifact as saved: `id`, `type`, `name`, `url`; for a reused url,
-  the saved artifact's values, not the report's), `summary` (its output document's, the agent's
+  `result.artifacts` item is the attached artifact's `id`, `type` and `name`, never its content),
+  `summary` (its output document's, the agent's
   final message), `job_name`, `usage` (the usage fields forge stored, under the report's names),
   `cost_usd`, and `created`, `started`, `finished` and `modified`. A field without a value is left
   out, never `null`. A report that changes nothing answers the run as it is stored.
@@ -290,19 +310,21 @@ plan, build and review stations). The pod only reports on that run:
   the first one is kept, also from a report that changes nothing else, and the run answers it.
   Forge's own clock, read once the ticket is locked, sets the run's `started` when its `running` report is recorded and `finished`
   when the report that ends it is, or when the sweep times it out.
-- **Artifacts of a run:** a report that ends the run (`succeeded`, `incomplete` or `failed`) can
-  carry `result.artifacts`, a list of 0 to 20 items with `type`, `name` and `url`, under the rules
-  of `POST /v1/artifacts`. Example:
-  `{ "status": "succeeded", "result": { "artifacts": [{ "type": "plan", "name": "Plan", "url": "https://..." }] } }`.
-  In the transaction that records the report, each item is saved as an artifact with `user_id`
-  `*` (the agent), or the artifact that already has its `url` is used and not changed, and it is
-  attached to the ticket unless the ticket has it; the link's `user_id` is `*` too. The list
-  stays in the run's output document, each item with the `id` of the artifact it was saved as;
-  the full artifacts are at `GET /v1/artifacts/:id` and on the ticket. An item that is not valid is a `400`, and so is a `running`
-  report that has `result.artifacts`, an empty list included. A report that would leave the ticket
-  with more than 20 artifacts is a `409`: nothing is saved, the report is not recorded and the run stays open, so
-  the pod can send it again after a person removes artifacts from the ticket. A run that ends
-  after its ticket is done is recorded, so its artifacts are saved too. The rest of `result`, beyond
+- **Artifacts of a run:** a report never creates an artifact. The agent creates each one first with
+  `POST /v1/artifacts`, with its content, and a report that ends the run (`succeeded`,
+  `incomplete` or `failed`) carries only their ids in `result.artifacts`, a list of 0 to 20 items
+  that are `{ "id" }` and nothing else. Example:
+  `{ "status": "succeeded", "result": { "artifacts": [{ "id": "9c2f4b1e-..." }] } }`.
+  In the transaction that records the report, each artifact is attached to the ticket unless the
+  ticket has it; the link's `user_id` is `*` (the agent). The list stays in the run's output
+  document, each item with the artifact's `type` and `name` added; the content is at
+  `GET /v1/artifacts/:id`. An item that is not valid (any field but `id`, or an `id` that is not a
+  uuid) is a `400`, and so is an id that is no artifact: nothing is saved and the run stays open.
+  A `running` report that has `result.artifacts`, an empty list included, is a `400` too. A report
+  that would leave the ticket with more than 20 artifacts is a `409`: nothing is saved, the report
+  is not recorded and the run stays open, so the pod can send it again after a person removes
+  artifacts from the ticket. A run that ends after its ticket is done is recorded, so its
+  artifacts are attached too. The rest of `result`, beyond
   `reviews`, `pull_requests` and `risk` (as above), never answers `400`, and a `result` that is
   not an object carries no artifacts. No Kafka event is sent for an artifact.
 - **Headers:** both run routes need a non-empty `X-Request-Id`, like the ticket, gate and artifact
@@ -423,21 +445,23 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   with a `task` and an optional `changes`. `task` in the answer is the entry's `task`, filled from
   the ticket as it is when the instructions are asked for, so a retry after an edit sees the edit:
 
-  | Placeholder      | Filled with                                                                                              |
-  | ---------------- | -------------------------------------------------------------------------------------------------------- |
-  | `{key}`          | The ticket's key, e.g. `GM-042`                                                                          |
-  | `{title}`        | As stored                                                                                                |
-  | `{description}`  | As stored                                                                                                |
-  | `{dod}`          | One `- ` line per item                                                                                   |
-  | `{tags}`         | Comma-separated                                                                                          |
-  | `{type}`         | As stored                                                                                                |
-  | `{priority}`     | As stored                                                                                                |
-  | `{risk}`         | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it                                    |
-  | `{repositories}` | One `owner/name` per line                                                                                |
-  | `{plan_url}`     | The `url` of the ticket's artifact of type `plan`, the one attached last, its whitespace percent-encoded |
+  | Placeholder      | Filled with                                                                       |
+  | ---------------- | --------------------------------------------------------------------------------- |
+  | `{key}`          | The ticket's key, e.g. `GM-042`                                                   |
+  | `{title}`        | As stored                                                                         |
+  | `{description}`  | As stored                                                                         |
+  | `{dod}`          | One `- ` line per item                                                            |
+  | `{tags}`         | Comma-separated                                                                   |
+  | `{type}`         | As stored                                                                         |
+  | `{priority}`     | As stored                                                                         |
+  | `{risk}`         | The level only, e.g. `R1`; `R3` when unset, as the pipeline counts it             |
+  | `{repositories}` | One `owner/name` per line                                                         |
+  | `{plan}`         | The content of the ticket's latest artifact of type `plan`, the last one attached |
 
   The values go in as plain text, with nothing around them: the task is the message where the
-  agent expects the ticket. An empty text or list fills in as `(none)`.
+  agent expects the ticket. An empty text or list fills in as `(none)`, and so does `{plan}` for a
+  ticket with no plan artifact. Forge reads the plan once per instructions
+  request.
 
   The entry's `changes` follows its `task`, after a blank line, once a person decided the
   station's gate `changes_requested`: `plan_approval` for plan, `code_review` for build and for
@@ -451,11 +475,14 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   ```
 
   The default plan task names no repositories: the plan agent finds them and sets the ticket's
-  `repositories`, which the build task lists. Forge passes no plan text: the build and review
-  tasks name the ticket by `{key}` and the plan by `{plan_url}`, so the checks, which are handed
-  the task, get both too. A build or a review run of a
-  ticket whose risk does not skip plan, and which has no plan artifact, still gets its task, and
-  forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
+  `repositories` with its report's `result.repositories`, which the build task lists. The default build task has the plan under
+  `## Plan`, and the plan's `changes` has the earlier plan under `## The earlier plan`, so a
+  revision sees what it changes. The review task has no plan: it reviews the pull requests
+  against the ticket. A ticket stamped before `{plan_url}` was removed keeps it in its
+  pipeline copy, where it stays as written. Every ticket starts at plan, whatever its risk: the
+  build needs the plan's repositories. A copy stamped while `R0` still had `skip: [plan]` keeps
+  that line, and forge ignores it. A build or a review run of a ticket with no plan artifact
+  still gets its task, and forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
   for one over 200 KB and still answers.
 
 - **A run's model.** `model` in the answer is the `model` of the station's worker, or
@@ -464,13 +491,13 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
-  sha256 (`config`) and schema version of the file the copy came from. From then on its gates, skipped stations, retries and
+  sha256 (`config`) and schema version of the file the copy came from. From then on its gates, retries and
   its runs' instructions come from that copy: a later rollout does not change a ticket
   in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** `max_rounds`, the checks and advisors, the models and the `deploy` station's
   `promoter` are loaded, validated and written into the run's instructions; using them
-  is the agent's follow-up. Forge itself reads the skipped stations (only `plan` can be skipped),
-  the gates `plan_approval` and `code_review`, and `max_attempts`.
+  is the agent's follow-up. Forge itself reads the gates `plan_approval` and `code_review`, and
+  `max_attempts`.
 
 ## Budget
 
@@ -551,9 +578,9 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
-`repo` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged, or
-null) and `merge_error` (GitHub's answer to the last failed merge, or null), ordered by repo, then
-number; `[]` before any.
+`repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged; left
+out until then) and `merge_error` (GitHub's answer to the last failed merge; left out without one),
+ordered by repository, then number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
 approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it
@@ -595,21 +622,29 @@ the review is merged unreviewed.
 
 ## Artifacts
 
-An artifact is a reference to a resource: a plan, a design, a data set or another link. Forge stores
-the reference (`type`, `name`, `url`), not the content, and never opens the URL. The contract lives
-in `src/docs/swagger.yaml` (`Artifact`, `CreateArtifact`) and is mirrored by the Zod schemas in
+An artifact is what a run made or uses, with its whole content: a plan's Markdown, a design, a data
+set, or a link, whose content is its link. An agent pod reaches only forge, so forge holds the
+content. The contract lives in `src/docs/swagger.yaml` (`Artifact`, `ArtifactSummary`,
+`CreateArtifact`, `UpdateArtifact`) and is mirrored by the Zod schemas in
 `src/servers/artifacts/artifacts.types.ts`.
 
 - **Headers:** every artifact request needs a non-empty `X-Request-Id` and `X-User-Id`.
-- **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and `url`
-  (at most 512 characters, starting with `https://`, `http://` or `s3://`) are required; a miss is a
-  `400` and nothing is saved. Do not use a presigned S3 link. It expires.
-- **Unique `url`:** `url` is unique and compared as sent, so a different case or a trailing `/` is
-  another `url`. Creating a `url` that is already saved answers `409` and changes nothing. A run report that names a saved `url` reuses its artifact instead.
-- **Owner:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
+- **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and
+  `content` (1 character to 1 MB) are required; a miss is a `400` and nothing is saved. Nothing is
+  unique: the same content twice is two artifacts. The answer has the content.
+- **Edit:** `PATCH /v1/artifacts/:id` changes `name`, `content` or both (at least one), sets
+  `modified` and answers the artifact with its content. `type` cannot change: a body with it is a
+  `400`. An unknown id is a `404`.
+- **Content:** `POST`, `PATCH` and `GET /v1/artifacts/:id` answer it. The list, a ticket's
+  `artifacts`, the attach answers and a run's `result.artifacts` do not, as content can be large;
+  a run's instructions do not either: their `context.ticket.artifacts` lists them, and the
+  build task carries the latest plan's content.
+- **Created by:** `user_id` comes from the `X-User-Id` header of the request that created the artifact.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.
-- **No edit:** there is no endpoint that changes an artifact. No access check, and no Kafka event.
+- No access check, and no Kafka event.
+- **Migration:** `0004_artifacts_content` keeps each artifact saved before it, with its old `url` as
+  its `content`, and drops `url` and its unique index.
 
 ### Artifacts on a ticket
 
@@ -617,7 +652,7 @@ A link between a ticket and an artifact is a row of `ticket_artifacts`. One arti
 tickets, and a ticket has at most 20 artifacts.
 
 - **Attach:** `POST /v1/tickets/:id/artifacts` with `{ id }`. A new link answers `201` with
-  the artifact and saves `X-User-Id` as the user who attached it. An artifact the ticket already has
+  the artifact, without its content, and saves `X-User-Id` as the user who attached it. An artifact the ticket already has
   answers `200` and changes nothing. A new link on a ticket with 20 artifacts is a `409`. An unknown
   ticket or artifact is a `404`. The attach runs under the ticket's row lock, so parallel attaches
   cannot pass the limit.
@@ -626,8 +661,8 @@ tickets, and a ticket has at most 20 artifacts.
 - **Delete an artifact:** `DELETE /v1/artifacts/:id` is a `409` while one or more tickets have the
   artifact. Remove it from those tickets first.
 - **Delete a ticket:** its links go with it; its artifacts stay and can then be deleted.
-- The ticket's status is not checked, no Kafka event is sent, and a run's instructions do not carry
-  artifacts: an agent reads them with `GET /v1/tickets/:id`.
+- The ticket's status is not checked, and no Kafka event is sent. A run's instructions list the
+  ticket's artifacts, without their content, in `context.ticket.artifacts`.
 - **Not handled:** an artifact deleted in the middle of an attach, or attached in the middle of its
   delete, hits the foreign key and answers `500`; a retry gives the right answer.
 
