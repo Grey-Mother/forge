@@ -497,9 +497,9 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
-`repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged, or
-null) and `merge_error` (GitHub's answer to the last failed merge, or null), ordered by repository, then
-number; `[]` before any.
+`repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged; left
+out until then) and `merge_error` (GitHub's answer to the last failed merge; left out without one),
+ordered by repository, then number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
 approval) waits for GitHub, so its latency depends on GitHub's. A client that times out and sends it

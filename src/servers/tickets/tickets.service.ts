@@ -1883,6 +1883,7 @@ export class TicketsService {
       repo: merged.repository,
       number: merged.number,
     };
+
     const held: Types.HeldPullRequest | undefined = await this.lockPullRequestTicket(model, merged);
 
     if (!held) {

@@ -136,7 +136,7 @@ class DB {
     });
   }
 
-  // NOTE: by the repo as reported, in any letters; forge stores it lower-cased
+  // NOTE: by the repository as reported, in any letters; forge stores it lower-cased
   async getPullRequest({
     repository,
     number,

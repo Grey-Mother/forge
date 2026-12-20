@@ -191,6 +191,7 @@ export class GitHubFake {
       number,
       '/merge',
     );
+
     const bodies: (FakeBody | undefined)[] = merges.map(({ body }) => body);
 
     return bodies;

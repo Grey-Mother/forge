@@ -83,6 +83,7 @@ describe('TicketsPullRequests', function () {
         repository: 'grey-mother/forge',
         number: 7,
       });
+
       const agent: PullRequestRow = buildPullRequest({
         repository: 'grey-mother/agent',
         number: 3,
@@ -178,6 +179,7 @@ describe('TicketsPullRequests', function () {
         repository: 'grey-mother/forge',
         number: 7,
       });
+
       const merging: PullRequestRow = buildPullRequest({
         repository: 'grey-mother/agent',
         number: 3,
