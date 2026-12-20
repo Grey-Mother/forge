@@ -118,4 +118,29 @@ describe('When logging an inbound request', function () {
 
     expect(lines[0]).not.toContain(email);
   });
+
+  it('should log a ticket with every email in it censored', function () {
+    const email: string = 'maya@example.com';
+    const lines: string[] = [];
+    const redacting: Logger = pino(
+      { redact: { paths: Logs.REDACT_PATHS, censor: Logs.CENSOR } },
+      { write: (line: string) => void lines.push(line) },
+    );
+    const ticket: Record<string, unknown> = {
+      key: 'GM-1',
+      user_id: email,
+      artifacts: [{ name: 'Plan', user_id: email }],
+      gates: [{ kind: 'plan_approval', decided_by: email }, { kind: 'code_review' }],
+    };
+    const expected: Record<string, unknown> = {
+      key: 'GM-1',
+      user_id: Logs.CENSOR,
+      artifacts: [{ name: 'Plan', user_id: Logs.CENSOR }],
+      gates: [{ kind: 'plan_approval', decided_by: Logs.CENSOR }, { kind: 'code_review' }],
+    };
+
+    redacting.info({ response: { body: ticket } });
+
+    expect(JSON.parse(lines[0]).response.body).toEqual(expected);
+  });
 });

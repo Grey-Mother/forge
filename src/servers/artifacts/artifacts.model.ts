@@ -9,8 +9,12 @@ import {
   ArtifactPage,
   Artifact,
 } from './artifacts.types';
+import {
+  ticketArtifacts,
+  artifacts,
+  tickets,
+} from '../../integrations/postgres/postgres.definitions';
 import { artifactSummaryColumns } from '../../integrations/postgres/postgres.definitions';
-import { artifacts } from '../../integrations/postgres/postgres.definitions';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { inArray, desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { toArtifactSummary, toArtifact } from '../../helpers/utils';
@@ -52,6 +56,26 @@ export class ArtifactsModel {
     const artifact: Artifact = toArtifact(row);
 
     return artifact;
+  }
+
+  // NOTE: the risk of a ticket that has the artifact and whose risk opens no gate; undefined when none has it
+  async findUngatedRisk(artifactId: string): Promise<string | undefined> {
+    const gates: SQL = sql`${tickets.pipeline} -> 'risks' -> ${tickets.risk_level} -> 'gates'`;
+    const where: SQL | undefined = and(
+      eq(ticketArtifacts.artifact_id, artifactId),
+      sql`jsonb_array_length(${gates}) = 0`,
+    );
+
+    const [row]: { level: string | null }[] = await this.db
+      .select({ level: tickets.risk_level })
+      .from(ticketArtifacts)
+      .innerJoin(tickets, eq(tickets.id, ticketArtifacts.ticket_id))
+      .where(where)
+      .limit(1);
+
+    const level: string | undefined = row?.level ?? undefined;
+
+    return level;
   }
 
   async getById(artifactId: string): Promise<Artifact | undefined> {

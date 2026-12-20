@@ -1,11 +1,13 @@
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
+import { ForbiddenError, ConflictError, NotFoundError } from '../../helpers/errors';
 import { CreateArtifactInput, ArtifactPage, Artifact } from './artifacts.types';
 import { UpdateArtifactInput, DeletedArtifact } from './artifacts.types';
-import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { ArtifactFilters, ArtifactList } from './artifacts.types';
 import { Pagination } from '../../middlewares/paginate';
 import { ArtifactsModel } from './artifacts.model';
 import { Headers } from '../../helpers/constants';
+import { Actor } from '../users/users.types';
+import { can } from '../../helpers/utils';
 import { Context } from 'koa';
 
 export class ArtifactsService {
@@ -20,6 +22,9 @@ export class ArtifactsService {
 
   async updateArtifact(ctx: Context, input: UpdateArtifactInput): Promise<Artifact> {
     const artifactId: string = ctx.params.id;
+
+    await this.checkUngated(ctx, artifactId);
+
     const artifact: Artifact | undefined = await this.artifactsModel.update(artifactId, input);
 
     if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
@@ -41,6 +46,21 @@ export class ArtifactsService {
     const deleted: DeletedArtifact | undefined = await this.deleteUnlessAttached(artifactId);
 
     if (!deleted) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
+  }
+
+  // NOTE: the agents of a ticket whose risk opens no gate read its artifacts, so changing one needs risks:ungate
+  private async checkUngated(ctx: Context, artifactId: string): Promise<void> {
+    const user: Actor = ctx.state.user;
+
+    if (can(user, 'risks:ungate')) return;
+
+    const level: string | undefined = await this.artifactsModel.findUngatedRisk(artifactId);
+
+    if (!level) return;
+
+    const message: string = `Your role, ${user.role}, cannot change an artifact of a ticket with risk ${level}: nobody would approve the ticket before it merges`;
+
+    throw new ForbiddenError(message);
   }
 
   // NOTE: the ticket_artifacts foreign key makes Postgres refuse the delete while a ticket has the artifact

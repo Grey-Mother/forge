@@ -20,25 +20,27 @@ info:
     cookie this sets, else it is 401. What a person can do depends on their role, else it is 403:
 
     - viewer: read everything.
-    - member: also create, edit, reorder, start and cancel tickets, and add, attach and detach
+    - member: also create, edit, reorder, start and cancel tickets, and add, edit, attach and detach
       artifacts.
     - approver: also decide gates, set a risk whose tickets open no gate (R0), and change what such a
-      ticket asks for, the artifacts attached to it included.
+      ticket asks for, the artifacts attached to it and their content included.
     - admin: also delete tickets and artifacts, and invite people, change their role and remove them.
 
     A signed-in person's change, except signing out, must come from a page of `PUBLIC_URL` (its
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
-    Two callers have no session. The agent pod's `GET .../prompt` and `PATCH` of a run
-    (`/v1/tickets/{id}/runs/...`) take none, and `GET /v1/tickets/{id}` takes `X-User-Id: *` instead;
-    only the network policy limits who reaches these, so a proxy for browsers must not pass them on.
+    Two callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
+    (`/v1/tickets/{id}/runs/...`) take none. `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
+    `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
+    `user_id`. Only the network policy limits who reaches these, so a proxy for browsers must not
+    pass them on.
     The GitHub hook uses `X-GitHub-Delivery` as its request id and is checked by its signature.
 
     Every request except the health check, the sign-in redirects and the hook needs an `X-Request-Id`
     header, which is used to follow the request in the logs.
 
     With `AUTH_DISABLED=true`, for local development only, there is no sign-in: every request acts
-    as an admin, named by `X-User-Id`.
+    as an admin, named by `X-User-Id`, or `anonymous` without it.
 
     A field with no value is left out of a response, never sent as `null`.
 servers:
@@ -191,7 +193,7 @@ paths:
         - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
-        - $ref: '#/components/parameters/OptionalUserId'
+        - $ref: '#/components/parameters/UserId'
       requestBody:
         required: true
         content:
@@ -852,8 +854,9 @@ paths:
       summary: Update an artifact
       description: >-
         Changes the artifact's `name`, its `content`, or both; at least one is sent. `type` cannot
-        change: a body with it is a 400. For an agent that changes what it wrote. The answer is the
-        artifact, with its content, and its `modified` set to now.
+        change: a body with it is a 400. The answer is the artifact, with its content, and its
+        `modified` set to now. A member's change to an artifact that a ticket whose risk opens no gate
+        (R0) has is a 403: that ticket's agents read it, and nobody approves the ticket.
       tags:
         - Artifacts
       parameters:
@@ -871,6 +874,10 @@ paths:
           $ref: '#/components/responses/Artifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -1131,17 +1138,8 @@ components:
         maxLength: 200
       description: >-
         Not for people: forge replaces it with the email of the signed-in person. `*` lets an agent
-        read a ticket without a session.
-
-    OptionalUserId:
-      in: header
-      name: X-User-Id
-      required: false
-      schema:
-        type: string
-        minLength: 1
-        maxLength: 200
-      description: The user who makes the request; without it the ticket's `user_id` is `anonymous`
+        read a ticket, and create and read an artifact, without a session. With `AUTH_DISABLED=true`
+        it names who makes the request, `anonymous` when it is not sent.
 
     GitHubDelivery:
       in: header

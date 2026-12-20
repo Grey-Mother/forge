@@ -73,12 +73,12 @@ only those who were invited get in. Forge keeps the session in Postgres for 24 h
 holds only its token, in an `HttpOnly` cookie. `src/middlewares/identity.ts` puts the person on the
 request; every router mounted after it in `src/app.ts` needs one, else the answer is `401`.
 
-| Role       | Can do                                                                                                                                                    |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `viewer`   | Read everything.                                                                                                                                          |
-| `member`   | Also create, edit, reorder, start and cancel tickets; add artifacts, attach and detach them.                                                              |
-| `approver` | Also decide gates, set a risk that opens no gate (`R0`), and change the work or the artifacts of a ticket that has one, since it merges without a person. |
-| `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                         |
+| Role       | Can do                                                                                                                                                                                   |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `viewer`   | Read everything.                                                                                                                                                                         |
+| `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                    |
+| `approver` | Also decide gates, set a risk that opens no gate (`R0`), and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
+| `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                                                        |
 
 `ROLE_PERMISSIONS` in `src/servers/users/users.types.ts` is the one list of what a role can do, and
 `allow(permission)` on a route checks it (`403`).
@@ -110,14 +110,15 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 - **Changes from other sites:** a signed-in person's change, except signing out, must have
   `PUBLIC_URL` as its `Origin`, else it is `403`.
 - **Without a session:** the agent pods' run routes (`GET .../instructions` and `PATCH` of a run), and
-  `GET /v1/tickets/:id` with `X-User-Id: *`, which forge-controller and the agents send. Only the
+  `GET /v1/tickets/:id`, `POST /v1/artifacts` and `GET /v1/artifacts/:id` with `X-User-Id: *`, which
+  forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Only the
   network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
   [NetworkPolicy](#networkpolicy) on.
 - **Setting up Google:** in the Google Cloud console of your Workspace, set the OAuth consent screen
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
   `<PUBLIC_URL>/api/v1/auth/callback`. Its ID and secret are `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 - **Locally:** `AUTH_DISABLED=true` (what `loadEnv.sh` writes) turns sign-in off: every request acts
-  as an admin, named by `X-User-Id`, and the two sign-in routes answer `404`. It is refused unless
+  as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`. It is refused unless
   `CLUSTER` is `local`.
 
 ## Tickets

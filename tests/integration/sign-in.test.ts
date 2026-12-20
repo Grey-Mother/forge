@@ -7,9 +7,9 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { Postgres } from '../../src/integrations/postgres/postgres.types';
 import { Role, ROLES, User } from '../../src/servers/users/users.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { CreateArtifactInput, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { OidcClient } from '../../src/integrations/oidc/oidc.client';
-import { buildPipeline, buildTicketInput } from '../utils/builders';
+import { buildArtifactInput, buildPipeline, buildTicketInput } from '../utils/builders';
 import { AuthService } from '../../src/servers/auth/auth.service';
 import { UsersModel } from '../../src/servers/users/users.model';
 import { SignInStep } from '../../src/servers/auth/auth.types';
@@ -98,7 +98,7 @@ describe('Signing in and roles', function () {
     'GET /v1/auth/login',
     'GET /v1/auth/callback',
     'DELETE /v1/auth/session',
-    'GET /v1/tickets/:id/runs/:run_id/prompt',
+    'GET /v1/tickets/:id/runs/:run_id/instructions',
     'PATCH /v1/tickets/:id/runs/:run_id',
   ];
 
@@ -494,8 +494,37 @@ describe('Signing in and roles', function () {
       expect(answerOf(removed)).toEqual(signedOut);
     });
 
+    it('should let an agent create an artifact and read it, and not edit or list them', async function () {
+      const headers: Record<string, string> = { 'x-user-id': '*', 'x-request-id': randomUUID() };
+      const input: CreateArtifactInput = buildArtifactInput();
+      const created: AxiosResponse<Artifact> = await forge.client.post('v1/artifacts', input, {
+        headers,
+      });
+      const url: string = `v1/artifacts/${created.data.id}`;
+      const read: AxiosResponse = await forge.client.get(url, { headers });
+      const edited: AxiosResponse = await forge.client.patch(url, { name: 'Other' }, { headers });
+      const list: AxiosResponse = await forge.client.get('v1/artifacts', { headers });
+      const expected: Artifact = {
+        ...input,
+        id: expect.any(String),
+        user_id: '*',
+        created: expect.any(String),
+        modified: expect.any(String),
+      };
+
+      expect(answerOf(created)).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+      expect(answerOf(read)).toEqual({ status: HttpStatusCodes.OK, body: created.data });
+      expect(answerOf(edited)).toEqual(signedOut);
+      expect(answerOf(list)).toEqual(signedOut);
+    });
+
     it.each([
-      { name: 'read the prompt of a run', method: 'GET', path: '/prompt', data: undefined },
+      {
+        name: 'read the instructions of a run',
+        method: 'GET',
+        path: '/instructions',
+        data: undefined,
+      },
       { name: 'report on a run', method: 'PATCH', path: '', data: { status: 'running' } },
     ])('should let an agent pod $name', async function ({ method, path, data }) {
       const id: string = randomUUID();
@@ -526,6 +555,7 @@ describe('Signing in and roles', function () {
       { route: 'DELETE /v1/tickets/:id/artifacts/:artifact_id', roles: members },
       { route: 'PATCH /v1/gates/:id', roles: approvers },
       { route: 'POST /v1/artifacts', roles: members },
+      { route: 'PATCH /v1/artifacts/:id', roles: members },
       { route: 'DELETE /v1/artifacts/:id', roles: admins },
       { route: 'POST /v1/users', roles: admins },
       { route: 'PATCH /v1/users/:id', roles: admins },
@@ -614,6 +644,7 @@ describe('Signing in and roles', function () {
     let artifact: Artifact;
     let approver: SignedIn;
     let member: SignedIn;
+    let gatedId: string;
     let gatedUrl: string;
     let ungatedUrl: string;
 
@@ -633,6 +664,7 @@ describe('Signing in and roles', function () {
       await forge.attachArtifact(withGates.id, attached.id);
       await forge.attachArtifact(withNone.id, attached.id);
 
+      gatedId = withGates.id;
       gatedUrl = `v1/tickets/${withGates.id}`;
       ungatedUrl = `v1/tickets/${withNone.id}`;
     });
@@ -685,6 +717,18 @@ describe('Signing in and roles', function () {
         send: (headers: Headers) =>
           forge.client.delete(`${ungatedUrl}/artifacts/${attached.id}`, { headers }),
       },
+      {
+        change: 'edit an artifact a ticket with it has',
+        refusal: 'change an artifact of a ticket with risk',
+        status: HttpStatusCodes.OK,
+        body: { content: 'Something else' },
+        send: (headers: Headers) =>
+          forge.client.patch(
+            `v1/artifacts/${attached.id}`,
+            { content: 'Something else' },
+            { headers },
+          ),
+      },
     ])(
       'should let an approver, and not a member, $change',
       async function ({ refusal, status, body, send }) {
@@ -734,6 +778,22 @@ describe('Signing in and roles', function () {
         body: '',
         send: (headers: Headers) =>
           forge.client.delete(`${gatedUrl}/artifacts/${attached.id}`, { headers }),
+      },
+      {
+        change: 'edit an artifact that only tickets with gates have',
+        status: HttpStatusCodes.OK,
+        body: { content: 'Something else' },
+        send: async (headers: Headers) => {
+          const own: Artifact = await forge.createArtifact();
+
+          await forge.attachArtifact(gatedId, own.id);
+
+          return forge.client.patch(
+            `v1/artifacts/${own.id}`,
+            { content: 'Something else' },
+            { headers },
+          );
+        },
       },
     ])('should let a member $change', async function ({ status, body, send }) {
       const response: AxiosResponse = await send(member.headers);

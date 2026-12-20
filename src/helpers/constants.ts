@@ -123,6 +123,7 @@ export const Logs = {
     'response.body.decided_by',
     'response.body.data[*].user_id',
     'response.body.artifacts[*].user_id',
+    'response.body.gates[*].decided_by',
   ],
   CENSOR: '******',
   // NOTE: probes and browser noise, never logged
@@ -154,13 +155,15 @@ export const Auth = {
   SEPARATOR: '.',
   // NOTE: the query parameter the UI reads to say why a sign-in did not work
   PROBLEM_PARAMETER: 'signin',
-  // NOTE: who a request acts as with AUTH_DISABLED and no X-User-Id
-  LOCAL_USER: 'local',
   SAFE_METHODS: ['GET', 'HEAD', 'OPTIONS'],
   // NOTE: only tells an email from a typo; the sign-in provider is what proves one
   EMAIL: /^[^\s@]+@[^\s@]+$/,
-  // NOTE: the one read forge-controller and the agent pods make that people make too
-  TICKET_PATH: /^\/v1\/tickets\/[^/]+\/?$/i,
+  // NOTE: what forge-controller and the agent pods do that people do too: read a ticket, create and read an artifact
+  AGENT_ROUTES: [
+    { method: 'GET', path: /^\/v1\/tickets\/[^/]+\/?$/i },
+    { method: 'POST', path: /^\/v1\/artifacts\/?$/i },
+    { method: 'GET', path: /^\/v1\/artifacts\/[^/]+\/?$/i },
+  ],
 } as const;
 
 export const Database = {
@@ -198,7 +201,7 @@ export const Kafka = {
 };
 
 export const Tickets = {
-  // NOTE: the user_id of a ticket created without X-User-Id; forge-ui sends the same word
+  // NOTE: who a request acts as with AUTH_DISABLED and no X-User-Id
   NO_USER_ID: 'anonymous',
   // NOTE: what a ticket asks the agents to do, which its approval was for
   WORK_FIELDS: ['title', 'description', 'repositories', 'dod', 'tags'],

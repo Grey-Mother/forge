@@ -464,7 +464,7 @@ describe('When getting the instructions of a run', function () {
     });
 
     expect(instructions.task).toBe(
-      'Plan GM-042: # New\n\nEarlier:\n# New\n- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
+      'Plan GM-042: # New\n\nEarlier:\n# New\n- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
     );
     expect(artifactsModel.getById).toHaveBeenCalledExactlyOnceWith(latest.id);
   });
