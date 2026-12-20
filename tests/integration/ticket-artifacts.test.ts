@@ -6,6 +6,7 @@ import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { deleteCreated } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
+import { summaryOf } from '../utils/pipeline';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
@@ -501,8 +502,7 @@ describe('When reading a ticket that has artifacts', function () {
   });
 
   it('should return the ticket without artifacts in the list', async function () {
-    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = ticket;
-    const data: TicketSummary[] = [summary];
+    const data: TicketSummary[] = [summaryOf(ticket)];
     const expected: TicketList = {
       metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
       data,

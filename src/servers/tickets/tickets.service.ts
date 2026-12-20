@@ -2062,13 +2062,14 @@ export class TicketsService {
     return applied.ticket;
   }
 
-  // NOTE: a ticket just saved has no runs, so no cost, pull requests or artifacts, and nothing to call out to
+  // NOTE: a ticket just saved has no runs, so no cost, gates, pull requests or artifacts, and nothing to call out to
   private toBacklog(context: RequestContext, created: Types.PipelineTicket): Types.Applied {
     // NOTE: the pipeline copy stays in the database; the ticket shows only its reference
     const { copy: _copy, ...fields }: Types.PipelineTicket = created;
     const ticket: Types.Ticket = {
       ...fields,
       stations: [],
+      gates: [],
       pull_requests: [],
       artifacts: [],
       cost_usd: 0,

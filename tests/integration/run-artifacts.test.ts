@@ -54,6 +54,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       status: 'waiting',
       stations: [{ ...run, status: 'succeeded' }],
       gate: { id: expect.any(String), kind: 'plan_approval', created: expect.any(String) },
+      gates: [
+        {
+          id: expect.any(String),
+          ticket_id: ticket.id,
+          kind: 'plan_approval',
+          status: 'open',
+          created: expect.any(String),
+          modified: expect.any(String),
+        },
+      ],
       artifacts,
       modified: expect.any(String),
     };
@@ -664,6 +674,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(waiting.id, {
       ...withoutGate,
       status: 'cancelled',
+      gates: PipelineUtils.gatesAfter(waiting, 'rejected'),
       modified: expect.any(String),
     });
   });

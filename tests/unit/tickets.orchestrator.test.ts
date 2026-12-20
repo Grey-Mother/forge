@@ -335,6 +335,7 @@ describe('TicketsOrchestrator', function () {
       expect(ticket).toEqual({
         ...fields,
         stations: [],
+        gates: [],
         pull_requests: [],
         artifacts: [],
         cost_usd: 0,

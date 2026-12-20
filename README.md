@@ -23,7 +23,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /health`: Health check (pings Postgres, see below)
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
-- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records and artifacts; `404` when it does not exist
+- `GET /v1/tickets/:id`: Retrieve a ticket by ID with its station records, gates and artifacts; `404` when it does not exist
 - `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket (`status: in_progress`) or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
 - `DELETE /v1/tickets/:id`: Delete a ticket with its station and gate records and its links to artifacts, keeping its runs' cost records; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
@@ -115,11 +115,14 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   people raise it, or lower it with a `reason` (`PATCH /v1/tickets/:id`; without one it is a `400`).
   A `reason` a person sends, on create or `PATCH`, is 1 to 500 characters and not only whitespace.
 - **Station:** the station the ticket is at now. One of `intake`, `plan`, `build`, `review`, `deploy`.
-- **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), or `null`; on the ticket and in
-  the list, so a person can find the gate to decide. Deciding it (`PATCH /v1/gates/:id`, with
-  `X-User-Id` saved as `decided_by`) closes it in the same transaction as the ticket's move. A
-  `code_review` with changes requested keeps its comment on the gate and requests a build run whose
-  `task` carries it. At most one gate of a kind is open per ticket (a partial unique index).
+- **Gate:** the gate the ticket waits at (`id`, `kind`, `created`), left out when it waits at none;
+  on the ticket and in the list, so a person can find the gate to decide. The ticket (not the list)
+  also has `gates`: every gate it came to, the oldest first, with who decided it, when and the
+  comment. It is not capped, on purpose: it is the ticket's decision history, and grows by one gate
+  per plan approval or code review the ticket reaches. Deciding one (`PATCH /v1/gates/:id`, with `X-User-Id` saved as `decided_by`) closes it in
+  the same transaction as the ticket's move. A `code_review` with changes requested keeps its
+  comment on the gate and requests a build run whose `task` carries it. At most one gate of a kind
+  is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
   and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
@@ -127,7 +130,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `0` when none has one. The list reads it in the page's query, not once per ticket.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
   and combine with AND. `sort` is `-created` (default), `created`, `-modified`, `modified` or `rank`
-  (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, and `metadata.total` counts the matching tickets over all pages.
+  (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `stations`, `gates` or `artifacts`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
 
 ## TicketsService
