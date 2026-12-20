@@ -29,7 +29,7 @@ export class BudgetService {
     return budget;
   }
 
-  // NOTE: with a monthly limit, requested runs wait while it is used up and for RUN_REQUESTED_TIMEOUT after the month or this process starts, so their timeout counts from when there was room
+  // NOTE: with a limit, requested runs wait while it is used up and for RUN_REQUESTED_TIMEOUT after the month or pod starts
   async isHeld(now: number): Promise<boolean> {
     if (!isNumber(env.BUDGET_MONTHLY_USD)) return false;
 

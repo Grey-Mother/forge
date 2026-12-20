@@ -509,6 +509,9 @@ run, and waits while `allowed` is false.
   runs, as the controller waits when it gets no answer; running runs and merges are swept as usual.
   With no monthly limit the sweep reads nothing and nothing changes.
 - **Rollout.** Older pods still fail held runs, so set a limit only once every pod runs this version.
+- **Unblocking a month.** Raise `BUDGET_MONTHLY_USD`; don't unset it. Without a limit there is no
+  restart floor, so the first sweep on the new pods fails every held requested run older than
+  `RUN_REQUESTED_TIMEOUT`.
 
 ## Merging and the GitHub hook
 
