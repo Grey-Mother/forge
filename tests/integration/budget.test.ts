@@ -73,7 +73,6 @@ describe('GET /v1/budget', function () {
 
     it('should keep counting the cost of a run whose ticket was deleted', async function () {
       const ticket: Ticket = await endRun(0.75);
-
       const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
       const spent_usd: number = plus(before.spent_usd, 0.75);
@@ -87,10 +86,10 @@ describe('GET /v1/budget', function () {
 
     // NOTE: `finished` is set in the database, as no API ends a run in another month
     it("should count a run that finished at the month's first millisecond, and not one that finished in the last millisecond of last month", async function () {
-      const start: number = Date.parse(`${before.month}-01T00:00:00.000Z`);
+      const first: string = `${before.month}-01T00:00:00.000Z`;
+      const start: number = Date.parse(first);
       const lastMonth: Ticket = await endRun(2);
       const firstMillisecond: Ticket = await endRun(0.5);
-
       const [lastMonthRun]: StationRecord[] = lastMonth.stations;
       const [firstMillisecondRun]: StationRecord[] = firstMillisecond.stations;
       const lastMillisecond: number = start - 1;
