@@ -1,6 +1,8 @@
 import { RunColumns, StationRecord, Run } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 
@@ -128,5 +130,55 @@ describe('When the model maps a run with its runs row', function () {
       created: NOW,
       modified: NOW,
     });
+  });
+});
+
+describe('When the model lists overdue runs', function () {
+  const dialect: PgDialect = new PgDialect();
+  let where: SQL | undefined;
+  let model: TicketsModel;
+
+  // NOTE: a query chain that keeps the WHERE it is given and answers no rows
+  function capture(): Postgres {
+    const chain = {
+      select: () => chain,
+      from: () => chain,
+      innerJoin: () => chain,
+      where: (condition: SQL) => {
+        where = condition;
+
+        return chain;
+      },
+      limit: async () => [],
+    };
+
+    return chain as unknown as Postgres;
+  }
+
+  function paramsOf(condition: SQL | undefined): unknown[] {
+    const { params } = dialect.sqlToQuery(condition as SQL);
+
+    return params;
+  }
+
+  beforeEach(function () {
+    where = undefined;
+    model = new TicketsModel(capture());
+  });
+
+  it('should look for requested runs created before their cutoff and running runs moved before theirs', async function () {
+    await model.listOverdueRuns(1_000, 2_000);
+
+    expect(paramsOf(where)).toEqual(expect.arrayContaining(['requested', 1_000, 'running', 2_000]));
+  });
+
+  // NOTE: so held runs never fill SWEEP_LIMIT
+  it('should leave requested runs out of the query while they are held', async function () {
+    await model.listOverdueRuns(undefined, 2_000);
+
+    const params: unknown[] = paramsOf(where);
+
+    expect(params).toEqual(expect.arrayContaining(['running', 2_000]));
+    expect(params).not.toContain('requested');
   });
 });

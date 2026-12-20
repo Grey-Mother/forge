@@ -16,6 +16,8 @@ afterAll(async function () {
 // NOTE: the app under test sets no budget limit: one would hold every later test's requested runs until the month ends
 describe('GET /v1/budget', function () {
   let headers: Record<string, string>;
+  // NOTE: the budget's only header: the runner controller sends no X-User-Id
+  let requestId: Record<string, string>;
   let before: Budget;
 
   // NOTE: the spend as the API answers it, a sum of numeric(12, 6) costs, so a float sum is rounded to that scale
@@ -41,14 +43,15 @@ describe('GET /v1/budget', function () {
 
   beforeEach(async function () {
     headers = { [Headers.X_REQUEST_ID]: randomUUID(), [Headers.X_USER_ID]: randomUUID() };
-    ({ data: before } = await API.getBudget(headers));
+    requestId = { [Headers.X_REQUEST_ID]: randomUUID() };
+    ({ data: before } = await API.getBudget(requestId));
   });
 
   describe('2xx', function () {
     it('should answer the UTC month, its spend and allowed true, with no limits', async function () {
       const month: string = new Date().toISOString().slice(0, 7);
 
-      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(headers);
+      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -60,7 +63,7 @@ describe('GET /v1/budget', function () {
     it('should add the cost of a run that finished this month', async function () {
       await endRun(1.25);
 
-      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(headers);
+      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
@@ -72,7 +75,7 @@ describe('GET /v1/budget', function () {
       const ticket: Ticket = await endRun(0.75);
 
       const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
-      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(headers);
+      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
 
       expect(deleted.status).toBe(HttpStatusCodes.NO_CONTENT);
       expect({ status, body }).toEqual({
@@ -90,7 +93,7 @@ describe('GET /v1/budget', function () {
       await DB.setRunFinished(lastMonth.stations[0].id, start - 1);
       await DB.setRunFinished(firstMillisecond.stations[0].id, start);
 
-      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(headers);
+      const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
