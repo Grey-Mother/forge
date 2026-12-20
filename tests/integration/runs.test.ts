@@ -523,6 +523,22 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       });
     });
 
+    it("should replace the ticket's repositories with those a succeeded plan run reports", async function () {
+      const ticket: Types.Ticket = await createTicket('R1');
+      const [planRun] = ticket.stations;
+      const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/billing'];
+
+      await API.reportRun(
+        ticket.id,
+        planRun.id,
+        outputOf(ticket, planRun, 'plan', { repositories }),
+      );
+
+      const read: Types.Ticket = await getTicket(ticket.id);
+
+      expect(read.repositories).toEqual(repositories);
+    });
+
     it('should take a report over 1 MB, and store a long error cut to 2,000 characters', async function () {
       const ticket: Types.Ticket = await createTicket('R1');
       const [planRun] = ticket.stations;
@@ -658,7 +674,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     it.each([
       {
         name: 'a review with an unknown verdict',
-        result: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'lgtm' }] },
+        result: { reviews: [{ repository: 'Grey-Mother/forge', number: 87, verdict: 'lgtm' }] },
         description:
           '["body/result.reviews[0].verdict should be equal to one of the allowed values [approve,request_changes,comment]"]',
       },
@@ -666,7 +682,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         name: 'a pull request number that is not positive',
         result: {
           pull_requests: [
-            { repo: 'Grey-Mother/forge', number: 0, url: 'https://github.com/Grey-Mother/forge' },
+            {
+              repository: 'Grey-Mother/forge',
+              number: 0,
+              url: 'https://github.com/Grey-Mother/forge',
+            },
           ],
         },
         description: '["body/result.pull_requests[0].number should be >= 1"]',
@@ -675,7 +695,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         name: 'a pull request url that starts with http://',
         result: {
           pull_requests: [
-            { repo: 'Grey-Mother/forge', number: 87, url: 'http://github.com/Grey-Mother/forge' },
+            {
+              repository: 'Grey-Mother/forge',
+              number: 87,
+              url: 'http://github.com/Grey-Mother/forge',
+            },
           ],
         },
         description: '["body/result.pull_requests[0].url should match pattern \\"^https://\\""]',
@@ -683,9 +707,22 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       {
         name: 'a javascript: pull request url',
         result: {
-          pull_requests: [{ repo: 'Grey-Mother/forge', number: 87, url: 'javascript:alert(1)' }],
+          pull_requests: [
+            { repository: 'Grey-Mother/forge', number: 87, url: 'javascript:alert(1)' },
+          ],
         },
         description: '["body/result.pull_requests[0].url should match pattern \\"^https://\\""]',
+      },
+      {
+        name: 'an empty repositories list',
+        result: { repositories: [] },
+        description: '["body/result.repositories should NOT have fewer than 1 items"]',
+      },
+      {
+        name: 'a repository that is not owner/name',
+        result: { repositories: ['forge'] },
+        description:
+          '["body/result.repositories[0] should match pattern \\"^[A-Za-z0-9-]+/(?!\\\\.\\\\.?$)[A-Za-z0-9._-]+$\\""]',
       },
       {
         name: 'a risk with an unknown level',

@@ -33,13 +33,13 @@ const results: Record<Types.AgentType, Record<string, unknown>> = {
     ...builtContext,
     pull_requests: [
       {
-        repo: 'Grey-Mother/forge',
+        repository: 'Grey-Mother/forge',
         number: 87,
         url: 'https://github.com/Grey-Mother/forge/pull/87',
       },
     ],
   },
-  review: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
+  review: { reviews: [{ repository: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
 };
 
 function isCreated(status: number): boolean {
@@ -161,7 +161,7 @@ export function newPullRequest(repo: string = 'Grey-Mother/forge'): PullRequestR
 // NOTE: a build run's result that opened these pull requests
 export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   const pullRequests: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
-    repo,
+    repository: repo,
     number,
     url: `https://github.com/${repo}/pull/${number}`,
   }));
@@ -189,7 +189,7 @@ export function shownPullRequestOf(
 // NOTE: a review run's result that approves each of these pull requests
 export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
   const reviews: Record<string, unknown>[] = pulls.map(({ repo, number }) => ({
-    repo,
+    repository: repo,
     number,
     verdict: 'approve',
   }));

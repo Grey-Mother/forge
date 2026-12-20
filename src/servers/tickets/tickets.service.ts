@@ -1165,11 +1165,27 @@ export class TicketsService {
     reported: Types.RunReport,
     log: object,
   ): Promise<Types.CheckedReport> {
-    const checked: Types.CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
+    const repositories: string[] | undefined = this.readRepositories(run, reported);
+    // NOTE: a build's pull requests are checked against the repositories its own report sets
+    const reportedTicket: Types.PipelineTicket = repositories
+      ? { ...ticket, repositories }
+      : ticket;
+    const checked: Types.CheckedReport = await this.checkOutput(
+      model,
+      reportedTicket,
+      run,
+      reported,
+      log,
+    );
     const risk: Types.Risk | undefined = this.readRisk(run, checked.report);
-    const withRisk: Types.CheckedReport = { ...checked, ...(risk && { risk }) };
+    const kept: string[] | undefined = this.isSucceeded(checked.report) ? repositories : undefined;
+    const withOutput: Types.CheckedReport = {
+      ...checked,
+      ...(risk && { risk }),
+      ...(kept && { repositories: kept }),
+    };
 
-    return withRisk;
+    return withOutput;
   }
 
   // NOTE: a bad output fails the run, its output kept, so the retry rules apply and show why
@@ -1383,6 +1399,19 @@ export class TicketsService {
     };
 
     return risk;
+  }
+
+  // NOTE: optional: a run that reports none leaves the ticket's repositories as they are
+  private readRepositories(run: Types.Run, report: Types.RunReport): string[] | undefined {
+    if (!this.isSucceeded(report) || !this.isAgentStation(run.name)) return undefined;
+
+    const parsed: ZodSafeParseResult<Types.RepositoriesOutput> =
+      Types.repositoriesOutputSchema.safeParse(report.output);
+    const repositories: string[] | undefined = parsed.success
+      ? parsed.data.result.repositories
+      : undefined;
+
+    return repositories;
   }
 
   private toFailed(report: Types.RunReport, reason: string): Types.RunReport {
@@ -2888,19 +2917,34 @@ export class TicketsService {
     return failures;
   }
 
-  // NOTE: written before the ticket moves, as the transition reads the raised risk
+  // NOTE: written before the ticket moves, as the transition reads the raised risk and the next run the repositories
   private async saveOutput(
     model: TicketsModel,
     log: Types.LogFields,
     ticket: Types.PipelineTicket,
     run: Types.Run,
-    { pullRequests, risk }: Types.CheckedReport,
+    { pullRequests, risk, repositories }: Types.CheckedReport,
   ): Promise<Types.PipelineTicket> {
     if (pullRequests) await this.savePullRequests(model, log, run, pullRequests);
 
-    const current: Types.PipelineTicket = await this.raiseRisk(model, ticket, risk);
+    const raised: Types.PipelineTicket = await this.raiseRisk(model, ticket, risk);
+    const current: Types.PipelineTicket = await this.setRepositories(model, raised, repositories);
 
     return current;
+  }
+
+  private async setRepositories(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    repositories?: string[],
+  ): Promise<Types.PipelineTicket> {
+    if (!repositories) return ticket;
+
+    await model.updateRepositories(ticket.id, repositories);
+
+    const updated: Types.PipelineTicket = { ...ticket, repositories };
+
+    return updated;
   }
 
   // NOTE: one an ended ticket held moves to this run; a live ticket's was refused in checkCode

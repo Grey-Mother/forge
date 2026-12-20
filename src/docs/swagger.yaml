@@ -448,7 +448,8 @@ paths:
         and a succeeded build run without pull requests it may take (see RunReport) with reason
         `invalid code output`; either
         keeps its output and is retried like any failed run. A succeeded plan, build or review run may
-        raise the ticket's risk (`result.risk`), never lower it. The `error` of a run that did not succeed is stored as its reason,
+        raise the ticket's risk (`result.risk`), never lower it, and may set the ticket's repositories
+        (`result.repositories`), which replace the list the ticket had. The `error` of a run that did not succeed is stored as its reason,
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
@@ -2093,6 +2094,8 @@ components:
                 $ref: '#/components/schemas/ReportedPullRequest'
             risk:
               $ref: '#/components/schemas/ReportedRisk'
+            repositories:
+              $ref: '#/components/schemas/ReportedRepositories'
           additionalProperties: true
         summary:
           type: string
@@ -2201,15 +2204,17 @@ components:
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
         which forge reads status, error (why the run did not succeed) and result. The shapes of
-        result.artifacts, result.reviews, result.pull_requests and result.risk are checked here
-        (400 when one is malformed). What the contract cannot check, forge checks for a succeeded
-        run, and records the run as failed (and retries it) when it does not hold: a review run needs
-        at least one review (an unmerged pull request without one counts as request_changes); a code
-        run needs at least one pull request, each repo one of the ticket's repositories, none listed
-        twice, none held by another ticket still in the pipeline (one of an ended ticket moves to this
-        run). result.risk of any agent run is optional: a level higher than the ticket's raises it,
-        with reason "raised by the <plan, code or review> agent: <reason>", and a lower or equal one
-        is ignored. result.artifacts and usage only in a report that ends the run; each item is the
+        result.artifacts, result.reviews, result.pull_requests, result.risk and result.repositories
+        are checked here (400 when one is malformed). What the contract cannot check, forge checks
+        for a succeeded run, and records the run as failed (and retries it) when it does not hold: a
+        review run needs at least one review (an unmerged pull request without one counts as
+        request_changes); a code run needs at least one pull request, each repository one of the
+        ticket's repositories (those the same report sets, when it has result.repositories), none
+        listed twice, none held by another ticket still in the pipeline (one of an ended ticket moves
+        to this run). result.risk of any agent run is optional: a level higher than the ticket's
+        raises it, with reason "raised by the <plan, code or review> agent: <reason>", and a lower or
+        equal one is ignored. result.repositories of any succeeded agent run is optional: it replaces
+        the ticket's repositories, which the next run gets. result.artifacts and usage only in a report that ends the run; each item is the
         id of an artifact the agent created with `POST /v1/artifacts`, attached to the ticket. The whole
         document is stored, so the agent can add fields; forge only adds the `type` and `name` of each
         artifact to its `result.artifacts` item. The body is status, error, result,
@@ -2253,6 +2258,8 @@ components:
                 $ref: '#/components/schemas/ReportedPullRequest'
             risk:
               $ref: '#/components/schemas/ReportedRisk'
+            repositories:
+              $ref: '#/components/schemas/ReportedRepositories'
           additionalProperties: true
         job_name:
           type: string
@@ -2271,7 +2278,7 @@ components:
         status: succeeded
         result:
           reviews:
-            - repo: Grey-Mother/forge
+            - repository: Grey-Mother/forge
               number: 87
               verdict: approve
           artifacts:
@@ -2326,11 +2333,11 @@ components:
       type: object
       description: A review run's verdict on one pull request of the run
       required:
-        - repo
+        - repository
         - number
         - verdict
       properties:
-        repo:
+        repository:
           type: string
           description: owner/name, in any case
           example: Grey-Mother/forge
@@ -2346,15 +2353,17 @@ components:
 
     ReportedPullRequest:
       type: object
-      description: A pull request a build run opened; the fields of PullRequest the run sets
+      description: >-
+        A pull request a build run opened; the fields of PullRequest the run sets, with `repository`
+        for its `repo`
       required:
-        - repo
+        - repository
         - number
         - url
       properties:
-        repo:
+        repository:
           type: string
-          description: owner/name, in any case; saved lower-cased
+          description: owner/name, in any case; saved lower-cased as the pull request's `repo`
           example: Grey-Mother/forge
         number:
           type: integer
@@ -2366,6 +2375,19 @@ components:
           pattern: '^https://'
           example: https://github.com/Grey-Mother/forge/pull/87
       additionalProperties: false
+
+    ReportedRepositories:
+      type: array
+      description: >-
+        The repositories the run's changes are in. Replaces the ticket's repositories, as
+        `PATCH /v1/tickets/{id}` would set them.
+      minItems: 1
+      uniqueItems: true
+      items:
+        type: string
+        description: owner/name on GitHub; a name of . or .. is refused
+        pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+      example: [Grey-Mother/forge, Grey-Mother/forge-agent]
 
     ReportedRisk:
       type: object

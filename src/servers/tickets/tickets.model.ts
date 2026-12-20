@@ -697,6 +697,14 @@ export class TicketsModel {
       .where(eq(tickets.id, ticketId));
   }
 
+  // NOTE: only TicketsService calls it, with the repositories a succeeded agent run reported
+  async updateRepositories(ticketId: string, repositories: string[]): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ repositories, modified: Date.now() })
+      .where(eq(tickets.id, ticketId));
+  }
+
   // NOTE: one an earlier run reported moves to this run, so a report never fails on unique (repo, number)
   async upsertPullRequests(
     ticketId: string,
