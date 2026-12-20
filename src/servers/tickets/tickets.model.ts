@@ -148,6 +148,7 @@ export class TicketsModel {
     pipeline: Pipeline,
   ): NewTicketRow {
     const { risk, type = 'triage', tags = [], ...fields }: Types.CreateTicketInput = input;
+    const { repositories = [] }: Types.CreateTicketInput = input;
     const created: number = Date.now();
     const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
     const values: NewTicketRow = {
@@ -159,6 +160,7 @@ export class TicketsModel {
       risk_level: risk?.level,
       risk_reason: risk?.reason,
       tags,
+      repositories,
       pipeline_id: randomUUID(),
       user_id,
       station: 'intake',
@@ -529,7 +531,7 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: the runs row first, so a missing one (ensureRunRow) is copied from the station before it moves
+  // NOTE: the runs row first, so a run without one throws before its station moves
   async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
     const { status, output, reason, job_name, ...data }: Types.RunReport = report;
     const values: PgUpdateSetSource<typeof runs> = {
@@ -554,53 +556,20 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: the update first; only a run without a runs row costs a second try (ensureRunRow, GM-044)
+  // NOTE: GM-034 writes a run's station and runs row together, so a missing row is a fault, not a run to repair
   private async setRunRow(
     runId: string,
     values: PgUpdateSetSource<typeof runs>,
   ): Promise<Types.RunRowSaved> {
-    const updated: Types.RunRowSaved | undefined = await this.updateRunRow(runId, values);
-
-    if (updated) return updated;
-
-    await this.ensureRunRow(runId);
-
-    const saved: Types.RunRowSaved | undefined = await this.updateRunRow(runId, values);
-
-    if (!saved) throw new Error(`Run '${runId}' has no station to take its runs row from`);
-
-    return saved;
-  }
-
-  private async updateRunRow(
-    runId: string,
-    values: PgUpdateSetSource<typeof runs>,
-  ): Promise<Types.RunRowSaved | undefined> {
-    const [saved]: Types.RunRowSaved[] = await this.db
+    const [saved]: (Types.RunRowSaved | undefined)[] = await this.db
       .update(runs)
       .set(values)
       .where(eq(runs.id, runId))
       .returning(runRowColumns);
 
+    if (!saved) throw new Error(`Run '${runId}' has no runs row`);
+
     return saved;
-  }
-
-  // NOTE: rollout bridge for runs the previous version created; GM-044 removes it with setRunRow's retry
-  private async ensureRunRow(runId: string): Promise<void> {
-    const isRunning: SQL | undefined = eq(stations.status, 'running');
-    const hasEnded: SQL | undefined = inArray(stations.status, [...Types.ENDED_RUN_STATUSES]);
-
-    // NOTE: plain SQL, as drizzle's insert from a select must name every column of the table
-    await this.db.execute(sql`
-      insert into "runs" ("id", "ticket_id", "ticket_key", "name", "attempt", "status", "started", "finished", "created")
-      select "stations"."id", "stations"."ticket_id", "tickets"."key", "stations"."name",
-        "stations"."attempt", "stations"."status",
-        case when ${isRunning} then "stations"."modified" end,
-        case when ${hasEnded} then "stations"."modified" end,
-        "stations"."created"
-      from "stations" join "tickets" on "tickets"."id" = "stations"."ticket_id"
-      where "stations"."id" = ${runId}
-      on conflict ("id") do nothing`);
   }
 
   // NOTE: an ignored report fills only empty fields and never the times, so its cost's month stays
@@ -688,41 +657,19 @@ export class TicketsModel {
     return outcome;
   }
 
-  async getLatestSucceededOutput(
-    ticketId: string,
-    name: Types.AgentStation,
-  ): Promise<Record<string, unknown> | undefined> {
-    const run: Types.LatestRun | undefined = await this.getLatestSucceeded(ticketId, name);
-    const output: Record<string, unknown> | undefined = run?.output ?? undefined;
-
-    return output;
-  }
-
-  private async getLatestSucceeded(
-    ticketId: string,
-    name: Types.AgentStation,
-  ): Promise<Types.LatestRun | undefined> {
-    const [row]: Types.LatestRun[] = await this.db
-      .select({ id: stations.id, output: stations.output })
-      .from(stations)
-      .where(
-        and(
-          eq(stations.ticket_id, ticketId),
-          eq(stations.name, name),
-          eq(stations.status, 'succeeded'),
-        ),
-      )
-      .orderBy(desc(stations.attempt))
-      .limit(1);
-
-    return row;
-  }
-
   // NOTE: only TicketsService calls it, and only with a higher level
   async updateRisk(ticketId: string, { level, reason }: Types.Risk): Promise<void> {
     await this.db
       .update(tickets)
       .set({ risk_level: level, risk_reason: reason, modified: Date.now() })
+      .where(eq(tickets.id, ticketId));
+  }
+
+  // NOTE: those a succeeded plan run named, in place of the ticket's own
+  async updateRepositories(ticketId: string, repositories: string[]): Promise<void> {
+    await this.db
+      .update(tickets)
+      .set({ repositories, modified: Date.now() })
       .where(eq(tickets.id, ticketId));
   }
 
@@ -935,19 +882,21 @@ export class TicketsModel {
     return gate;
   }
 
-  async getLatestGate(
+  // NOTE: a ticket's gates of one kind and status, oldest first
+  async listGates(
     ticketId: string,
     kind: Types.GateKind,
     status: Types.GateStatus,
-  ): Promise<GateRow | undefined> {
-    const [row]: GateRow[] = await this.db
+  ): Promise<Types.Gate[]> {
+    const rows: GateRow[] = await this.db
       .select()
       .from(gates)
       .where(and(eq(gates.ticket_id, ticketId), eq(gates.kind, kind), eq(gates.status, status)))
-      .orderBy(desc(gates.created))
-      .limit(1);
+      .orderBy(asc(gates.created));
 
-    return row;
+    const listed: Types.Gate[] = rows.map((row) => this.toGate(row));
+
+    return listed;
   }
 
   // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in

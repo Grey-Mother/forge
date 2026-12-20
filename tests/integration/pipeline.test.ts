@@ -1,15 +1,15 @@
-import { TicketSummary, StationRecord, RunPrompt } from '../../src/servers/tickets/tickets.types';
-import { createTicket, getPipeline, getRunInstructions, getTicket } from '../utils/pipeline';
+import { TicketSummary, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { getInstructions, getPipeline, createTicket } from '../utils/pipeline';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
+import { buildPipelineConfig, buildInstructions } from '../utils/builders';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
-import { buildPipelineConfig } from '../utils/builders';
-import { instructionsOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
+import { getTicket } from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
@@ -32,6 +32,26 @@ describe('GET /v1/pipeline', function () {
       const { status, data: body }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+    });
+
+    it('should keep every key it had, and add only tasks and briefs.station', async function () {
+      const text: string = expect.any(String);
+      const entry: object = expect.any(Object);
+      const { status, data: body }: AxiosResponse<Pipeline> = await API.getPipeline(headers());
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          version: 1,
+          defaults: entry,
+          briefs: { work: text, rework: text, check: text, advise: text, station: text },
+          tasks: { plan: entry, build: entry, review: entry, deploy: entry },
+          stations: expect.any(Array),
+          gates: expect.any(Array),
+          risks: entry,
+          config: text,
+        },
+      });
     });
   });
 
@@ -110,20 +130,16 @@ describe("A ticket's pipeline copy", function () {
       });
     });
 
-    it("should give the plan run its station of the ticket's pipeline, without the agents that are off", async function () {
+    it("should give the plan run the instructions of its station of the ticket's pipeline", async function () {
       const ticket: Ticket = await createTicket('R2');
       const [planRun]: StationRecord[] = ticket.stations;
-      const expected: RunInstructions = await getRunInstructions('plan');
-
-      const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
+      const expected: RunInstructions = await getInstructions('plan', ticket);
+      const { status, data: body }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         ticket.id,
         planRun.id,
       );
 
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { task: expect.any(String), instructions: expected },
-      });
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
     });
   });
 
@@ -131,7 +147,6 @@ describe("A ticket's pipeline copy", function () {
   describe('When the ticket has a copy that differs from the loaded pipeline', function () {
     let ticket: Ticket;
     let copy: Pipeline;
-    let planWithoutOff: RunInstructions;
 
     // NOTE: the loaded pipeline with another config, R2 with no gates and every plan check off
     function alter(pipeline: Pipeline): Pipeline {
@@ -152,7 +167,6 @@ describe("A ticket's pipeline copy", function () {
       const created: Ticket = await createTicket('R2');
 
       copy = alter(loaded);
-      planWithoutOff = instructionsOf(copy, 'plan');
 
       await DB.setTicketPipeline(created.id, copy);
 
@@ -177,14 +191,33 @@ describe("A ticket's pipeline copy", function () {
     it("should give the plan run the copy's station, without the check the copy turns off", async function () {
       const [planRun]: StationRecord[] = ticket.stations;
 
-      const { status, data: body }: AxiosResponse<RunPrompt> = await API.getRunPrompt(
+      const planWithoutOff: RunInstructions = buildInstructions(copy, 'plan', ticket);
+      const { status, data: body }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
+        ticket.id,
+        planRun.id,
+      );
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: planWithoutOff });
+      expect(body.system_prompt).not.toContain('<check name="');
+    });
+
+    it('should return 404 for the plan run once the copy has no tasks, as one stamped before tasks existed', async function () {
+      const [planRun]: StationRecord[] = ticket.stations;
+      const { tasks: _tasks, ...stamped }: Pipeline = copy;
+
+      // NOTE: through the database, since no API can stamp a ticket with an older pipeline
+      await DB.setTicketPipeline(ticket.id, stamped as Pipeline);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInstructions(
         ticket.id,
         planRun.id,
       );
 
       expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { task: expect.any(String), instructions: planWithoutOff },
+        status: HttpStatusCodes.NOT_FOUND,
+        body: {
+          description: `Ticket '${ticket.id}' has a pipeline without a task for the plan station`,
+        },
       });
     });
 

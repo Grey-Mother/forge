@@ -17,7 +17,7 @@ describe('The swagger contract of the run routes', function () {
     swagger = readFileSync(swaggerPath, 'utf8');
   });
 
-  it.each([{ operationId: 'getRunPrompt' }, { operationId: 'reportRun' }])(
+  it.each([{ operationId: 'getRunInstructions' }, { operationId: 'reportRun' }])(
     'should list $operationId under the tag Tickets, with the request id header',
     function ({ operationId }) {
       const operation: string = operationOf(operationId);
@@ -27,6 +27,52 @@ describe('The swagger contract of the run routes', function () {
       expect(operation).not.toContain('UserId');
     },
   );
+
+  // NOTE: the text of one schema, from its name up to the next schema
+  function schemaOf(name: string): string {
+    const [, rest]: string[] = swagger.split(`\n    ${name}:\n      type: object\n`);
+    const [schema]: string[] = rest.split(/\n {4}[A-Za-z]+:\n/);
+
+    return schema;
+  }
+
+  it('should answer run instructions as a required system_prompt and task, an optional model and an open context not sent yet, never null', function () {
+    const schema: string = schemaOf('RunInstructions');
+
+    expect(schema).toContain(
+      '      required:\n        - task\n        - system_prompt\n      properties:\n',
+    );
+
+    expect(schema).toContain('        model:\n          type: string\n');
+    expect(schema).toContain('        system_prompt:\n          type: string\n');
+    expect(schema).toContain('        task:\n          type: string\n');
+    expect(schema).toContain(
+      '        context:\n          type: object\n          description: Not sent yet. Its fields come later\n          additionalProperties: true\n',
+    );
+
+    expect(schema).not.toContain('nullable');
+    expect(schema.trimEnd().endsWith('\n      additionalProperties: false')).toBe(true);
+  });
+
+  it('should hold the instructions route and no prompt route, RunPrompt, FixRunPrompt or results field', function () {
+    expect(swagger).toContain('\n  /v1/tickets/{id}/runs/{run_id}/instructions:\n');
+    expect(swagger).not.toContain('/prompt:');
+    expect(swagger).not.toContain('RunPrompt');
+    expect(swagger).not.toMatch(/^\s+results:/m);
+  });
+
+  it('should add tasks and briefs.station to the resolved pipeline as required, and keep every field it had', function () {
+    const pipeline: string = schemaOf('Pipeline');
+    const briefs: string = schemaOf('PipelineBriefs');
+
+    expect(pipeline).toContain(
+      '      required:\n        - version\n        - defaults\n        - briefs\n        - tasks\n        - stations\n        - gates\n        - risks\n        - config\n',
+    );
+
+    expect(briefs).toContain(
+      '      required:\n        - work\n        - rework\n        - check\n        - advise\n        - station\n',
+    );
+  });
 
   it('should have no tag Runs', function () {
     expect(swagger).not.toMatch(/^\s*- (name: )?Runs$/m);

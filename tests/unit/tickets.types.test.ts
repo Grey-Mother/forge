@@ -91,7 +91,6 @@ describe('createTicketSchema', function () {
     title: valid.title,
     description: valid.description,
     origin: valid.origin,
-    repositories: ['Grey-Mother/forge'],
     dod: ['The flag is removed'],
   };
 
@@ -103,7 +102,6 @@ describe('createTicketSchema', function () {
     ['a missing title', { ...input, title: undefined }],
     ['a missing description', { ...input, description: undefined }],
     ['a missing origin', { ...input, origin: undefined }],
-    ['missing repositories', { ...input, repositories: undefined }],
     ['a missing dod', { ...input, dod: undefined }],
     ['a read-only field', { ...input, pipeline: valid.pipeline }],
     ['a user_id', { ...input, user_id: valid.user_id }],

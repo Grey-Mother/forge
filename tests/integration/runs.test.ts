@@ -1,12 +1,11 @@
 import {
-  getRunInstructions,
   shownPullRequestOf,
+  getInstructions,
   newPullRequest,
   PullRequestRef,
   reviewResultOf,
   codeResultOf,
   createTicket,
-  ticketInput,
   getTicket,
   headers,
 } from '../utils/pipeline';
@@ -30,12 +29,6 @@ const RUNNING_OVERDUE: number = Number(process.env.RUN_RUNNING_TIMEOUT) + 60_000
 // NOTE: long enough for the running app's own sweep to have run a few times
 const SWEEPS: number = 3 * Number(process.env.RUN_SWEEP_INTERVAL);
 const SWEEP_TIMEOUT: number = 20_000;
-
-const task: string = [
-  `# ${ticketInput.title}`,
-  ticketInput.description,
-  `## Done when\n\n- ${ticketInput.dod[0]}`,
-].join('\n\n');
 
 const planResult: Record<string, unknown> = {
   title: 'Remove the flag',
@@ -190,15 +183,17 @@ describe('When a ticket goes through its pipeline', function () {
     expect(created).toMatchObject({ status: 'in_progress', station: 'plan' });
     expect(await listener.waitFor(created.id, 1)).toEqual([event(created, planRun, 'plan')]);
 
-    const planPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, planRun.id);
-    const planStation: Types.RunInstructions = await getRunInstructions('plan');
+    const planInstructions: AxiosResponse<Types.RunInstructions> = await API.getRunInstructions(
+      created.id,
+      planRun.id,
+    );
 
-    expect({ status: planPrompt.status, body: planPrompt.data }).toEqual({
+    expect({ status: planInstructions.status, body: planInstructions.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { task, instructions: planStation },
+      body: await getInstructions('plan', created),
     });
 
-    // NOTE: plan started and finished: build requested, and its prompt is the plan
+    // NOTE: plan started and finished: build requested, with the build station's instructions
     const running = await API.reportRun(created.id, planRun.id, { status: 'running' });
 
     expect({ status: running.status, body: running.data }).toEqual({
@@ -227,15 +222,17 @@ describe('When a ticket goes through its pipeline', function () {
     ]);
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
-    const codePrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, buildRun.id);
-    const buildStation: Types.RunInstructions = await getRunInstructions('build');
+    const codeInstructions: AxiosResponse<Types.RunInstructions> = await API.getRunInstructions(
+      created.id,
+      buildRun.id,
+    );
 
-    expect({ status: codePrompt.status, body: codePrompt.data }).toEqual({
+    expect({ status: codeInstructions.status, body: codeInstructions.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...planOutput, instructions: buildStation },
+      body: await getInstructions('build', created),
     });
 
-    // NOTE: build finished: review requested, and its prompt is the build run's output
+    // NOTE: build finished: review requested, with the review station's instructions
     const codeOutput: Record<string, unknown> = outputOf(
       created,
       buildRun,
@@ -257,12 +254,14 @@ describe('When a ticket goes through its pipeline', function () {
     });
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
-    const reviewPrompt: AxiosResponse<unknown> = await API.getRunPrompt(created.id, reviewRun.id);
-    const reviewStation: Types.RunInstructions = await getRunInstructions('review');
+    const reviewInstructions: AxiosResponse<Types.RunInstructions> = await API.getRunInstructions(
+      created.id,
+      reviewRun.id,
+    );
 
-    expect({ status: reviewPrompt.status, body: reviewPrompt.data }).toEqual({
+    expect({ status: reviewInstructions.status, body: reviewInstructions.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...codeOutput, instructions: reviewStation },
+      body: await getInstructions('review', created),
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits
@@ -722,21 +721,28 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
   });
 });
 
-describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
+describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
   describe('2xx', function () {
-    it("should give the build run of an R0 ticket, which skipped plan, the ticket's task", async function () {
+    it('should give the build run of an R0 ticket, which skipped plan, the build instructions: a system prompt and a task, with no context', async function () {
       const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
-      const station: Types.RunInstructions = await getRunInstructions('build');
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
-        ticket.id,
-        buildRun.id,
-      );
+      const expected: Types.RunInstructions = await getInstructions('build', ticket);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, buildRun.id);
 
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: { task, instructions: station },
-      });
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+      expect(body).not.toHaveProperty('context');
+      expect(body.task).toBe(
+        [
+          `Implement ticket ${ticket.key}. When it has a plan, follow it: (none)`,
+          '',
+          `# ${ticket.title}`,
+          ticket.description,
+          '',
+          '## Repositories',
+          ...ticket.repositories,
+        ].join('\n'),
+      );
     });
   });
 
@@ -745,7 +751,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
       const ticket: Types.Ticket = await createTicket('R1');
       const runId: string = uuid();
 
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInstructions(
         ticket.id,
         runId,
       );
@@ -762,7 +768,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
 
       await API.reportRun(ticket.id, planRun.id, { status: 'failed' });
 
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInstructions(
         ticket.id,
         planRun.id,
       );
@@ -776,7 +782,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/prompt', function () {
     it('should reject a run id that is not a uuid with 400', async function () {
       const ticket: Types.Ticket = await createTicket('R1');
 
-      const { status, data: body }: AxiosResponse<unknown> = await API.getRunPrompt(
+      const { status, data: body }: AxiosResponse<unknown> = await API.getRunInstructions(
         ticket.id,
         '__not_a_uuid__',
       );

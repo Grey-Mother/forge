@@ -79,6 +79,7 @@ describe('TicketsOrchestrator', function () {
     listOverdueRuns: vi.fn(),
     upsertPullRequests: vi.fn(),
     updateRisk: vi.fn(),
+    updateRepositories: vi.fn(),
     decideGate: vi.fn(),
     listMergePending: vi.fn(),
     touch: vi.fn(),
@@ -230,6 +231,34 @@ describe('TicketsOrchestrator', function () {
         attempt: 1,
         repositories: started.repositories,
       });
+    });
+
+    it('should save the ticket as anonymous when the request names no user', async function () {
+      const ctx = { context, params: {}, get: () => '' } as unknown as Context;
+
+      model.create.mockResolvedValue(buildPipelineTicket({ status: 'ready', station: 'intake' }));
+
+      await orchestrator.create(ctx, input);
+
+      expect(model.create).toHaveBeenCalledExactlyOnceWith(input, 'anonymous', loaded);
+    });
+
+    it.each([
+      { name: 'plan without repositories', repositories: [], station: 'plan' },
+      { name: 'build with them', repositories: ['Grey-Mother/forge'], station: 'build' },
+    ])('should start an R0 ticket at $name', async function ({ repositories, station }) {
+      const saved: PipelineTicket = buildPipelineTicket({
+        status: 'ready',
+        station: 'intake',
+        risk: { level: 'R0' },
+        repositories,
+      });
+
+      model.create.mockResolvedValue(saved);
+
+      await orchestrator.create(requestFor(), input);
+
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(saved.id, saved.key, station, 1);
     });
 
     it('should return the ticket when the publish fails', async function () {
@@ -528,6 +557,19 @@ describe('TicketsOrchestrator', function () {
       await expect(update(ticket, { title: 'New title' })).rejects.toEqual(
         new NotFoundError(`Ticket '${ticket.id}' does not exist`),
       );
+    });
+
+    it('should start an R0 ticket without repositories at plan', async function () {
+      const ticket: PipelineTicket = locks({
+        status: 'ready',
+        station: 'intake',
+        risk: { level: 'R0' },
+        repositories: [],
+      });
+
+      await update(ticket, { status: 'in_progress' });
+
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'plan', 1);
     });
 
     it('should save the edits, start the ticket with them, then save its rank again', async function () {
@@ -1620,6 +1662,79 @@ describe('TicketsOrchestrator', function () {
         expect(logger.warn).toHaveBeenCalledWith(
           expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
           expect.any(String),
+        );
+      },
+    );
+
+    it('should leave out only the bad name of a plan that also names a good one', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const repos: Record<string, unknown>[] = [
+        { repo: 'Grey-Mother/..', access: 'write' },
+        { repo: 'Grey-Mother/agent', access: 'write' },
+      ];
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', result: { repos } });
+
+      expect(model.updateRepositories).toHaveBeenCalledExactlyOnceWith(ticket.id, [
+        'Grey-Mother/agent',
+      ]);
+    });
+
+    it('should replace the ticket repositories with those a succeeded plan changes', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        repositories: ['Grey-Mother/billing'],
+        stations: [run],
+      });
+      const repos: Record<string, unknown>[] = [
+        { repo: 'Grey-Mother/forge', access: 'write', changes: 'Drop the flag' },
+        { repo: 'Grey-Mother/agent', access: 'read', changes: 'Defines the types' },
+      ];
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', result: { repos } });
+
+      expect(model.updateRepositories).toHaveBeenCalledExactlyOnceWith(ticket.id, [
+        'Grey-Mother/forge',
+      ]);
+    });
+
+    it.each([
+      {
+        name: 'reads but changes none',
+        repos: [{ repo: 'Grey-Mother/agent', access: 'read' }],
+        message: 'A succeeded plan run named no valid repository to change',
+      },
+      {
+        name: 'names a bad repository',
+        repos: [{ repo: 'Grey-Mother/..', access: 'write' }],
+        message: 'A succeeded plan run named no valid repository to change',
+      },
+      {
+        name: 'has no repos',
+        repos: undefined,
+        message: 'Could not read the repositories of a succeeded plan run',
+      },
+    ])(
+      'should keep the ticket repositories when a plan $name',
+      async function ({ repos, message }) {
+        const run: Run = buildRun({ name: 'plan', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'succeeded', result: { repos } });
+
+        expect(model.updateRepositories).not.toHaveBeenCalled();
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ ticket_id: ticket.id, run_id: run.id }),
+          message,
         );
       },
     );

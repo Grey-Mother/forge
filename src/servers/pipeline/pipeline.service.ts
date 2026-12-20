@@ -1,7 +1,7 @@
+import { toSystemPrompt, isString, isEmpty } from '../../helpers/utils';
 import { RISK_LEVELS, RiskLevel } from '../tickets/tickets.types';
 import { Pipelines } from '../../helpers/constants';
 import { ZodSafeParseResult, core } from 'zod';
-import { isEmpty } from '../../helpers/utils';
 import * as Types from './pipeline.types';
 import { readFile } from 'fs/promises';
 import { createHash } from 'crypto';
@@ -24,6 +24,11 @@ export class PipelineService {
       .digest(Pipelines.CONFIG_ENCODING);
 
     const pipeline: Types.Pipeline = this.resolve(file, config);
+    const tooLong: string[] = pipeline.stations.flatMap((station) =>
+      this.checkSize(pipeline.briefs, station),
+    );
+
+    if (!isEmpty(tooLong)) this.fail(path, tooLong);
 
     this.pipeline = pipeline;
 
@@ -112,8 +117,17 @@ export class PipelineService {
   // NOTE: what the schema cannot see: texts that are empty or too long, and names that are not defined
   private check(file: Types.PipelineFile): string[] {
     const problems: string[] = [
-      ...Types.BRIEF_KEYS.flatMap((key) => this.checkBrief(file, key)),
-      ...Object.entries(file.agents).flatMap(([name, agent]) => this.checkPrompt(name, agent)),
+      ...Types.BRIEF_KEYS.flatMap((key) =>
+        this.checkText(`briefs.${key}`, file.briefs[key], Pipelines.RUN_PLACEHOLDERS),
+      ),
+      ...this.checkText('briefs.station', file.briefs.station, [
+        ...Pipelines.RUN_PLACEHOLDERS,
+        ...Pipelines.BLOCK_PLACEHOLDERS,
+      ]),
+      ...Types.STATION_KEYS.flatMap((key) => this.checkTask(key, file.tasks[key])),
+      ...Object.entries(file.agents).flatMap(([name, { system_prompt }]) =>
+        this.checkText(`agents.${name}.system_prompt`, system_prompt, Pipelines.RUN_PLACEHOLDERS),
+      ),
       ...Object.entries(file.skills).flatMap(([name, skill]) => this.checkContent(name, skill)),
       ...Types.STATION_KEYS.flatMap((key) => this.checkStation(file, key)),
       ...Object.entries(file.agents).flatMap(([name, agent]) =>
@@ -125,30 +139,49 @@ export class PipelineService {
     return problems;
   }
 
-  private checkBrief(file: Types.PipelineFile, key: Types.BriefKey): string[] {
-    const brief: string = file.briefs[key];
-    const filled: boolean = this.hasText(brief);
-    const unknown: string[] = this.unknownPlaceholders(brief);
+  // NOTE: a text forge fills: not empty, and no placeholder but the ones forge fills in that text
+  private checkText(where: string, text: string, placeholders: readonly string[]): string[] {
+    const filled: boolean = this.hasText(text);
+    const unknown: string[] = this.unknownPlaceholders(text, placeholders);
     const problems: string[] = [
-      ...(filled ? [] : [`briefs.${key}: is empty`]),
-      ...unknown.map((name) => `briefs.${key}: placeholder '{${name}}' is not one forge fills`),
+      ...(filled ? [] : [`${where}: is empty`]),
+      ...unknown.map((name) => `${where}: placeholder '{${name}}' is not one forge fills here`),
     ];
 
     return problems;
   }
 
-  private unknownPlaceholders(brief: string): string[] {
-    const filled: Set<string> = new Set(Pipelines.BRIEF_PLACEHOLDERS);
-    const names: string[] = [...brief.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
-    const unknown: string[] = names.filter((name) => !filled.has(name));
+  // NOTE: a task takes the ticket's values; only its changes take the decisions' comments
+  private checkTask(key: Types.StationKey, { task, changes }: Types.PipelineTask): string[] {
+    const problems: string[] = [
+      ...this.checkText(`tasks.${key}.task`, task, Pipelines.TICKET_PLACEHOLDERS),
+      ...(isString(changes)
+        ? this.checkText(`tasks.${key}.changes`, changes, [
+            ...Pipelines.TICKET_PLACEHOLDERS,
+            ...Pipelines.CHANGES_PLACEHOLDERS,
+          ])
+        : []),
+    ];
+
+    return problems;
+  }
+
+  private unknownPlaceholders(text: string, placeholders: readonly string[]): string[] {
+    const names: string[] = [...text.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
+    const unknown: string[] = names.filter((name) => !placeholders.includes(name));
     const once: string[] = this.unique(unknown);
 
     return once;
   }
 
-  private checkPrompt(name: string, { system_prompt }: Types.FileAgent): string[] {
-    const filled: boolean = this.hasText(system_prompt);
-    const problems: string[] = filled ? [] : [`agents.${name}.system_prompt: is empty`];
+  // NOTE: the station's system prompt as every run gets it, so a prompt too long never fails inside a pod
+  private checkSize(briefs: Types.PipelineBriefs, station: Types.PipelineStation): string[] {
+    const prompt: string = toSystemPrompt(briefs, station);
+    const fits: boolean = this.fitsPrompt(prompt);
+    const limit: number = Pipelines.MAX_PROMPT_BYTES / Pipelines.BYTES_PER_KB;
+    const problems: string[] = fits
+      ? []
+      : [`stations.${station.key}: its prompt is over ${limit} KB`];
 
     return problems;
   }
@@ -174,6 +207,13 @@ export class PipelineService {
   private fitsSkill(text: string): boolean {
     const bytes: number = Buffer.byteLength(text);
     const fits: boolean = bytes <= Pipelines.MAX_SKILL_BYTES;
+
+    return fits;
+  }
+
+  private fitsPrompt(text: string): boolean {
+    const bytes: number = Buffer.byteLength(text);
+    const fits: boolean = bytes <= Pipelines.MAX_PROMPT_BYTES;
 
     return fits;
   }
@@ -227,7 +267,7 @@ export class PipelineService {
   }
 
   private resolve(file: Types.PipelineFile, config: string): Types.Pipeline {
-    const { version, defaults, briefs, risks }: Types.PipelineFile = file;
+    const { version, defaults, briefs, tasks, risks }: Types.PipelineFile = file;
     const stations: Types.PipelineStation[] = Types.STATION_KEYS.map((key) =>
       this.resolveStation(file, key),
     );
@@ -237,7 +277,16 @@ export class PipelineService {
       ...gate,
     }));
 
-    const pipeline: Types.Pipeline = { version, defaults, briefs, stations, gates, risks, config };
+    const pipeline: Types.Pipeline = {
+      version,
+      defaults,
+      briefs,
+      tasks,
+      stations,
+      gates,
+      risks,
+      config,
+    };
 
     return pipeline;
   }

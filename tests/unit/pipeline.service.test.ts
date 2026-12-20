@@ -34,7 +34,19 @@ describe('When loading the pipeline file', function () {
     const file: PipelineFile = {
       version: 1,
       defaults: { max_attempts: 2, max_rounds: 2 },
-      briefs: { work: 'Work.', rework: 'Rework.', check: 'Check.', advise: 'Advise.' },
+      briefs: {
+        work: 'Work.',
+        rework: 'Rework.',
+        check: 'Check.',
+        advise: 'Advise.',
+        station: '# {station}\n\n{worker}\n\n{checks}\n\n{advisors}\n\n{skills}',
+      },
+      tasks: {
+        plan: { task: 'Plan {title}.', changes: 'Asked:\n{comments}' },
+        build: { task: 'Build {title}.', changes: 'Fix:\n{comments}' },
+        review: { task: 'Review {title}.' },
+        deploy: { task: 'Promote {key}.' },
+      },
       agents: {
         planner: { title: 'Plan agent', description: 'Plans', system_prompt: 'Plan it.' },
         builder: {
@@ -186,7 +198,7 @@ describe('When loading the pipeline file', function () {
   });
 
   describe('When the file is valid', function () {
-    it('should resolve it: the stations in order, texts as one string, skills whole, gates as a list', async function () {
+    it('should resolve it: the stations in order, texts as one string, skills whole, gates as a list, the briefs and tasks as written', async function () {
       const path: string = await write(valid);
       const text: string = await readFile(path, 'utf8');
       const teamStandards: PipelineSkill = {
@@ -198,7 +210,19 @@ describe('When loading the pipeline file', function () {
       const expected: Pipeline = {
         version: 1,
         defaults: { max_attempts: 2, max_rounds: 2 },
-        briefs: { work: 'Work.', rework: 'Rework.', check: 'Check.', advise: 'Advise.' },
+        briefs: {
+          work: 'Work.',
+          rework: 'Rework.',
+          check: 'Check.',
+          advise: 'Advise.',
+          station: '# {station}\n\n{worker}\n\n{checks}\n\n{advisors}\n\n{skills}',
+        },
+        tasks: {
+          plan: { task: 'Plan {title}.', changes: 'Asked:\n{comments}' },
+          build: { task: 'Build {title}.', changes: 'Fix:\n{comments}' },
+          review: { task: 'Review {title}.' },
+          deploy: { task: 'Promote {key}.' },
+        },
         stations: [
           {
             key: 'plan',
@@ -292,6 +316,33 @@ describe('When loading the pipeline file', function () {
       expect(pipelineService.getPipeline()).toBe(pipeline);
     });
 
+    it('should keep every key the resolved pipeline had, and add only tasks and briefs.station', async function () {
+      const path: string = await write(valid);
+
+      const pipeline: Pipeline = await pipelineService.load(path);
+
+      expect(Object.keys(pipeline)).toEqual([
+        'version',
+        'defaults',
+        'briefs',
+        'tasks',
+        'stations',
+        'gates',
+        'risks',
+        'config',
+      ]);
+
+      expect(Object.keys(pipeline.briefs)).toEqual([
+        'work',
+        'rework',
+        'check',
+        'advise',
+        'station',
+      ]);
+
+      expect(pipeline.tasks).toEqual(valid.tasks);
+    });
+
     it('should give the same config for the same file, and another for a changed one', async function () {
       const path: string = await write(valid);
       const changedFile: unknown = withAgent(valid, 'planner', { system_prompt: 'Plan it well.' });
@@ -376,6 +427,31 @@ describe('When loading the pipeline file', function () {
     it('should accept a skill of exactly 64 KB', async function () {
       const content: string = 'x'.repeat(Pipelines.MAX_SKILL_BYTES);
       const file: unknown = withSkill(valid, 'team_standards', { content });
+      const path: string = await write(file);
+
+      await expect(pipelineService.load(path)).resolves.toMatchObject({
+        config: expect.any(String),
+      });
+    });
+
+    it('should accept in each text every placeholder forge fills there', async function () {
+      const run: string = '{station} {max_rounds} {check_count}';
+      const ticket: string =
+        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories} {plan_url}';
+
+      const file: unknown = {
+        ...valid,
+        agents: { ...valid.agents, planner: { ...valid.agents.planner, system_prompt: run } },
+        briefs: {
+          work: run,
+          rework: run,
+          check: run,
+          advise: run,
+          station: `${run} {worker} {checks} {advisors} {skills}`,
+        },
+        tasks: { ...valid.tasks, plan: { task: ticket, changes: `${ticket} {comments}` } },
+      };
+
       const path: string = await write(file);
 
       await expect(pipelineService.load(path)).resolves.toMatchObject({
@@ -516,18 +592,12 @@ describe('When loading the pipeline file', function () {
       },
       {
         name: 'a missing brief',
-        file: (valid) => ({
-          ...valid,
-          briefs: { work: 'Work.', rework: 'Rework.', check: 'Check.' },
-        }),
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, advise: undefined } }),
         problem: 'briefs.advise: Invalid input: expected string, received undefined',
       },
       {
         name: 'no rework brief',
-        file: (valid) => ({
-          ...valid,
-          briefs: { work: 'Work.', check: 'Check.', advise: 'Advise.' },
-        }),
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, rework: undefined } }),
         problem: 'briefs.rework: Invalid input: expected string, received undefined',
       },
       {
@@ -546,7 +616,7 @@ describe('When loading the pipeline file', function () {
           ...valid,
           briefs: { ...valid.briefs, work: 'Write to {report_file} at {station}, {report_file}.' },
         }),
-        problem: "briefs.work: placeholder '{report_file}' is not one forge fills",
+        problem: "briefs.work: placeholder '{report_file}' is not one forge fills here",
       },
       {
         name: 'a brief with a placeholder forge does not fill, next to JSON in the text',
@@ -557,17 +627,17 @@ describe('When loading the pipeline file', function () {
             check: 'Return {"verdict": "pass"} for {check_count} or {round}.',
           },
         }),
-        problem: "briefs.check: placeholder '{round}' is not one forge fills",
+        problem: "briefs.check: placeholder '{round}' is not one forge fills here",
       },
       {
         name: 'a brief with a placeholder in camelCase',
         file: (valid) => ({ ...valid, briefs: { ...valid.briefs, rework: 'Read {reportFile}.' } }),
-        problem: "briefs.rework: placeholder '{reportFile}' is not one forge fills",
+        problem: "briefs.rework: placeholder '{reportFile}' is not one forge fills here",
       },
       {
         name: 'a brief with a placeholder with a digit',
         file: (valid) => ({ ...valid, briefs: { ...valid.briefs, advise: 'In round {round2}.' } }),
-        problem: "briefs.advise: placeholder '{round2}' is not one forge fills",
+        problem: "briefs.advise: placeholder '{round2}' is not one forge fills here",
       },
       {
         name: 'no briefs',
@@ -583,6 +653,124 @@ describe('When loading the pipeline file', function () {
         name: 'an agent whose prompt is only blank lines',
         file: (valid) => withAgent(valid, 'planner', { system_prompt: '\n  \n' }),
         problem: 'agents.planner.system_prompt: is empty',
+      },
+      {
+        name: 'an agent whose prompt has a placeholder forge does not fill',
+        file: (valid) =>
+          withAgent(valid, 'planner', { system_prompt: 'Plan {station} into {plan_file}.' }),
+        problem:
+          "agents.planner.system_prompt: placeholder '{plan_file}' is not one forge fills here",
+      },
+      {
+        name: 'an agent whose prompt has a placeholder of the ticket, which only a task takes',
+        file: (valid) => withAgent(valid, 'planner', { system_prompt: 'Plan {title}.' }),
+        problem: "agents.planner.system_prompt: placeholder '{title}' is not one forge fills here",
+      },
+      {
+        name: 'an agent whose prompt has a block, which only the station brief takes',
+        file: (valid) => withAgent(valid, 'planner', { system_prompt: 'Read {skills}.' }),
+        problem: "agents.planner.system_prompt: placeholder '{skills}' is not one forge fills here",
+      },
+      {
+        name: 'a brief with a placeholder of the ticket',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, work: 'Work on {key}.' } }),
+        problem: "briefs.work: placeholder '{key}' is not one forge fills here",
+      },
+      {
+        name: 'a brief with a block',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, check: 'Check {worker}.' } }),
+        problem: "briefs.check: placeholder '{worker}' is not one forge fills here",
+      },
+      {
+        name: 'no station brief',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, station: undefined } }),
+        problem: 'briefs.station: Invalid input: expected string, received undefined',
+      },
+      {
+        name: 'an empty station brief',
+        file: (valid) => ({ ...valid, briefs: { ...valid.briefs, station: '' } }),
+        problem: 'briefs.station: is empty',
+      },
+      {
+        name: 'a station brief with a placeholder of the ticket',
+        file: (valid) => ({
+          ...valid,
+          briefs: { ...valid.briefs, station: '{worker} works on {title}.' },
+        }),
+        problem: "briefs.station: placeholder '{title}' is not one forge fills here",
+      },
+      {
+        name: 'a station brief with a placeholder forge does not fill',
+        file: (valid) => ({
+          ...valid,
+          briefs: { ...valid.briefs, station: '{worker} {comments}' },
+        }),
+        problem: "briefs.station: placeholder '{comments}' is not one forge fills here",
+      },
+      {
+        name: 'no tasks',
+        file: (valid) => ({ ...valid, tasks: undefined }),
+        problem: 'tasks: Invalid input: expected record, received undefined',
+      },
+      {
+        name: 'a station without a task',
+        file: (valid) => ({ ...valid, tasks: { ...valid.tasks, deploy: undefined } }),
+        problem: 'tasks.deploy: Invalid input: expected object, received undefined',
+      },
+      {
+        name: 'a task for a station forge does not have',
+        file: (valid) => ({ ...valid, tasks: { ...valid.tasks, intake: { task: 'Take it in.' } } }),
+        problem: 'tasks: Unrecognized key: "intake"',
+      },
+      {
+        name: 'a task entry without its task',
+        file: (valid) => ({ ...valid, tasks: { ...valid.tasks, review: { changes: 'Again.' } } }),
+        problem: 'tasks.review.task: Invalid input: expected string, received undefined',
+      },
+      {
+        name: 'a task entry with an unknown key',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, review: { task: 'Review.', fix: 'Fix.' } },
+        }),
+        problem: 'tasks.review: Unrecognized key: "fix"',
+      },
+      {
+        name: 'an empty task',
+        file: (valid) => ({ ...valid, tasks: { ...valid.tasks, deploy: { task: ' ' } } }),
+        problem: 'tasks.deploy.task: is empty',
+      },
+      {
+        name: 'empty changes',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, review: { task: 'Review.', changes: '' } },
+        }),
+        problem: 'tasks.review.changes: is empty',
+      },
+      {
+        name: 'a task with the comments, which only its changes take',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, plan: { task: 'Plan {title}: {comments}' } },
+        }),
+        problem: "tasks.plan.task: placeholder '{comments}' is not one forge fills here",
+      },
+      {
+        name: 'a task with a placeholder of the run',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, build: { task: 'Build at {station}.' } },
+        }),
+        problem: "tasks.build.task: placeholder '{station}' is not one forge fills here",
+      },
+      {
+        name: 'changes with a placeholder forge does not fill',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, build: { task: 'Build.', changes: '{comments} on {branch}' } },
+        }),
+        problem: "tasks.build.changes: placeholder '{branch}' is not one forge fills here",
       },
       {
         name: 'a prompt that is a list of lines, not one text',
@@ -678,6 +866,21 @@ describe('When loading the pipeline file', function () {
             content: 'x'.repeat(Pipelines.MAX_SKILL_BYTES + 1),
           }),
         problem: 'skills.team_standards.content: is over 64 KB',
+      },
+      {
+        name: 'a station whose system prompt is over 200 KB, naming the station',
+        file: (valid) => {
+          const system_prompt: string = 'x'.repeat(Pipelines.MAX_PROMPT_BYTES / 3);
+          const agents: object = {
+            ...valid.agents,
+            builder: { ...valid.agents.builder, system_prompt },
+            simplifier: { ...valid.agents.simplifier, system_prompt },
+            standards: { ...valid.agents.standards, system_prompt },
+          };
+
+          return { ...valid, agents };
+        },
+        problem: 'stations.build: its prompt is over 200 KB',
       },
     ])('should refuse $name, naming the problem', async function ({ file, problem }) {
       const invalidFile: unknown = file(valid);
@@ -782,6 +985,14 @@ describe("When loading the chart's pipeline.yaml", function () {
     return reviewer;
   }
 
+  // NOTE: the placeholders of a text, each once, in name order
+  function placeholdersOf(text: string): string[] {
+    const names: string[] = [...text.matchAll(Pipelines.PLACEHOLDER)].map(([, name]) => name);
+    const once: string[] = [...new Set(names)].toSorted();
+
+    return once;
+  }
+
   function hasTeamStandards({ skills }: PipelineAgent): boolean {
     const has: boolean = skills.some(({ name }) => name === 'team_standards');
 
@@ -839,7 +1050,7 @@ describe("When loading the chart's pipeline.yaml", function () {
   });
 
   it("should reproduce today's paths: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
-    expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2 });
+    expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2, model: 'claude-opus-5-5' });
     expect(pipeline.gates).toEqual([
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
@@ -876,9 +1087,12 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(agents().filter((agent) => 'enabled' in agent && !agent.enabled)).toEqual([]);
   });
 
-  it('should set no model, so every run keeps the model of its deployment', function () {
-    expect(pipeline.defaults).not.toHaveProperty('model');
-    expect(agents().filter((agent) => 'model' in agent)).toEqual([]);
+  it('should set claude-opus-5-5 as the default model, which every agent takes', function () {
+    const models: (string | undefined)[] = agents().map(({ model }) => model);
+    const distinct: (string | undefined)[] = [...new Set(models)];
+
+    expect(pipeline.defaults.model).toBe('claude-opus-5-5');
+    expect(distinct).toEqual(['claude-opus-5-5']);
   });
 
   it('should leave the verdict to the system: no system prompt names a VERDICT line', function () {
@@ -922,6 +1136,39 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(prompts.filter((prompt) => prompt.includes('standards below'))).toEqual([]);
     expect(named.filter((name) => !Object.hasOwn(file.skills, name))).toEqual([]);
     expect(new Set(named)).toEqual(new Set(['team_standards', 'review_threads']));
+  });
+
+  it.each([
+    { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments'] },
+    {
+      station: 'build',
+      task: ['description', 'key', 'plan_url', 'repositories', 'title'],
+      changes: ['comments'],
+    },
+    { station: 'review', task: ['description', 'key', 'plan_url', 'title'], changes: ['comments'] },
+    { station: 'deploy', task: ['key'], changes: [] },
+  ] as const)(
+    'should give the $station run the ticket in its task through exactly $task, and $changes in its changes',
+    function ({ station, task, changes }) {
+      const entry: PipelineFile['tasks'][StationKey] = file.tasks[station];
+
+      expect(placeholdersOf(entry.task)).toEqual(task);
+      expect(placeholdersOf(entry.changes ?? '')).toEqual(changes);
+    },
+  );
+
+  it('should keep the ticket out of every agent prompt and brief, and send the worker to its first message', function () {
+    const prompts: string[] = Object.values(file.agents).map(({ system_prompt }) => system_prompt);
+    const texts: string[] = [...prompts, ...Object.values(file.briefs)];
+    const names: string[] = texts.flatMap(placeholdersOf);
+    const withTicket: string[] = prompts.filter((prompt) => prompt.includes('## The ticket'));
+
+    expect(new Set(names)).toEqual(
+      new Set([...Pipelines.RUN_PLACEHOLDERS, ...Pipelines.BLOCK_PLACEHOLDERS]),
+    );
+
+    expect(withTicket).toEqual([]);
+    expect(file.briefs.work).toContain('Your task is in the first message.');
   });
 
   it('should give the reviewer the review_threads skill', function () {
