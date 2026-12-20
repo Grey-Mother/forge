@@ -177,7 +177,9 @@ describe('When the model lists overdue runs', function () {
   it('should look for requested runs created before their cutoff and running runs moved before theirs', async function () {
     await model.listOverdueRuns(1_000, 2_000);
 
-    expect(paramsOf(where)).toEqual(expect.arrayContaining(['requested', 1_000, 'running', 2_000]));
+    const params: unknown[] = paramsOf(where);
+
+    expect(params).toEqual(expect.arrayContaining(['requested', 1_000, 'running', 2_000]));
   });
 
   // NOTE: so held runs never fill SWEEP_LIMIT

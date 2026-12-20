@@ -1,7 +1,7 @@
 import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Database, Headers } from '../../src/helpers/constants';
 import { Budget } from '../../src/servers/budget/budget.types';
-import { buildTicketInput } from '../utils/builders';
+import { succeedWithCost } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -28,20 +28,6 @@ describe('GET /v1/budget', function () {
     return sum;
   }
 
-  // NOTE: a new ticket's plan run, ended with this cost
-  async function endRun(cost: number): Promise<Ticket> {
-    const { data: ticket }: AxiosResponse<Ticket> = await API.createTicket(
-      buildTicketInput(),
-      headers,
-    );
-
-    const [run]: StationRecord[] = ticket.stations;
-
-    await API.reportRun(ticket.id, run.id, { status: 'succeeded', usage: { cost } });
-
-    return ticket;
-  }
-
   beforeEach(async function () {
     headers = { [Headers.X_REQUEST_ID]: randomUUID(), [Headers.X_USER_ID]: randomUUID() };
     requestId = { [Headers.X_REQUEST_ID]: randomUUID() };
@@ -56,11 +42,12 @@ describe('GET /v1/budget', function () {
         status: HttpStatusCodes.OK,
         body: { month: before.month, spent_usd: expect.any(Number), allowed: true },
       });
+
       expect(body.spent_usd).toBeGreaterThanOrEqual(0);
     });
 
     it('should add the cost of a run that finished this month', async function () {
-      await endRun(1.25);
+      await succeedWithCost(1.25);
 
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
       const spent_usd: number = plus(before.spent_usd, 1.25);
@@ -72,12 +59,15 @@ describe('GET /v1/budget', function () {
     });
 
     it('should keep counting the cost of a run whose ticket was deleted', async function () {
-      const ticket: Ticket = await endRun(0.75);
+      const ticket: Ticket = await succeedWithCost(0.75);
       const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
       const spent_usd: number = plus(before.spent_usd, 0.75);
 
-      expect(deleted.status).toBe(HttpStatusCodes.NO_CONTENT);
+      expect({ status: deleted.status, body: deleted.data }).toEqual({
+        status: HttpStatusCodes.NO_CONTENT,
+        body: '',
+      });
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
         body: { month: before.month, spent_usd, allowed: true },
@@ -88,8 +78,8 @@ describe('GET /v1/budget', function () {
     it("should count a run that finished at the month's first millisecond, and not one that finished in the last millisecond of last month", async function () {
       const first: string = `${before.month}-01T00:00:00.000Z`;
       const start: number = Date.parse(first);
-      const lastMonth: Ticket = await endRun(2);
-      const firstMillisecond: Ticket = await endRun(0.5);
+      const lastMonth: Ticket = await succeedWithCost(2);
+      const firstMillisecond: Ticket = await succeedWithCost(0.5);
       const [lastMonthRun]: StationRecord[] = lastMonth.stations;
       const [firstMillisecondRun]: StationRecord[] = firstMillisecond.stations;
       const lastMillisecond: number = start - 1;

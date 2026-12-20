@@ -2928,6 +2928,7 @@ describe('TicketsOrchestrator', function () {
         model.listOverdueRuns.mockResolvedValue(
           [requested, running].map(({ id }) => ({ id, ticket_id: ticket.id })),
         );
+
         reads(ticket);
 
         return [requested, running];

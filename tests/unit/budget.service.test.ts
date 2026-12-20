@@ -13,6 +13,9 @@ describe('BudgetService', function () {
   const DECEMBER: number = Date.UTC(2026, 11, 1);
   const JANUARY: number = Date.UTC(2027, 0, 1);
   const FEBRUARY: number = Date.UTC(2027, 1, 1);
+  const DAY: number = 86_400_000;
+  // NOTE: when the process of most tests started: the day before the month
+  const EVE: number = DECEMBER - DAY;
   const model: { sumSpend: Mock } = { sumSpend: vi.fn() };
   let service: BudgetService;
 
@@ -33,7 +36,7 @@ describe('BudgetService', function () {
     env.BUDGET_MONTHLY_USD = undefined;
     env.BUDGET_TICKET_CAP_USD = undefined;
     model.sumSpend.mockResolvedValue(12.5);
-    service = startAt(DECEMBER - 86_400_000);
+    service = startAt(EVE);
   });
 
   afterEach(function () {
@@ -42,7 +45,8 @@ describe('BudgetService', function () {
 
   describe('When reading the budget', function () {
     it('should answer allowed true and the spend, with no limits, when none is set', async function () {
-      const budget: Budget = await service.getBudget(Date.UTC(2026, 11, 20, 12));
+      const now: number = Date.UTC(2026, 11, 20, 12);
+      const budget: Budget = await service.getBudget(now);
 
       expect(budget).toStrictEqual({ month: '2026-12', spent_usd: 12.5, allowed: true });
       expect(model.sumSpend).toHaveBeenCalledExactlyOnceWith(DECEMBER, JANUARY);
@@ -67,7 +71,9 @@ describe('BudgetService', function () {
     );
 
     it('should read the month of now when no time is given', async function () {
-      vi.setSystemTime(Date.UTC(2026, 11, 31, 23, 59));
+      const lastMinute: number = Date.UTC(2026, 11, 31, 23, 59);
+
+      vi.setSystemTime(lastMinute);
 
       const budget: Budget = await service.getBudget();
 
@@ -136,7 +142,9 @@ describe('BudgetService', function () {
     const MIDMONTH: number = Date.UTC(2026, 11, 20);
 
     it('should hold nothing and read no spend without a monthly limit', async function () {
-      model.sumSpend.mockRejectedValue(new Error('connection lost'));
+      const err: Error = new Error('connection lost');
+
+      model.sumSpend.mockRejectedValue(err);
       service = startAt(MIDMONTH);
 
       const held: boolean = await service.isHeld(MIDMONTH);
@@ -164,7 +172,7 @@ describe('BudgetService', function () {
     it.each([
       {
         name: 'the month started',
-        started: DECEMBER - 86_400_000,
+        started: EVE,
         now: JANUARY + REQUESTED_TIMEOUT - 1,
         resumes: JANUARY + REQUESTED_TIMEOUT,
       },
