@@ -33,7 +33,7 @@ Run it with no forge controller listening on Kafka, or a real pod reports the ru
 | `repository`            | `Grey-Mother/forge-sandbox` | The ticket's repository and its fake pull request's               |
 | `github_webhook_secret` | `local-webhook-secret`      | Signs the GitHub hook; must equal forge's `GITHUB_WEBHOOK_SECRET` |
 
-The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `task_json` (the run's task), `artifact_id`, `pr_number` and `delivery_id` itself. **0. Setup → Pipeline: get** reads `GET /v1/pipeline` and keeps its `config` and `version` as `pipeline_config` and `pipeline_version`: every ticket read then checks the ticket's `pipeline` is `{ id, config, version }` with those values (and no `pipeline_id`, `config_version` or `pipeline_source`). After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
+The collection keeps `ticket_id`, `run_id` (the ticket's open run), `gate_id` (its open gate), `task_json` (the run's task), `artifact_id`, `pr_number` and `delivery_id` itself. **0. Setup → Pipeline: get** reads `GET /v1/pipeline` and keeps its `config` and `version` as `pipeline_config` and `pipeline_version`: every ticket read then checks the ticket's `pipeline` is `{ id, config, version }` with those values (and no `pipeline_id`, `config_version` or `pipeline_source`). **0. Setup → Budget: get** reads `GET /v1/budget`, the month's spend as the runner controller reads it. After a run report, a gate decision or the GitHub hook it reads the ticket again, so the next request already has them.
 
 ## What the pod sends
 
