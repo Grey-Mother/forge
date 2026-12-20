@@ -1,6 +1,6 @@
 import { RunResource, StationRecord, TicketList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { RunRow } from '../../src/integrations/postgres/postgres.types';
+import { RunRow, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
 import { deleteTickets } from '../utils/teardown';
@@ -400,6 +400,29 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Run '${run.id}' does not exist` },
+      });
+    });
+  });
+
+  describe('5xx', function () {
+    it('should answer a report on a run without its runs row with 500 and leave its station as it was', async function () {
+      await API.reportRun(ticket.id, run.id, { status: 'running' });
+      await DB.deleteRunRow(run.id);
+
+      const before: StationRow = await DB.getRun(run.id);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
+        ticket.id,
+        run.id,
+        { status: 'succeeded', usage },
+      );
+
+      const after: StationRow = await DB.getRun(run.id);
+
+      expect({ status, body, after }).toEqual({
+        status: HttpStatusCodes.INTERNAL_SERVER_ERROR,
+        body: { description: 'Internal Server Error' },
+        after: before,
       });
     });
   });

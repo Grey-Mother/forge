@@ -99,6 +99,11 @@ class DB {
     return row;
   }
 
+  // NOTE: a run without its runs row, a fault forge no longer repairs, which only the database can stage
+  async deleteRunRow(runId: string): Promise<void> {
+    await this.db.delete(runs).where(eq(runs.id, runId));
+  }
+
   // NOTE: an ended run whose runs row is still open, the state finishRuns must close
   async reopenRunRow(runId: string): Promise<void> {
     await this.db.update(runs).set({ status: 'running', finished: null }).where(eq(runs.id, runId));
