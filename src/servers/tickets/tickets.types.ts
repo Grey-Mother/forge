@@ -1,7 +1,7 @@
 import { StationRow, TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
-import { createArtifactSchema, CreateArtifactInput } from '../artifacts/artifacts.types';
-import { PullRequestRow, ArtifactRow } from '../../integrations/postgres/postgres.types';
-import { artifactSchema, Artifact } from '../artifacts/artifacts.types';
+import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
+import { PullRequestRow } from '../../integrations/postgres/postgres.types';
+import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import type { Pipelines } from '../../helpers/constants';
 import { Pipeline } from '../pipeline/pipeline.types';
@@ -111,7 +111,7 @@ export type DecideGateInput = z.infer<typeof decideGateSchema>;
 // NOTE: a pull request of the ticket's latest succeeded build run, or merged before it, as the ticket shows it
 export const ticketPullRequestSchema = z
   .object({
-    repo: z.string(),
+    repository: z.string(),
     number: z.number().int().positive(),
     url: z.string(),
     merged: z.iso.datetime().optional(),
@@ -149,8 +149,9 @@ export const ticketSchema = z
     station: z.enum(STATIONS),
     stations: z.array(stationRecordSchema),
     pull_requests: z.array(ticketPullRequestSchema),
-    artifacts: z.array(artifactSchema),
+    artifacts: z.array(artifactSummarySchema),
     gate: openGateSchema.optional(),
+    gates: z.array(gateSchema),
     auto_approve: z.boolean(),
     rank: z.number(),
     cost_usd: z.number(),
@@ -161,14 +162,19 @@ export const ticketSchema = z
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
-// NOTE: a ticket as the list returns it, without its station records and its artifacts
-export const ticketSummarySchema = ticketSchema.omit({ stations: true, artifacts: true });
+// NOTE: a ticket as the list returns it, without its station records, its gates and its artifacts
+export const ticketSummarySchema = ticketSchema.omit({
+  stations: true,
+  artifacts: true,
+  gates: true,
+});
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
 // NOTE: a ticket's own fields, without what other tables hold for it
 export const ticketFieldsSchema = ticketSchema.omit({
   stations: true,
+  gates: true,
   pull_requests: true,
   artifacts: true,
   cost_usd: true,
@@ -272,7 +278,7 @@ export interface LatePullRequests {
 
 // NOTE: what names a pull request on GitHub
 export interface PullRequestKey {
-  repo: string;
+  repository: string;
   number: number;
 }
 
@@ -283,7 +289,7 @@ export type AttachArtifactInput = z.infer<typeof attachArtifactSchema>;
 
 // NOTE: created is false when the artifact was already attached to the ticket
 export interface AttachedArtifact {
-  artifact: Artifact;
+  artifact: ArtifactSummary;
   created: boolean;
 }
 
@@ -315,9 +321,9 @@ export const runReportSchema = z
 
 export type RunReportBody = z.infer<typeof runReportSchema>;
 
-// NOTE: the part of a report's `result` forge saves; a result that is not an object carries none
+// NOTE: the part of a report's `result` forge saves, each the id of an artifact; a result that is not an object carries none
 export const reportedArtifactsSchema = z
-  .object({ artifacts: z.array(createArtifactSchema).optional() })
+  .object({ artifacts: z.array(attachArtifactSchema).optional() })
   .loose();
 
 export type ReportedArtifacts = z.infer<typeof reportedArtifactsSchema>;
@@ -351,7 +357,7 @@ export type RunTimes = Pick<RunReport, 'started' | 'finished'>;
 
 // NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
 export const pullRequestReviewSchema = z.object({
-  repo: z.string(),
+  repository: z.string(),
   number: z.number(),
   verdict: z.enum(REVIEW_VERDICTS),
 });
@@ -363,20 +369,9 @@ export const reviewOutputSchema = z
   .object({ result: z.object({ reviews: z.array(pullRequestReviewSchema) }).loose() })
   .loose();
 
-// NOTE: the part of a plan run's output forge reads: the build run may change those with access write
-export const planOutputSchema = z
-  .object({
-    result: z
-      .object({ repos: z.array(z.object({ repo: z.string(), access: z.string() })) })
-      .loose(),
-  })
-  .loose();
-
-export type PlanOutput = z.infer<typeof planOutputSchema>;
-
 // NOTE: a pull request a build run opened, as its output lists it
 export const reportedPullRequestSchema = z.object({
-  repo: z.string(),
+  repository: z.string(),
   number: z.number(),
   url: z.string(),
 });
@@ -403,6 +398,13 @@ export const riskOutputSchema = z
 
 export type RiskOutput = z.infer<typeof riskOutputSchema>;
 
+// NOTE: the repositories a succeeded plan run may report; optional, and they replace the ticket's
+export const repositoriesOutputSchema = z
+  .object({ result: z.object({ repositories: z.array(z.string()) }).loose() })
+  .loose();
+
+export type RepositoriesOutput = z.infer<typeof repositoriesOutputSchema>;
+
 // NOTE: the ticket as a run's task takes it: one text per ticket placeholder
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 
@@ -420,13 +422,29 @@ export type StationValues = RunValues &
 // NOTE: who the agent is and what to do in this run; model is left out when the pipeline sets none
 export interface RunInstructions {
   model?: string;
-  context?: RunContext;
+  context: RunContext;
   task: string;
   system_prompt: string;
 }
 
-// NOTE: open on purpose: what a run's context holds is decided in a later change
-export type RunContext = Record<string, unknown>;
+// NOTE: what a run reads besides its task; a field with nothing is left out
+export interface RunContext {
+  ticket: ContextTicket;
+}
+
+// NOTE: the ticket cut down to what a run reads; pull_requests and artifacts are left out until it has one
+export interface ContextTicket extends Pick<
+  Ticket,
+  'id' | 'key' | 'type' | 'priority' | 'risk' | 'tags' | 'repositories'
+> {
+  pull_requests?: ContextPullRequest[];
+  artifacts?: ContextArtifact[];
+}
+
+// NOTE: an artifact without its content, which GET /v1/artifacts/:id reads
+export type ContextArtifact = Pick<ArtifactSummary, 'id' | 'type' | 'name'>;
+
+export type ContextPullRequest = Omit<TicketPullRequest, 'merge_error'>;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
@@ -462,7 +480,6 @@ export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
 
 // NOTE: what the pipeline turns on for a risk level; every level must decide every step
 export interface RiskPipeline {
-  skipPlan: boolean;
   planApproval: boolean;
   codeReview: boolean;
 }
@@ -528,7 +545,7 @@ export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
 // NOTE: a pull request merged on GitHub, as its hook delivery reports it; merged_by is GitHub's login
 export interface MergedPullRequest {
   delivery_id: string;
-  repo: string;
+  repository: string;
   number: number;
   merged_by: string | null;
 }
@@ -551,10 +568,8 @@ export interface DecidedGate {
   applied: Applied;
 }
 
-// NOTE: an item of a stored `result.artifacts`: the artifact as saved (for a reused url, the saved values)
-export interface RunArtifact extends CreateArtifactInput {
-  id: string;
-}
+// NOTE: an item of a stored `result.artifacts`: the attached artifact, never its content
+export type RunArtifact = Pick<ArtifactSummary, 'id' | 'type' | 'name'>;
 
 // NOTE: what a run's row keeps of its reports; null or absent when it has none
 export interface RunOutcome {
@@ -659,9 +674,9 @@ export interface CountedTicket extends CostedTicket {
   total: number;
 }
 
-// NOTE: an artifact row of a join with ticket_artifacts
+// NOTE: an artifact row of a join with ticket_artifacts, without its content
 export interface JoinedArtifact {
-  artifact: ArtifactRow;
+  artifact: ArtifactSummaryRow;
 }
 
 // NOTE: a pull request row of a join with tickets

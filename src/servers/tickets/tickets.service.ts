@@ -2,9 +2,9 @@ import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '.
 import { BadRequestError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
-import { CreateArtifactInput, Artifact } from '../artifacts/artifacts.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
+import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
@@ -65,24 +65,62 @@ export class TicketsService {
     const { model }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
-
-    this.warnOversized(ctx.context, ticket, run, task);
-    this.warnPlanless(ctx.context, ticket, run, pipeline);
-
-    const context: Types.RunContext | undefined = this.getContext();
+    const context: Types.RunContext = this.getContext(ticket);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
-      ...(context && { context }),
+      context,
       task,
       system_prompt: systemPrompt,
     };
 
+    this.warnOversized(ctx.context, ticket, run, instructions);
+    this.warnPlanless(ctx.context, ticket, run);
+
     return instructions;
   }
 
-  // TODO: build the run's context from the ticket and its earlier runs; none is sent until its fields are decided
-  private getContext(): Types.RunContext | undefined {
-    return undefined;
+  // NOTE: what a run reads besides its task, read when asked; every run gets every field that has data
+  // TODO: add `run` (attempt, previous_error) and `review` (the latest review run's verdicts)
+  private getContext(ticket: Types.Ticket): Types.RunContext {
+    const contextTicket: Types.ContextTicket = this.toContextTicket(ticket);
+    const context: Types.RunContext = { ticket: contextTicket };
+
+    return context;
+  }
+
+  // NOTE: the ticket cut down to what a run reads; an artifact goes without its content to keep the instructions small
+  private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
+    const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+    const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
+      ({ repository, number, url, merged }) => ({
+        repository,
+        number,
+        url,
+        ...(merged && { merged }),
+      }),
+    );
+
+    const artifacts: Types.ContextArtifact[] = ticket.artifacts.map(
+      ({ id: artifactId, type: artifactType, name }) => ({
+        id: artifactId,
+        type: artifactType,
+        name,
+      }),
+    );
+
+    const contextTicket: Types.ContextTicket = {
+      id,
+      key,
+      type,
+      ...(priority && { priority }),
+      ...(risk && { risk }),
+      tags,
+      repositories,
+      ...(!isEmpty(pullRequests) && { pull_requests: pullRequests }),
+      ...(!isEmpty(artifacts) && { artifacts }),
+    };
+
+    return contextTicket;
   }
 
   // NOTE: an ended run too, as the same Run its report answers
@@ -149,7 +187,9 @@ export class TicketsService {
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
     const { id: artifactId }: Types.AttachArtifactInput = input;
     // NOTE: read before the transaction, so an attach never holds two connections of the pool
-    const artifact: Artifact | undefined = await this.artifactsModel.getById(artifactId);
+    const [artifact]: ArtifactSummary[] = await this.artifactsModel.listSummariesByIds([
+      artifactId,
+    ]);
 
     const attached: Types.AttachedArtifact = await this.ticketsModel.transaction(
       async (model: TicketsModel): Promise<Types.AttachedArtifact> => {
@@ -182,36 +222,45 @@ export class TicketsService {
     }
   }
 
-  // NOTE: in the report's transaction, so going over Artifacts.MAX_PER_TICKET rolls it all back
+  // NOTE: in the report's transaction, so an unknown id or going over Artifacts.MAX_PER_TICKET rolls it all back
   async saveRunArtifacts(
     model: TicketsModel,
     ticketId: string,
-    items: CreateArtifactInput[],
+    artifactIds: string[],
   ): Promise<Types.RunArtifact[]> {
-    const artifactsModel: ArtifactsModel = model.artifacts();
-    const inUrlOrder: CreateArtifactInput[] = this.uniqueByUrl(items);
-    const saved: Artifact[] = [];
+    if (isEmpty(artifactIds)) return [];
 
-    // NOTE: sequential on purpose: the rows are written on the transaction's one connection
-    for (const item of inUrlOrder) {
-      // NOTE: calls the model directly because it must use the transaction's model
-      const artifact: Artifact = await artifactsModel.createOrGet(
-        item,
-        Constants.Artifacts.AGENT_USER_ID,
-      );
+    const ids: string[] = [...new Set(artifactIds)];
+    // NOTE: calls the model directly because it must use the transaction's model
+    const found: ArtifactSummary[] = await model.artifacts().listSummariesByIds(ids);
 
-      await this.attachOnce(model, ticketId, artifact.id, Constants.Artifacts.AGENT_USER_ID);
+    this.assertArtifactsExist(ids, found);
 
-      saved.push(artifact);
+    // NOTE: sequential on purpose: the links are written on the transaction's one connection
+    for (const id of ids) {
+      await this.attachOnce(model, ticketId, id, Constants.Artifacts.AGENT_USER_ID);
     }
 
-    const asSaved: Types.RunArtifact[] = items.flatMap((item) =>
-      saved
-        .filter(({ url }) => url === item.url)
-        .map(({ id, type, name, url }) => ({ id, type, name, url })),
-    );
+    // NOTE: found holds each id once, and assertArtifactsExist made sure every id is in it
+    const asSaved: Types.RunArtifact[] = artifactIds.flatMap((artifactId) => {
+      const artifact: ArtifactSummary | undefined = found.find(({ id }) => id === artifactId);
+
+      const item: Types.RunArtifact[] = artifact
+        ? [{ id: artifact.id, type: artifact.type, name: artifact.name }]
+        : [];
+
+      return item;
+    });
 
     return asSaved;
+  }
+
+  // NOTE: a report only attaches artifacts the agent created first; it never creates one
+  private assertArtifactsExist(ids: string[], found: ArtifactSummary[]): void {
+    const foundIds: string[] = found.map(({ id }) => id);
+    const missing: string | undefined = ids.find((id) => !foundIds.includes(id));
+
+    if (missing) throw new BadRequestError(`Artifact '${missing}' does not exist`);
   }
 
   // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
@@ -286,16 +335,6 @@ export class TicketsService {
     return isFull;
   }
 
-  // NOTE: sorted by url, first of each url kept, so every report takes the unique-index locks in one order and cannot deadlock
-  private uniqueByUrl(items: CreateArtifactInput[]): CreateArtifactInput[] {
-    const urls: string[] = [...new Set(items.map(({ url }) => url))].toSorted();
-    const sorted: CreateArtifactInput[] = urls.flatMap(
-      (url) => items.find((item) => item.url === url) ?? [],
-    );
-
-    return sorted;
-  }
-
   private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
     const found: PipelineStation | undefined = pipeline.stations.find(
       ({ key }) => key === run.name,
@@ -336,7 +375,12 @@ export class TicketsService {
     station: StationKey,
     entry: PipelineTask,
   ): Promise<string> {
-    const values: Types.TicketValues = this.ticketValuesOf(ticket);
+    // NOTE: the plan's content can be large, so it is read only for a task whose wording takes it
+    const plan: string = this.takesPlan(entry)
+      ? await this.getPlanContent(ticket)
+      : Constants.Common.EMPTY_STRING;
+
+    const values: Types.TicketValues = this.ticketValuesOf(ticket, plan);
     const decisions: Types.Gate[] = await this.listChangesRequested(ticket.id, station);
     const sections: string[] = [
       fill(entry.task, values),
@@ -346,6 +390,14 @@ export class TicketsService {
     const task: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
 
     return task;
+  }
+
+  private takesPlan({ task, changes }: PipelineTask): boolean {
+    const takes: boolean = [task, changes].some((text) =>
+      text?.includes(Constants.Pipelines.PLAN_PLACEHOLDER),
+    );
+
+    return takes;
   }
 
   // NOTE: every decision that asked for changes at the station's gate, oldest first; none for a station without one
@@ -397,21 +449,28 @@ export class TicketsService {
     return item;
   }
 
-  // NOTE: a task is not capped, since every comment is sent; one over the size a prompt may be is logged, as this route's body is not
+  // NOTE: a task and a context are not capped, since every comment, the plan and every pull request are sent; one over the size a prompt may be is logged, as this route's body is not
   private warnOversized(
     context: RequestContext,
     ticket: Types.Ticket,
     run: Types.StationRecord,
-    task: string,
+    { task, context: runContext }: Types.RunInstructions,
   ): void {
-    const bytes: number = Buffer.byteLength(task);
+    const log: Record<string, unknown> = { ...this.logFields(context, ticket), run_id: run.id };
+    const taskBytes: number = Buffer.byteLength(task);
+    const contextText: string = JSON.stringify(runContext);
+    const contextBytes: number = Buffer.byteLength(contextText);
 
-    if (!this.isOversized(bytes)) return;
+    if (this.isOversized(taskBytes)) {
+      logger.warn({ ...log, bytes: taskBytes }, "A run's task is over the size a prompt may be");
+    }
 
-    logger.warn(
-      { ...this.logFields(context, ticket), run_id: run.id, bytes },
-      "A run's task is over the size a prompt may be",
-    );
+    if (this.isOversized(contextBytes)) {
+      logger.warn(
+        { ...log, bytes: contextBytes },
+        "A run's context is over the size a prompt may be",
+      );
+    }
   }
 
   private isOversized(bytes: number): boolean {
@@ -420,31 +479,16 @@ export class TicketsService {
     return oversized;
   }
 
-  // NOTE: the plan attached last, since planning again attaches a new one; artifacts come in the order they were attached
-  private planUrlOf(artifacts: Artifact[]): string {
-    const plan: Artifact | undefined = artifacts.findLast((artifact) =>
-      this.isPlanArtifact(artifact),
-    );
-
-    const url: string = plan
-      ? plan.url.replace(Constants.Tickets.WHITESPACE, (space: string) => encodeURIComponent(space))
-      : Constants.Tickets.NONE;
-
-    return url;
-  }
-
-  // NOTE: a build or a review of a ticket whose risk does not skip plan follows a plan: without one it still gets its task, and the gap is logged
+  // NOTE: a build or a review follows a plan: without one it still gets its task, and the gap is logged
   private warnPlanless(
     context: RequestContext,
     ticket: Types.Ticket,
     run: Types.StationRecord,
-    pipeline: Pipeline,
   ): void {
-    const { skipPlan }: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
     const followsPlan: boolean = this.isBuild(run.name) || this.isReview(run.name);
-    const hasPlan: boolean = ticket.artifacts.some((artifact) => this.isPlanArtifact(artifact));
+    const plan: ArtifactSummary | undefined = this.findPlan(ticket);
 
-    if (!followsPlan || skipPlan || hasPlan) return;
+    if (!followsPlan || plan) return;
 
     logger.warn(
       { ...this.logFields(context, ticket), run_id: run.id, station: run.name },
@@ -452,14 +496,35 @@ export class TicketsService {
     );
   }
 
-  private isPlanArtifact({ type }: Artifact): boolean {
+  // NOTE: the ticket's latest plan is the last artifact of type plan attached
+  private findPlan(ticket: Types.Ticket): ArtifactSummary | undefined {
+    const latest: ArtifactSummary | undefined = ticket.artifacts.findLast((artifact) =>
+      this.isPlanArtifact(artifact),
+    );
+
+    return latest;
+  }
+
+  // NOTE: the content of the ticket's latest plan; empty without one, or when it was deleted since the ticket was read
+  private async getPlanContent(ticket: Types.Ticket): Promise<string> {
+    const latest: ArtifactSummary | undefined = this.findPlan(ticket);
+
+    if (!latest) return Constants.Common.EMPTY_STRING;
+
+    const plan: Artifact | undefined = await this.artifactsModel.getById(latest.id);
+    const content: string = plan?.content ?? Constants.Common.EMPTY_STRING;
+
+    return content;
+  }
+
+  private isPlanArtifact({ type }: ArtifactSummary): boolean {
     const plan: boolean = type === 'plan';
 
     return plan;
   }
 
-  // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so
-  private ticketValuesOf(ticket: Types.Ticket): Types.TicketValues {
+  // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so, as does no plan
+  private ticketValuesOf(ticket: Types.Ticket, plan: string): Types.TicketValues {
     const { key, title, description, type, priority, dod, repositories, risk, tags }: Types.Ticket =
       ticket;
 
@@ -477,7 +542,7 @@ export class TicketsService {
       priority: priority ?? Constants.Tickets.NONE,
       risk: risk?.level ?? Constants.UNSET_RISK,
       repositories: this.orNone(repos),
-      plan_url: this.planUrlOf(ticket.artifacts),
+      plan: this.orNone(plan),
     };
 
     return values;
@@ -505,9 +570,8 @@ export class TicketsService {
 
   // NOTE: what a pipeline turns on for a risk; no risk counts as UNSET_RISK
   private pipelineOf(pipeline: Pipeline, risk?: Types.RiskLevel): Types.RiskPipeline {
-    const { skip = [], gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
+    const { gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
     const riskPipeline: Types.RiskPipeline = {
-      skipPlan: this.skipsPlan(skip),
       planApproval: this.hasPlanApproval(gates),
       codeReview: this.hasCodeReview(gates),
     };
@@ -637,9 +701,8 @@ export class TicketsService {
 
     if (!isNew) return undefined;
 
-    const { skipPlan }: Types.RiskPipeline = state.pipeline;
-    const first: Types.AgentStation = skipPlan ? 'build' : 'plan';
-    const next: Types.Transition = this.requestRun(state, first);
+    // NOTE: every ticket starts at plan, as only a plan names the build's repositories; a stored copy's old skip is ignored
+    const next: Types.Transition = this.requestRun(state, 'plan');
 
     return next;
   }
@@ -936,17 +999,15 @@ export class TicketsService {
     return rank;
   }
 
-  // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
+  // NOTE: the gates and retries come from the ticket's own pipeline, not the loaded one
   private toState(ticket: Types.PipelineTicket): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
     const rules: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
-    // NOTE: only a plan can name the repositories of a ticket without any, so it is never skipped then
-    const skipPlan: boolean = rules.skipPlan && !isEmpty(ticket.repositories);
     const state: Types.PipelineState = {
       status: ticket.status,
       station: ticket.station,
       ...(ticket.risk && { risk: ticket.risk.level }),
-      pipeline: { ...rules, skipPlan },
+      pipeline: rules,
       maxAttempts: pipeline.defaults.max_attempts,
     };
 
@@ -1070,7 +1131,7 @@ export class TicketsService {
     return fields;
   }
 
-  // NOTE: what forge reads from the run's output, and the risk it may report
+  // NOTE: what forge reads from the run's output: the risk it may raise and, from a plan run, the repositories
   private async checkReport(
     model: TicketsModel,
     ticket: Types.PipelineTicket,
@@ -1079,10 +1140,17 @@ export class TicketsService {
     log: object,
   ): Promise<Types.CheckedReport> {
     const checked: Types.CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
-    const risk: Types.Risk | undefined = this.readRisk(run, checked.report);
-    const withRisk: Types.CheckedReport = { ...checked, ...(risk && { risk }) };
+    const agentRisk: Types.Risk | undefined = this.readRisk(run, checked.report);
+    const repositories: string[] | undefined = this.readRepositories(run, checked.report);
+    const addedRisk: Types.Risk | undefined = this.addedRepositoryRisk(ticket, repositories);
+    const risk: Types.Risk | undefined = this.higherRisk(addedRisk, agentRisk);
+    const withOutput: Types.CheckedReport = {
+      ...checked,
+      ...(risk && { risk }),
+      ...(repositories && { repositories }),
+    };
 
-    return withRisk;
+    return withOutput;
   }
 
   // NOTE: a bad output fails the run, its output kept, so the retry rules apply and show why
@@ -1106,12 +1174,8 @@ export class TicketsService {
 
         return checked;
       }
-      case 'plan': {
-        const checked: Types.CheckedReport = this.checkPlan(report, log);
-
-        return checked;
-      }
       case 'intake':
+      case 'plan':
       case 'deploy':
         return { report };
       default: {
@@ -1122,47 +1186,39 @@ export class TicketsService {
     }
   }
 
-  // NOTE: never fails the run: a plan that names no repository to change leaves the ticket's as they are
-  private checkPlan(report: Types.RunReport, log: object): Types.CheckedReport {
-    const parsed: ZodSafeParseResult<Types.PlanOutput> = Types.planOutputSchema.safeParse(
-      report.output,
+  // NOTE: R0 merges with no person, so a plan may not take it past the repositories it was sent with
+  private addedRepositoryRisk(
+    ticket: Types.PipelineTicket,
+    repositories: string[] = [],
+  ): Types.Risk | undefined {
+    const sent: Set<string> = this.repositoriesOf(ticket);
+    const added: string[] = repositories.filter((repo) => !sent.has(repo.toLowerCase()));
+    const widens: boolean = this.isR0(ticket) && !isEmpty(ticket.repositories) && !isEmpty(added);
+
+    if (!widens) return undefined;
+
+    const names: string = added.join(Constants.ADDED_REPOSITORY_SEPARATOR);
+    const reason: string = `raised by forge: the plan changes ${names}, which the ticket was not sent with`;
+    const level: Types.RiskLevel = this.reviewedLevel(ticket.copy);
+    const risk: Types.Risk = { level, reason: reason.slice(0, Constants.Runs.MAX_REASON_LENGTH) };
+
+    return risk;
+  }
+
+  // NOTE: the lowest level whose gates in the ticket's copy put a person's code_review before the merge
+  private reviewedLevel(copy: Pipeline): Types.RiskLevel {
+    const reviewed: Types.RiskLevel | undefined = Types.RISK_LEVELS.find((level) =>
+      this.hasCodeReview(copy.risks[level].gates),
     );
+    const level: Types.RiskLevel = reviewed ?? Constants.UNSET_RISK;
 
-    if (!parsed.success) {
-      const issues: object[] = parsed.error.issues.slice(0, Constants.Tickets.MAX_LOGGED_ISSUES);
-      const details: object = { ...log, issues };
-
-      logger.warn(details, 'Could not read the repositories of a succeeded plan run');
-
-      return { report };
-    }
-
-    const { repos }: Types.PlanOutput['result'] = parsed.data.result;
-    const repositories: string[] = repos
-      .filter((r) => this.isWrite(r) && this.isRepoName(r))
-      .map(({ repo }) => repo);
-
-    if (isEmpty(repositories)) {
-      logger.warn(log, 'A succeeded plan run named no valid repository to change');
-
-      return { report };
-    }
-
-    const checked: Types.CheckedReport = { report, repositories };
-
-    return checked;
+    return level;
   }
 
-  private isWrite({ access }: Types.PlanOutput['result']['repos'][number]): boolean {
-    const write: boolean = access === 'write';
+  private isR0({ risk }: Types.PipelineTicket): boolean {
+    const r0: boolean = risk?.level === 'R0';
 
-    return write;
-  }
-
-  private isRepoName({ repo }: Types.PlanOutput['result']['repos'][number]): boolean {
-    const valid: boolean = Constants.GitHub.REPO_NAME.test(repo);
-
-    return valid;
+    return r0;
   }
 
   private async checkCode(
@@ -1251,7 +1307,7 @@ export class TicketsService {
 
     if (isEmpty(given)) {
       logger.info(
-        { ...log, repo: pull.repo, number: pull.number },
+        { ...log, repo: pull.repository, number: pull.number },
         'The review left out a pull request of the run; counted as changes requested',
       );
 
@@ -1272,8 +1328,8 @@ export class TicketsService {
     return worse;
   }
 
-  private isOf({ repo, number }: Types.PullRequestKey, pull: PullRequestRow): boolean {
-    const same: boolean = repo.toLowerCase() === pull.repo && number === pull.number;
+  private isOf({ repository, number }: Types.PullRequestKey, pull: PullRequestRow): boolean {
+    const same: boolean = repository.toLowerCase() === pull.repository && number === pull.number;
 
     return same;
   }
@@ -1303,14 +1359,14 @@ export class TicketsService {
     const repositories: Set<string> = this.repositoriesOf(ticket);
     const keys: Set<string> = new Set(
       pulls.map(
-        ({ repo, number }) =>
-          `${repo.toLowerCase()}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`,
+        ({ repository, number }) =>
+          `${repository.toLowerCase()}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`,
       ),
     );
 
     if (isEmpty(pulls)) return Constants.CodeOutputProblems.NO_PULL_REQUESTS;
 
-    if (!pulls.every(({ repo }) => repositories.has(repo.toLowerCase())))
+    if (!pulls.every(({ repository }) => repositories.has(repository.toLowerCase())))
       return Constants.CodeOutputProblems.OUTSIDE_REPOSITORIES;
 
     if (keys.size < pulls.length) return Constants.CodeOutputProblems.DUPLICATE;
@@ -1343,6 +1399,20 @@ export class TicketsService {
     };
 
     return risk;
+  }
+
+  // NOTE: only the plan run decides the repositories; one that reports none leaves them as they are
+  private readRepositories(run: Types.Run, report: Types.RunReport): string[] | undefined {
+    if (!this.isSucceeded(report) || !this.isPlan(run.name)) return undefined;
+
+    const parsed: ZodSafeParseResult<Types.RepositoriesOutput> =
+      Types.repositoriesOutputSchema.safeParse(report.output);
+
+    const repositories: string[] | undefined = parsed.success
+      ? parsed.data.result.repositories
+      : undefined;
+
+    return repositories;
   }
 
   private toFailed(report: Types.RunReport, reason: string): Types.RunReport {
@@ -1420,8 +1490,8 @@ export class TicketsService {
   }
 
   // NOTE: read first: one already merged on GitHub is only recorded, and REST cannot merge a draft
-  private async squashMerge({ repo, number }: PullRequestRow): Promise<void> {
-    const remote: GitHubPullRequest = await this.github.getPullRequest(repo, number);
+  private async squashMerge({ repository, number }: PullRequestRow): Promise<void> {
+    const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
 
     if (remote.merged) return;
 
@@ -1429,7 +1499,7 @@ export class TicketsService {
 
     if (remote.draft) await this.github.markReadyForReview(remote.node_id);
 
-    await this.github.squashMerge(repo, number, remote.title);
+    await this.github.squashMerge(repository, number, remote.title);
   }
 
   // NOTE: an agent may report any number in the ticket's repositories; forge merges only its own
@@ -1448,7 +1518,7 @@ export class TicketsService {
 
   // NOTE: another replica or a person may have merged it first, so it counts as merged if it is now
   private async recordFailure(log: object, pull: PullRequestRow, err: unknown): Promise<boolean> {
-    const { id, repo, number }: PullRequestRow = pull;
+    const { id, repository, number }: PullRequestRow = pull;
     const merged: boolean = await this.isMergedOnGitHub(log, pull);
 
     if (merged) {
@@ -1459,22 +1529,28 @@ export class TicketsService {
 
     const error: string = toGitHubError(err);
 
-    logger.warn({ ...log, repo, number, error }, 'Failed to merge a pull request');
+    logger.warn({ ...log, repo: repository, number, error }, 'Failed to merge a pull request');
     await this.ticketsModel.setMergeError(id, error);
 
     return merged;
   }
 
   // NOTE: a read that fails counts as not merged
-  private async isMergedOnGitHub(log: object, { repo, number }: PullRequestRow): Promise<boolean> {
+  private async isMergedOnGitHub(
+    log: object,
+    { repository, number }: PullRequestRow,
+  ): Promise<boolean> {
     try {
-      const { merged }: GitHubPullRequest = await this.github.getPullRequest(repo, number);
+      const { merged }: GitHubPullRequest = await this.github.getPullRequest(repository, number);
 
       return merged;
     } catch (err) {
       const error: string = toGitHubError(err);
 
-      logger.warn({ ...log, repo, number, error }, 'Failed to read whether a pull request merged');
+      logger.warn(
+        { ...log, repo: repository, number, error },
+        'Failed to read whether a pull request merged',
+      );
 
       return false;
     }
@@ -1483,15 +1559,15 @@ export class TicketsService {
   // NOTE: a late close is never retried, so its failure is logged at error: someone closes it by hand
   private async closeOne(
     log: object,
-    { repo, number }: Types.PullRequestKey,
+    { repository, number }: Types.PullRequestKey,
     level: 'warn' | 'error' = 'warn',
   ): Promise<void> {
     try {
-      await this.github.closePullRequest(repo, number);
+      await this.github.closePullRequest(repository, number);
     } catch (err) {
       const error: string = toGitHubError(err);
 
-      logger[level]({ ...log, repo, number, error }, 'Failed to close a pull request');
+      logger[level]({ ...log, repo: repository, number, error }, 'Failed to close a pull request');
     }
   }
 
@@ -1808,7 +1884,12 @@ export class TicketsService {
     context: RequestContext,
     merged: Types.MergedPullRequest,
   ): Promise<Types.Applied | undefined> {
-    const log: Record<string, unknown> = { context, repo: merged.repo, number: merged.number };
+    const log: Record<string, unknown> = {
+      context,
+      repo: merged.repository,
+      number: merged.number,
+    };
+
     const held: Types.HeldPullRequest | undefined = await this.lockPullRequestTicket(model, merged);
 
     if (!held) {
@@ -1865,7 +1946,10 @@ export class TicketsService {
     model: TicketsModel,
     merged: Types.MergedPullRequest,
   ): Promise<Types.HeldPullRequest | undefined> {
-    const pull: PullRequestRow | undefined = await model.getPullRequest(merged.repo, merged.number);
+    const pull: PullRequestRow | undefined = await model.getPullRequest(
+      merged.repository,
+      merged.number,
+    );
 
     if (!pull) return undefined;
 
@@ -1894,7 +1978,11 @@ export class TicketsService {
   }
 
   private async hasMoved(model: TicketsModel, pull: PullRequestRow): Promise<boolean> {
-    const current: PullRequestRow | undefined = await model.getPullRequest(pull.repo, pull.number);
+    const current: PullRequestRow | undefined = await model.getPullRequest(
+      pull.repository,
+      pull.number,
+    );
+
     const moved: boolean = current?.ticket_id !== pull.ticket_id;
 
     return moved;
@@ -1976,13 +2064,14 @@ export class TicketsService {
     return applied.ticket;
   }
 
-  // NOTE: a ticket just saved has no runs, so no cost, pull requests or artifacts, and nothing to call out to
+  // NOTE: a ticket just saved has no runs, so no cost, gates, pull requests or artifacts, and nothing to call out to
   private toBacklog(context: RequestContext, created: Types.PipelineTicket): Types.Applied {
     // NOTE: the pipeline copy stays in the database; the ticket shows only its reference
     const { copy: _copy, ...fields }: Types.PipelineTicket = created;
     const ticket: Types.Ticket = {
       ...fields,
       stations: [],
+      gates: [],
       pull_requests: [],
       artifacts: [],
       cost_usd: 0,
@@ -2194,7 +2283,7 @@ export class TicketsService {
     const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
     const log: Record<string, unknown> = { context, ticket_id: ticketId, run_id: runId };
     const report: Types.RunReport = this.toReport(body, log);
-    const artifacts: CreateArtifactInput[] = this.readArtifacts(body);
+    const artifactIds: string[] = this.readArtifactIds(body);
 
     const recorded: Types.Recorded = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
@@ -2208,7 +2297,7 @@ export class TicketsService {
         ticket,
         run,
         report,
-        artifacts,
+        artifactIds,
       );
 
       return result;
@@ -2364,7 +2453,7 @@ export class TicketsService {
     ticket: Types.PipelineTicket,
     run: Types.Run,
     reported: Types.RunReport,
-    artifacts: CreateArtifactInput[],
+    artifactIds: string[],
     countsAs?: Types.EndedRunStatus,
   ): Promise<Types.Recorded> {
     const log: Record<string, unknown> = {
@@ -2380,7 +2469,7 @@ export class TicketsService {
       return ignored;
     }
 
-    const withIds: Types.RunReport = await this.saveArtifacts(model, ticket, reported, artifacts);
+    const withIds: Types.RunReport = await this.saveArtifacts(model, ticket, reported, artifactIds);
     const checked: Types.CheckedReport = await this.checkReport(model, ticket, run, withIds, log);
     const updated: Types.Run = await this.saveRun(model, run, checked.report);
     const resource: Types.RunResource = this.toResource(ticket.id, updated, checked.report);
@@ -2465,8 +2554,8 @@ export class TicketsService {
     reported: Types.ReportedPullRequest[] = [],
   ): Promise<Types.ReportedPullRequest[]> {
     const repositories: Set<string> = this.repositoriesOf(ticket);
-    const inRepositories: Types.ReportedPullRequest[] = reported.filter(({ repo }) =>
-      repositories.has(repo.toLowerCase()),
+    const inRepositories: Types.ReportedPullRequest[] = reported.filter(({ repository }) =>
+      repositories.has(repository.toLowerCase()),
     );
 
     if (isEmpty(inRepositories)) return inRepositories;
@@ -2497,8 +2586,8 @@ export class TicketsService {
     pull: Types.ReportedPullRequest,
     level: 'warn' | 'error' = 'warn',
   ): Promise<void> {
-    const { repo, number, url }: Types.ReportedPullRequest = pull;
-    const pullLog: object = { ...log, repo, number, url };
+    const { repository, number, url }: Types.ReportedPullRequest = pull;
+    const pullLog: object = { ...log, repo: repository, number, url };
     const refusal: string | undefined = await this.readRefusal(pullLog, pull);
 
     if (refusal) {
@@ -2514,10 +2603,10 @@ export class TicketsService {
   // NOTE: a read that fails is a refusal, so nothing is closed on a guess
   private async readRefusal(
     log: object,
-    { repo, number }: Types.PullRequestKey,
+    { repository, number }: Types.PullRequestKey,
   ): Promise<string | undefined> {
     try {
-      const remote: GitHubPullRequest = await this.github.getPullRequest(repo, number);
+      const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
       const refusal: string | undefined = await this.findPullRefusal(remote);
 
       return refusal;
@@ -2596,15 +2685,15 @@ export class TicketsService {
     model: TicketsModel,
     ticket: Types.PipelineTicket,
     reported: Types.RunReport,
-    artifacts: CreateArtifactInput[],
+    artifactIds: string[],
   ): Promise<Types.RunReport> {
-    const saved: Types.RunArtifact[] = await this.saveRunArtifacts(model, ticket.id, artifacts);
+    const saved: Types.RunArtifact[] = await this.saveRunArtifacts(model, ticket.id, artifactIds);
     const withIds: Types.RunReport = this.withArtifactIds(reported, saved);
 
     return withIds;
   }
 
-  // NOTE: the output document with each item of result.artifacts as saved: the artifact's id, then the item
+  // NOTE: the output document with each item of result.artifacts as attached: its id, type and name
   private withArtifactIds(reported: Types.RunReport, saved: Types.RunArtifact[]): Types.RunReport {
     const { output = {} }: Types.RunReport = reported;
     const { result }: Record<string, unknown> = output;
@@ -2740,8 +2829,8 @@ export class TicketsService {
     logger.warn({ ...log, skipped }, 'Skipped usage fields that do not fit');
   }
 
-  // NOTE: swagger cannot tie result to status, so a running report with result.artifacts is a 400 here
-  private readArtifacts({ status, result }: Types.RunReportBody): CreateArtifactInput[] {
+  // NOTE: swagger cannot tie a result to status, so a running report with result.artifacts is a 400 here
+  private readArtifactIds({ status, result }: Types.RunReportBody): string[] {
     const { data }: ZodSafeParseResult<Types.ReportedArtifacts> =
       Types.reportedArtifactsSchema.safeParse(result);
 
@@ -2752,13 +2841,9 @@ export class TicketsService {
     }
 
     const { artifacts = [] }: Types.ReportedArtifacts = data ?? {};
-    const items: CreateArtifactInput[] = artifacts.map(({ type, name, url }) => ({
-      type,
-      name: stripNul(name),
-      url: stripNul(url),
-    }));
+    const ids: string[] = artifacts.map(({ id }) => id);
 
-    return items;
+    return ids;
   }
 
   // NOTE: a repeat is a quiet no-op; a report on an ended run or a cancelled ticket a logged one
@@ -2872,22 +2957,34 @@ export class TicketsService {
     return failures;
   }
 
-  // NOTE: written before the ticket moves, as the transition reads the raised risk
+  // NOTE: written before the ticket moves, as the transition reads the raised risk and the next run the repositories
   private async saveOutput(
     model: TicketsModel,
     log: Types.LogFields,
     ticket: Types.PipelineTicket,
     run: Types.Run,
-    { pullRequests, repositories, risk }: Types.CheckedReport,
+    { pullRequests, risk, repositories }: Types.CheckedReport,
   ): Promise<Types.PipelineTicket> {
     if (pullRequests) await this.savePullRequests(model, log, run, pullRequests);
 
-    if (repositories) await model.updateRepositories(ticket.id, repositories);
-
-    const planned: Types.PipelineTicket = { ...ticket, ...(repositories && { repositories }) };
-    const current: Types.PipelineTicket = await this.raiseRisk(model, planned, risk);
+    const raised: Types.PipelineTicket = await this.raiseRisk(model, ticket, risk);
+    const current: Types.PipelineTicket = await this.setRepositories(model, raised, repositories);
 
     return current;
+  }
+
+  private async setRepositories(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    repositories?: string[],
+  ): Promise<Types.PipelineTicket> {
+    if (!repositories) return ticket;
+
+    await model.updateRepositories(ticket.id, repositories);
+
+    const updated: Types.PipelineTicket = { ...ticket, repositories };
+
+    return updated;
   }
 
   // NOTE: one an ended ticket held moves to this run; a live ticket's was refused in checkCode
@@ -2899,9 +2996,9 @@ export class TicketsService {
   ): Promise<void> {
     const taken: PullRequestRow[] = await model.upsertPullRequests(log.ticket_id, run.id, reported);
 
-    for (const { repo, number, ticket_id } of taken) {
+    for (const { repository, number, ticket_id } of taken) {
       logger.warn(
-        { ...log, repo, number, from_ticket_id: ticket_id },
+        { ...log, repo: repository, number, from_ticket_id: ticket_id },
         'Moved a pull request an ended ticket held to this one',
       );
     }
@@ -2922,6 +3019,15 @@ export class TicketsService {
     return raised;
   }
 
+  // NOTE: forge's own raise and the agent's, whichever is higher; the first on a tie
+  private higherRisk(first?: Types.Risk, second?: Types.Risk): Types.Risk | undefined {
+    if (!first || !second) return first ?? second;
+
+    const higher: Types.Risk = this.isHigher(second.level, first.level) ? second : first;
+
+    return higher;
+  }
+
   private isHigher(level: Types.RiskLevel, than: Types.RiskLevel): boolean {
     const higher: boolean = Types.RISK_LEVELS.indexOf(level) > Types.RISK_LEVELS.indexOf(than);
 
@@ -2939,12 +3045,6 @@ export class TicketsService {
     const plan: boolean = station === 'plan';
 
     return plan;
-  }
-
-  private skipsPlan(skip: StationKey[]): boolean {
-    const skips: boolean = skip.includes('plan');
-
-    return skips;
   }
 
   private hasPlanApproval(gates: string[]): boolean {

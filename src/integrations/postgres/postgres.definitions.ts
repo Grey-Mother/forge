@@ -130,7 +130,7 @@ export const gates = pgTable(
   ],
 );
 
-// NOTE: repo is stored lower-case, since GitHub names are case-insensitive
+// NOTE: repository is stored lower-case in the column `repo`, since GitHub names are case-insensitive
 export const pullRequests = pgTable(
   'pull_requests',
   {
@@ -141,7 +141,7 @@ export const pullRequests = pgTable(
     run_id: uuid('run_id')
       .notNull()
       .references(() => stations.id, { onDelete: 'cascade' }),
-    repo: text('repo').notNull(),
+    repository: text('repo').notNull(),
     number: integer('number').notNull(),
     url: text('url').notNull(),
     merged: bigint('merged', { mode: 'number' }),
@@ -151,7 +151,7 @@ export const pullRequests = pgTable(
   },
   // NOTE: both for listPullRequests (every merge, hook and close) and cascade deletes
   (table) => [
-    unique().on(table.repo, table.number),
+    unique().on(table.repository, table.number),
     index('pull_requests_run_id_idx').on(table.run_id),
     index('pull_requests_ticket_id_idx').on(table.ticket_id),
   ],
@@ -169,16 +169,25 @@ export const webhookDeliveries = pgTable(
   (table) => [unique().on(table.provider, table.delivery_id)],
 );
 
-// NOTE: url is at most 512 characters, so the plain unique constraint fits a btree index entry
 export const artifacts = pgTable('artifacts', {
   id: uuid('id').primaryKey(),
   type: text('type').notNull(),
   name: varchar('name', { length: 300 }).notNull(),
-  url: varchar('url', { length: 512 }).notNull().unique(),
+  content: text('content').notNull(),
   user_id: text('user_id').notNull(),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
+
+// NOTE: every column of an artifact but its content, which can be large, for what lists artifacts
+export const artifactSummaryColumns = {
+  id: artifacts.id,
+  type: artifacts.type,
+  name: artifacts.name,
+  user_id: artifacts.user_id,
+  created: artifacts.created,
+  modified: artifacts.modified,
+};
 
 // NOTE: artifact_id has no cascade on purpose, so Postgres refuses to delete an attached artifact
 export const ticketArtifacts = pgTable(

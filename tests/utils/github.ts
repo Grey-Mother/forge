@@ -184,8 +184,14 @@ export class GitHubFake {
   }
 
   // NOTE: the bodies of the merge calls for a pull request, by the lower-cased path forge calls
-  mergesOf({ repo, number }: PullRequestRef): (FakeBody | undefined)[] {
-    const merges: FakeRequest[] = this.requestsTo('PUT', repo.toLowerCase(), number, '/merge');
+  mergesOf({ repository, number }: PullRequestRef): (FakeBody | undefined)[] {
+    const merges: FakeRequest[] = this.requestsTo(
+      'PUT',
+      repository.toLowerCase(),
+      number,
+      '/merge',
+    );
+
     const bodies: (FakeBody | undefined)[] = merges.map(({ body }) => body);
 
     return bodies;

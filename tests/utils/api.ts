@@ -1,7 +1,6 @@
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
-import { Common } from '../../src/helpers/constants';
 import { buildArtifactInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID } from 'crypto';
@@ -170,7 +169,7 @@ class API {
     await this.deleteCreatedArtifacts();
   }
 
-  // NOTE: a run report can create artifacts, so the artifacts of every created ticket are deleted too
+  // NOTE: a test can attach an artifact it did not track, so the artifacts of every created ticket are deleted too
   private async addTicketArtifacts(): Promise<void> {
     const headers: Record<string, string> = {
       'x-request-id': randomUUID(),
@@ -213,7 +212,7 @@ class API {
   // NOTE: one after the other, so the ticket's artifacts follow the order of the list
   async attachArtifacts(
     id: string,
-    artifacts: Artifact[],
+    artifacts: { id: string }[],
     headers: any = {},
   ): Promise<AxiosResponse<any>[]> {
     const responses: AxiosResponse<any>[] = [];
@@ -246,23 +245,12 @@ class API {
     return this.client.get('v1/artifacts', { params, headers });
   }
 
-  // NOTE: the list has no url filter, so this reads every page and keeps the artifacts with the url
-  async listArtifactsByUrl(url: string, headers: any = {}): Promise<Artifact[]> {
-    const limit: number = Common.MAX_PAGE_SIZE;
-    const found: Artifact[] = [];
-
-    for (let page: number = 1; ; page++) {
-      const { data: list }: AxiosResponse<any> = await this.listArtifacts({ page, limit }, headers);
-      const matching: Artifact[] = list.data.filter((artifact: Artifact) => artifact.url === url);
-
-      found.push(...matching);
-
-      if (list.data.length < limit) return found;
-    }
-  }
-
   async getArtifactById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get(`v1/artifacts/${id}`, { headers });
+  }
+
+  async updateArtifact(id: string, body: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.patch(`v1/artifacts/${id}`, body, { headers });
   }
 
   async deleteArtifactById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {

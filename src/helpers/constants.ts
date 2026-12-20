@@ -114,7 +114,6 @@ export const Database = {
   LOCK_TIMEOUT_MS: 5_000,
   // NOTE: not in ERROR_CODES, which lists the codes a caller may retry
   FOREIGN_KEY_VIOLATION: '23503',
-  UNIQUE_VIOLATION: '23505',
   // NOTE: runs.cost_usd in US dollars, up to 999,999.999999
   COST_USD: { precision: 12, scale: 6 },
   ERROR_CODES: {
@@ -144,8 +143,6 @@ export const Kafka = {
 export const Tickets = {
   // NOTE: the user_id of a ticket created without X-User-Id; forge-ui sends the same word
   NO_USER_ID: 'anonymous',
-  // NOTE: a report may be 10 MB, so a log line about it keeps only the first few issues
-  MAX_LOGGED_ISSUES: 10,
   // NOTE: how a ticket's values are written into a run's task: its lists, and its task from its changes
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',
@@ -155,8 +152,6 @@ export const Tickets = {
   NONE: '(none)',
   // NOTE: a decision in {comments}: LIST_ITEM_PREFIX, its comment or NO_COMMENT, then who decided and when between these
   NO_COMMENT: '(no comment)',
-  // NOTE: percent-encoded in {plan_url}, so a stored url cannot carry a new line or free text into a task
-  WHITESPACE: /\s/g,
   // NOTE: what starts a comment's later lines, so a comment of several lines stays one list item
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
@@ -166,7 +161,7 @@ export const Tickets = {
 
 export const Artifacts = {
   MAX_PER_TICKET: 20,
-  // NOTE: marks an artifact or link saved from an agent's run report
+  // NOTE: the user_id of a ticket's link to an artifact an agent's run report named
   AGENT_USER_ID: '*',
 };
 
@@ -231,6 +226,8 @@ export const Budgets = {
 // NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline
 export const UNSET_RISK: RiskLevel = 'R3';
 
+export const ADDED_REPOSITORY_SEPARATOR: string = ', ';
+
 // NOTE: the rules of the pipeline file (pipeline.yaml) that forge loads at boot
 export const Pipelines = {
   VERSION: 1,
@@ -272,8 +269,11 @@ export const Pipelines = {
     'priority',
     'risk',
     'repositories',
-    'plan_url',
+    // NOTE: the content of the ticket's latest plan
+    'plan',
   ],
+  // NOTE: the one placeholder whose value forge reads from the database, so only a task that takes it pays for the read
+  PLAN_PLACEHOLDER: '{plan}',
   // NOTE: of a task's changes only
   CHANGES_PLACEHOLDERS: ['comments'],
 } as const;
@@ -342,8 +342,6 @@ export const GitHub = {
   PEM_PREFIX: '-----BEGIN',
   KEY_ENCODING: 'base64',
   REPO_SEPARATOR: '/',
-  // NOTE: owner/name, as CreateTicket in swagger.yaml takes it
-  REPO_NAME: /^[A-Za-z0-9-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/,
   // NOTE: joins a repo and a number into a pull request's key, e.g. owner/repo#12
   PULL_KEY_SEPARATOR: '#',
   TRAILING_SLASHES: /\/+$/,

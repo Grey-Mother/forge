@@ -46,9 +46,7 @@ const fileStationSchema = z
 
 const fileGateSchema = z.object({ title: z.string().min(1), after: z.enum(STATION_KEYS) }).strict();
 
-const riskSchema = z
-  .object({ skip: z.array(z.enum(STATION_KEYS)).optional(), gates: z.array(z.string()) })
-  .strict();
+const riskSchema = z.object({ gates: z.array(z.string()) }).strict();
 
 const briefsSchema = z
   .object({

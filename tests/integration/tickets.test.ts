@@ -4,7 +4,7 @@ import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Common, Headers } from '../../src/helpers/constants';
-import { getPipeline, succeed } from '../utils/pipeline';
+import { getPipeline, succeed, summaryOf } from '../utils/pipeline';
 import { deleteTickets } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
@@ -84,6 +84,7 @@ describe('POST /v1/tickets', function () {
             attempt: 1,
           },
         ],
+        gates: [],
         pull_requests: [],
         artifacts: [],
         auto_approve: false,
@@ -127,18 +128,14 @@ describe('POST /v1/tickets', function () {
       },
     );
 
-    it('should give the build the repositories the plan of an R0 ticket changes', async function () {
+    it('should give the build the repositories the plan of an R0 ticket reports', async function () {
       const { repositories: _repositories, ...rest } = ticketInput;
       const input: CreateTicketInput = { ...rest, risk: { level: 'R0' } };
       const { data: created } = await API.createTicket(input, headers);
-      const repos: Record<string, string>[] = [
-        { repo: 'Grey-Mother/forge', access: 'write', changes: 'Drop the flag' },
-        { repo: 'Grey-Mother/agent', access: 'read', changes: 'Defines the types' },
-      ];
-
-      const planned: Ticket = await succeed(created, 'plan', { repos });
-
       const repositories: string[] = ['Grey-Mother/forge'];
+
+      const planned: Ticket = await succeed(created, 'plan', { repositories });
+
       expect(planned).toMatchObject({ station: 'build', repositories });
       await expect(listener.waitFor(created.id, 2)).resolves.toMatchObject([
         { station: 'plan', repositories: [] },
@@ -146,7 +143,7 @@ describe('POST /v1/tickets', function () {
       ]);
     });
 
-    it('should start an R0 ticket at build and return 201', async function () {
+    it('should start an R0 ticket with repositories at plan and return 201', async function () {
       const input: CreateTicketInput = { ...ticketInput, risk: { level: 'R0' } };
 
       const { status, data: body } = await API.createTicket(input, headers);
@@ -155,12 +152,13 @@ describe('POST /v1/tickets', function () {
         status: HttpStatusCodes.CREATED,
         body: {
           status: 'in_progress',
-          station: 'build',
-          stations: [{ name: 'build', status: 'requested', attempt: 1 }],
+          station: 'plan',
+          repositories: ticketInput.repositories,
+          stations: [{ name: 'plan', status: 'requested', attempt: 1 }],
         },
       });
       await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
-        { run_id: body.stations[0].id, station: 'build', agent_type: 'code' },
+        { run_id: body.stations[0].id, station: 'plan', agent_type: 'plan' },
       ]);
     });
 
@@ -186,6 +184,7 @@ describe('POST /v1/tickets', function () {
           user_id: userId,
           station: 'intake',
           stations: [],
+          gates: [],
           pull_requests: [],
           artifacts: [],
           cost_usd: 0,
@@ -389,15 +388,9 @@ describe('GET /v1/tickets', function () {
   let userId: string;
   let tag: string;
 
-  // NOTE: the table holds tickets of other tests, so every list is narrowed to this run's owner
+  // NOTE: the table holds tickets of other tests, so every list is narrowed to this run's user
   const listTickets = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listTickets({ user_id: userId, ...params }, headers);
-
-  const toSummary = (ticket: Ticket): TicketSummary => {
-    const { stations: _stations, artifacts: _artifacts, ...summary }: Ticket = ticket;
-
-    return summary;
-  };
 
   // NOTE: in the order the API should return for a sort: by the field, then by id
   const sortBy = (summaries: TicketSummary[], sort: string = '-created'): TicketSummary[] => {
@@ -452,8 +445,8 @@ describe('GET /v1/tickets', function () {
       { ...headers, [Headers.X_USER_ID]: otherUserId },
     );
 
-    seeded = responses.map(({ data: ticket }) => toSummary(ticket));
-    otherUserTicket = toSummary(otherUserCreated);
+    seeded = responses.map(({ data: ticket }) => summaryOf(ticket));
+    otherUserTicket = summaryOf(otherUserCreated);
   });
 
   describe('2xx', function () {

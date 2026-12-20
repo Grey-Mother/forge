@@ -1,8 +1,10 @@
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
-import { artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
+import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
+import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
+import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { Pipelines, Prompts, Common } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
@@ -115,6 +117,19 @@ export function toArtifact(row: ArtifactRow): Artifact {
   });
 
   return artifact;
+}
+
+// NOTE: a row read without its content, as the API lists it
+export function toArtifactSummary(row: ArtifactSummaryRow): ArtifactSummary {
+  const { created, modified, ...rest }: ArtifactSummaryRow = row;
+
+  const summary: ArtifactSummary = artifactSummarySchema.parse({
+    ...rest,
+    created: new Date(created).toISOString(),
+    modified: new Date(modified).toISOString(),
+  });
+
+  return summary;
 }
 
 // NOTE: one pass, so a placeholder inside a filled value stays as literal text; a name without a value is left as written

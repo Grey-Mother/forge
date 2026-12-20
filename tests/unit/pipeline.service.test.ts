@@ -86,7 +86,7 @@ describe('When loading the pipeline file', function () {
         code_review: { title: 'Check and merge', after: 'review' },
       },
       risks: {
-        R0: { skip: ['plan'], gates: [] },
+        R0: { gates: [] },
         R1: { gates: ['code_review'] },
         R2: { gates: ['plan_approval', 'code_review'] },
         R3: { gates: ['plan_approval', 'code_review'] },
@@ -302,7 +302,7 @@ describe('When loading the pipeline file', function () {
           { name: 'code_review', title: 'Check and merge', after: 'review' },
         ],
         risks: {
-          R0: { skip: ['plan'], gates: [] },
+          R0: { gates: [] },
           R1: { gates: ['code_review'] },
           R2: { gates: ['plan_approval', 'code_review'] },
           R3: { gates: ['plan_approval', 'code_review'] },
@@ -437,7 +437,7 @@ describe('When loading the pipeline file', function () {
     it('should accept in each text every placeholder forge fills there', async function () {
       const run: string = '{station} {max_rounds} {check_count}';
       const ticket: string =
-        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories} {plan_url}';
+        '{key} {title} {description} {dod} {tags} {type} {priority} {risk} {repositories}';
 
       const file: unknown = {
         ...valid,
@@ -765,6 +765,14 @@ describe('When loading the pipeline file', function () {
         problem: "tasks.build.task: placeholder '{station}' is not one forge fills here",
       },
       {
+        name: 'a task with {plan_url}, since the plan is in the task as {plan}',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, build: { task: 'Follow {plan_url}.' } },
+        }),
+        problem: "tasks.build.task: placeholder '{plan_url}' is not one forge fills here",
+      },
+      {
         name: 'changes with a placeholder forge does not fill',
         file: (valid) => ({
           ...valid,
@@ -809,10 +817,9 @@ describe('When loading the pipeline file', function () {
         problem: "risks.R1.gates: gate 'deploy_approval' is not defined",
       },
       {
-        name: 'a risk skipping an unknown station',
-        file: (valid) => withRisk(valid, 'R0', { skip: ['ship'] }),
-        problem:
-          'risks.R0.skip.0: Invalid option: expected one of "plan"|"build"|"review"|"deploy"',
+        name: 'a risk skipping a station, as every ticket is planned',
+        file: (valid) => withRisk(valid, 'R0', { skip: ['plan'] }),
+        problem: 'risks.R0: Unrecognized key: "skip"',
       },
       {
         name: 'a missing risk level',
@@ -1049,14 +1056,14 @@ describe("When loading the chart's pipeline.yaml", function () {
     ]);
   });
 
-  it("should reproduce today's paths: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
+  it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
     expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2, model: 'claude-opus-5-5' });
     expect(pipeline.gates).toEqual([
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
     ]);
     expect(pipeline.risks).toEqual({
-      R0: { skip: ['plan'], gates: [] },
+      R0: { gates: [] },
       R1: { gates: ['code_review'] },
       R2: { gates: ['plan_approval', 'code_review'] },
       R3: { gates: ['plan_approval', 'code_review'] },
@@ -1139,13 +1146,13 @@ describe("When loading the chart's pipeline.yaml", function () {
   });
 
   it.each([
-    { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments'] },
+    { station: 'plan', task: ['description', 'dod', 'title'], changes: ['comments', 'plan'] },
     {
       station: 'build',
-      task: ['description', 'key', 'plan_url', 'repositories', 'title'],
+      task: ['description', 'key', 'plan', 'repositories', 'title'],
       changes: ['comments'],
     },
-    { station: 'review', task: ['description', 'key', 'plan_url', 'title'], changes: ['comments'] },
+    { station: 'review', task: ['description', 'key', 'title'], changes: ['comments'] },
     { station: 'deploy', task: ['key'], changes: [] },
   ] as const)(
     'should give the $station run the ticket in its task through exactly $task, and $changes in its changes',

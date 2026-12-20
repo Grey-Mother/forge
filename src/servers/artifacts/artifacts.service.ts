@@ -1,10 +1,9 @@
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
-import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
 import { CreateArtifactInput, ArtifactPage, Artifact } from './artifacts.types';
+import { UpdateArtifactInput, DeletedArtifact } from './artifacts.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { ArtifactFilters, ArtifactList } from './artifacts.types';
 import { Pagination } from '../../middlewares/paginate';
-import { DeletedArtifact } from './artifacts.types';
 import { ArtifactsModel } from './artifacts.model';
 import { Headers } from '../../helpers/constants';
 import { Context } from 'koa';
@@ -12,20 +11,20 @@ import { Context } from 'koa';
 export class ArtifactsService {
   constructor(private readonly artifactsModel: ArtifactsModel) {}
 
-  // NOTE: external, for the API: a taken url is a 409 (run reports reuse it, see ArtifactsModel.createOrGet)
   async createArtifact(ctx: Context, input: CreateArtifactInput): Promise<Artifact> {
-    try {
-      const userId: string = ctx.get(Headers.X_USER_ID);
-      const artifact: Artifact = await this.artifactsModel.create(input, userId);
+    const userId: string = ctx.get(Headers.X_USER_ID);
+    const artifact: Artifact = await this.artifactsModel.create(input, userId);
 
-      return artifact;
-    } catch (err: unknown) {
-      const isTaken: boolean = isUniqueViolation(err);
+    return artifact;
+  }
 
-      if (isTaken) throw new ConflictError('An artifact with this url already exists');
+  async updateArtifact(ctx: Context, input: UpdateArtifactInput): Promise<Artifact> {
+    const artifactId: string = ctx.params.id;
+    const artifact: Artifact | undefined = await this.artifactsModel.update(artifactId, input);
 
-      throw err;
-    }
+    if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
+
+    return artifact;
   }
 
   async listArtifacts(ctx: Context, filters: ArtifactFilters): Promise<ArtifactList> {
