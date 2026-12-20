@@ -812,9 +812,12 @@ merged by hand:
 
 Branch protection blocks Forge's merge like anyone's: a rule that requires a review, or required
 status checks still pending when review ends. The merge then fails, and a `code_review` gate opens
-for a person. To let `R0` tickets merge on their own, add the App to the rule's bypass list. That
-lets an `R0` ticket merge into that repository even when only the plan chose it, so do it only where
-that is fine.
+for a person. Approving a gate is not a review on GitHub, so a rule that requires a review fails
+the merge of every ticket, an approved `code_review` gate included, until the pull request is
+approved on GitHub or the App is on the rule's bypass list. The steps are in
+[grey-mother's README](https://github.com/Grey-Mother/grey-mother#letting-the-github-app-merge).
+The bypass also lets an `R0` ticket merge with no person, into that repository even when only the
+plan chose it, so do it only where that is fine.
 
 GitHub does not redeliver a failed delivery on its own. Redeliver it from the App's **Advanced >
 Recent deliveries** page; Forge applies each delivery once.
