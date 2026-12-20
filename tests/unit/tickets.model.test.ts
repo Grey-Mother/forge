@@ -134,6 +134,8 @@ describe('When the model maps a run with its runs row', function () {
 });
 
 describe('When the model lists overdue runs', function () {
+  const REQUESTED_BEFORE: number = 1_000;
+  const RUNNING_BEFORE: number = 2_000;
   // NOTE: the calls listOverdueRuns makes on the database, each answering the chain
   interface Chain {
     select: () => Chain;
@@ -175,20 +177,22 @@ describe('When the model lists overdue runs', function () {
   });
 
   it('should look for requested runs created before their cutoff and running runs moved before theirs', async function () {
-    await model.listOverdueRuns(1_000, 2_000);
+    await model.listOverdueRuns(REQUESTED_BEFORE, RUNNING_BEFORE);
 
     const params: unknown[] = paramsOf(where);
 
-    expect(params).toEqual(expect.arrayContaining(['requested', 1_000, 'running', 2_000]));
+    expect(params).toEqual(
+      expect.arrayContaining(['requested', REQUESTED_BEFORE, 'running', RUNNING_BEFORE]),
+    );
   });
 
   // NOTE: so held runs never fill SWEEP_LIMIT
   it('should leave requested runs out of the query while they are held', async function () {
-    await model.listOverdueRuns(undefined, 2_000);
+    await model.listOverdueRuns(undefined, RUNNING_BEFORE);
 
     const params: unknown[] = paramsOf(where);
 
-    expect(params).toEqual(expect.arrayContaining(['running', 2_000]));
+    expect(params).toEqual(expect.arrayContaining(['running', RUNNING_BEFORE]));
     expect(params).not.toContain('requested');
   });
 });

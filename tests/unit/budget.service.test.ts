@@ -14,6 +14,11 @@ describe('BudgetService', function () {
   const JANUARY: number = Date.UTC(2027, 0, 1);
   const FEBRUARY: number = Date.UTC(2027, 1, 1);
   const DAY: number = 86_400_000;
+  // NOTE: the spend the model answers by default, the limits the tests set, and December's name
+  const SPENT: number = 12.5;
+  const MONTHLY: number = 500;
+  const TICKET_CAP: number = 25.5;
+  const DECEMBER_NAME: string = '2026-12';
   // NOTE: when the process of most tests started: the day before the month
   const EVE: number = DECEMBER - DAY;
   const model: { sumSpend: Mock } = { sumSpend: vi.fn() };
@@ -35,7 +40,7 @@ describe('BudgetService', function () {
     env.RUN_REQUESTED_TIMEOUT = REQUESTED_TIMEOUT;
     env.BUDGET_MONTHLY_USD = undefined;
     env.BUDGET_TICKET_CAP_USD = undefined;
-    model.sumSpend.mockResolvedValue(12.5);
+    model.sumSpend.mockResolvedValue(SPENT);
     service = startAt(EVE);
   });
 
@@ -48,7 +53,7 @@ describe('BudgetService', function () {
       const now: number = Date.UTC(2026, 11, 20, 12);
       const budget: Budget = await service.getBudget(now);
 
-      expect(budget).toStrictEqual({ month: '2026-12', spent_usd: 12.5, allowed: true });
+      expect(budget).toStrictEqual({ month: DECEMBER_NAME, spent_usd: SPENT, allowed: true });
       expect(model.sumSpend).toHaveBeenCalledExactlyOnceWith(DECEMBER, JANUARY);
     });
 
@@ -57,7 +62,7 @@ describe('BudgetService', function () {
       {
         name: 'the last millisecond before it',
         now: JANUARY - 1,
-        month: '2026-12',
+        month: DECEMBER_NAME,
         range: [DECEMBER, JANUARY],
       },
     ])(
@@ -65,7 +70,7 @@ describe('BudgetService', function () {
       async function ({ now, month, range }) {
         const budget: Budget = await service.getBudget(now);
 
-        expect(budget).toStrictEqual({ month, spent_usd: 12.5, allowed: true });
+        expect(budget).toStrictEqual({ month, spent_usd: SPENT, allowed: true });
         expect(model.sumSpend).toHaveBeenCalledExactlyOnceWith(...range);
       },
     );
@@ -77,7 +82,7 @@ describe('BudgetService', function () {
 
       const budget: Budget = await service.getBudget();
 
-      expect(budget.month).toBe('2026-12');
+      expect(budget.month).toBe(DECEMBER_NAME);
       expect(model.sumSpend).toHaveBeenCalledExactlyOnceWith(DECEMBER, JANUARY);
     });
 
@@ -97,7 +102,7 @@ describe('BudgetService', function () {
       {
         name: 'a spend past the limit',
         monthly: 10,
-        spent: 12.5,
+        spent: SPENT,
         expected: { allowed: false, remaining_usd: 0 },
       },
       {
@@ -115,7 +120,7 @@ describe('BudgetService', function () {
         const budget: Budget = await service.getBudget(DECEMBER);
 
         expect(budget).toStrictEqual({
-          month: '2026-12',
+          month: DECEMBER_NAME,
           spent_usd: spent,
           allowed: expected.allowed,
           monthly_usd: monthly,
@@ -125,15 +130,15 @@ describe('BudgetService', function () {
     );
 
     it('should answer the ticket cap when it is set, and leave out the monthly limit that is not', async function () {
-      env.BUDGET_TICKET_CAP_USD = 25.5;
+      env.BUDGET_TICKET_CAP_USD = TICKET_CAP;
 
       const budget: Budget = await service.getBudget(DECEMBER);
 
       expect(budget).toStrictEqual({
-        month: '2026-12',
-        spent_usd: 12.5,
+        month: DECEMBER_NAME,
+        spent_usd: SPENT,
         allowed: true,
-        ticket_cap_usd: 25.5,
+        ticket_cap_usd: TICKET_CAP,
       });
     });
   });
@@ -154,12 +159,12 @@ describe('BudgetService', function () {
     });
 
     it.each([
-      { name: 'used up', spent: 500, expected: true },
+      { name: 'used up', spent: MONTHLY, expected: true },
       { name: 'not used up', spent: 499.99, expected: false },
     ])(
       'should answer $expected when the month is $name, past the timeout since the month and the process started',
       async function ({ spent, expected }) {
-        env.BUDGET_MONTHLY_USD = 500;
+        env.BUDGET_MONTHLY_USD = MONTHLY;
         model.sumSpend.mockResolvedValue(spent);
 
         const held: boolean = await service.isHeld(MIDMONTH);
@@ -185,7 +190,7 @@ describe('BudgetService', function () {
     ])(
       'should hold them, without reading the spend, until the requested timeout has passed since $name',
       async function ({ started, now, resumes }) {
-        env.BUDGET_MONTHLY_USD = 500;
+        env.BUDGET_MONTHLY_USD = MONTHLY;
         service = startAt(started);
 
         const before: boolean = await service.isHeld(now);
@@ -199,7 +204,7 @@ describe('BudgetService', function () {
     it('should throw when the spend cannot be read', async function () {
       const err: Error = new Error('connection lost');
 
-      env.BUDGET_MONTHLY_USD = 500;
+      env.BUDGET_MONTHLY_USD = MONTHLY;
       model.sumSpend.mockRejectedValue(err);
 
       await expect(service.isHeld(MIDMONTH)).rejects.toBe(err);
