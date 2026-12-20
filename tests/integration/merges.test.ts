@@ -300,6 +300,27 @@ describe('Raising risk from a run', function () {
     });
   });
 
+  it('should raise an R0 ticket to R1 when its plan changes a repository it was not sent with', async function () {
+    const created: Ticket = await createTicket('R0');
+    const result: Record<string, unknown> = {
+      title: 'Remove the flag',
+      repositories: ['Grey-Mother/forge', 'Grey-Mother/forge-ui'],
+      plan_md: '## Goal',
+    };
+
+    const planned: Ticket = await succeed(created, 'plan', result);
+
+    expect({ ...stateOf(planned), risk: planned.risk }).toEqual({
+      status: 'in_progress',
+      station: 'build',
+      risk: {
+        level: 'R1',
+        reason:
+          'raised by forge: the plan changes Grey-Mother/forge-ui, which the ticket was not sent with',
+      },
+    });
+  });
+
   it('should open code_review instead of merging when an R0 review reports R1', async function () {
     const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull]));

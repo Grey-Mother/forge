@@ -2192,6 +2192,81 @@ describe('TicketsOrchestrator', function () {
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(atReview.id, 'code_review');
     });
 
+    it('should raise an R0 ticket to R1 when its plan changes a repository it was not sent with', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R0' },
+        repositories: ['Grey-Mother/forge'],
+        stations: [run],
+      });
+      const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/agent'];
+
+      reads(ticket);
+
+      await report(ticket, run, { ...outputWith({ repositories }), status: 'succeeded' });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R1',
+        reason:
+          'raised by forge: the plan changes Grey-Mother/agent, which the ticket was not sent with',
+      });
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 1);
+    });
+
+    it.each([
+      {
+        name: 'an R0 plan that stays in its repositories, whatever their case',
+        risk: { level: 'R0' },
+        repositories: ['grey-mother/forge'],
+      },
+      { name: 'an R0 ticket sent without repositories', risk: { level: 'R0' }, repositories: [] },
+      {
+        name: 'an R1 plan that adds a repository',
+        risk: { level: 'R1' },
+        repositories: ['Grey-Mother/agent'],
+      },
+    ] as const)('should not raise $name', async function ({ risk, repositories }) {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk,
+        repositories: [...repositories],
+        stations: [run],
+      });
+      const planned: string[] = ['Grey-Mother/forge'];
+
+      reads(ticket);
+
+      await report(ticket, run, { ...outputWith({ repositories: planned }), status: 'succeeded' });
+
+      expect(model.updateRisk).not.toHaveBeenCalled();
+    });
+
+    it('should keep the agent risk when it is higher than an added repository', async function () {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R0' },
+        repositories: ['Grey-Mother/forge'],
+        stations: [run],
+      });
+      const repositories: string[] = ['Grey-Mother/agent'];
+      const output: Record<string, unknown> = outputWith(
+        { repositories },
+        { level: 'R2', reason: 'It touches auth' },
+      );
+
+      reads(ticket);
+
+      await report(ticket, run, { ...output, status: 'succeeded' });
+
+      expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, {
+        level: 'R2',
+        reason: 'raised by the plan agent: It touches auth',
+      });
+    });
+
     it.each([
       { name: 'a lower level', risk: { level: 'R1', reason: 'Small' } },
       { name: 'the same level', risk: { level: 'R2', reason: 'Same' } },

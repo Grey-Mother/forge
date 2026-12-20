@@ -1138,8 +1138,10 @@ export class TicketsService {
     log: object,
   ): Promise<Types.CheckedReport> {
     const checked: Types.CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
-    const risk: Types.Risk | undefined = this.readRisk(run, checked.report);
+    const agentRisk: Types.Risk | undefined = this.readRisk(run, checked.report);
     const repositories: string[] | undefined = this.readRepositories(run, checked.report);
+    const addedRisk: Types.Risk | undefined = this.addedRepositoryRisk(ticket, repositories);
+    const risk: Types.Risk | undefined = this.higherRisk(addedRisk, agentRisk);
     const withOutput: Types.CheckedReport = {
       ...checked,
       ...(risk && { risk }),
@@ -1180,6 +1182,33 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: R0 merges with no person, so a plan may not take it past the repositories it was sent with
+  private addedRepositoryRisk(
+    ticket: Types.PipelineTicket,
+    repositories: string[] = [],
+  ): Types.Risk | undefined {
+    const sent: Set<string> = this.repositoriesOf(ticket);
+    const added: string[] = repositories.filter((repo) => !sent.has(repo.toLowerCase()));
+    const widens: boolean = this.isR0(ticket) && !isEmpty(ticket.repositories) && !isEmpty(added);
+
+    if (!widens) return undefined;
+
+    const names: string = added.join(Constants.ADDED_REPOSITORY_SEPARATOR);
+    const reason: string = `raised by forge: the plan changes ${names}, which the ticket was not sent with`;
+    const risk: Types.Risk = {
+      level: Constants.ADDED_REPOSITORY_RISK,
+      reason: reason.slice(0, Constants.Runs.MAX_REASON_LENGTH),
+    };
+
+    return risk;
+  }
+
+  private isR0({ risk }: Types.PipelineTicket): boolean {
+    const r0: boolean = risk?.level === 'R0';
+
+    return r0;
   }
 
   private async checkCode(
@@ -2957,6 +2986,15 @@ export class TicketsService {
     const raised: Types.PipelineTicket = { ...ticket, risk };
 
     return raised;
+  }
+
+  // NOTE: forge's own raise and the agent's, whichever is higher; the first on a tie
+  private higherRisk(first?: Types.Risk, second?: Types.Risk): Types.Risk | undefined {
+    if (!first || !second) return first ?? second;
+
+    const higher: Types.Risk = this.isHigher(second.level, first.level) ? second : first;
+
+    return higher;
   }
 
   private isHigher(level: Types.RiskLevel, than: Types.RiskLevel): boolean {
