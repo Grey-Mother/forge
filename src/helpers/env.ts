@@ -40,7 +40,8 @@ const usd = makeValidator<number>((input: string): number => {
 
 // NOTE: decimal only, so Number() never reads 0x, 0b or 0o; an exponent stays, as Helm renders a large number as 1e+06
 function isUsd(input: string, amount: number): boolean {
-  const isDecimal: boolean = Budgets.USD.test(input.trim());
+  const trimmed: string = input.trim();
+  const isDecimal: boolean = Budgets.USD.test(trimmed);
   const isAmount: boolean = isDecimal && Number.isFinite(amount) && isNotNegative(amount);
 
   return isAmount;

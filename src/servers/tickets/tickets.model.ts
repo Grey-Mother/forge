@@ -926,14 +926,14 @@ export class TicketsModel {
     requestedBefore: number | undefined,
     runningBefore: number,
   ): Promise<Types.OverdueRun[]> {
-    const late: (SQL | undefined)[] = [];
+    const conditions: (SQL | undefined)[] = [];
 
     // NOTE: held requested runs are left out in SQL, so they never fill SWEEP_LIMIT
     if (requestedBefore !== undefined) {
-      late.push(and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)));
+      conditions.push(and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)));
     }
 
-    late.push(and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)));
+    conditions.push(and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)));
 
     const overdue: Types.OverdueRun[] = await this.db
       .select({ id: stations.id, ticket_id: tickets.id })
@@ -946,7 +946,7 @@ export class TicketsModel {
             and(eq(tickets.status, 'in_progress'), eq(tickets.station, stations.name)),
             eq(tickets.status, 'done'),
           ),
-          or(...late),
+          or(...conditions),
         ),
       )
       .limit(Runs.SWEEP_LIMIT);

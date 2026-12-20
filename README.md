@@ -521,6 +521,9 @@ run, and waits while `allowed` is false.
 - **Soft limit.** A run's cost is known only once it ends, so runs already going can take the month
   past its limit. This is accepted.
 - **Headers.** `X-Request-Id` is required (`400` without it); no `X-User-Id`, like the run routes.
+- **Network.** With `networkPolicy.enabled`, the runner controller reaches `GET /v1/budget` only once
+  its pods are added under `networkPolicy.extraIngress` (see [NetworkPolicy](#networkpolicy)). Real
+  authentication and the controller as a named peer are GM-050.
 - **The sweep holds requested runs.** While `allowed` is false the controller holds their
   `station.requested` messages on purpose, so the timeout sweep does not fail runs still
   `requested`: failing them would strand their tickets and later start Jobs for ended runs.
