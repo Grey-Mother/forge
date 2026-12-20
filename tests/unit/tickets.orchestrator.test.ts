@@ -50,15 +50,15 @@ const REQUESTED_TIMEOUT: number = 900_000;
 const RUNNING_TIMEOUT: number = 3_600_000;
 const MERGE_TIMEOUT: number = 300_000;
 
-// env.ts hard-exits when a var is missing (no .env in CI).
-vi.mock('../../src/helpers/env', () => ({
-  env: {
-    RUN_SWEEP_INTERVAL: 60_000,
-    RUN_REQUESTED_TIMEOUT: 900_000,
-    RUN_RUNNING_TIMEOUT: 3_600_000,
-    RUN_MERGE_TIMEOUT: 300_000,
-  },
+// NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
+const env: Record<string, number | undefined> = vi.hoisted(() => ({
+  RUN_SWEEP_INTERVAL: 60_000,
+  RUN_REQUESTED_TIMEOUT: 900_000,
+  RUN_RUNNING_TIMEOUT: 3_600_000,
+  RUN_MERGE_TIMEOUT: 300_000,
 }));
+
+vi.mock('../../src/helpers/env', () => ({ env }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -94,6 +94,8 @@ describe('TicketsOrchestrator', function () {
     setRank: vi.fn(),
     getById: vi.fn(),
     saveLateOutput: vi.fn(),
+    getCost: vi.fn(),
+    raiseCostCap: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -2364,8 +2366,11 @@ describe('TicketsOrchestrator', function () {
 
   describe('When a person decides a gate', function () {
     // NOTE: a ticket waiting at its open gate, as the model reads it under the lock
-    function waitingAt(kind: Gate['kind']): { gate: Gate; ticket: PipelineTicket } {
-      const station: Run['name'] = GATE_STATIONS[kind];
+    // NOTE: a budget gate waits at the station of the run it holds: build, unless a test says
+    function waitingAt(
+      kind: Gate['kind'],
+      station: Run['name'] = GATE_STATIONS[kind] ?? 'build',
+    ): { gate: Gate; ticket: PipelineTicket } {
       const ticket: PipelineTicket = buildPipelineTicket({
         status: 'waiting',
         station,
@@ -2503,6 +2508,150 @@ describe('TicketsOrchestrator', function () {
       expect(model.decideGate).not.toHaveBeenCalled();
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+    describe('When it is a budget gate', function () {
+      beforeEach(function () {
+        env.BUDGET_TICKET_CAP_USD = 1;
+        model.getCost.mockResolvedValue(1.5);
+      });
+
+      afterEach(function () {
+        env.BUDGET_TICKET_CAP_USD = undefined;
+      });
+
+      it('should request the held run, raise the cap and publish it after the commit', async function () {
+        const { gate, ticket } = waitingAt('budget');
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
+
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 2);
+        expect(model.raiseCostCap).toHaveBeenCalledExactlyOnceWith(ticket.id, 1);
+        expect(model.createGate).not.toHaveBeenCalled();
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'in_progress', station: 'build', risk: 'R2' },
+          expect.any(Array),
+          expect.any(Number),
+        );
+        expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
+          context,
+          expect.objectContaining({ ticket_id: ticket.id, station: 'build', attempt: 2 }),
+        );
+      });
+
+      it('should cancel the ticket on a rejection, then close its pull requests', async function () {
+        const { gate, ticket } = waitingAt('budget');
+
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'rejected' });
+
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'cancelled', station: 'build', risk: 'R2' },
+          expect.any(Array),
+          expect.any(Number),
+        );
+        expect(pullRequests.close).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ ticket_id: ticket.id }),
+          ticket.id,
+        );
+        expect(model.raiseCostCap).not.toHaveBeenCalled();
+      });
+
+      it('should answer conflict for a rejection once a pull request is merged, and change nothing', async function () {
+        const { gate, ticket } = waitingAt('budget');
+
+        await expect(
+          orchestrator.decideGate(decisionFor(gate), { status: 'rejected' }),
+        ).rejects.toEqual(
+          new ConflictError(
+            `Ticket '${ticket.id}' has a merged pull request; it cannot be cancelled`,
+          ),
+        );
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(pullRequests.close).not.toHaveBeenCalled();
+      });
+
+      it('should answer bad request for changes_requested, and not lock the ticket', async function () {
+        const { gate } = waitingAt('budget');
+
+        await expect(
+          orchestrator.decideGate(decisionFor(gate), { status: 'changes_requested' }),
+        ).rejects.toEqual(
+          new BadRequestError(
+            `Gate '${gate.id}' is a budget gate; it can only be approved or rejected`,
+          ),
+        );
+        expect(model.transaction).not.toHaveBeenCalled();
+        expect(model.decideGate).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("When a run ends with the ticket's spend at its cap", function () {
+    // NOTE: an R1 ticket whose plan run is running, so its success requests build
+    function planning(): { ticket: PipelineTicket; run: Run } {
+      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'plan',
+        risk: { level: 'R1' },
+        stations: [run],
+      });
+
+      reads(ticket);
+
+      return { ticket, run };
+    }
+
+    beforeEach(function () {
+      env.BUDGET_TICKET_CAP_USD = 1;
+      model.getCost.mockResolvedValue(1.5);
+    });
+
+    afterEach(function () {
+      env.BUDGET_TICKET_CAP_USD = undefined;
+    });
+
+    it('should wait at a budget gate at build, request no run, and read the cost after the run saved its own', async function () {
+      const { ticket, run } = planning();
+
+      await report(ticket, run, { status: 'succeeded', usage: { cost: 1.5 } });
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'budget');
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'waiting', station: 'build', risk: 'R1' },
+        expect.any(Array),
+        expect.any(Number),
+      );
+      expect(model.updateRun.mock.invocationCallOrder[0]).toBeLessThan(
+        model.getCost.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('should request build when the cost is under the cap', async function () {
+      const { ticket, run } = planning();
+
+      model.getCost.mockResolvedValue(0.5);
+
+      await report(ticket, run, { status: 'succeeded' });
+
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 1);
+      expect(model.createGate).not.toHaveBeenCalled();
+    });
+
+    it('should request build without reading the cost when no cap is set', async function () {
+      const { ticket, run } = planning();
+
+      env.BUDGET_TICKET_CAP_USD = undefined;
+
+      await report(ticket, run, { status: 'succeeded' });
+
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 1);
+      expect(model.getCost).not.toHaveBeenCalled();
     });
   });
 
@@ -2721,6 +2870,40 @@ describe('TicketsOrchestrator', function () {
         { status: 'approved' },
         'github',
       );
+    });
+
+    describe("When the ticket's spend is past its cap", function () {
+      beforeEach(function () {
+        env.BUDGET_TICKET_CAP_USD = 1;
+        model.getCost.mockResolvedValue(1.5);
+      });
+
+      afterEach(function () {
+        env.BUDGET_TICKET_CAP_USD = undefined;
+      });
+
+      it('should finish a ticket waiting at a budget gate and close the gate as github:<login>', async function () {
+        const gate: OpenGate = {
+          id: randomUUID(),
+          kind: 'budget',
+          created: new Date().toISOString(),
+        };
+        const ticket: PipelineTicket = delivers({ status: 'waiting', station: 'build', gate });
+
+        await orchestrator.mergedOnGitHub(context, merged);
+
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          { status: 'approved' },
+          'github:octocat',
+        );
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'done', station: 'deploy' },
+          [],
+          expect.any(Number),
+        );
+      });
     });
 
     it('should change nothing for a delivery already applied', async function () {

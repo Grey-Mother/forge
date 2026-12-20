@@ -16,7 +16,7 @@ export const RUN_STATUSES = ['requested', 'running', 'succeeded', 'incomplete', 
 export const OPEN_RUN_STATUSES = ['requested', 'running'] as const;
 export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
 export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
-export const GATE_KINDS = ['plan_approval', 'code_review'] as const;
+export const GATE_KINDS = ['plan_approval', 'code_review', 'budget'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
 export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
 // NOTE: a ticket still moving through the pipeline; its pull requests are not another run's to take
@@ -476,6 +476,8 @@ export interface PipelineState {
   risk?: RiskLevel;
   pipeline: RiskPipeline;
   maxAttempts: number;
+  // NOTE: the ticket's spend has reached its cap, so a new run waits at a budget gate
+  overCap: boolean;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -495,6 +497,10 @@ export interface GateDecidedInput {
   decision: GateDecision;
 }
 
+export interface BudgetDecidedInput extends GateDecidedInput {
+  kind: 'budget';
+}
+
 // NOTE: the inputs a person causes: a ticket created or started, and a ticket cancelled
 export type PersonInput = { type: 'created' } | { type: 'cancelled' };
 
@@ -505,7 +511,9 @@ export type PipelineAction =
   | { type: 'request_run'; station: AgentStation }
   | { type: 'open_gate'; kind: GateKind }
   | { type: 'merge' }
-  | { type: 'close_pull_requests' };
+  | { type: 'close_pull_requests' }
+  // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
+  | { type: 'raise_cap' };
 
 export interface Transition {
   state: PipelineState;

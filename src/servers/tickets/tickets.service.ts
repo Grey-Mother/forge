@@ -520,6 +520,16 @@ export class TicketsService {
     state: Types.PipelineState,
     input: Types.PipelineInput,
   ): Types.Transition | undefined {
+    const next: Types.Transition | undefined = this.nextMove(state, input);
+    const held: Types.Transition | undefined = this.holdForBudget(state, input, next);
+
+    return held;
+  }
+
+  private nextMove(
+    state: Types.PipelineState,
+    input: Types.PipelineInput,
+  ): Types.Transition | undefined {
     switch (input.type) {
       case 'created':
       case 'cancelled': {
@@ -553,6 +563,41 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: requestRun moves the ticket to the run's station, so it waits there; a merge or a cancel requests no run
+  private holdForBudget(
+    state: Types.PipelineState,
+    input: Types.PipelineInput,
+    next?: Types.Transition,
+  ): Types.Transition | undefined {
+    if (!next || !state.overCap || this.isBudgetDecided(input)) return next;
+
+    const requestsRun: boolean = next.actions.some((action) => this.isRequestRun(action));
+
+    if (!requestsRun) return next;
+
+    const held: Types.Transition = this.wait(next.state, 'budget');
+
+    return held;
+  }
+
+  private isBudgetDecided(input: Types.PipelineInput): input is Types.BudgetDecidedInput {
+    const budget: boolean = input.type === 'gate_decided' && this.isBudget(input.kind);
+
+    return budget;
+  }
+
+  private isBudget(kind: Types.GateKind): boolean {
+    const budget: boolean = kind === 'budget';
+
+    return budget;
+  }
+
+  private isRequestRun({ type }: Types.PipelineAction): boolean {
+    const requestsRun: boolean = type === 'request_run';
+
+    return requestsRun;
   }
 
   private transitionByPerson(
@@ -772,7 +817,7 @@ export class TicketsService {
   ): Types.Transition | undefined {
     const { kind, decision }: Types.GateDecidedInput = input;
     const isWaitingAtGate: boolean =
-      this.isWaiting(state.status) && this.isAtStation(state, Constants.GATE_STATIONS[kind]);
+      this.isWaiting(state.status) && this.isAtGateStation(state, kind);
 
     if (!isWaitingAtGate) return undefined;
 
@@ -787,12 +832,25 @@ export class TicketsService {
 
         return next;
       }
+      case 'budget': {
+        const next: Types.Transition | undefined = this.onBudgetDecided(state, decision);
+
+        return next;
+      }
       default: {
         const unhandled: never = kind;
 
         return unhandled;
       }
     }
+  }
+
+  // NOTE: a gate of a kind with no station of its own waits at any
+  private isAtGateStation(state: Types.PipelineState, kind: Types.GateKind): boolean {
+    const station: Types.Station | undefined = Constants.GATE_STATIONS[kind];
+    const atStation: boolean = !station || this.isAtStation(state, station);
+
+    return atStation;
   }
 
   private onPlanDecided(
@@ -851,6 +909,40 @@ export class TicketsService {
     }
   }
 
+  // NOTE: the held run's station is the ticket's; decideGate refuses changes_requested with a 400 first
+  private onBudgetDecided(
+    state: Types.PipelineState,
+    decision: Types.GateDecision,
+  ): Types.Transition | undefined {
+    const { station }: Types.PipelineState = state;
+
+    if (!this.isAgentStation(station)) return undefined;
+
+    switch (decision) {
+      case 'approved': {
+        const run: Types.Transition = this.requestRun(state, station);
+        const next: Types.Transition = {
+          state: run.state,
+          actions: [...run.actions, { type: 'raise_cap' }],
+        };
+
+        return next;
+      }
+      case 'rejected': {
+        const next: Types.Transition = this.cancelAndClosePullRequests(state);
+
+        return next;
+      }
+      case 'changes_requested':
+        return undefined;
+      default: {
+        const unhandled: never = decision;
+
+        return unhandled;
+      }
+    }
+  }
+
   // NOTE: waiting too, and at build during a fix round: a person may merge on GitHub instead of at the gate
   private onMerged(state: Types.PipelineState): Types.Transition | undefined {
     const isAtStation: boolean = this.isReview(state.station) || this.isBuild(state.station);
@@ -883,7 +975,7 @@ export class TicketsService {
     input: Types.PipelineInput,
     reason?: string,
   ): Promise<Types.Applied> {
-    const state: Types.PipelineState = this.toState(ticket);
+    const state: Types.PipelineState = await this.readState(model, ticket);
     const next: Types.Transition | undefined = this.transition(state, input);
     const log: Record<string, unknown> = {
       ...this.logFields(context, ticket),
@@ -896,16 +988,17 @@ export class TicketsService {
       return refused;
     }
 
-    // NOTE: a person's cancel only: a rejected code_review still cancels, closing the unmerged rest
-    if (input.type === 'cancelled') await this.checkNoneMerged(model, ticket);
+    // NOTE: a person's cancel and a rejected budget gate: a rejected code_review still cancels, closing the unmerged rest
+    if (this.isCancelByPerson(input)) await this.checkNoneMerged(model, ticket);
 
     const requested: Types.RequestedRun[] = await this.performAll(model, ticket, next.actions);
     const runs: Types.Run[] = [...ticket.stations, ...requested];
     const rank: number = this.rankAfter(ticket, next.state);
-    // NOTE: the move is saved without the pipeline rules it was decided by
+    // NOTE: the move is saved without the pipeline rules and the budget it was decided by
     const {
       pipeline: _pipeline,
       maxAttempts: _maxAttempts,
+      overCap: _overCap,
       ...moved
     }: Types.PipelineState = next.state;
 
@@ -914,6 +1007,18 @@ export class TicketsService {
     this.logMove(log, ticket, next);
 
     return { ticket: updated, requested, actions: next.actions };
+  }
+
+  private isCancelByPerson(input: Types.PipelineInput): boolean {
+    const cancel: boolean = input.type === 'cancelled' || this.isBudgetRejected(input);
+
+    return cancel;
+  }
+
+  private isBudgetRejected(input: Types.PipelineInput): boolean {
+    const rejected: boolean = this.isBudgetDecided(input) && input.decision === 'rejected';
+
+    return rejected;
   }
 
   // NOTE: after a merge_failed some may be merged already; a cancel would leave that code on a cancelled ticket
@@ -936,8 +1041,31 @@ export class TicketsService {
     return rank;
   }
 
+  private async readState(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<Types.PipelineState> {
+    const overCap: boolean = await this.isOverCap(model, ticket);
+    const state: Types.PipelineState = this.toState(ticket, overCap);
+
+    return state;
+  }
+
+  // NOTE: the cost is read after this move's run saved its own; without BUDGET_TICKET_CAP_USD no ticket has a cap
+  private async isOverCap(model: TicketsModel, ticket: Types.PipelineTicket): Promise<boolean> {
+    const step: number | undefined = env.BUDGET_TICKET_CAP_USD;
+
+    if (!isNumber(step)) return false;
+
+    const { cost_cap_usd = step }: Types.PipelineTicket = ticket;
+    const cost: number = await model.getCost(ticket.id);
+    const over: boolean = cost >= cost_cap_usd;
+
+    return over;
+  }
+
   // NOTE: the gates, skips and retries come from the ticket's own pipeline, not the loaded one
-  private toState(ticket: Types.PipelineTicket): Types.PipelineState {
+  private toState(ticket: Types.PipelineTicket, overCap: boolean): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
     const rules: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
     // NOTE: only a plan can name the repositories of a ticket without any, so it is never skipped then
@@ -948,6 +1076,7 @@ export class TicketsService {
       ...(ticket.risk && { risk: ticket.risk.level }),
       pipeline: { ...rules, skipPlan },
       maxAttempts: pipeline.defaults.max_attempts,
+      overCap,
     };
 
     return state;
@@ -1003,6 +1132,10 @@ export class TicketsService {
         await model.createGate(ticket.id, action.kind);
 
         return undefined;
+      case 'raise_cap':
+        await this.raiseCap(model, ticket.id);
+
+        return undefined;
       // NOTE: both call GitHub, so they run after the commit (afterCommit)
       case 'merge':
       case 'close_pull_requests':
@@ -1013,6 +1146,15 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: unset since the gate opened, no cap applies, so there is none to raise
+  private async raiseCap(model: TicketsModel, ticketId: string): Promise<void> {
+    const step: number | undefined = env.BUDGET_TICKET_CAP_USD;
+
+    if (!isNumber(step)) return;
+
+    await model.raiseCostCap(ticketId, step);
   }
 
   private nextAttempt(runs: Types.Run[], station: Types.RequestedRun['name']): number {
@@ -1733,6 +1875,8 @@ export class TicketsService {
     const open: Types.Gate = ctx.state.gate;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
 
+    this.checkDecision(open, input);
+
     const decided: Types.DecidedGate = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockGateTicket(model, open);
       const gate: Types.Gate = await this.closeGate(model, open.id, input, userId);
@@ -1750,6 +1894,23 @@ export class TicketsService {
     await this.afterCommit(context, decided.applied);
 
     return decided.gate;
+  }
+
+  // NOTE: a budget gate has nothing to change: a person allows the spend or cancels the ticket
+  private checkDecision({ id, kind }: Types.Gate, { status }: Types.DecideGateInput): void {
+    const changesBudget: boolean = this.isBudget(kind) && this.isChangesRequested(status);
+
+    if (changesBudget) {
+      throw new BadRequestError(
+        `Gate '${id}' is a budget gate; it can only be approved or rejected`,
+      );
+    }
+  }
+
+  private isChangesRequested(status: Types.GateDecision): boolean {
+    const changesRequested: boolean = status === 'changes_requested';
+
+    return changesRequested;
   }
 
   // NOTE: the gate's ticket, locked, while the gate is still the one it waits at
@@ -1908,7 +2069,7 @@ export class TicketsService {
     { merged_by }: Types.MergedPullRequest,
   ): Promise<Types.Applied | undefined> {
     const input: Types.PipelineInput = { type: 'merged' };
-    const state: Types.PipelineState = this.toState(ticket);
+    const state: Types.PipelineState = await this.readState(model, ticket);
     const fits: Types.Transition | undefined = this.transition(state, input);
 
     if (!fits) {
@@ -1922,18 +2083,12 @@ export class TicketsService {
 
     const decidedBy: string = this.toDecidedBy(merged_by);
 
-    if (this.isCodeReview(ticket.gate))
-      await this.closeGate(model, ticket.gate.id, { status: 'approved' }, decidedBy);
+    // NOTE: a ticket the merge fits waits at build or review, so only at a code_review or a budget gate
+    if (ticket.gate) await this.closeGate(model, ticket.gate.id, { status: 'approved' }, decidedBy);
 
     const applied: Types.Applied = await this.apply(model, context, ticket, input);
 
     return applied;
-  }
-
-  private isCodeReview(gate?: Types.OpenGate): gate is Types.OpenGate {
-    const codeReview: boolean = gate?.kind === 'code_review';
-
-    return codeReview;
   }
 
   // NOTE: github:<login>, or github alone when GitHub names no one

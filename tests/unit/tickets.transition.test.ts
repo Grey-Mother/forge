@@ -9,10 +9,12 @@ import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { vi } from 'vitest';
+import { Mock, vi } from 'vitest';
 
-// env.ts hard-exits when a var is missing (no .env in CI).
-vi.mock('../../src/helpers/env', () => ({ env: {} }));
+// NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
+const env: Record<string, number | undefined> = vi.hoisted(() => ({}));
+
+vi.mock('../../src/helpers/env', () => ({ env }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -51,9 +53,16 @@ function at(
     ...(copy && { copy }),
   });
 
-  const state: PipelineState = service['toState'](ticket);
+  const state: PipelineState = service['toState'](ticket, false);
 
   return state;
+}
+
+// NOTE: the same state once the ticket's spend has reached its cap
+function over(state: PipelineState): PipelineState {
+  const capped: PipelineState = { ...state, overCap: true };
+
+  return capped;
 }
 
 function requested(state: PipelineState, station: AgentStation): Transition {
@@ -456,6 +465,7 @@ describe('When moving a ticket through the pipeline', function () {
           risk,
           pipeline,
           maxAttempts: 2,
+          overCap: false,
         };
 
         expect(at('plan', risk)).toEqual(expected);
@@ -468,6 +478,7 @@ describe('When moving a ticket through the pipeline', function () {
         station: 'plan',
         pipeline: { skipPlan: false, planApproval: true, codeReview: true },
         maxAttempts: 2,
+        overCap: false,
       };
 
       expect(at('plan')).toEqual(expected);
@@ -490,9 +501,197 @@ describe('When moving a ticket through the pipeline', function () {
         risk: 'R1',
         pipeline: { skipPlan: true, planApproval: true, codeReview: false },
         maxAttempts: 4,
+        overCap: false,
       };
 
       expect(at('build', 'R1', 'in_progress', copy)).toEqual(expected);
+    });
+  });
+
+  describe("When the ticket's spend has reached its cap", function () {
+    const raised = (state: PipelineState, station: AgentStation): Transition => ({
+      state: { ...state, status: 'in_progress', station },
+      actions: [{ type: 'request_run', station }, { type: 'raise_cap' }],
+    });
+
+    const cancelled = (state: PipelineState): Transition => ({
+      state: { ...state, status: 'cancelled' },
+      actions: [{ type: 'close_pull_requests' }],
+    });
+
+    const heldAt = (state: PipelineState, station: AgentStation): Transition =>
+      waiting({ ...state, station }, 'budget');
+
+    it.each<Row>([
+      {
+        name: 'a new ticket waits at a budget gate at plan instead of requesting plan',
+        state: over(at('intake', 'R1', 'ready')),
+        input: { type: 'created' },
+        expected: heldAt(over(at('intake', 'R1', 'ready')), 'plan'),
+      },
+      {
+        name: 'a succeeded plan on R1 waits at a budget gate at build instead of requesting build',
+        state: over(at('plan', 'R1')),
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
+        expected: heldAt(over(at('plan', 'R1')), 'build'),
+      },
+      {
+        name: 'a succeeded plan on R2 opens plan_approval, which requests no run',
+        state: over(at('plan', 'R2')),
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
+        expected: waiting(over(at('plan', 'R2')), 'plan_approval'),
+      },
+      {
+        name: 'an approved plan waits at a budget gate at build',
+        state: over(at('plan', 'R2', 'waiting')),
+        input: { type: 'gate_decided', kind: 'plan_approval', decision: 'approved' },
+        expected: heldAt(over(at('plan', 'R2', 'waiting')), 'build'),
+      },
+      {
+        name: 'a plan with changes requested waits at a budget gate at plan',
+        state: over(at('plan', 'R2', 'waiting')),
+        input: { type: 'gate_decided', kind: 'plan_approval', decision: 'changes_requested' },
+        expected: heldAt(over(at('plan', 'R2', 'waiting')), 'plan'),
+      },
+      {
+        name: 'a succeeded build waits at a budget gate at review',
+        state: over(at('build', 'R1')),
+        input: { type: 'run_ended', station: 'build', status: 'succeeded', failures: 0 },
+        expected: heldAt(over(at('build', 'R1')), 'review'),
+      },
+      {
+        name: 'a retry waits at a budget gate at its station',
+        state: over(at('build', 'R1')),
+        input: { type: 'run_ended', station: 'build', status: 'failed', failures: 1 },
+        expected: heldAt(over(at('build', 'R1')), 'build'),
+      },
+      {
+        name: 'a code review with changes requested waits at a budget gate at build',
+        state: over(at('review', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'code_review', decision: 'changes_requested' },
+        expected: heldAt(over(at('review', 'R1', 'waiting')), 'build'),
+      },
+      {
+        name: 'an approved budget gate requests the run and raises the cap',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'budget', decision: 'approved' },
+        expected: raised(over(at('build', 'R1', 'waiting')), 'build'),
+      },
+      {
+        name: 'an approved budget gate at review requests review and raises the cap',
+        state: over(at('review', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'budget', decision: 'approved' },
+        expected: raised(over(at('review', 'R1', 'waiting')), 'review'),
+      },
+      {
+        name: 'an approved budget gate under the cap requests the run and raises the cap',
+        state: at('plan', 'R1', 'waiting'),
+        input: { type: 'gate_decided', kind: 'budget', decision: 'approved' },
+        expected: raised(at('plan', 'R1', 'waiting'), 'plan'),
+      },
+      {
+        name: 'a rejected budget gate cancels the ticket and closes its pull requests',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'budget', decision: 'rejected' },
+        expected: cancelled(over(at('build', 'R1', 'waiting'))),
+      },
+      {
+        name: 'a budget gate with changes requested is refused',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'budget', decision: 'changes_requested' },
+        expected: undefined,
+      },
+      {
+        name: 'a budget decision on a ticket that is not waiting is refused',
+        state: over(at('build', 'R1')),
+        input: { type: 'gate_decided', kind: 'budget', decision: 'approved' },
+        expected: undefined,
+      },
+      {
+        name: 'every PR approved on R0 still merges',
+        state: over(at('review', 'R0')),
+        input: {
+          type: 'run_ended',
+          station: 'review',
+          status: 'succeeded',
+          failures: 0,
+          verdicts: ['approve'],
+        },
+        expected: merging(over(at('review', 'R0'))),
+      },
+      {
+        name: 'an approved code review still merges',
+        state: over(at('review', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'code_review', decision: 'approved' },
+        expected: merging(over(at('review', 'R1', 'waiting'))),
+      },
+      {
+        name: 'a ticket waiting at review is still done when merged',
+        state: over(at('review', 'R1', 'waiting')),
+        input: { type: 'merged' },
+        expected: done(over(at('review', 'R1', 'waiting'))),
+      },
+      {
+        name: 'a ticket waiting at build is still done when merged',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'merged' },
+        expected: done(over(at('build', 'R1', 'waiting'))),
+      },
+      {
+        name: 'a failed merge still opens code_review',
+        state: over(at('review', 'R1')),
+        input: { type: 'merge_failed' },
+        expected: waiting(over(at('review', 'R1')), 'code_review'),
+      },
+      {
+        name: 'a person still cancels it',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'cancelled' },
+        expected: cancelled(over(at('build', 'R1', 'waiting'))),
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
+  describe('When reading whether the spend has reached its cap', function () {
+    const getCost: Mock = vi.fn();
+    const model: TicketsModel = { getCost } as unknown as TicketsModel;
+    const isOverCap = (ticket: PipelineTicket): Promise<boolean> =>
+      service['isOverCap'](model, ticket);
+
+    beforeEach(function () {
+      vi.resetAllMocks();
+
+      env.BUDGET_TICKET_CAP_USD = 1;
+    });
+
+    afterAll(function () {
+      env.BUDGET_TICKET_CAP_USD = undefined;
+    });
+
+    it('should never be over without BUDGET_TICKET_CAP_USD, and not read the cost', async function () {
+      env.BUDGET_TICKET_CAP_USD = undefined;
+
+      const ticket: PipelineTicket = buildPipelineTicket({ cost_cap_usd: 1 });
+
+      expect(await isOverCap(ticket)).toBe(false);
+      expect(getCost).not.toHaveBeenCalled();
+    });
+
+    it.each<{ name: string; cost: number; cap?: number; expected: boolean }>([
+      { name: 'a cost past BUDGET_TICKET_CAP_USD is over', cost: 1.5, expected: true },
+      { name: 'a cost at BUDGET_TICKET_CAP_USD is over', cost: 1, expected: true },
+      { name: 'a cost under BUDGET_TICKET_CAP_USD is not', cost: 0.5, expected: false },
+      { name: 'a cost under a raised cap is not', cost: 1.5, cap: 2.5, expected: false },
+      { name: 'a cost at a raised cap is over', cost: 2.5, cap: 2.5, expected: true },
+    ])('$name', async function ({ cost, cap, expected }) {
+      const ticket: PipelineTicket = buildPipelineTicket({ ...(cap && { cost_cap_usd: cap }) });
+
+      getCost.mockResolvedValue(cost);
+
+      expect(await isOverCap(ticket)).toBe(expected);
+      expect(getCost).toHaveBeenCalledExactlyOnceWith(ticket.id);
     });
   });
 
