@@ -5,6 +5,7 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
@@ -23,6 +24,7 @@ const service: TicketsService = new TicketsService(
   {} as KafkaProducer,
   {} as GitHubClient,
   buildPipeline(),
+  {} as BudgetService,
 );
 const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>
   service['transition'](state, input);

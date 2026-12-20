@@ -3,6 +3,7 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPipeline, buildPullRequest } from '../utils/builders';
@@ -65,6 +66,7 @@ describe('TicketsPullRequests', function () {
       {} as KafkaProducer,
       new GitHubClient(),
       buildPipeline(),
+      {} as BudgetService,
     );
 
     pullRequests = {

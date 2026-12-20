@@ -36,6 +36,7 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { RequestContext } from '../../src/middlewares/context';
@@ -108,6 +109,8 @@ describe('TicketsOrchestrator', function () {
     verdict: 'approve',
   };
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
+  // NOTE: whether the budget holds requested runs; not held unless a test says so
+  const budget = { isHeld: vi.fn() };
   // NOTE: the pipeline forge loaded, which a new ticket is stamped with
   const loaded: Pipeline = buildPipeline();
   let orchestrator: TicketsService;
@@ -151,6 +154,7 @@ describe('TicketsOrchestrator', function () {
       {} as KafkaProducer,
       {} as GitHubClient,
       loaded,
+      budget as unknown as BudgetService,
     );
 
     wired.publishStationRequested = publishStationRequested;
@@ -171,6 +175,7 @@ describe('TicketsOrchestrator', function () {
     orchestrator = wire();
 
     model.transaction.mockImplementation((work) => work(model));
+    budget.isHeld.mockResolvedValue(false);
     model.listMergePending.mockResolvedValue([]);
     model.upsertPullRequests.mockResolvedValue([]);
     model.listHeldByLiveTickets.mockResolvedValue([]);
@@ -2912,6 +2917,78 @@ describe('TicketsOrchestrator', function () {
         );
       },
     );
+
+    describe('while the budget holds requested runs', function () {
+      // NOTE: an overdue requested run and an overdue running run, both listed, as a replica could list them
+      function listBoth(): Run[] {
+        const requested: Run = buildRun({ status: 'requested', created: LATE, modified: LATE });
+        const running: Run = buildRun({ status: 'running', created: LATE, modified: LATE });
+        const ticket: PipelineTicket = buildPipelineTicket({ stations: [requested, running] });
+
+        model.listOverdueRuns.mockResolvedValue(
+          [requested, running].map(({ id }) => ({ id, ticket_id: ticket.id })),
+        );
+        reads(ticket);
+
+        return [requested, running];
+      }
+
+      it('should not list or fail an overdue requested run, and still fail an overdue running run', async function () {
+        budget.isHeld.mockResolvedValue(true);
+
+        const [, running]: Run[] = listBoth();
+
+        await orchestrator.sweep();
+
+        expect(budget.isHeld).toHaveBeenCalledExactlyOnceWith(NOW);
+        expect(model.listOverdueRuns).toHaveBeenCalledExactlyOnceWith(
+          undefined,
+          NOW - RUNNING_TIMEOUT,
+        );
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          running.id,
+          { status: 'failed', reason: 'timeout', finished: expect.any(Number) },
+          expect.any(Number),
+        );
+      });
+
+      it('should fail both once the budget no longer holds them', async function () {
+        const [requested, running]: Run[] = listBoth();
+
+        await orchestrator.sweep();
+
+        expect(model.listOverdueRuns).toHaveBeenCalledExactlyOnceWith(
+          NOW - REQUESTED_TIMEOUT,
+          NOW - RUNNING_TIMEOUT,
+        );
+        expect(model.updateRun.mock.calls.map(([id]) => id)).toEqual([requested.id, running.id]);
+      });
+
+      it('should log a budget it cannot read, hold requested runs, and still fail running runs and sweep merges', async function () {
+        const err: Error = new Error('connection lost');
+
+        budget.isHeld.mockRejectedValue(err);
+
+        const [, running]: Run[] = listBoth();
+
+        await orchestrator.sweep();
+
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+          { err: expect.objectContaining({ message: 'connection lost' }) },
+          'Failed to read the budget; holding requested runs',
+        );
+        expect(model.listOverdueRuns).toHaveBeenCalledExactlyOnceWith(
+          undefined,
+          NOW - RUNNING_TIMEOUT,
+        );
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          running.id,
+          { status: 'failed', reason: 'timeout', finished: expect.any(Number) },
+          expect.any(Number),
+        );
+        expect(model.listMergePending).toHaveBeenCalledExactlyOnceWith(NOW - MERGE_TIMEOUT);
+      });
+    });
 
     it('should skip a ticket another transaction holds, and log nothing', async function () {
       overdue(buildRun({ status: 'running', created: LATE, modified: LATE }));

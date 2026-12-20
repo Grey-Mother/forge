@@ -606,7 +606,8 @@ export interface EndedRun {
 
 // NOTE: runs created (requested) or started (running) before these times are overdue
 export interface Cutoffs {
-  requested: number;
+  // NOTE: undefined while the budget holds requested runs: none of them is overdue
+  requested: number | undefined;
   running: number;
 }
 

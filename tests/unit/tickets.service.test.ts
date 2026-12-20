@@ -16,6 +16,7 @@ import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Gate } from '../../src/servers/tickets/tickets.types';
@@ -56,6 +57,7 @@ describe('When publishing station.requested', function () {
     producer,
     {} as GitHubClient,
     buildPipeline(),
+    {} as BudgetService,
   );
 
   let requestId: string;
@@ -156,6 +158,7 @@ describe('When getting the instructions of a run', function () {
     {} as KafkaProducer,
     {} as GitHubClient,
     loaded,
+    {} as BudgetService,
   );
 
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
@@ -911,6 +914,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       {} as KafkaProducer,
       {} as GitHubClient,
       seed,
+      {} as BudgetService,
     );
   });
 
@@ -1063,6 +1067,7 @@ describe('When listing tickets', function () {
     {} as KafkaProducer,
     {} as GitHubClient,
     buildPipeline(),
+    {} as BudgetService,
   );
 
   let pagination: Pagination;
@@ -1127,6 +1132,7 @@ describe('When deleting a ticket', function () {
     {} as KafkaProducer,
     {} as GitHubClient,
     buildPipeline(),
+    {} as BudgetService,
   );
 
   let ticket: PipelineTicket;
@@ -1202,6 +1208,7 @@ describe('When attaching an artifact to a ticket', function () {
     {} as KafkaProducer,
     {} as GitHubClient,
     buildPipeline(),
+    {} as BudgetService,
   );
 
   let ticket: PipelineTicket;
@@ -1312,6 +1319,7 @@ describe('When removing an artifact from a ticket', function () {
     {} as KafkaProducer,
     {} as GitHubClient,
     buildPipeline(),
+    {} as BudgetService,
   );
 
   let artifactId: string;
@@ -1368,6 +1376,7 @@ describe('When saving the artifacts of a run report', function () {
     {} as KafkaProducer,
     {} as GitHubClient,
     buildPipeline(),
+    {} as BudgetService,
   );
 
   let item: CreateArtifactInput;

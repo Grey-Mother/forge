@@ -76,6 +76,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     producer,
     github,
     pipeline,
+    budgetService,
   );
 
   const wired: Wired = { ticketsModel, artifactsModel, ticketsService, budgetService };
