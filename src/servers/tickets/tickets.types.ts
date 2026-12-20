@@ -456,6 +456,8 @@ export interface PipelineTicket extends TicketFields {
   stations: Run[];
   // NOTE: the pipeline stamped at submit
   copy: Pipeline;
+  // NOTE: left out until a budget gate is approved; BUDGET_TICKET_CAP_USD is the cap until then
+  cost_cap_usd?: number;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };

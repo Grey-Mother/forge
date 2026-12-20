@@ -1,0 +1,1 @@
+ALTER TABLE "tickets" ADD COLUMN "cost_cap_usd" numeric(12, 6);

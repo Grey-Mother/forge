@@ -204,6 +204,7 @@ export class TicketsModel {
     if (!locked) return undefined;
 
     const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
+    const { cost_cap_usd }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = await this.getOpenGate(ticketId);
@@ -211,19 +212,27 @@ export class TicketsModel {
       ...this.toFields({ ticket: row, gate }),
       stations: runs,
       copy,
+      ...(cost_cap_usd !== null && { cost_cap_usd }),
     };
 
     return ticket;
   }
 
   // NOTE: its own query after the update, so the cost counts the run this transaction just ended
-  private async getCost(ticketId: string): Promise<number> {
+  async getCost(ticketId: string): Promise<number> {
     const [{ cost_usd }]: Types.TicketCost[] = await this.db
       .select({ cost_usd: ticketCost })
       .from(tickets)
       .where(eq(tickets.id, ticketId));
 
     return cost_usd;
+  }
+
+  // NOTE: the next step counts from the spend now, read in the same statement
+  async raiseCostCap(ticketId: string, step: number): Promise<void> {
+    const cap: SQL = sql`${ticketCost} + ${step}`;
+
+    await this.db.update(tickets).set({ cost_cap_usd: cap }).where(eq(tickets.id, ticketId));
   }
 
   // NOTE: the copy stamped on the ticket at submit; undefined when the ticket is gone
@@ -1129,6 +1138,8 @@ export class TicketsModel {
       pipeline_version: _version,
       pipeline_config: _config,
       pipeline_id: _id,
+      // NOTE: the budget's own, never on the API's ticket
+      cost_cap_usd: _cap,
       risk_reason,
       project_id,
       risk_level,
