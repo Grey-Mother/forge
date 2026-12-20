@@ -11,6 +11,7 @@ import {
 } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
 import { StationRow } from '../../src/integrations/postgres/postgres.types';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { setTimeout as sleep } from 'timers/promises';
 import { Common } from '../../src/helpers/constants';
@@ -261,7 +262,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect({ status: reviewInstructions.status, body: reviewInstructions.data }).toEqual({
       status: HttpStatusCodes.OK,
-      body: await getInstructions('review', created),
+      body: await getInstructions('review', atReview),
     });
 
     // NOTE: review approves on R1: a code_review gate opens and the ticket waits
@@ -416,13 +417,13 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       { name: 'with an empty pull_requests list', result: { pull_requests: [] } },
       {
         name: "with a pull request outside the ticket's repositories",
-        result: codeResultOf([{ repo: 'Grey-Mother/billing', number: 1 }]),
+        result: codeResultOf([{ repository: 'Grey-Mother/billing', number: 1 }]),
       },
       {
         name: 'with a pull request listed twice, in other letters',
         result: codeResultOf([
-          { repo: 'Grey-Mother/forge', number: 1 },
-          { repo: 'grey-mother/FORGE', number: 1 },
+          { repository: 'Grey-Mother/forge', number: 1 },
+          { repository: 'grey-mother/FORGE', number: 1 },
         ]),
       },
     ])(
@@ -454,8 +455,8 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     );
 
     it('should save the pull requests of a build run, and refuse them to another live ticket', async function () {
-      const { repo, number }: PullRequestRef = pull;
-      const url: string = `https://github.com/${repo}/pull/${number}`;
+      const { repository, number }: PullRequestRef = pull;
+      const url: string = `https://github.com/${repository}/pull/${number}`;
       const result: Record<string, unknown> = codeResultOf([pull]);
 
       const first: Types.Ticket = await createTicket('R0');
@@ -519,6 +520,76 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         status: HttpStatusCodes.OK,
         body: { metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 }, data: [summary] },
       });
+    });
+
+    it("should replace the ticket's repositories with those a succeeded plan run reports", async function () {
+      const ticket: Types.Ticket = await createTicket('R1');
+      const [planRun] = ticket.stations;
+      const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/billing'];
+
+      await API.reportRun(
+        ticket.id,
+        planRun.id,
+        outputOf(ticket, planRun, 'plan', { repositories }),
+      );
+
+      const read: Types.Ticket = await getTicket(ticket.id);
+
+      expect(read.repositories).toEqual(repositories);
+    });
+
+    it("should give the next run the repositories a succeeded plan run reports, in its context's ticket", async function () {
+      const ticket: Types.Ticket = await createTicket('R1');
+      const [planRun] = ticket.stations;
+      const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/billing'];
+
+      await API.reportRun(
+        ticket.id,
+        planRun.id,
+        outputOf(ticket, planRun, 'plan', { repositories }),
+      );
+
+      const planned: Types.Ticket = await getTicket(ticket.id);
+      const buildRun: Types.StationRecord = planned.stations[1];
+      const expected: Types.RunInstructions = await getInstructions('build', planned);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, buildRun.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...expected,
+          context: {
+            ticket: {
+              id: ticket.id,
+              key: ticket.key,
+              type: ticket.type,
+              risk: ticket.risk,
+              tags: [],
+              repositories,
+            },
+          },
+        },
+      });
+    });
+
+    it("should leave the ticket's repositories as they are when a build run reports repositories", async function () {
+      const r0: Types.Ticket = await createTicket('R0');
+      const [buildRun] = r0.stations;
+      const result: Record<string, unknown> = {
+        ...codeResultOf([newPullRequest()]),
+        repositories: ['Grey-Mother/forge', 'Grey-Mother/billing'],
+      };
+
+      await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', result));
+
+      const read: Types.Ticket = await getTicket(r0.id);
+
+      expect(read.repositories).toEqual(r0.repositories);
+      expect(read.stations.map(({ name, status }) => ({ name, status }))).toEqual([
+        { name: 'build', status: 'succeeded' },
+        { name: 'review', status: 'requested' },
+      ]);
     });
 
     it('should take a report over 1 MB, and store a long error cut to 2,000 characters', async function () {
@@ -656,7 +727,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     it.each([
       {
         name: 'a review with an unknown verdict',
-        result: { reviews: [{ repo: 'Grey-Mother/forge', number: 87, verdict: 'lgtm' }] },
+        result: { reviews: [{ repository: 'Grey-Mother/forge', number: 87, verdict: 'lgtm' }] },
         description:
           '["body/result.reviews[0].verdict should be equal to one of the allowed values [approve,request_changes,comment]"]',
       },
@@ -664,7 +735,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         name: 'a pull request number that is not positive',
         result: {
           pull_requests: [
-            { repo: 'Grey-Mother/forge', number: 0, url: 'https://github.com/Grey-Mother/forge' },
+            {
+              repository: 'Grey-Mother/forge',
+              number: 0,
+              url: 'https://github.com/Grey-Mother/forge',
+            },
           ],
         },
         description: '["body/result.pull_requests[0].number should be >= 1"]',
@@ -673,7 +748,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         name: 'a pull request url that starts with http://',
         result: {
           pull_requests: [
-            { repo: 'Grey-Mother/forge', number: 87, url: 'http://github.com/Grey-Mother/forge' },
+            {
+              repository: 'Grey-Mother/forge',
+              number: 87,
+              url: 'http://github.com/Grey-Mother/forge',
+            },
           ],
         },
         description: '["body/result.pull_requests[0].url should match pattern \\"^https://\\""]',
@@ -681,9 +760,22 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       {
         name: 'a javascript: pull request url',
         result: {
-          pull_requests: [{ repo: 'Grey-Mother/forge', number: 87, url: 'javascript:alert(1)' }],
+          pull_requests: [
+            { repository: 'Grey-Mother/forge', number: 87, url: 'javascript:alert(1)' },
+          ],
         },
         description: '["body/result.pull_requests[0].url should match pattern \\"^https://\\""]',
+      },
+      {
+        name: 'an empty repositories list',
+        result: { repositories: [] },
+        description: '["body/result.repositories should NOT have fewer than 1 items"]',
+      },
+      {
+        name: 'a repository that is not owner/name',
+        result: { repositories: ['forge'] },
+        description:
+          '["body/result.repositories[0] should match pattern \\"^[A-Za-z0-9-]+/(?!\\\\.\\\\.?$)[A-Za-z0-9._-]+$\\""]',
       },
       {
         name: 'a risk with an unknown level',
@@ -723,7 +815,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
 describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
   describe('2xx', function () {
-    it('should give the build run of an R0 ticket, which skipped plan, the build instructions: a system prompt and a task, with no context', async function () {
+    it('should give the build run of an R0 ticket, which skipped plan, the build instructions: a system prompt, a task and a context of the ticket alone', async function () {
       const ticket: Types.Ticket = await createTicket('R0');
       const [buildRun] = ticket.stations;
       const expected: Types.RunInstructions = await getInstructions('build', ticket);
@@ -731,18 +823,125 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
         await API.getRunInstructions(ticket.id, buildRun.id);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
-      expect(body).not.toHaveProperty('context');
+      expect(body.context).toEqual({
+        ticket: {
+          id: ticket.id,
+          key: ticket.key,
+          type: ticket.type,
+          risk: ticket.risk,
+          tags: [],
+          repositories: ticket.repositories,
+        },
+      });
       expect(body.task).toBe(
         [
-          `Implement ticket ${ticket.key}. When it has a plan, follow it: (none)`,
+          `Implement ticket ${ticket.key}. Follow its plan, when it has one.`,
           '',
           `# ${ticket.title}`,
           ticket.description,
+          '',
+          '## Plan',
+          '(none)',
           '',
           '## Repositories',
           ...ticket.repositories,
         ].join('\n'),
       );
+    });
+
+    it('should give a plan run a context of the ticket alone, with its artifacts without their content in attach order and the repositories it has now', async function () {
+      const ticket: Types.Ticket = await createTicket('R1');
+      const [planRun] = ticket.stations;
+      const repositories: string[] = ['Grey-Mother/forge-ui'];
+      const created: Artifact[] = await API.createArtifacts(2, headers());
+      const [first, second]: Artifact[] = created;
+
+      await API.attachArtifacts(ticket.id, [second, first], headers());
+      await API.updateTicket(ticket.id, { repositories }, headers());
+
+      const updated: Types.Ticket = await getTicket(ticket.id);
+      const expected: Types.RunInstructions = await getInstructions('plan', updated);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, planRun.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...expected,
+          context: {
+            ticket: {
+              id: ticket.id,
+              key: ticket.key,
+              type: ticket.type,
+              risk: ticket.risk,
+              tags: [],
+              repositories,
+              artifacts: [second, first].map(({ id, type, name }) => ({ id, type, name })),
+            },
+          },
+        },
+      });
+    });
+
+    it('should give a build run the content of the latest plan attached under its Plan', async function () {
+      const ticket: Types.Ticket = await createTicket('R0');
+      const [buildRun] = ticket.stations;
+      const { data: earlier }: AxiosResponse<Artifact> = await API.createArtifact(
+        { type: 'plan', name: 'Old plan', content: '## Goal\nKeep the flag.' },
+        headers(),
+      );
+
+      const { data: latest }: AxiosResponse<Artifact> = await API.createArtifact(
+        { type: 'plan', name: 'Plan', content: '## Goal\nNo flag.' },
+        headers(),
+      );
+
+      await API.attachArtifacts(ticket.id, [earlier, latest], headers());
+
+      const attached: Types.Ticket = await getTicket(ticket.id);
+      const expected: Types.RunInstructions = await getInstructions('build', attached);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, buildRun.id);
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: expected });
+      expect(body.task).toContain('## Plan\n## Goal\nNo flag.\n\n## Repositories');
+      expect(body.task).not.toContain('Keep the flag.');
+    });
+
+    it('should give the review run a context of the ticket alone, with the pull requests the ticket has', async function () {
+      const pull: PullRequestRef = newPullRequest();
+      const ticket: Types.Ticket = await createTicket('R0');
+      const [buildRun] = ticket.stations;
+
+      await API.reportRun(
+        ticket.id,
+        buildRun.id,
+        outputOf(ticket, buildRun, 'code', codeResultOf([pull])),
+      );
+
+      const reviewing: Types.Ticket = await getTicket(ticket.id);
+      const reviewRun: Types.StationRecord = reviewing.stations[1];
+      const expected: Types.RunInstructions = await getInstructions('review', reviewing);
+      const { status, data: body }: AxiosResponse<Types.RunInstructions> =
+        await API.getRunInstructions(ticket.id, reviewRun.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...expected,
+          context: {
+            ticket: {
+              id: ticket.id,
+              key: ticket.key,
+              type: ticket.type,
+              risk: ticket.risk,
+              tags: [],
+              repositories: ticket.repositories,
+              pull_requests: [shownPullRequestOf(pull)],
+            },
+          },
+        },
+      });
     });
   });
 

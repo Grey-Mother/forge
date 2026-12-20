@@ -1,4 +1,5 @@
 import { ScratchDatabase, SeededStation, findTag } from '../utils/migrations';
+import { SeededArtifact } from '../utils/migrations';
 import { randomUUID as uuid } from 'crypto';
 
 // NOTE: straight to Postgres, as no API runs a migration; the database is the test's own and dropped
@@ -127,5 +128,67 @@ describe('The runs migration on a database with stations', function () {
       expectedRow(negativeCost),
       expectedRow(open, { started: String(open.modified), finished: null }),
     ]);
+  });
+});
+
+// NOTE: straight to Postgres, as no API runs a migration; the database is the test's own and dropped
+describe('The artifacts_content migration on a database with artifacts', function () {
+  const NOW: number = 1_797_000_000_000;
+
+  let scratch: ScratchDatabase;
+  let plan: SeededArtifact;
+  let link: SeededArtifact;
+
+  // NOTE: an artifact row as the migration leaves it: its url is its content, and it has no url
+  function expectedRow(seeded: SeededArtifact): Record<string, unknown> {
+    const { id, type, name, url, created }: SeededArtifact = seeded;
+    const row: Record<string, unknown> = {
+      id,
+      type,
+      name,
+      content: url,
+      user_id: '*',
+      created: String(created),
+      modified: String(created),
+    };
+
+    return row;
+  }
+
+  beforeAll(async function () {
+    const tag: string = findTag('artifacts_content');
+
+    scratch = new ScratchDatabase();
+    plan = {
+      id: uuid(),
+      type: 'plan',
+      name: 'Plan',
+      url: `https://claude.ai/${uuid()}`,
+      created: NOW,
+    };
+
+    link = {
+      id: uuid(),
+      type: 'link',
+      name: 'Link',
+      url: `s3://plans/${uuid()}`,
+      created: NOW + 1,
+    };
+
+    await scratch.create();
+    await scratch.migrateBefore(tag);
+    await scratch.insertArtifact(plan);
+    await scratch.insertArtifact(link);
+    await scratch.migrate(tag);
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should keep every artifact with its old url as its content, and drop the url column', async function () {
+    const rows: Record<string, unknown>[] = await scratch.listArtifacts();
+
+    expect(rows).toEqual([expectedRow(plan), expectedRow(link)]);
   });
 });

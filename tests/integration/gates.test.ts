@@ -1,5 +1,6 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { TicketList } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -202,9 +203,16 @@ describe('PATCH /v1/gates/:id', function () {
       ).toEqual(runs);
     });
 
-    it('should give each plan run requested by changes requested the plan task with every such decision, oldest first, then the build run the build task alone', async function () {
+    it('should give each plan run requested by changes requested the plan task with the earlier plan and every such decision, oldest first, then the build run the build task with the plan', async function () {
       const waiting: Ticket = await Pipeline.atPlanApproval();
       const gate: OpenGate = Pipeline.openGateOf(waiting);
+      const { data: plan }: AxiosResponse<Artifact> = await API.createArtifact(
+        { type: 'plan', name: 'Plan', content: '## Goal\nNo flag.' },
+        headers,
+      );
+
+      await API.attachArtifacts(waiting.id, [plan], headers);
+
       const first: AxiosResponse<Gate> = await API.decideGate(
         gate.id,
         { status: 'changes_requested', comment },
@@ -231,6 +239,10 @@ describe('PATCH /v1/gates/:id', function () {
           '',
           '## Done when',
           ...replan.dod.map((item) => `- ${item}`),
+          '',
+          '## The earlier plan',
+          '## Goal',
+          'No flag.',
           '',
           '## Changes people asked for on earlier plans',
           `- ${comment} (${userId}, ${first.data.decided})`,
@@ -276,6 +288,8 @@ describe('PATCH /v1/gates/:id', function () {
         status: HttpStatusCodes.OK,
         body: await Pipeline.getInstructions('build', building),
       });
+
+      expect(build.data.task).toContain('## Plan\n## Goal\nNo flag.\n');
     });
 
     describe('When a code_review asks for changes on an R1 ticket', function () {
@@ -313,10 +327,13 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect(fix.data.task).toBe(
           [
-            `Implement ticket ${fixing.key}. When it has a plan, follow it: (none)`,
+            `Implement ticket ${fixing.key}. Follow its plan, when it has one.`,
             '',
             `# ${fixing.title}`,
             fixing.description,
+            '',
+            '## Plan',
+            '(none)',
             '',
             '## Repositories',
             ...fixing.repositories,
@@ -433,7 +450,7 @@ describe('PATCH /v1/gates/:id', function () {
       });
 
       it('should merge the rest when the review approves only what was fixed', async function () {
-        githubFake.setPull(failing.repo, failing.number, { failMerge: undefined });
+        githubFake.setPull(failing.repository, failing.number, { failMerge: undefined });
 
         const reviewResult: Record<string, unknown> = Pipeline.reviewResultOf([failing]);
         const done: Ticket = await Pipeline.succeed(reviewing, 'review', reviewResult);

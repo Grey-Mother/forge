@@ -127,18 +127,14 @@ describe('POST /v1/tickets', function () {
       },
     );
 
-    it('should give the build the repositories the plan of an R0 ticket changes', async function () {
+    it('should give the build the repositories the plan of an R0 ticket reports', async function () {
       const { repositories: _repositories, ...rest } = ticketInput;
       const input: CreateTicketInput = { ...rest, risk: { level: 'R0' } };
       const { data: created } = await API.createTicket(input, headers);
-      const repos: Record<string, string>[] = [
-        { repo: 'Grey-Mother/forge', access: 'write', changes: 'Drop the flag' },
-        { repo: 'Grey-Mother/agent', access: 'read', changes: 'Defines the types' },
-      ];
-
-      const planned: Ticket = await succeed(created, 'plan', { repos });
-
       const repositories: string[] = ['Grey-Mother/forge'];
+
+      const planned: Ticket = await succeed(created, 'plan', { repositories });
+
       expect(planned).toMatchObject({ station: 'build', repositories });
       await expect(listener.waitFor(created.id, 2)).resolves.toMatchObject([
         { station: 'plan', repositories: [] },

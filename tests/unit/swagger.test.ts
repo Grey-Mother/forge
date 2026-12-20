@@ -36,22 +36,53 @@ describe('The swagger contract of the run routes', function () {
     return schema;
   }
 
-  it('should answer run instructions as a required system_prompt and task, an optional model and an open context not sent yet, never null', function () {
+  it('should answer run instructions as a required context, system_prompt and task and an optional model, never null', function () {
     const schema: string = schemaOf('RunInstructions');
 
     expect(schema).toContain(
-      '      required:\n        - task\n        - system_prompt\n      properties:\n',
+      '      required:\n        - context\n        - task\n        - system_prompt\n      properties:\n',
     );
 
     expect(schema).toContain('        model:\n          type: string\n');
     expect(schema).toContain('        system_prompt:\n          type: string\n');
     expect(schema).toContain('        task:\n          type: string\n');
     expect(schema).toContain(
-      '        context:\n          type: object\n          description: Not sent yet. Its fields come later\n          additionalProperties: true\n',
+      "        context:\n          $ref: '#/components/schemas/RunContext'\n",
     );
 
     expect(schema).not.toContain('nullable');
     expect(schema.trimEnd().endsWith('\n      additionalProperties: false')).toBe(true);
+  });
+
+  it('should describe a run context as an open object of a required ticket alone, without build, artifacts, pull_requests, run and review', function () {
+    const schema: string = schemaOf('RunContext');
+    const fields: string[] = [...schema.matchAll(/^ {8}([a-z_]+):\n/gm)].map(([, name]) => name);
+
+    expect(schema).toContain('      required:\n        - ticket\n      properties:\n');
+    expect(fields).toEqual(['ticket']);
+    expect(schema).not.toContain('nullable');
+    expect(schema.trimEnd().endsWith('\n      additionalProperties: true')).toBe(true);
+  });
+
+  it("should describe the context's ticket with its id, its risk as the Risk object, and its pull requests and artifacts as the PullRequest and RunArtifact schemas", function () {
+    const schema: string = schemaOf('RunContext');
+    const pullRequests: string = schema.slice(schema.indexOf('\n            pull_requests:\n'));
+    const artifacts: string = schema.slice(schema.indexOf('\n            artifacts:\n'));
+
+    expect(schema).toContain('required: [id, key, type, tags, repositories]');
+    expect(schema).toContain(
+      "            risk:\n              $ref: '#/components/schemas/Risk'\n",
+    );
+
+    expect(pullRequests).toContain(
+      "              items:\n                $ref: '#/components/schemas/PullRequest'\n",
+    );
+
+    expect(artifacts).toContain(
+      "              items:\n                $ref: '#/components/schemas/RunArtifact'\n",
+    );
+
+    expect(schemaOf('RunArtifact')).not.toContain('content:');
   });
 
   it('should hold the instructions route and no prompt route, RunPrompt, FixRunPrompt or results field', function () {

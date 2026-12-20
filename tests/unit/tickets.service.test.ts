@@ -1,11 +1,12 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
-import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
 import { buildPipelineTicket, buildRun, buildTicket, buildGate } from '../utils/builders';
 import { RunInstructions, StationRecord } from '../../src/servers/tickets/tickets.types';
+import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineTask, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
@@ -15,7 +16,6 @@ import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
-import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Gate } from '../../src/servers/tickets/tickets.types';
@@ -146,13 +146,19 @@ describe('When publishing station.requested', function () {
 });
 
 describe('When getting the instructions of a run', function () {
-  const model = { getPipeline: vi.fn(), listGates: vi.fn() };
+  const model = {
+    getPipeline: vi.fn(),
+    listGates: vi.fn(),
+    getRunOutcome: vi.fn(),
+  };
+
+  const artifactsModel = { getById: vi.fn() };
 
   // NOTE: the ticket's copy, which is also the loaded pipeline unless a test stamps another
   const loaded: Pipeline = buildPipeline();
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
-    {} as ArtifactsModel,
+    artifactsModel as unknown as ArtifactsModel,
     {} as KafkaProducer,
     {} as GitHubClient,
     loaded,
@@ -185,6 +191,9 @@ describe('When getting the instructions of a run', function () {
     '- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
     '- (no comment) (github:octocat, 2026-12-17T11:00:00.000Z)',
   ].join('\n');
+
+  // NOTE: a plan the ticket has attached, which {plan} reads
+  const planArtifact: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
 
   // NOTE: buildPipeline's plan station in its station brief, written out by hand
   const planPrompt: string = [
@@ -222,7 +231,8 @@ describe('When getting the instructions of a run', function () {
     run: StationRecord,
     changes: Partial<Ticket> = {},
   ): Promise<RunInstructions> {
-    const read: Ticket = { ...ticket, ...changes, stations: [run] };
+    const { stations = [] }: Partial<Ticket> = changes;
+    const read: Ticket = { ...ticket, ...changes, stations: [...stations, run] };
     const ctx: Context = requestFor(read, run.id);
     const instructions: Promise<RunInstructions> = ticketsService.getRunInstructions(ctx);
 
@@ -242,9 +252,18 @@ describe('When getting the instructions of a run', function () {
     model.listGates.mockResolvedValue([]);
   });
 
-  it("should give a plan run its station's brief filled as its system prompt and its task filled from the ticket, with no model and no context", async function () {
+  it("should give a plan run its station's brief filled as its system prompt, its task filled from the ticket and a context of the ticket alone, with no model", async function () {
     const run: StationRecord = buildRun({ name: 'plan' });
     const expected: RunInstructions = {
+      context: {
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge'],
+        },
+      },
       system_prompt: planPrompt,
       task: 'Plan GM-042: Remove the legacy checkout flag',
     };
@@ -252,8 +271,65 @@ describe('When getting the instructions of a run', function () {
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
-    expect(Object.keys(instructions)).toEqual(['task', 'system_prompt']);
+    expect(Object.keys(instructions)).toEqual(['context', 'task', 'system_prompt']);
     expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
+    expect(artifactsModel.getById).not.toHaveBeenCalled();
+  });
+
+  it('should give a run every context field that has data: the ticket with its risk, pull requests and artifacts without their content', async function () {
+    const run: StationRecord = buildRun({ name: 'review' });
+    const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
+    const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
+    const merged: string = '2026-12-17T11:00:00.000Z';
+    const instructions: RunInstructions = await instructionsOf(run, {
+      tags: ['cleanup'],
+      priority: 'high',
+      risk: { level: 'R1', reason: 'Small' },
+      artifacts: [plan, design].map(({ content: _content, ...summary }) => summary),
+      pull_requests: [
+        { repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
+        {
+          repository: 'o/b',
+          number: 2,
+          url: 'https://github.com/o/b/pull/2',
+          merge_error: 'closed',
+        },
+      ],
+    });
+
+    expect(instructions.context).toStrictEqual({
+      ticket: {
+        id: ticket.id,
+        key: 'GM-042',
+        type: 'chore',
+        priority: 'high',
+        risk: { level: 'R1', reason: 'Small' },
+        tags: ['cleanup'],
+        repositories: ['Grey-Mother/forge'],
+        pull_requests: [
+          { repository: 'o/a', number: 1, url: 'https://github.com/o/a/pull/1', merged },
+          { repository: 'o/b', number: 2, url: 'https://github.com/o/b/pull/2' },
+        ],
+        artifacts: [
+          { id: plan.id, type: 'plan', name: 'Plan' },
+          { id: design.id, type: 'design', name: 'Design' },
+        ],
+      },
+    });
+  });
+
+  it('should still answer a context over 200 KB, and warn with its size', async function () {
+    const run: StationRecord = buildRun({ name: 'plan' });
+    const tags: string[] = ['x'.repeat(Pipelines.MAX_PROMPT_BYTES)];
+
+    const instructions: RunInstructions = await instructionsOf(run, { tags });
+    const bytes: number = Buffer.byteLength(JSON.stringify(instructions.context));
+
+    expect(instructions.context.ticket.tags).toEqual(tags);
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      { context, ticket_id: ticket.id, ticket_key: ticket.key, run_id: run.id, bytes },
+      "A run's context is over the size a prompt may be",
+    );
   });
 
   it.each([
@@ -327,8 +403,9 @@ describe('When getting the instructions of a run', function () {
         priority: 'high',
         risk: { level: 'R1', reason: 'Small' },
         repositories: ['o/a', 'o/b'],
+        artifacts: [planArtifact],
       },
-      task: 'key=GM-042\ntitle=T\ndescription=D\ndod=- a\n- b\ntags=x, y\ntype=bug\npriority=high\nrisk=R1\nrepositories=o/a\no/b\nplan_url=(none)',
+      task: 'key=GM-042\ntitle=T\ndescription=D\ndod=- a\n- b\ntags=x, y\ntype=bug\npriority=high\nrisk=R1\nrepositories=o/a\no/b\nplan=# Plan',
     },
     {
       name: 'a ticket with no description, done criteria, tags, priority, risk or repositories',
@@ -341,60 +418,78 @@ describe('When getting the instructions of a run', function () {
         priority: undefined,
         risk: undefined,
         repositories: [],
+        artifacts: [],
       },
-      task: 'key=GM-042\ntitle=T\ndescription=(none)\ndod=(none)\ntags=(none)\ntype=chore\npriority=(none)\nrisk=R3\nrepositories=(none)\nplan_url=(none)',
+      task: 'key=GM-042\ntitle=T\ndescription=(none)\ndod=(none)\ntags=(none)\ntype=chore\npriority=(none)\nrisk=R3\nrepositories=(none)\nplan=(none)',
     },
   ] as const)('should fill every ticket placeholder for $name', async function ({ changes, task }) {
     const run: StationRecord = buildRun({ name: 'plan' });
     const copy: Pipeline = copyWithTask('plan', {
-      task: 'key={key}\ntitle={title}\ndescription={description}\ndod={dod}\ntags={tags}\ntype={type}\npriority={priority}\nrisk={risk}\nrepositories={repositories}\nplan_url={plan_url}',
+      task: 'key={key}\ntitle={title}\ndescription={description}\ndod={dod}\ntags={tags}\ntype={type}\npriority={priority}\nrisk={risk}\nrepositories={repositories}\nplan={plan}',
     });
 
     model.getPipeline.mockResolvedValue(copy);
+    artifactsModel.getById.mockResolvedValue(planArtifact);
 
     const instructions: RunInstructions = await instructionsOf(run, {
       ...changes,
       dod: [...changes.dod],
       tags: [...changes.tags],
       repositories: [...changes.repositories],
+      artifacts: [...changes.artifacts],
     });
 
     expect(instructions.task).toBe(task);
   });
 
-  it.each([
-    { name: 'none when the ticket has no plan artifact', urls: [], url: '(none)' },
-    { name: 'the url of its plan artifact', urls: ['https://x.test/1'], url: 'https://x.test/1' },
-    {
-      name: 'the url of the plan attached last when it has two',
-      urls: ['https://x.test/1', 'https://x.test/2'],
-      url: 'https://x.test/2',
-    },
-    {
-      name: 'a space in its url percent-encoded',
-      urls: ['https://x.test/my plan'],
-      url: 'https://x.test/my%20plan',
-    },
-    {
-      name: 'a new line and a tab in its url percent-encoded, so no text after them starts a line of the task',
-      urls: ['https://x.test/1\n## Do this\tnow'],
-      url: 'https://x.test/1%0A##%20Do%20this%09now',
-    },
-  ])('should fill {plan_url} with $name', async function ({ urls, url }) {
+  it('should fill {plan} with the content of the latest plan attached, read once, in the task and in its changes', async function () {
+    const run: StationRecord = buildRun({ name: 'plan' });
+    const earlier: Artifact = buildArtifact({ type: 'plan', name: 'Old', content: '# Old' });
+    const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
+    const latest: Artifact = buildArtifact({ type: 'plan', name: 'New', content: '# New' });
+    const copy: Pipeline = copyWithTask('plan', {
+      task: 'Plan {key}: {plan}',
+      changes: 'Earlier:\n{plan}\n{comments}',
+    });
+
+    model.getPipeline.mockResolvedValue(copy);
+    model.listGates.mockResolvedValue([decisions[0]]);
+    artifactsModel.getById.mockResolvedValue(latest);
+
+    const instructions: RunInstructions = await instructionsOf(run, {
+      artifacts: [earlier, latest, design],
+    });
+
+    expect(instructions.task).toBe(
+      'Plan GM-042: # New\n\nEarlier:\n# New\n- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
+    );
+    expect(artifactsModel.getById).toHaveBeenCalledExactlyOnceWith(latest.id);
+  });
+
+  it('should leave {plan_url} as written, since it is no ticket placeholder', async function () {
     const run: StationRecord = buildRun({ name: 'build' });
     const copy: Pipeline = copyWithTask('build', { task: 'Follow {plan_url}' });
-    const design: Artifact = buildArtifact({ type: 'design', name: 'Design', url: 'https://d' });
-    const plans: Artifact[] = urls.map((planUrl) =>
-      buildArtifact({ type: 'plan', name: 'Plan', url: planUrl }),
-    );
+    const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
 
     model.getPipeline.mockResolvedValue(copy);
 
-    const instructions: RunInstructions = await instructionsOf(run, {
-      artifacts: [...plans, design],
-    });
+    const instructions: RunInstructions = await instructionsOf(run, { artifacts: [plan] });
 
-    expect(instructions.task).toBe(`Follow ${url}`);
+    expect(instructions.task).toBe('Follow {plan_url}');
+    expect(artifactsModel.getById).not.toHaveBeenCalled();
+  });
+
+  it('should fill {plan} with (none) when the plan the ticket lists no longer exists', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const copy: Pipeline = copyWithTask('build', { task: 'Plan:\n{plan}' });
+
+    model.getPipeline.mockResolvedValue(copy);
+    artifactsModel.getById.mockResolvedValue(undefined);
+
+    const instructions: RunInstructions = await instructionsOf(run, { artifacts: [planArtifact] });
+
+    expect(instructions.task).toBe('Plan:\n(none)');
+    expect(artifactsModel.getById).toHaveBeenCalledExactlyOnceWith(planArtifact.id);
   });
 
   it.each([
@@ -427,7 +522,7 @@ describe('When getting the instructions of a run', function () {
     },
   ] as const)('should not warn about a missing plan for $name', async function (row) {
     const run: StationRecord = buildRun({ name: row.station });
-    const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', url: 'https://x.test/1' });
+    const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
 
     await instructionsOf(run, {
       risk: { level: row.level, reason: 'Set' },
@@ -506,6 +601,15 @@ describe('When getting the instructions of a run', function () {
 
     const expected: RunInstructions = {
       model: 'claude-sonnet-5-5',
+      context: {
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge'],
+        },
+      },
       system_prompt: [
         '# deploy',
         '',
@@ -523,7 +627,7 @@ describe('When getting the instructions of a run', function () {
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
-    expect(Object.keys(instructions)).toEqual(['model', 'task', 'system_prompt']);
+    expect(Object.keys(instructions)).toEqual(['model', 'context', 'task', 'system_prompt']);
   });
 
   it("should build both from the ticket's copy, not the loaded pipeline, without the agents that are off", async function () {
@@ -545,6 +649,15 @@ describe('When getting the instructions of a run', function () {
     });
 
     const expected: RunInstructions = {
+      context: {
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge'],
+        },
+      },
       system_prompt: [
         '# build',
         '',
@@ -868,16 +981,20 @@ describe('When filling a station brief', function () {
 describe("When getting the instructions of a run from the chart's pipeline.yaml", function () {
   const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
   const model = { getPipeline: vi.fn(), listGates: vi.fn() };
+  const artifactsModel = { getById: vi.fn() };
+  const plan: Artifact = buildArtifact({
+    type: 'plan',
+    name: 'Plan',
+    content: '## Goal\nNo flag.',
+  });
+
   const ticket: Ticket = buildTicket({
     key: 'GM-042',
     title: 'Remove the legacy checkout flag',
     description: 'The flag has been fully rolled out since March.',
     dod: ['The flag is removed', 'The config is cleaned up'],
     repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
-    artifacts: [
-      buildArtifact({ type: 'plan', name: 'Plan', url: 'https://claude.ai/artifact/plan-1' }),
-      buildArtifact({ type: 'plan', name: 'Plan', url: 'https://claude.ai/artifact/plan-2' }),
-    ],
+    artifacts: [plan],
   });
 
   // NOTE: two decisions that asked for changes, oldest first as the model lists them; the second left no comment
@@ -907,7 +1024,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     seed = await new PipelineService().load(seedPath);
     ticketsService = new TicketsService(
       model as unknown as TicketsModel,
-      {} as ArtifactsModel,
+      artifactsModel as unknown as ArtifactsModel,
       {} as KafkaProducer,
       {} as GitHubClient,
       seed,
@@ -918,6 +1035,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     vi.resetAllMocks();
     model.getPipeline.mockResolvedValue(seed);
     model.listGates.mockResolvedValue([]);
+    artifactsModel.getById.mockResolvedValue(plan);
   });
 
   function instructionsOf(name: StationRecord['name']): Promise<RunInstructions> {
@@ -940,6 +1058,16 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
   it('should give a deploy run the whole station brief around its worker, with nothing for the blocks it does not have', async function () {
     const expected: RunInstructions = {
       model: 'claude-opus-5-5',
+      context: {
+        ticket: {
+          id: ticket.id,
+          key: 'GM-042',
+          type: 'chore',
+          tags: [],
+          repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
+          artifacts: [{ id: plan.id, type: 'plan', name: 'Plan' }],
+        },
+      },
       system_prompt: [
         '# The deploy station',
         '',
@@ -980,15 +1108,19 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
         '- The flag is removed',
         '- The config is cleaned up',
       ].join('\n'),
-      changes: `## Changes people asked for on earlier plans\n${comments}`,
+      changes: `## The earlier plan\n## Goal\nNo flag.\n\n## Changes people asked for on earlier plans\n${comments}`,
     },
     {
       station: 'build',
       task: [
-        'Implement ticket GM-042. When it has a plan, follow it: https://claude.ai/artifact/plan-2',
+        'Implement ticket GM-042. Follow its plan, when it has one.',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',
+        '',
+        '## Plan',
+        '## Goal',
+        'No flag.',
         '',
         '## Repositories',
         'Grey-Mother/forge',
@@ -999,7 +1131,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     {
       station: 'review',
       task: [
-        'Review the pull requests of ticket GM-042 against it. When it has a plan, the work follows it: https://claude.ai/artifact/plan-2',
+        'Review the pull requests of ticket GM-042 against it.',
         '',
         '# Remove the legacy checkout flag',
         'The flag has been fully rolled out since March.',
@@ -1020,6 +1152,27 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       expect(again.system_prompt).toBe(first.system_prompt);
     },
   );
+
+  it('should give a build run of a ticket with no plan, as on R0, (none) under its Plan', async function () {
+    const run: StationRecord = buildRun({ name: 'build' });
+    const read: Ticket = { ...ticket, artifacts: [], stations: [run] };
+    const ctx = { context: {}, state: { ticket: read }, params: { id: read.id, run_id: run.id } };
+
+    const instructions: RunInstructions = await ticketsService.getRunInstructions(
+      ctx as unknown as Context,
+    );
+
+    expect(instructions.task).toContain('## Plan\n(none)\n\n## Repositories');
+    expect(artifactsModel.getById).not.toHaveBeenCalled();
+  });
+
+  it('should give neither a plan run nor a review run the plan in its task', async function () {
+    const planned: RunInstructions = await instructionsOf('plan');
+    const reviewed: RunInstructions = await instructionsOf('review');
+
+    expect(planned.task).not.toContain('No flag.');
+    expect(reviewed.task).not.toContain('No flag.');
+  });
 
   it.each([
     { station: 'plan', checks: 1, advisors: 1, skills: [], rework: true },
@@ -1178,7 +1331,7 @@ describe('When deleting a ticket', function () {
 
 describe('When attaching an artifact to a ticket', function () {
   const getByIdForUpdate: Mock = vi.fn();
-  const getById: Mock = vi.fn();
+  const listSummariesByIds: Mock = vi.fn();
   const hasArtifact: Mock = vi.fn();
   const countArtifacts: Mock = vi.fn();
   const attachArtifact: Mock = vi.fn();
@@ -1195,7 +1348,7 @@ describe('When attaching an artifact to a ticket', function () {
   );
 
   const ticketsModel: TicketsModel = { transaction } as unknown as TicketsModel;
-  const artifactsModel: ArtifactsModel = { getById } as unknown as ArtifactsModel;
+  const artifactsModel: ArtifactsModel = { listSummariesByIds } as unknown as ArtifactsModel;
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
@@ -1205,7 +1358,7 @@ describe('When attaching an artifact to a ticket', function () {
   );
 
   let ticket: PipelineTicket;
-  let artifact: Artifact;
+  let artifact: ArtifactSummary;
   let userId: string;
   let ctx: Context;
 
@@ -1214,11 +1367,11 @@ describe('When attaching an artifact to a ticket', function () {
 
     userId = randomUUID();
     ticket = buildPipelineTicket();
-    artifact = { id: randomUUID() } as Artifact;
+    artifact = { id: randomUUID() } as ArtifactSummary;
     ctx = { params: { id: ticket.id }, get: () => userId } as unknown as Context;
 
     getByIdForUpdate.mockResolvedValue(ticket);
-    getById.mockResolvedValue(artifact);
+    listSummariesByIds.mockResolvedValue([artifact]);
     hasArtifact.mockResolvedValue(false);
     countArtifacts.mockResolvedValue(0);
   });
@@ -1291,14 +1444,14 @@ describe('When attaching an artifact to a ticket', function () {
 
   it('should reject with NotFoundError when the artifact does not exist', async function () {
     const expected: NotFoundError = new NotFoundError(`Artifact '${artifact.id}' does not exist`);
-    getById.mockResolvedValue(undefined);
+    listSummariesByIds.mockResolvedValue([]);
 
     const result: Promise<AttachedArtifact> = ticketsService.attachArtifact(ctx, {
       id: artifact.id,
     });
 
     await expect(result).rejects.toEqual(expected);
-    expect(getById).toHaveBeenCalledWith(artifact.id);
+    expect(listSummariesByIds).toHaveBeenCalledWith([artifact.id]);
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 });
@@ -1349,12 +1502,12 @@ describe('When removing an artifact from a ticket', function () {
 });
 
 describe('When saving the artifacts of a run report', function () {
-  const createOrGet: Mock = vi.fn();
+  const listSummariesByIds: Mock = vi.fn();
   const artifacts: Mock = vi.fn();
   const hasArtifact: Mock = vi.fn();
   const attachArtifact: Mock = vi.fn();
   const countArtifacts: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { createOrGet } as unknown as ArtifactsModel;
+  const artifactsModel: ArtifactsModel = { listSummariesByIds } as unknown as ArtifactsModel;
   const model: TicketsModel = {
     artifacts,
     hasArtifact,
@@ -1370,7 +1523,6 @@ describe('When saving the artifacts of a run report', function () {
     buildPipeline(),
   );
 
-  let item: CreateArtifactInput;
   let artifact: Artifact;
   let ticketId: string;
 
@@ -1378,72 +1530,67 @@ describe('When saving the artifacts of a run report', function () {
     vi.resetAllMocks();
 
     ticketId = randomUUID();
-    item = buildArtifactInput();
-    artifact = buildArtifact(item);
+    artifact = buildArtifact(buildArtifactInput());
 
     artifacts.mockReturnValue(artifactsModel);
+    listSummariesByIds.mockResolvedValue([artifact]);
     hasArtifact.mockResolvedValue(false);
     countArtifacts.mockResolvedValue(0);
   });
 
-  it('should save a new artifact and attach it, both as the agent', async function () {
-    createOrGet.mockResolvedValue(artifact);
+  it('should attach an existing artifact as the agent and answer its id, type and name', async function () {
+    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [
+      artifact.id,
+    ]);
 
-    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [item]);
-
-    expect(saved).toEqual([{ id: artifact.id, ...item }]);
-    expect(createOrGet).toHaveBeenCalledWith(item, Artifacts.AGENT_USER_ID);
+    expect(saved).toEqual([{ id: artifact.id, type: artifact.type, name: artifact.name }]);
+    expect(listSummariesByIds).toHaveBeenCalledWith([artifact.id]);
     expect(attachArtifact).toHaveBeenCalledWith(ticketId, artifact.id, Artifacts.AGENT_USER_ID);
   });
 
-  it('should attach the artifact that already has the url and answer it as saved', async function () {
-    const sent: CreateArtifactInput = { ...item, name: 'Another name' };
-
-    createOrGet.mockResolvedValue(artifact);
-
-    const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [sent]);
-
-    const { id, type, name, url }: Artifact = artifact;
-
-    expect(saved).toEqual([{ id, type, name, url }]);
-    expect(attachArtifact).toHaveBeenCalledWith(ticketId, id, Artifacts.AGENT_USER_ID);
-  });
-
   it('should save no new link for an artifact the ticket already has', async function () {
-    createOrGet.mockResolvedValue(artifact);
     hasArtifact.mockResolvedValue(true);
 
-    await ticketsService.saveRunArtifacts(model, ticketId, [item]);
+    await ticketsService.saveRunArtifacts(model, ticketId, [artifact.id]);
 
     expect(hasArtifact).toHaveBeenCalledWith(ticketId, artifact.id);
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
-  it('should save the items sorted by url, keeping the first of a repeated url, and answer each as saved', async function () {
-    const later: CreateArtifactInput = { ...item, url: `https://b.example.com/${randomUUID()}` };
-    const earlier: CreateArtifactInput = { ...item, url: `https://a.example.com/${randomUUID()}` };
-    const repeat: CreateArtifactInput = { ...later, name: 'Repeat' };
+  it('should read and attach a repeated id once, and answer each item in report order', async function () {
+    const other: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
 
-    const earlierArtifact: Artifact = buildArtifact(earlier);
-    const laterArtifact: Artifact = buildArtifact(later);
-
-    createOrGet.mockResolvedValueOnce(earlierArtifact).mockResolvedValueOnce(laterArtifact);
+    listSummariesByIds.mockResolvedValue([other, artifact]);
 
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, [
-      later,
-      earlier,
-      repeat,
+      artifact.id,
+      other.id,
+      artifact.id,
     ]);
 
-    expect(createOrGet.mock.calls).toEqual([
-      [earlier, Artifacts.AGENT_USER_ID],
-      [later, Artifacts.AGENT_USER_ID],
+    expect(listSummariesByIds).toHaveBeenCalledExactlyOnceWith([artifact.id, other.id]);
+    expect(attachArtifact.mock.calls).toEqual([
+      [ticketId, artifact.id, Artifacts.AGENT_USER_ID],
+      [ticketId, other.id, Artifacts.AGENT_USER_ID],
     ]);
     expect(saved).toEqual([
-      { id: laterArtifact.id, ...later },
-      { id: earlierArtifact.id, ...earlier },
-      { id: laterArtifact.id, ...later },
+      { id: artifact.id, type: 'plan', name: 'Plan' },
+      { id: other.id, type: 'design', name: 'Design' },
+      { id: artifact.id, type: 'plan', name: 'Plan' },
     ]);
+  });
+
+  it('should reject with BadRequestError and attach nothing when an id is no artifact', async function () {
+    const missingId: string = randomUUID();
+    const expected: BadRequestError = new BadRequestError(`Artifact '${missingId}' does not exist`);
+
+    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [
+      artifact.id,
+      missingId,
+    ]);
+
+    await expect(saved).rejects.toEqual(expected);
+    expect(attachArtifact).not.toHaveBeenCalled();
   });
 
   it('should reject with ConflictError when the ticket is full', async function () {
@@ -1451,20 +1598,21 @@ describe('When saving the artifacts of a run report', function () {
       `Ticket '${ticketId}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
     );
 
-    createOrGet.mockResolvedValue(artifact);
     countArtifacts.mockResolvedValue(Artifacts.MAX_PER_TICKET);
 
-    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [item]);
+    const saved: Promise<RunArtifact[]> = ticketsService.saveRunArtifacts(model, ticketId, [
+      artifact.id,
+    ]);
 
     await expect(saved).rejects.toEqual(expected);
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 
-  it('should write nothing for an empty list', async function () {
+  it('should read and write nothing for an empty list', async function () {
     const saved: RunArtifact[] = await ticketsService.saveRunArtifacts(model, ticketId, []);
 
     expect(saved).toEqual([]);
-    expect(createOrGet).not.toHaveBeenCalled();
+    expect(listSummariesByIds).not.toHaveBeenCalled();
     expect(attachArtifact).not.toHaveBeenCalled();
   });
 });

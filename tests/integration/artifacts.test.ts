@@ -1,7 +1,8 @@
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { ARTIFACT_TYPES, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
+import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
-import { buildArtifactUrl } from '../utils/builders';
+import { buildArtifactContent } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -14,7 +15,7 @@ afterAll(async function () {
 describe('POST /v1/artifacts', function () {
   const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
   const NAME_MAX_LENGTH: number = 300;
-  const URL_MAX_LENGTH: number = 512;
+  const CONTENT_MAX_LENGTH: number = 1_048_576;
 
   let artifactInput: CreateArtifactInput;
   let headers: Record<string, string>;
@@ -22,12 +23,6 @@ describe('POST /v1/artifacts', function () {
 
   const listOfUser = (): Promise<AxiosResponse<any>> =>
     API.listArtifacts({ user_id: userId }, headers);
-
-  const isCreated = ({ status }: AxiosResponse<unknown>): boolean =>
-    status === HttpStatusCodes.CREATED;
-
-  const isConflict = ({ status }: AxiosResponse<unknown>): boolean =>
-    status === HttpStatusCodes.CONFLICT;
 
   // NOTE: the artifact the API should answer for an input this test's user created
   const toSaved = (input: CreateArtifactInput): Artifact => ({
@@ -44,12 +39,12 @@ describe('POST /v1/artifacts', function () {
     artifactInput = {
       type: 'plan',
       name: 'Plan for the checkout flag removal',
-      url: buildArtifactUrl(),
+      content: buildArtifactContent(),
     };
   });
 
   describe('2xx', function () {
-    it('should create an artifact owned by X-User-Id and return 201', async function () {
+    it('should create an artifact owned by X-User-Id with its content and return 201', async function () {
       const before: number = Date.now();
       const { status, data: body } = await API.createArtifact(artifactInput, headers);
       const created: number = new Date(body.created).getTime();
@@ -70,90 +65,50 @@ describe('POST /v1/artifacts', function () {
     });
 
     it.each([
-      { name: 'an https url', url: (): string => `https://docs.example.com/${uuid()}` },
-      { name: 'an http url', url: (): string => `http://docs.example.com/${uuid()}` },
-      { name: 'an s3 url', url: (): string => `s3://plans/${uuid()}.md` },
       {
-        name: 'a url of 512 characters',
-        url: (): string => `https://docs.example.com/${uuid()}/`.padEnd(URL_MAX_LENGTH, 'a'),
+        name: "a link's content, its link",
+        input: (): CreateArtifactInput => ({
+          type: 'link',
+          name: 'Link',
+          content: `https://docs.example.com/${uuid()}`,
+        }),
       },
-    ])('should accept $name', async function ({ url }) {
-      const input: CreateArtifactInput = { ...artifactInput, url: url() };
-      const expected: Artifact = toSaved(input);
-      const { status, data: body } = await API.createArtifact(input, headers);
+      {
+        name: 'content of 1 MB',
+        input: (): CreateArtifactInput => ({
+          type: 'data',
+          name: 'Data set',
+          content: `${uuid()}`.padEnd(CONTENT_MAX_LENGTH, 'a'),
+        }),
+      },
+      {
+        name: 'a name of 300 characters',
+        input: (): CreateArtifactInput => ({
+          type: 'plan',
+          name: 'a'.repeat(NAME_MAX_LENGTH),
+          content: buildArtifactContent(),
+        }),
+      },
+    ])('should accept $name', async function ({ input }) {
+      const sent: CreateArtifactInput = input();
+      const expected: Artifact = toSaved(sent);
+      const { status, data: body } = await API.createArtifact(sent, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
     });
 
-    it('should accept a name of 300 characters', async function () {
-      const input: CreateArtifactInput = { ...artifactInput, name: 'a'.repeat(NAME_MAX_LENGTH) };
-      const expected: Artifact = toSaved(input);
-      const { status, data: body } = await API.createArtifact(input, headers);
-
-      expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
-    });
-
-    it('should answer 409 for a url that is saved, and change nothing', async function () {
+    it('should create two artifacts for the same content, since nothing is unique', async function () {
       const { data: first } = await API.createArtifact(artifactInput, headers);
-      const second: CreateArtifactInput = { type: 'link', name: 'Another', url: first.url };
-      const otherHeaders: Record<string, string> = { ...headers, [Headers.X_USER_ID]: uuid() };
-      const { status, data: body } = await API.createArtifact(second, otherHeaders);
-
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.CONFLICT,
-        body: { description: 'An artifact with this url already exists' },
-      });
-
-      const { status: listStatus, data: list } = await listOfUser();
-
-      expect({ status: listStatus, body: list }).toEqual({
-        status: HttpStatusCodes.OK,
-        body: {
-          metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
-          data: [first],
-        },
-      });
-    });
-
-    it.each([
-      { name: 'only in case', change: (url: string): string => url.replace('/plans/', '/PLANS/') },
-      { name: 'only by a trailing slash', change: (url: string): string => `${url}/` },
-    ])('should create a second artifact for a url that differs $name', async function ({ change }) {
-      const { data: first } = await API.createArtifact(artifactInput, headers);
-      const input: CreateArtifactInput = { ...artifactInput, url: change(first.url) };
-      const expected: Artifact = toSaved(input);
-      const { status, data: body } = await API.createArtifact(input, headers);
+      const { status, data: second } = await API.createArtifact(artifactInput, headers);
       const { data: list } = await listOfUser();
 
-      expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+      expect({ status, body: second }).toEqual({
+        status: HttpStatusCodes.CREATED,
+        body: toSaved(artifactInput),
+      });
+
+      expect(second.id).not.toBe(first.id);
       expect(list.metadata).toEqual({ limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 2 });
-    });
-
-    it('should save one artifact when creates of the same url run in parallel', async function () {
-      const creates: number = 10;
-      const responses: AxiosResponse<any>[] = await Promise.all(
-        Array.from({ length: creates }, () => API.createArtifact(artifactInput, headers)),
-      );
-
-      const statuses: number[] = responses.map(({ status }) => status).sort();
-      const [created]: AxiosResponse<any>[] = responses.filter(isCreated);
-      const conflict: string = 'An artifact with this url already exists';
-      const conflicts: string[] = responses
-        .filter(isConflict)
-        .map(({ data: body }) => body.description);
-
-      const { data: list } = await listOfUser();
-
-      expect(statuses).toEqual([
-        HttpStatusCodes.CREATED,
-        ...Array.from({ length: creates - 1 }, () => HttpStatusCodes.CONFLICT),
-      ]);
-
-      expect(conflicts).toEqual(Array.from({ length: creates - 1 }, () => conflict));
-      expect(list).toEqual({
-        metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
-        data: [created.data],
-      });
     });
   });
 
@@ -161,8 +116,8 @@ describe('POST /v1/artifacts', function () {
     it.each([
       {
         name: 'an empty body',
-        change: { type: undefined, name: undefined, url: undefined },
-        description: `["body should have required property 'type'","body should have required property 'name'","body should have required property 'url'"]`,
+        change: { type: undefined, name: undefined, content: undefined },
+        description: `["body should have required property 'type'","body should have required property 'name'","body should have required property 'content'"]`,
       },
       {
         name: 'a missing type',
@@ -175,9 +130,9 @@ describe('POST /v1/artifacts', function () {
         description: `["body should have required property 'name'"]`,
       },
       {
-        name: 'a missing url',
-        change: { url: undefined },
-        description: `["body should have required property 'url'"]`,
+        name: 'a missing content',
+        change: { content: undefined },
+        description: `["body should have required property 'content'"]`,
       },
       {
         name: 'an unknown type',
@@ -196,14 +151,19 @@ describe('POST /v1/artifacts', function () {
         description: '["body/name should NOT be longer than 300 characters"]',
       },
       {
-        name: 'a url of 513 characters',
-        change: { url: 'https://docs.example.com/'.padEnd(URL_MAX_LENGTH + 1, 'a') },
-        description: '["body/url should NOT be longer than 512 characters"]',
+        name: 'an empty content',
+        change: { content: '' },
+        description: '["body/content should NOT be shorter than 1 characters"]',
       },
       {
-        name: 'a url that starts with ftp://',
-        change: { url: 'ftp://docs.example.com/plan' },
-        description: '["body/url should match pattern \\"^(https|http|s3)://\\""]',
+        name: 'content over 1 MB',
+        change: { content: 'a'.repeat(CONTENT_MAX_LENGTH + 1) },
+        description: '["body/content should NOT be longer than 1048576 characters"]',
+      },
+      {
+        name: 'a url, which an artifact no longer has',
+        change: { url: 'https://docs.example.com/plan' },
+        description: `["body should NOT have additional properties 'url'"]`,
       },
       {
         name: 'a user_id in the body',
@@ -243,24 +203,27 @@ describe('GET /v1/artifacts', function () {
   ];
 
   let headers: Record<string, string>;
-  let otherUserArtifact: Artifact;
+  let otherUserArtifact: ArtifactSummary;
   let otherUserId: string;
-  let seeded: Artifact[];
+  let seeded: ArtifactSummary[];
   let userId: string;
 
   // NOTE: the table holds artifacts of other tests, so the lists are narrowed to this run's user
   const listArtifacts = (params: Record<string, unknown> = {}): Promise<AxiosResponse<any>> =>
     API.listArtifacts({ user_id: userId, ...params }, headers);
 
-  const isPlan = ({ type }: Artifact): boolean => type === 'plan';
+  const isPlan = ({ type }: ArtifactSummary): boolean => type === 'plan';
+
+  // NOTE: an artifact as the list answers it, without its content
+  const toSummary = ({ content: _content, ...summary }: Artifact): ArtifactSummary => summary;
 
   // NOTE: in the order the API should return for a sort: by the field, then by id
-  const sortBy = (artifacts: Artifact[], sort: string = '-created'): Artifact[] => {
+  const sortBy = (artifacts: ArtifactSummary[], sort: string = '-created'): ArtifactSummary[] => {
     const field: 'created' | 'modified' = sort.endsWith('created') ? 'created' : 'modified';
     const direction: number = sort.startsWith('-') ? -1 : 1;
 
-    const sorted: Artifact[] = [...artifacts].sort(
-      (a: Artifact, b: Artifact): number =>
+    const sorted: ArtifactSummary[] = [...artifacts].sort(
+      (a: ArtifactSummary, b: ArtifactSummary): number =>
         direction * (a[field].localeCompare(b[field]) || a.id.localeCompare(b.id)),
     );
 
@@ -277,7 +240,7 @@ describe('GET /v1/artifacts', function () {
       (_seed, index: number) => ({
         type: ARTIFACT_TYPES[index % ARTIFACT_TYPES.length],
         name: `Artifact ${index}`,
-        url: buildArtifactUrl(),
+        content: buildArtifactContent(),
       }),
     );
 
@@ -289,18 +252,21 @@ describe('GET /v1/artifacts', function () {
     );
 
     const { data: otherUserCreated } = await API.createArtifact(
-      { type: 'plan', name: 'Plan of another user', url: buildArtifactUrl() },
+      { type: 'plan', name: 'Plan of another user', content: buildArtifactContent() },
       { ...headers, [Headers.X_USER_ID]: otherUserId },
     );
 
-    seeded = responses.map(({ data: artifact }) => artifact);
-    otherUserArtifact = otherUserCreated;
+    seeded = responses.map(({ data: artifact }) => toSummary(artifact));
+    otherUserArtifact = toSummary(otherUserCreated);
   });
 
   describe('2xx', function () {
     it('should return the newest artifacts first with the default paging', async function () {
       const { status, data: body } = await API.listArtifacts({}, headers);
-      const createdValues: string[] = body.data.map(({ created }: Artifact) => created);
+      const createdValues: string[] = body.data.map(({ created }: ArtifactSummary) => created);
+      const withContent: ArtifactSummary[] = body.data.filter((artifact: object) =>
+        Object.hasOwn(artifact, 'content'),
+      );
 
       expect({ status, metadata: body.metadata }).toEqual({
         status: HttpStatusCodes.OK,
@@ -311,6 +277,7 @@ describe('GET /v1/artifacts', function () {
       expect(body.metadata.total).toBeGreaterThan(seeded.length);
       expect(body.data.length).toBe(Math.min(body.metadata.total, Common.DEFAULT_PAGE_SIZE));
       expect(createdValues).toEqual([...createdValues].sort().reverse());
+      expect(withContent).toEqual([]);
     });
 
     it('should return every artifact of the user in user_id, whoever makes the request', async function () {
@@ -328,7 +295,10 @@ describe('GET /v1/artifacts', function () {
     it.each(ARTIFACT_TYPES.map((type: Artifact['type']) => ({ type })))(
       'should filter by user_id and type $type',
       async function ({ type }) {
-        const matching: Artifact[] = seeded.filter((artifact: Artifact) => artifact.type === type);
+        const matching: ArtifactSummary[] = seeded.filter(
+          (artifact: ArtifactSummary) => artifact.type === type,
+        );
+
         const { status, data: body } = await listArtifacts({ type });
 
         expect({ status, body }).toEqual({
@@ -343,11 +313,11 @@ describe('GET /v1/artifacts', function () {
 
     it('should return only artifacts of the type when user_id is not sent', async function () {
       const params: Record<string, unknown> = { type: 'plan', limit: Common.MAX_PAGE_SIZE };
-      const plans: Artifact[] = seeded.filter(isPlan);
-      const planIds: string[] = [...plans, otherUserArtifact].map(({ id }: Artifact) => id);
+      const plans: ArtifactSummary[] = seeded.filter(isPlan);
+      const planIds: string[] = [...plans, otherUserArtifact].map(({ id }: ArtifactSummary) => id);
       const { status, data: body } = await API.listArtifacts(params, headers);
-      const types: Set<string> = new Set(body.data.map(({ type }: Artifact) => type));
-      const ids: string[] = body.data.map(({ id }: Artifact) => id);
+      const types: Set<string> = new Set(body.data.map(({ type }: ArtifactSummary) => type));
+      const ids: string[] = body.data.map(({ id }: ArtifactSummary) => id);
 
       expect({ status, types }).toEqual({ status: HttpStatusCodes.OK, types: new Set(['plan']) });
       expect(ids).toEqual(expect.arrayContaining(planIds));
@@ -387,7 +357,7 @@ describe('GET /v1/artifacts', function () {
           ),
         );
 
-        const paged: { metadata: ArtifactList['metadata'][]; data: Artifact[] } = {
+        const paged: { metadata: ArtifactList['metadata'][]; data: ArtifactSummary[] } = {
           metadata: responses.map(({ data: body }) => body.metadata),
           data: responses.flatMap(({ data: body }) => body.data),
         };
@@ -405,7 +375,7 @@ describe('GET /v1/artifacts', function () {
 
     it('should return the slice of the requested page and the filtered total', async function () {
       const params: Record<string, unknown> = { type: 'plan', page: 2, limit: PAGE_SIZE };
-      const plans: Artifact[] = seeded.filter(isPlan);
+      const plans: ArtifactSummary[] = seeded.filter(isPlan);
       const { status, data: body } = await listArtifacts(params);
 
       expect({ status, body }).toEqual({
@@ -525,11 +495,11 @@ describe('GET /v1/artifacts/:id', function () {
   });
 
   describe('2xx', function () {
-    it('should return the created artifact', async function () {
+    it('should return the created artifact with its content', async function () {
       const input: CreateArtifactInput = {
         type: 'design',
         name: 'Design',
-        url: buildArtifactUrl(),
+        content: buildArtifactContent(),
       };
       const { data: artifact } = await API.createArtifact(input, headers);
       const { status, data: body } = await API.getArtifactById(artifact.id, headers);
@@ -559,16 +529,122 @@ describe('GET /v1/artifacts/:id', function () {
   });
 });
 
-describe('DELETE /v1/artifacts/:id', function () {
-  const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
+describe('PATCH /v1/artifacts/:id', function () {
+  const CONTENT_MAX_LENGTH: number = 1_048_576;
 
+  let headers: Record<string, string>;
+  let artifact: Artifact;
+  let content: string;
+
+  beforeEach(async function () {
+    const input: CreateArtifactInput = {
+      type: 'plan',
+      name: 'Plan',
+      content: buildArtifactContent(),
+    };
+
+    content = buildArtifactContent();
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
+    ({ data: artifact } = await API.createArtifact(input, headers));
+  });
+
+  describe('2xx', function () {
+    it.each([
+      { name: 'its name', change: (): Record<string, string> => ({ name: 'Plan, revised' }) },
+      { name: 'its content', change: (): Record<string, string> => ({ content }) },
+      {
+        name: 'its name and its content',
+        change: (): Record<string, string> => ({ name: 'Plan, revised', content }),
+      },
+    ])(
+      'should change $name, set modified and answer the artifact with its content',
+      async function ({ change }) {
+        const sent: Record<string, string> = change();
+        const { status, data: body } = await API.updateArtifact(artifact.id, sent, headers);
+        const { data: read } = await API.getArtifactById(artifact.id, headers);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: { ...artifact, ...sent, modified: expect.any(String) },
+        });
+
+        expect(Date.parse(body.modified)).toBeGreaterThanOrEqual(Date.parse(artifact.modified));
+        expect(read).toEqual(body);
+      },
+    );
+  });
+
+  describe('4xx', function () {
+    it.each([
+      {
+        name: 'an empty body',
+        sent: {},
+        description: '["body should NOT have fewer than 1 properties"]',
+      },
+      {
+        name: 'a type, which cannot change',
+        sent: { type: 'design' },
+        description: `["body should NOT have additional properties 'type'"]`,
+      },
+      {
+        name: 'an empty content',
+        sent: { content: '' },
+        description: '["body/content should NOT be shorter than 1 characters"]',
+      },
+      {
+        name: 'content over 1 MB',
+        sent: { content: 'a'.repeat(CONTENT_MAX_LENGTH + 1) },
+        description: '["body/content should NOT be longer than 1048576 characters"]',
+      },
+    ])('should reject $name with 400 and change nothing', async function ({ sent, description }) {
+      const { status, data: body } = await API.updateArtifact(artifact.id, sent, headers);
+      const { data: read } = await API.getArtifactById(artifact.id, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description },
+      });
+
+      expect(read).toEqual(artifact);
+    });
+
+    it('should reject a non-uuid id with 400', async function () {
+      const { status, data: body } = await API.updateArtifact(
+        '__not_a_uuid__',
+        { content },
+        headers,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description: '["path/id should match format \\"uuid\\""]' },
+      });
+    });
+
+    it('should return 404 for an artifact that does not exist', async function () {
+      const artifactId: string = uuid();
+      const { status, data: body } = await API.updateArtifact(artifactId, { content }, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: `Artifact '${artifactId}' does not exist` },
+      });
+    });
+  });
+});
+
+describe('DELETE /v1/artifacts/:id', function () {
   let headers: Record<string, string>;
   let artifactId: string;
   let artifact: Artifact;
 
   beforeEach(async function () {
     artifactId = uuid();
-    const input: CreateArtifactInput = { type: 'data', name: 'Data set', url: buildArtifactUrl() };
+    const input: CreateArtifactInput = {
+      type: 'data',
+      name: 'Data set',
+      content: buildArtifactContent(),
+    };
 
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     ({ data: artifact } = await API.createArtifact(input, headers));
@@ -586,27 +662,6 @@ describe('DELETE /v1/artifacts/:id', function () {
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Artifact '${artifact.id}' does not exist` },
       });
-    });
-
-    it('should create a new artifact for the url of a deleted one', async function () {
-      const input: CreateArtifactInput = { type: 'data', name: 'Data set', url: artifact.url };
-      const expected: Artifact = {
-        ...artifact,
-        id: expect.stringMatching(UUID_PATTERN),
-        created: expect.any(String),
-        modified: expect.any(String),
-      };
-
-      const { status: deleteStatus } = await API.deleteArtifactById(artifact.id, headers);
-      const { status, data: body } = await API.createArtifact(input, headers);
-
-      expect({ deleteStatus, status, body }).toEqual({
-        deleteStatus: HttpStatusCodes.NO_CONTENT,
-        status: HttpStatusCodes.CREATED,
-        body: expected,
-      });
-
-      expect(body.id).not.toBe(artifact.id);
     });
   });
 
@@ -670,12 +725,16 @@ describe('Artifact request headers', function () {
     {
       endpoint: 'POST /v1/artifacts',
       call: (sent: object) =>
-        API.createArtifact({ type: 'plan', name: 'Plan', url: buildArtifactUrl() }, sent),
+        API.createArtifact({ type: 'plan', name: 'Plan', content: buildArtifactContent() }, sent),
     },
     { endpoint: 'GET /v1/artifacts', call: (sent: object) => API.listArtifacts({}, sent) },
     {
       endpoint: 'GET /v1/artifacts/:id',
       call: (sent: object) => API.getArtifactById(uuid(), sent),
+    },
+    {
+      endpoint: 'PATCH /v1/artifacts/:id',
+      call: (sent: object) => API.updateArtifact(uuid(), { name: 'Plan' }, sent),
     },
     {
       endpoint: 'DELETE /v1/artifacts/:id',

@@ -136,13 +136,16 @@ class DB {
     });
   }
 
-  // NOTE: by the repo as reported, in any letters; forge stores it lower-cased
-  async getPullRequest({ repo, number }: PullRequestRef): Promise<PullRequestRow | undefined> {
-    const stored: string = repo.toLowerCase();
+  // NOTE: by the repository as reported, in any letters; forge stores it lower-cased
+  async getPullRequest({
+    repository,
+    number,
+  }: PullRequestRef): Promise<PullRequestRow | undefined> {
+    const stored: string = repository.toLowerCase();
     const [row]: PullRequestRow[] = await this.db
       .select()
       .from(pullRequests)
-      .where(and(eq(pullRequests.repo, stored), eq(pullRequests.number, number)));
+      .where(and(eq(pullRequests.repository, stored), eq(pullRequests.number, number)));
 
     return row;
   }

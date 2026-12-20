@@ -52,7 +52,6 @@ describe('ticketSchema', function () {
           id: randomUUID(),
           type: 'plan',
           name: 'Plan',
-          url: 'https://docs.example.com/plans/checkout-flag',
           user_id: 'user-123',
           created: now,
           modified: now,
