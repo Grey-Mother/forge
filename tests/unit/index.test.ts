@@ -1,7 +1,7 @@
 import { closeClients, register } from '../../src/helpers/graceful-shutdown';
 import { logger } from '../../src/helpers/logger';
-import { exit } from '../../src/helpers/utils';
 import { createApplication } from '../../src/app';
+import { exit } from '../../src/helpers/utils';
 import { vi } from 'vitest';
 
 const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };

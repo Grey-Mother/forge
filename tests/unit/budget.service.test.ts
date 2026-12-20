@@ -1,7 +1,7 @@
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { BudgetModel } from '../../src/servers/budget/budget.model';
 import { Budget } from '../../src/servers/budget/budget.types';
-import { vi } from 'vitest';
+import { Mock, vi } from 'vitest';
 
 // NOTE: a plain object, so each test sets the limits it needs; env.ts hard-exits without a .env
 const env: Record<string, number | undefined> = vi.hoisted(() => ({}));
@@ -13,7 +13,7 @@ describe('BudgetService', function () {
   const DECEMBER: number = Date.UTC(2026, 11, 1);
   const JANUARY: number = Date.UTC(2027, 0, 1);
   const FEBRUARY: number = Date.UTC(2027, 1, 1);
-  const model = { sumSpend: vi.fn() };
+  const model: { sumSpend: Mock } = { sumSpend: vi.fn() };
   let service: BudgetService;
 
   // NOTE: a service whose process started at `at`

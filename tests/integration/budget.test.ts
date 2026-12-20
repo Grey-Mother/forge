@@ -1,9 +1,9 @@
 import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { Database, Headers } from '../../src/helpers/constants';
 import { Budget } from '../../src/servers/budget/budget.types';
-import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
-import { tearDown } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
+import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import API from '../utils/api';
@@ -22,7 +22,8 @@ describe('GET /v1/budget', function () {
 
   // NOTE: the spend as the API answers it, a sum of numeric(12, 6) costs, so a float sum is rounded to that scale
   function plus(spent: number, cost: number): number {
-    const sum: number = Number((spent + cost).toFixed(6));
+    const fixed: string = (spent + cost).toFixed(Database.COST_USD.scale);
+    const sum: number = Number(fixed);
 
     return sum;
   }
@@ -49,13 +50,11 @@ describe('GET /v1/budget', function () {
 
   describe('2xx', function () {
     it('should answer the UTC month, its spend and allowed true, with no limits', async function () {
-      const month: string = new Date().toISOString().slice(0, 7);
-
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month, spent_usd: expect.any(Number), allowed: true },
+        body: { month: before.month, spent_usd: expect.any(Number), allowed: true },
       });
       expect(body.spent_usd).toBeGreaterThanOrEqual(0);
     });
@@ -64,10 +63,11 @@ describe('GET /v1/budget', function () {
       await endRun(1.25);
 
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
+      const spent_usd: number = plus(before.spent_usd, 1.25);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd: plus(before.spent_usd, 1.25), allowed: true },
+        body: { month: before.month, spent_usd, allowed: true },
       });
     });
 
@@ -76,11 +76,12 @@ describe('GET /v1/budget', function () {
 
       const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
+      const spent_usd: number = plus(before.spent_usd, 0.75);
 
       expect(deleted.status).toBe(HttpStatusCodes.NO_CONTENT);
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd: plus(before.spent_usd, 0.75), allowed: true },
+        body: { month: before.month, spent_usd, allowed: true },
       });
     });
 
@@ -90,14 +91,19 @@ describe('GET /v1/budget', function () {
       const lastMonth: Ticket = await endRun(2);
       const firstMillisecond: Ticket = await endRun(0.5);
 
-      await DB.setRunFinished(lastMonth.stations[0].id, start - 1);
-      await DB.setRunFinished(firstMillisecond.stations[0].id, start);
+      const [lastMonthRun]: StationRecord[] = lastMonth.stations;
+      const [firstMillisecondRun]: StationRecord[] = firstMillisecond.stations;
+      const lastMillisecond: number = start - 1;
+
+      await DB.setRunFinished(lastMonthRun.id, lastMillisecond);
+      await DB.setRunFinished(firstMillisecondRun.id, start);
 
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
+      const spent_usd: number = plus(before.spent_usd, 0.5);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd: plus(before.spent_usd, 0.5), allowed: true },
+        body: { month: before.month, spent_usd, allowed: true },
       });
     });
   });

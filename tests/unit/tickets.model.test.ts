@@ -2,7 +2,7 @@ import { RunColumns, StationRecord, Run } from '../../src/servers/tickets/ticket
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { SQL } from 'drizzle-orm';
+import { Query, SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 
@@ -134,35 +134,43 @@ describe('When the model maps a run with its runs row', function () {
 });
 
 describe('When the model lists overdue runs', function () {
+  // NOTE: the calls listOverdueRuns makes on the database, each answering the chain
+  interface Chain {
+    select: () => Chain;
+    from: () => Chain;
+    innerJoin: () => Chain;
+    where: (condition: SQL) => Chain;
+    limit: () => Promise<never[]>;
+  }
+
   const dialect: PgDialect = new PgDialect();
-  let where: SQL | undefined;
+  let where: SQL;
   let model: TicketsModel;
 
   // NOTE: a query chain that keeps the WHERE it is given and answers no rows
   function capture(): Postgres {
-    const chain = {
-      select: () => chain,
-      from: () => chain,
-      innerJoin: () => chain,
-      where: (condition: SQL) => {
+    const chain: Chain = {
+      select: (): Chain => chain,
+      from: (): Chain => chain,
+      innerJoin: (): Chain => chain,
+      where: (condition: SQL): Chain => {
         where = condition;
 
         return chain;
       },
-      limit: async () => [],
+      limit: async (): Promise<never[]> => [],
     };
 
     return chain as unknown as Postgres;
   }
 
-  function paramsOf(condition: SQL | undefined): unknown[] {
-    const { params } = dialect.sqlToQuery(condition as SQL);
+  function paramsOf(condition: SQL): unknown[] {
+    const { params }: Query = dialect.sqlToQuery(condition);
 
     return params;
   }
 
   beforeEach(function () {
-    where = undefined;
     model = new TicketsModel(capture());
   });
 
