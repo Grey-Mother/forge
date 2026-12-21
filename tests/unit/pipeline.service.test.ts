@@ -1089,7 +1089,7 @@ describe("When loading the chart's pipeline.yaml", function () {
     ];
 
     expect(Object.keys(file.agents)).toEqual(names);
-    expect(Object.keys(file.skills)).toEqual(['team_standards', 'review_threads']);
+    expect(Object.keys(file.skills)).toEqual(['team_standards']);
     expect(agents().map(({ name }) => name)).toEqual(names);
     expect(agents().filter((agent) => 'enabled' in agent && !agent.enabled)).toEqual([]);
   });
@@ -1142,7 +1142,7 @@ describe("When loading the chart's pipeline.yaml", function () {
 
     expect(prompts.filter((prompt) => prompt.includes('standards below'))).toEqual([]);
     expect(named.filter((name) => !Object.hasOwn(file.skills, name))).toEqual([]);
-    expect(new Set(named)).toEqual(new Set(['team_standards', 'review_threads']));
+    expect(new Set(named)).toEqual(new Set(['team_standards']));
   });
 
   it.each([
@@ -1178,10 +1178,11 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(file.briefs.work).toContain('Your task is in the first message.');
   });
 
-  it('should give the reviewer the review_threads skill', function () {
+  it('should have the reviewer post one summary comment, without inline comments', function () {
     const [reviewer]: PipelineAgent[] = agents().filter(isReviewer);
 
-    expect(reviewer.skills.map(({ name }) => name)).toEqual(['review_threads']);
-    expect(reviewer.skills[0].content).toContain('# Review threads on GitHub');
+    expect(reviewer.skills).toEqual([]);
+    expect(reviewer.system_prompt).toContain('gh pr review <url> --comment --body-file <file>');
+    expect(reviewer.system_prompt).toContain('No inline\ncomments');
   });
 });
