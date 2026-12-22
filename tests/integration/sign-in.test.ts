@@ -3,6 +3,7 @@ import { BudgetModel } from '../../src/servers/budget/budget.model';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubClient } from '../../src/integrations/github/github.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -72,6 +73,7 @@ describe('Signing in and roles', function () {
 
   const provider: OidcFake = new OidcFake();
   const forge: SignInForge = new SignInForge(provider);
+  const pipeline: Pipeline = buildPipeline();
   const pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const home: string = `${forge.publicUrl}/`;
   const approverPermissions: string[] = [
@@ -178,7 +180,7 @@ describe('Signing in and roles', function () {
       artifactsModel,
       producer,
       {} as GitHubClient,
-      buildPipeline(),
+      pipeline,
       budgetService,
     );
 
@@ -204,6 +206,7 @@ describe('Signing in and roles', function () {
 
   afterEach(function () {
     Object.assign(signIn, settings);
+    Object.assign(pipeline.risks, buildPipeline().risks);
     provider.nonce = undefined;
     vi.restoreAllMocks();
   });
@@ -712,6 +715,26 @@ describe('Signing in and roles', function () {
           forge.client.patch(ungatedUrl, { description: 'Something else' }, { headers }),
       },
       {
+        change: 'say something else about why a ticket has it',
+        refusal: 'set the risk to',
+        status: HttpStatusCodes.OK,
+        body: { risk: { level: 'R0', reason: 'Approved by security' } },
+        send: (headers: Headers) =>
+          forge.client.patch(
+            ungatedUrl,
+            { risk: { level: 'R0', reason: 'Approved by security' } },
+            { headers },
+          ),
+      },
+      {
+        change: 'take away why a ticket has it',
+        refusal: 'set the risk to',
+        status: HttpStatusCodes.OK,
+        body: { risk: { level: 'R0' } },
+        send: (headers: Headers) =>
+          forge.client.patch(ungatedUrl, { risk: { level: 'R0' } }, { headers }),
+      },
+      {
         change: 'retag a ticket that has it',
         refusal: 'change the work of a ticket with risk',
         status: HttpStatusCodes.OK,
@@ -765,6 +788,62 @@ describe('Signing in and roles', function () {
     );
 
     it.each([
+      { name: 'an unset risk opens no gate', level: 'R3', gates: [], risk: undefined },
+      {
+        name: 'a risk has only a gate forge does not open',
+        level: 'R1',
+        gates: ['qa_signoff'],
+        risk: { level: 'R1', reason: 'A small fix' },
+      },
+    ] as const)('should hold a member to the same rules when $name', async function (scenario) {
+      const { level, gates, risk }: typeof scenario = scenario;
+      const input: CreateTicketInput = { ...buildTicketInput(), status: 'ready', risk };
+
+      pipeline.risks[level] = { gates: [...gates] };
+
+      const { data: ticket }: AxiosResponse<Ticket> = await forge.createTicket(input);
+      const own: Artifact = await forge.createArtifact();
+      const url: string = `v1/tickets/${ticket.id}`;
+
+      await forge.attachArtifact(ticket.id, own.id);
+
+      const headers: Headers = member.headers;
+      const send = {
+        create: () => forge.createTicket(input, headers),
+        rewrite: () => forge.client.patch(url, { description: 'Else' }, { headers }),
+        attach: () => forge.client.post(`${url}/artifacts`, { id: artifact.id }, { headers }),
+        edit: () => forge.client.patch(`v1/artifacts/${own.id}`, { content: 'Else' }, { headers }),
+      };
+
+      const answers: object[] = [];
+
+      for (const act of Object.values(send)) answers.push(answerOf(await act()));
+
+      const refusals: string[] = [
+        'set the risk to',
+        'change the work of a ticket with risk',
+        'change the work of a ticket with risk',
+        'change an artifact of a ticket with risk',
+      ];
+
+      expect(answers).toEqual(
+        refusals.map((refusal) => ({
+          status: HttpStatusCodes.FORBIDDEN,
+          body: {
+            description: `Your role, member, cannot ${refusal} ${level}: nobody would approve the ticket before it merges`,
+          },
+        })),
+      );
+    });
+
+    it.each([
+      {
+        change: 'send the risk a ticket that has it already has',
+        status: HttpStatusCodes.OK,
+        body: { risk: ungated.risk },
+        send: (headers: Headers) =>
+          forge.client.patch(ungatedUrl, { risk: ungated.risk }, { headers }),
+      },
       {
         change: 'set the priority of a ticket that has it',
         status: HttpStatusCodes.OK,

@@ -2060,7 +2060,7 @@ export class TicketsService {
     const userId: string = ctx.get(Constants.Headers.X_USER_ID) || Constants.Tickets.NO_USER_ID;
     const { status = 'in_progress', risk }: Types.CreateTicketInput = input;
 
-    this.checkUngated(ctx, this.pipeline, { risk });
+    this.requireApprover(ctx, this.pipeline, 'set the risk to', risk);
 
     const applied: Types.Applied = await this.ticketsModel.transaction(async (model) => {
       const created: Types.PipelineTicket = await model.create(input, userId, this.pipeline);
@@ -2226,7 +2226,8 @@ export class TicketsService {
     current?: Types.Risk,
   ): void {
     const { risk = current }: Types.TicketEdit = edit;
-    const isRiskNew: boolean = risk?.level !== current?.level;
+    // NOTE: the reason too: it says why nobody has to approve the ticket
+    const isRiskNew: boolean = risk?.level !== current?.level || risk?.reason !== current?.reason;
     const isWorkChanged: boolean = Constants.Tickets.WORK_FIELDS.some((field) => field in edit);
 
     if (isRiskNew) this.requireApprover(ctx, pipeline, 'set the risk to', risk);
@@ -2238,24 +2239,27 @@ export class TicketsService {
     this.requireApprover(ctx, pipeline, 'change the work of a ticket with risk', risk);
   }
 
-  // NOTE: a risk with no gates merges without a person, so setting it, or the work under it, needs risks:ungate
+  // NOTE: a risk that opens no gate merges without a person, so setting it, or the work under it, needs risks:ungate
   private requireApprover(
     ctx: Context,
     pipeline: Pipeline,
     change: string,
     risk?: Types.Risk,
   ): void {
-    if (!risk || !this.isUngated(pipeline, risk) || can(ctx.state.user, 'risks:ungate')) return;
+    const level: Types.RiskLevel = risk?.level ?? Constants.UNSET_RISK;
+
+    if (!this.isUngated(pipeline, level) || can(ctx.state.user, 'risks:ungate')) return;
 
     const { role }: Actor = ctx.state.user;
-    const message: string = `Your role, ${role}, cannot ${change} ${risk.level}: nobody would approve the ticket before it merges`;
+    const message: string = `Your role, ${role}, cannot ${change} ${level}: nobody would approve the ticket before it merges`;
 
     throw new ForbiddenError(message);
   }
 
-  private isUngated(pipeline: Pipeline, { level }: Types.Risk): boolean {
-    const { gates }: PipelineRisk = pipeline.risks[level];
-    const ungated: boolean = isEmpty(gates);
+  // NOTE: by the gates forge opens: a pipeline may list others, which no ticket waits at
+  private isUngated(pipeline: Pipeline, level: Types.RiskLevel): boolean {
+    const { planApproval, codeReview }: Types.RiskPipeline = this.pipelineOf(pipeline, level);
+    const ungated: boolean = !planApproval && !codeReview;
 
     return ungated;
   }

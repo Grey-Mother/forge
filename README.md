@@ -74,12 +74,12 @@ only those who were invited get in. Forge keeps the session in Postgres for 24 h
 holds only its token, in an `HttpOnly` cookie. `src/middlewares/identity.ts` puts the person on the
 request; every router mounted after it in `src/app.ts` needs one, else the answer is `401`.
 
-| Role       | Can do                                                                                                                                                                                   |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `viewer`   | Read everything.                                                                                                                                                                         |
-| `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                    |
-| `approver` | Also decide gates, set a risk that opens no gate (`R0`), and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
-| `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                                                        |
+| Role       | Can do                                                                                                                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `viewer`   | Read everything.                                                                                                                                                                                                                               |
+| `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                                                                          |
+| `approver` | Also decide gates, set a risk that opens no gate (`R0`; a ticket without a risk counts as `R3`) or its reason, and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
+| `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                                                                                                              |
 
 `ROLE_PERMISSIONS` in `src/servers/users/users.types.ts` is the one list of what a role can do, and
 `allow(permission)` on a route checks it (`403`).

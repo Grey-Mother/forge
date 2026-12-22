@@ -188,7 +188,7 @@ paths:
         `status` ready the ticket is saved to the backlog instead: ready at intake, with no run and
         nothing published, until `PATCH /v1/tickets/{id}` with `status` in_progress starts it. A
         `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH. A `risk`
-        whose tickets open no gate needs an approver, else 403.
+        whose tickets open no gate needs an approver, else 403; so does leaving it out, when R3 opens none.
       tags:
         - Tickets
       parameters:
@@ -248,7 +248,8 @@ paths:
       summary: Edit, start or cancel a ticket
       description: |
         Changes the fields sent and leaves the rest, in one transaction under the ticket's lock.
-        A `risk` whose tickets open no gate needs an approver: 403 for a member, and nothing changes.
+        A `risk` whose tickets open no gate needs an approver, and so does a change to its
+        `reason`: 403 for a member, and nothing changes.
         So does a change to the `title`, `description`, `repositories`, `dod` or `tags` of a ticket
         that has such a risk and keeps it.
 
