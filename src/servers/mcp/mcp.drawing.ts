@@ -1,0 +1,372 @@
+import {
+  TicketCard,
+  TicketView,
+  BoardCard,
+  BoardView,
+  BoardRow,
+  ShownRun,
+  State,
+} from './mcp.types';
+import { TicketSummary, GateStatus, GateKind, Station, Ticket } from '../tickets/tickets.types';
+import { GATE_STATIONS, UNSET_RISK, Time, Mcp } from '../../helpers/constants';
+import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
+import { isEmpty } from '../../helpers/utils';
+
+// NOTE: a stop on the ticket's way: a station, or the gate after it
+interface Step {
+  label: string;
+  station: Station;
+  gate?: GateKind;
+}
+
+const MARKS: Record<State, string> = {
+  passed: '✓',
+  working: '●',
+  gate: '◆',
+  stuck: '!',
+  ended: '✗',
+  ahead: '○',
+};
+
+const GATE_NAMES: Record<GateKind, string> = {
+  plan_approval: 'plan approval',
+  code_review: 'code review',
+};
+
+const DECIDED: Record<GateStatus, string> = {
+  open: 'waits for a person',
+  approved: 'approved',
+  rejected: 'rejected',
+  changes_requested: 'changes asked',
+};
+
+export function toTicketCard(view: TicketView): TicketCard {
+  const { ticket, url }: TicketView = view;
+  const steps: Step[] = toSteps(view);
+  const current: number = toCurrent(view, steps);
+
+  const card: TicketCard = {
+    key: ticket.key,
+    title: short(ticket.title),
+    facts: [ticket.status.replaceAll('_', ' '), riskOf(ticket), money(ticket.cost_usd)],
+    steps: steps
+      .map((step, index) => ({ step, offset: index - current }))
+      .filter(({ step, offset }) => offset >= 0 || wasReached(ticket, step))
+      .map(({ step, offset }) => toStep(view, step, offset)),
+    ...(ticket.status === 'waiting' && ticket.gate && { gate: ticket.gate.kind }),
+    next: toNext(ticket),
+    ...(url && { url }),
+  };
+
+  return card;
+}
+
+export function toBoardCard(view: BoardView): BoardCard {
+  const { waiting, working, backlog, done, failed, budget }: BoardView = view;
+  const failures: number = failed.metadata.total;
+  const atGate: TicketSummary[] = waiting.data.filter(({ gate }) => gate);
+  const stuck: TicketSummary[] = waiting.data.filter(({ gate }) => !gate);
+  const limit: string = budget.monthly_usd === undefined ? '' : ` of ${money(budget.monthly_usd)}`;
+  const groups: BoardCard['groups'] = [
+    { title: 'Waiting for a decision', state: 'gate', rows: toRows(view, atGate) },
+    { title: 'Stuck, with no gate to decide', state: 'stuck', rows: toRows(view, stuck) },
+    { title: 'Failed lately', state: 'ended', rows: toRows(view, failed.data) },
+    { title: 'Agents at work', state: 'working', rows: toRows(view, working.data) },
+    { title: 'Next in the backlog', state: 'ahead', rows: toRows(view, backlog.data) },
+    { title: 'Done lately', state: 'passed', rows: toRows(view, done.data) },
+  ];
+
+  const card: BoardCard = {
+    facts: [
+      `${waiting.metadata.total} waiting`,
+      `${working.metadata.total} working`,
+      `${backlog.metadata.total} in the backlog`,
+      `${done.metadata.total} done`,
+      ...(failures ? [`${failures} failed`] : []),
+      `${money(budget.spent_usd)}${limit} spent in ${budget.month}`,
+    ],
+    groups: groups.filter(({ rows }) => !isEmpty(rows)),
+  };
+
+  return card;
+}
+
+export function drawTicket({ key, title, facts, steps, next, url }: TicketCard): string {
+  const path: string[] = steps.map(({ state, label, notes, details }) => {
+    const isHere: boolean = state !== 'passed' && state !== 'ahead';
+    const name: string = isHere ? `**${plain(label)}**` : plain(label);
+    const said: string[] = [...notes.map(plain), ...details.map(plainDetail)];
+
+    return `- ${MARKS[state]} ${[name, ...said].join(Mcp.SEPARATOR)}`;
+  });
+
+  // NOTE: the address by itself, as a terminal without links writes it out in the middle of a line
+  const drawing: string = [
+    `**${key} · ${plain(title)}**`,
+    '',
+    facts.join(Mcp.SEPARATOR),
+    '',
+    ...path,
+    '',
+    next,
+    ...(url ? ['', url] : []),
+  ].join('\n');
+
+  return drawing;
+}
+
+export function drawBoard({ facts, groups }: BoardCard): string {
+  const tables: string[] = groups.flatMap(({ title, state, rows }) => [
+    '',
+    `**${MARKS[state]} ${title}**`,
+    '',
+    '| Ticket | Title | At | Risk | For |',
+    '|---|---|---|---|---|',
+    ...rows.map(
+      ({ key, title: name, at, risk, age }) =>
+        `| ${key} | ${plain(name)} | ${at} | ${risk} | ${age} |`,
+    ),
+  ]);
+
+  const drawing: string = [facts.join(Mcp.SEPARATOR), ...tables].join('\n');
+
+  return drawing;
+}
+
+// NOTE: people and agents write titles and names, so none of it may act as Markdown, or end a table's cell
+export function plain(text: string): string {
+  const escaped: string = text
+    .replaceAll(/[\\`*_[\]<>|~]/g, String.raw`\$&`)
+    // NOTE: an address in a title is nobody's link: the space of no width keeps clients from making it one
+    .replaceAll('://', ':\u200b//')
+    .replaceAll(/www\./gi, (www) => `${www.slice(0, -1)}\u200b.`);
+
+  return escaped;
+}
+
+// NOTE: a picture loads from its address when it is shown, which tells whoever wrote the plan; a link does not
+export function withoutImages(markdown: string): string {
+  const text: string = markdown.replaceAll(/!(\[[^\]]*\][([])/g, '$1');
+
+  return text;
+}
+
+// NOTE: a pull request's address stays whole, as an escape in it would break the link
+function plainDetail(detail: string): string {
+  const [url = '']: string[] = Mcp.PULL_REQUEST.exec(detail) ?? [];
+  const text: string = `${url}${plain(detail.slice(url.length))}`;
+
+  return text;
+}
+
+function toRows({ now }: BoardView, tickets: readonly TicketSummary[]): BoardRow[] {
+  const rows: BoardRow[] = tickets.map((ticket) => {
+    const { key, station, gate, modified }: TicketSummary = ticket;
+
+    return {
+      key,
+      title: short(ticket.title),
+      at: gate ? GATE_NAMES[gate.kind] : station,
+      risk: riskOf(ticket),
+      age: since(gate?.created ?? modified, now),
+    };
+  });
+
+  return rows;
+}
+
+// NOTE: a gate the ticket already had is shown too: a failed merge opens code_review at any risk
+function toSteps({ ticket, pipeline }: TicketView): Step[] {
+  const { gates: expected }: { gates: string[] } = pipeline.risks[ticket.risk?.level ?? UNSET_RISK];
+  const kinds: GateKind[] = GATE_KINDS.filter(
+    (kind) => expected.includes(kind) || ticket.gates.some((gate) => gate.kind === kind),
+  );
+
+  const steps: Step[] = STATIONS.flatMap((station) => [
+    { label: station, station },
+    ...kinds
+      .filter((kind) => GATE_STATIONS[kind] === station)
+      .map((kind) => ({ label: titleOf(pipeline, kind), station, gate: kind })),
+  ]);
+
+  return steps;
+}
+
+// NOTE: a gate the risk asks for today was not there if the risk was raised after it; a tick would say a person approved
+function wasReached({ gates }: Ticket, { gate }: Step): boolean {
+  const reached: boolean = !gate || gates.some(({ kind }) => kind === gate);
+
+  return reached;
+}
+
+function titleOf({ gates }: TicketView['pipeline'], kind: GateKind): string {
+  const title: string = gates.find(({ name }) => name === kind)?.title ?? kind;
+
+  return title;
+}
+
+// NOTE: past the last step once the ticket is done
+function toCurrent(view: TicketView, steps: Step[]): number {
+  const { ticket }: TicketView = view;
+
+  if (ticket.status === 'done') return steps.length;
+
+  const { status, kind }: Partial<Ticket['gates'][number]> = ticket.gates.at(-1) ?? {};
+  const isAtGate: boolean = status === 'open' || status === 'rejected';
+
+  const index: number = steps.findIndex(({ gate, station }) =>
+    isAtGate ? gate === kind : station === ticket.station,
+  );
+
+  const isAtMerge: boolean = isMerging(view) && Boolean(steps[index + 1]?.gate);
+
+  return isAtMerge ? index + 1 : index;
+}
+
+function isMerging({ ticket, runs }: TicketView): boolean {
+  const isReviewed: boolean = runs.some(
+    ({ name, status }) => name === 'review' && status === 'succeeded',
+  );
+  const merging: boolean =
+    ticket.status === 'in_progress' && ticket.station === 'review' && isReviewed;
+
+  return merging;
+}
+
+// NOTE: offset is how far the step is from where the ticket is: 0 is there, more is ahead
+function toStep(view: TicketView, step: Step, offset: number): TicketCard['steps'][number] {
+  const { label, gate, station }: Step = step;
+
+  if (offset > 0) return { state: 'ahead', label, notes: [], details: [] };
+
+  return {
+    state: offset < 0 ? 'passed' : currentState(view.ticket),
+    label,
+    notes: gate ? gateNotes(view, gate, offset) : stationNotes(view, step, offset),
+    details: gate ? [] : detailsOf(view, station),
+  };
+}
+
+function currentState({ status, gate }: Ticket): State {
+  switch (status) {
+    case 'ready':
+      return 'ahead';
+    case 'in_progress':
+      return 'working';
+    case 'waiting':
+      return gate ? 'gate' : 'stuck';
+    case 'done':
+    case 'failed':
+    case 'cancelled':
+    case 'rolled_back':
+    default:
+      return 'ended';
+  }
+}
+
+function gateNotes(view: TicketView, kind: GateKind, offset: number): string[] {
+  const { ticket, now }: TicketView = view;
+  const decisions: Ticket['gates'] = ticket.gates.filter((gate) => gate.kind === kind);
+  const latest: Ticket['gates'][number] | undefined = decisions.at(-1);
+
+  if (offset === 0 && isMerging(view)) return ['merging'];
+
+  if (!latest) return [];
+
+  const { status, decided_by, created }: Ticket['gates'][number] = latest;
+  const asked: number = decisions.filter((gate) => gate.status === 'changes_requested').length;
+
+  return [
+    decided_by
+      ? `${DECIDED[status]} by ${decided_by}`
+      : `${DECIDED[status]} ${since(created, now)}`,
+    ...(asked ? [`changes asked ${asked}×`] : []),
+  ];
+}
+
+// NOTE: with no gate after the review, as at R0, forge merges while the ticket is still there
+function stationNotes(view: TicketView, step: Step, offset: number): string[] {
+  const isHere: boolean = offset === 0 && isMerging(view);
+  const notes: string[] = [...runNotes(view, step), ...(isHere ? ['merging'] : [])];
+
+  return notes;
+}
+
+function runNotes({ ticket, runs, now }: TicketView, { station }: Step): string[] {
+  const run: ShownRun | undefined = runs.find(({ name }) => name === station);
+
+  if (!run) return [];
+
+  const attempts: Ticket['stations'] = ticket.stations.filter(({ name }) => name === station);
+  const cost: number = attempts.reduce((sum, { cost_usd = 0 }) => sum + cost_usd, 0);
+
+  return [
+    ...(run.status === 'succeeded' ? [] : [run.status]),
+    ...(attempts.length > 1 ? [`${attempts.length} runs`] : []),
+    ...(run.started ? [since(run.started, run.finished ? Date.parse(run.finished) : now)] : []),
+    ...(cost ? [money(cost)] : []),
+  ];
+}
+
+function detailsOf({ ticket, runs }: TicketView, station: Station): string[] {
+  const error: string | undefined = runs.find(({ name }) => name === station)?.error;
+  const plan: string | undefined = ticket.artifacts.findLast(({ type }) => type === 'plan')?.name;
+  const pulls: string[] = ticket.pull_requests.map(({ url, merged, merge_error }) =>
+    [url, merged ? 'merged' : 'open', ...(merge_error ? [short(merge_error)] : [])].join(
+      Mcp.SEPARATOR,
+    ),
+  );
+
+  return [
+    ...(station === 'plan' && plan ? [`plan: ${short(plan)}`] : []),
+    ...(station === 'build' ? pulls : []),
+    ...(error ? [short(error)] : []),
+  ];
+}
+
+function toNext({ status, gate, station }: Ticket): string {
+  switch (status) {
+    case 'ready':
+      return 'Next: in the backlog, start it when it is ready';
+    case 'in_progress':
+      return `Next: nothing to do, forge is working at ${station}`;
+    case 'waiting':
+      return gate
+        ? `Next: approve, ask for changes or reject the ${GATE_NAMES[gate.kind]}`
+        : `Next: stuck at ${station} with no gate to decide; the last run says why`;
+    case 'done':
+    case 'failed':
+    case 'cancelled':
+    case 'rolled_back':
+    default:
+      return `This ticket is ${status}`;
+  }
+}
+
+function riskOf({ risk }: Pick<TicketSummary, 'risk'>): string {
+  const level: string = risk?.level ?? 'no risk';
+
+  return level;
+}
+
+function money(usd: number): string {
+  const amount: string = `$${usd.toFixed(2)}`;
+
+  return amount;
+}
+
+function since(from: string, to: number): string {
+  const minutes: number = Math.max(0, Math.floor((to - Date.parse(from)) / Time.MINUTE_MS));
+  const hours: number = Math.floor(minutes / Time.HOUR_MINUTES);
+
+  if (hours >= Time.DAY_HOURS) return `${Math.floor(hours / Time.DAY_HOURS)}d`;
+
+  return hours > 0 ? `${hours}h ${minutes % Time.HOUR_MINUTES}m` : `${minutes}m`;
+}
+
+// NOTE: on one line, as a line break would end a table's row
+function short(text: string): string {
+  const line: string = text.replaceAll(/\s+/g, ' ').trim();
+
+  return line.length > Mcp.TEXT_WIDTH ? `${line.slice(0, Mcp.TEXT_WIDTH)}…` : line;
+}

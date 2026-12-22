@@ -349,9 +349,11 @@ export class TicketsModel {
   }
 
   private toWhere(filters: Types.TicketFilters): SQL | undefined {
-    const { status, station, risk, tag, user_id, project_id }: Types.TicketFilters = filters;
+    const { key, status, station, risk, tag }: Types.TicketFilters = filters;
+    const { user_id, project_id }: Types.TicketFilters = filters;
     const conditions: SQL[] = [];
 
+    if (key !== undefined) conditions.push(eq(tickets.key, key));
     if (status !== undefined) conditions.push(eq(tickets.status, status));
     if (station !== undefined) conditions.push(eq(tickets.station, station));
     if (risk !== undefined) conditions.push(eq(tickets.risk_level, risk));

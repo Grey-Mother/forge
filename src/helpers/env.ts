@@ -1,4 +1,13 @@
-import { EnvDefaults, EnvBounds, LogLevels, Budgets, Common, Kafka, Auth } from './constants';
+import {
+  EnvDefaults,
+  EnvBounds,
+  LogLevels,
+  Budgets,
+  Tickets,
+  Common,
+  Kafka,
+  Auth,
+} from './constants';
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
 import { isHttps, isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
@@ -103,6 +112,14 @@ const publicUrl = makeValidator<string>((input: string): string => {
   return origin;
 });
 
+// NOTE: what a ticket's key may start with; the API refuses any other key
+const keyPrefix = makeValidator<string>((input: string): string => {
+  if (!Tickets.KEY_PREFIX.test(input))
+    throw new Error(`Expected 2 to 10 capital letters, got "${input}"`);
+
+  return input;
+});
+
 const emails = makeValidator<string[]>((input: string): string[] => {
   const list: string[] = input
     .split(Common.LIST_SEPARATOR)
@@ -158,7 +175,7 @@ const env = cleanEnv(process.env, {
   // NOTE: 0 is rejected: the broker confirms nothing, so a lost send would look like a success
   KAFKA_ACKS: num({ choices: Kafka.ACKS_CHOICES, default: EnvDefaults.KAFKA_ACKS }),
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
-  TICKET_KEY_PREFIX: str({ default: EnvDefaults.TICKET_KEY_PREFIX }),
+  TICKET_KEY_PREFIX: keyPrefix({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // NOTE: how often the timeout sweep looks for stuck runs (ms)
   RUN_SWEEP_INTERVAL: timerDelay('RUN_SWEEP_INTERVAL'),
   // NOTE: a run still requested this long after it was created is failed (ms)

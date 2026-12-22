@@ -8,6 +8,8 @@ export interface RequestContext {
   [Headers.IDEMPOTENCY_KEY]?: string;
   // NOTE: set by the identity middleware, never from what the caller sent
   [Headers.X_USER_ID]?: string;
+  // NOTE: the personal token it came with, so a leaked one can be told from its owner
+  token_id?: string;
   ticket_id?: string;
   run_id?: string;
   artifact_id?: string;

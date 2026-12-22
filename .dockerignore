@@ -8,6 +8,8 @@ coverage
 .env.*
 README.md
 **/*.md
+# The skill the MCP server gives its clients
+!src/servers/mcp/skills/**/*.md
 .tests
 tests
 .dist

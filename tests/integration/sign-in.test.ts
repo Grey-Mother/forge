@@ -1,15 +1,6 @@
-import { BudgetService } from '../../src/servers/budget/budget.service';
-import { BudgetModel } from '../../src/servers/budget/budget.model';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
-import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { GitHubClient } from '../../src/integrations/github/github.client';
-import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { Postgres } from '../../src/integrations/postgres/postgres.types';
 import { Role, ROLES, User } from '../../src/servers/users/users.types';
-import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { CreateArtifactInput, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { OidcClient } from '../../src/integrations/oidc/oidc.client';
 import { buildArtifactInput, buildPipeline, buildTicketInput } from '../utils/builders';
@@ -18,10 +9,9 @@ import { UsersModel } from '../../src/servers/users/users.model';
 import { SignInStep } from '../../src/servers/auth/auth.types';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { SignInForge, SignedIn } from '../utils/sign-in';
+import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
 import { FakePerson, OidcFake } from '../utils/oidc';
 import Koa, { Middleware, Context, Next } from 'koa';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { createApplication } from '../../src/app';
 import { logger } from '../../src/helpers/logger';
 import HttpStatusCodes from 'http-status-codes';
 import { AxiosResponse } from 'axios';
@@ -108,7 +98,6 @@ describe('Signing in and roles', function () {
   ];
 
   let settings: Record<string, unknown>;
-  let authService: AuthService;
   let app: Koa;
 
   function answerOf({ status, data }: AxiosResponse): Answer {
@@ -158,42 +147,11 @@ describe('Signing in and roles', function () {
   }
 
   beforeAll(async function () {
-    settings = {
-      PUBLIC_URL: forge.publicUrl,
-      OIDC_ISSUER_URL: await provider.start(),
-      OIDC_CLIENT_ID: provider.clientId,
-      OIDC_CLIENT_SECRET: 'secret',
-      ADMIN_EMAILS: [forge.admin.email],
-      AUTH_DISABLED: false,
-    };
+    settings = await signInSettings(provider, forge);
 
     Object.assign(signIn, settings);
 
-    const db: Postgres = drizzle(pool);
-    const usersModel: UsersModel = new UsersModel(db);
-    const ticketsModel: TicketsModel = new TicketsModel(db);
-    const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
-    const producer = { publish: vi.fn(), send: vi.fn() } as unknown as KafkaProducer;
-    const budgetService: BudgetService = new BudgetService(new BudgetModel(db));
-    const ticketsService: TicketsService = new TicketsService(
-      ticketsModel,
-      artifactsModel,
-      producer,
-      {} as GitHubClient,
-      pipeline,
-      budgetService,
-    );
-
-    authService = new AuthService(new AuthModel(db), usersModel, new OidcClient());
-    app = await createApplication(
-      ticketsModel,
-      ticketsService,
-      artifactsModel,
-      new PipelineService(),
-      budgetService,
-      usersModel,
-      authService,
-    );
+    app = await buildSignInApp(pool, pipeline);
 
     await forge.start(app);
   });
@@ -580,6 +538,11 @@ describe('Signing in and roles', function () {
       { route: 'POST /v1/users', roles: admins },
       { route: 'PATCH /v1/users/:id', roles: admins },
       { route: 'PATCH /v1/users/me', roles: [...ROLES] },
+      { route: 'POST /v1/users/me/tokens', roles: [...ROLES] },
+      { route: 'DELETE /v1/users/me/tokens/:id', roles: [...ROLES] },
+      // NOTE: a session is 401 there, whatever the role: it takes personal tokens
+      { route: 'POST /mcp', roles: [...ROLES] },
+      { route: 'DELETE /mcp', roles: [...ROLES] },
     ];
 
     function isForbidden(status: number): boolean {

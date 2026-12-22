@@ -50,6 +50,9 @@ export class ConflictError extends AppError {
   }
 }
 
+// NOTE: an answer of forge's own API to an MCP tool that is not a success; its message is safe to show the caller
+export class ForgeRefusal extends Error {}
+
 // NOTE: the Postgres error code of a failed query, read through Drizzle's wrapper
 export function databaseErrorCode(err: unknown): string | undefined {
   const cause: unknown = err instanceof DrizzleQueryError ? err.cause : err;

@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Forge</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --text: var(--color-text-primary, light-dark(#1f1e1d, #f5f4ef));
+        --quiet: var(--color-text-secondary, light-dark(#6b6a65, #a8a69d));
+        --line: var(--color-border-tertiary, light-dark(#e3e1d9, #3d3c38));
+        --hover: var(--color-background-secondary, light-dark(#f5f4ee, #302f2c));
+        --passed: var(--color-text-success, light-dark(#3f7a35, #7fbf72));
+        --working: var(--color-text-info, light-dark(#2c6fb3, #7db4ea));
+        --gate: var(--color-text-warning, light-dark(#9a5b0b, #e5a84b));
+        --stuck: var(--color-text-danger, light-dark(#b3362c, #ef8a80));
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 4px 2px;
+        color: var(--text);
+        font: 14px/1.45 var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      h2 {
+        margin: 16px 0 4px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--quiet);
+      }
+      p {
+        margin: 2px 0 0;
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      ol {
+        list-style: none;
+        margin: 14px 0 0;
+        padding: 0;
+      }
+      li {
+        position: relative;
+        padding: 0 0 12px 26px;
+      }
+      li:last-child {
+        padding-bottom: 0;
+      }
+      li:not(:last-child)::before {
+        content: '';
+        position: absolute;
+        left: 7px;
+        top: 19px;
+        bottom: -1px;
+        border-left: 1.5px solid var(--line);
+      }
+      li small {
+        color: var(--quiet);
+        font-size: 13px;
+        margin-left: 8px;
+      }
+      li div {
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      li.ahead {
+        color: var(--quiet);
+      }
+      li.gate b,
+      li.working b,
+      li.stuck b {
+        font-weight: 600;
+      }
+      li b {
+        font-weight: 400;
+      }
+      .mark {
+        flex: none;
+        width: 15px;
+        height: 15px;
+      }
+      li .mark {
+        position: absolute;
+        left: 0;
+        top: 3px;
+      }
+      .passed .mark {
+        color: var(--passed);
+      }
+      .working .mark {
+        color: var(--working);
+      }
+      .gate .mark {
+        color: var(--gate);
+      }
+      .stuck .mark,
+      .ended .mark {
+        color: var(--stuck);
+      }
+      .ahead .mark {
+        color: var(--line);
+      }
+      .working .mark circle:last-child {
+        animation: pulse 1.6s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        50% {
+          opacity: 0.35;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mark * {
+          animation: none !important;
+        }
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--working);
+        outline-offset: 1px;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 15px 62px 1fr auto;
+        gap: 10px;
+        align-items: center;
+        width: 100%;
+        padding: 6px;
+        text-align: left;
+        border-radius: 6px;
+      }
+      .row:hover {
+        background: var(--hover);
+      }
+      .row span {
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .actions button {
+        padding: 5px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .actions button:hover:enabled {
+        background: var(--hover);
+      }
+      .actions .main {
+        background: var(--text);
+        border-color: var(--text);
+        color: var(--color-background-primary, light-dark(#fff, #1f1e1d));
+      }
+      .actions .main:hover:enabled {
+        background: var(--text);
+        opacity: 0.88;
+      }
+      pre {
+        margin: 0;
+        white-space: pre-wrap;
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="card" aria-live="polite"></main>
+    <script>
+      // The card of show_board, show_ticket and decide_gate, by the MCP Apps protocol. A title or a
+      // name in it was written by people and agents, so everything is set as text, never as HTML.
+      const card = document.getElementById('card');
+      const waiting = new Map();
+      let calls = 0;
+
+      const send = (message) => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+      const request = (method, params) =>
+        new Promise((resolve, reject) => {
+          waiting.set(++calls, { resolve, reject });
+          send({ id: calls, method, params });
+        });
+
+      function el(name, props = {}, ...children) {
+        const node = Object.assign(document.createElement(name), props);
+        node.append(...children);
+        return node;
+      }
+
+      const SHAPES = {
+        passed:
+          '<circle cx="8" cy="8" r="7" fill="currentColor" opacity=".18"/><path d="m5 8.2 2.1 2.1L11 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+        working:
+          '<circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="3" fill="currentColor"/>',
+        gate: '<path d="m8 1.5 6.5 6.5L8 14.5 1.5 8z" fill="currentColor"/>',
+        stuck:
+          '<circle cx="8" cy="8" r="7" fill="currentColor" opacity=".18"/><path d="M8 4.5v4M8 11v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+        ended:
+          '<circle cx="8" cy="8" r="7" fill="currentColor" opacity=".18"/><path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+        ahead:
+          '<circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+      };
+
+      function mark(state) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        node.setAttribute('viewBox', '0 0 16 16');
+        node.setAttribute('class', 'mark');
+        node.setAttribute('aria-hidden', 'true');
+        node.innerHTML = SHAPES[state] ?? SHAPES.ahead;
+        return node;
+      }
+
+      // A click only writes the user's words into the chat: Claude and its own prompt do the rest
+      function say(text) {
+        return async ({ currentTarget }) => {
+          currentTarget.disabled = true;
+          try {
+            const answer = await request('ui/message', {
+              role: 'user',
+              content: [{ type: 'text', text }],
+            });
+            if (answer?.isError) throw new Error('refused');
+          } catch {
+            card.append(el('p', { textContent: `Could not send it. Type: ${text}` }));
+          }
+          currentTarget.disabled = false;
+        };
+      }
+
+      function drawTicket({ key, title, facts, steps, gate, next, url }) {
+        const actions = gate
+          ? [
+              ...(gate === 'plan_approval'
+                ? [['Show the plan', `Show me the plan of ${key}`]]
+                : []),
+              gate === 'plan_approval'
+                ? ['Approve', `Approve the plan of ${key}`, 'main']
+                : ['Approve and merge', `Approve the code review of ${key} and merge it`, 'main'],
+              ['Ask for changes', `I want changes on ${key} before I approve it`],
+              ['Reject', `Reject ${key}`],
+            ]
+          : [];
+
+        return [
+          el('h1', {}, `${key} · ${title}`),
+          el('p', {}, facts.join(' · ')),
+          el(
+            'ol',
+            {},
+            ...steps.map(({ state, label, notes, details }) =>
+              el(
+                'li',
+                { className: state },
+                mark(state),
+                el('b', {}, label),
+                ...(notes.length ? [el('small', {}, notes.join(' · '))] : []),
+                ...details.map((detail) => el('div', {}, detail)),
+              ),
+            ),
+          ),
+          ...(gate ? [] : [el('p', { style: 'margin-top:12px' }, next)]),
+          el(
+            'div',
+            { className: 'actions' },
+            ...actions.map(([label, text, className = '']) =>
+              el('button', { className, onclick: say(text) }, label),
+            ),
+            ...(url
+              ? [
+                  el(
+                    'button',
+                    { onclick: () => request('ui/open-link', { url }).catch(() => {}) },
+                    'Open in Forge',
+                  ),
+                ]
+              : []),
+          ),
+        ];
+      }
+
+      function drawBoard({ facts, groups }) {
+        return [
+          el('h1', {}, 'Forge board'),
+          el('p', {}, facts.join(' · ')),
+          ...groups.flatMap(({ title, state, rows }) => [
+            el('h2', {}, title),
+            ...rows.map((row) =>
+              el(
+                'button',
+                { className: `row ${state}`, onclick: say(`Show me ticket ${row.key}`) },
+                mark(state),
+                el('span', {}, row.key),
+                el('div', {}, row.title),
+                el('span', {}, [row.at, row.risk, row.age].join(' · ')),
+              ),
+            ),
+          ]),
+        ];
+      }
+
+      // Called after a draw too: an observer waits for the next paint, which a hidden window puts off
+      function fit() {
+        send({
+          method: 'ui/notifications/size-changed',
+          params: { width: document.body.scrollWidth, height: document.body.offsetHeight },
+        });
+      }
+
+      function draw(result) {
+        const data = result._meta?.['forge/card'];
+        const text = () => (result.content ?? []).map((part) => part.text ?? '').join('\n');
+        card.replaceChildren(
+          ...(!data ? [el('pre', {}, text())] : data.steps ? drawTicket(data) : drawBoard(data)),
+        );
+        fit();
+      }
+
+      function dress({ theme, styles } = {}) {
+        if (theme) document.documentElement.style.colorScheme = theme;
+        for (const [name, value] of Object.entries(styles?.variables ?? {}))
+          if (value) document.documentElement.style.setProperty(name, value);
+        if (styles?.css?.fonts) document.head.append(el('style', {}, styles.css.fonts));
+      }
+
+      addEventListener('message', ({ source, data }) => {
+        if (source !== parent || data?.jsonrpc !== '2.0') return;
+        const { id, method, params, result, error } = data;
+        if (!method) {
+          const call = waiting.get(id);
+          waiting.delete(id);
+          return error ? call?.reject(error) : call?.resolve(result);
+        }
+        if (method === 'ui/notifications/tool-result') draw(params);
+        if (method === 'ui/notifications/host-context-changed') dress(params);
+        if (id !== undefined) send({ id, result: {} });
+      });
+
+      request('ui/initialize', {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'forge', version: '1.0.0' },
+        appCapabilities: { availableDisplayModes: ['inline'] },
+      }).then(({ hostContext }) => {
+        dress(hostContext);
+        send({ method: 'ui/notifications/initialized' });
+        new ResizeObserver(fit).observe(document.body);
+      });
+    </script>
+  </body>
+</html>

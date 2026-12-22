@@ -1,6 +1,7 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
+import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
 import { numeric, check } from 'drizzle-orm/pg-core';
 import { Database } from '../../helpers/constants';
@@ -245,4 +246,22 @@ export const sessions = pgTable(
     index('sessions_user_id_idx').on(table.user_id),
     index('sessions_expires_idx').on(table.expires),
   ],
+);
+
+// NOTE: hash is the sha256 of the token, as in sessions; the token itself is shown once and never stored
+export const apiTokens = pgTable(
+  'api_tokens',
+  {
+    id: uuid('id').primaryKey(),
+    hash: text('hash').notNull().unique(),
+    user_id: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    access: text('access').$type<TokenAccess>().notNull(),
+    expires: bigint('expires', { mode: 'number' }).notNull(),
+    last_used: bigint('last_used', { mode: 'number' }),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [index('api_tokens_user_id_idx').on(table.user_id)],
 );

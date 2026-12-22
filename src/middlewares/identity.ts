@@ -1,5 +1,7 @@
-import { Artifacts, Headers, Tickets, Auth } from '../helpers/constants';
+import { Artifacts, Headers, Tickets, Tokens, Auth } from '../helpers/constants';
 import { UnauthorizedError, ForbiddenError } from '../helpers/errors';
+import { TokensService } from '../servers/tokens/tokens.service';
+import { TokenActor } from '../servers/tokens/tokens.types';
 import { AuthService } from '../servers/auth/auth.service';
 import { Actor } from '../servers/users/users.types';
 import { Middleware, Context, Next } from 'koa';
@@ -17,15 +19,17 @@ const AGENT: Actor = {
 declare module 'koa' {
   interface DefaultState {
     user: Actor;
+    // NOTE: true when the request came with a personal token and not from the UI
+    token?: boolean;
   }
 }
 
 // NOTE: every router mounted after this needs a signed-in person; X-User-Id becomes their proven email
-export function identity(authService: AuthService): Middleware {
+export function identity(authService: AuthService, tokensService: TokensService): Middleware {
   return async (ctx: Context, next: Next): Promise<void> => {
     const user: Actor | undefined = env.AUTH_DISABLED
       ? toLocalUser(ctx)
-      : await readUser(ctx, authService);
+      : await readPerson(ctx, authService, tokensService);
 
     if (user) actAs(ctx, user);
     else if (isAgentCall(ctx)) actAs(ctx, AGENT);
@@ -33,6 +37,43 @@ export function identity(authService: AuthService): Middleware {
 
     await next();
   };
+}
+
+async function readPerson(
+  ctx: Context,
+  authService: AuthService,
+  tokensService: TokensService,
+): Promise<Actor | undefined> {
+  const tokenUser: Actor | undefined = await readTokenUser(ctx, tokensService);
+
+  if (tokenUser) return tokenUser;
+
+  const user: Actor | undefined = await readUser(ctx, authService);
+
+  return user;
+}
+
+// NOTE: no Origin check: a browser never adds a token by itself, as it does a cookie
+async function readTokenUser(
+  ctx: Context,
+  tokensService: TokensService,
+): Promise<Actor | undefined> {
+  const header: string = ctx.get(Headers.AUTHORIZATION);
+
+  if (!header.startsWith(`${Tokens.SCHEME}${Tokens.PREFIX}`)) return undefined;
+
+  const token: string = header.slice(Tokens.SCHEME.length);
+  const found: TokenActor | undefined = await tokensService.getActor(token);
+
+  if (!found)
+    throw new UnauthorizedError('This token expired or was revoked: create a new one in Settings');
+
+  const { actor, tokenId }: TokenActor = found;
+
+  ctx.state.token = true;
+  ctx.context.token_id = tokenId;
+
+  return actor;
 }
 
 async function readUser(ctx: Context, authService: AuthService): Promise<Actor | undefined> {

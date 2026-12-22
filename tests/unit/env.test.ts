@@ -176,6 +176,13 @@ describe('When loading the environment', function () {
     expect(process.exit).toHaveBeenCalledWith(1);
   });
 
+  it.each(['gm', 'G', 'GM2'])(
+    'should not load with %j as the ticket key prefix',
+    async function (prefix) {
+      await expect(loadEnv({ TICKET_KEY_PREFIX: prefix })).rejects.toBe(exitError);
+    },
+  );
+
   it('should load when every variable is valid', async function () {
     const expected = {
       KAFKA_ACKS: 1,

@@ -1,8 +1,14 @@
+import {
+  ROLE_PERMISSIONS,
+  actorSchema,
+  Permission,
+  ActorRow,
+  Actor,
+} from '../servers/users/users.types';
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
-import { ROLE_PERMISSIONS, Permission, Actor } from '../servers/users/users.types';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Artifact } from '../servers/artifacts/artifacts.types';
@@ -114,6 +120,17 @@ export function isHttps(protocol: string): boolean {
   const isSecure: boolean = protocol === Common.HTTPS_PROTOCOL;
 
   return isSecure;
+}
+
+// NOTE: the database has null for what a person has not set, and an actor leaves it out
+export function toActor({ name, nickname, ...row }: ActorRow): Actor {
+  const actor: Actor = actorSchema.parse({
+    ...row,
+    ...(name && { name }),
+    ...(nickname && { nickname }),
+  });
+
+  return actor;
 }
 
 // NOTE: whether the role of the person who makes a request has the permission

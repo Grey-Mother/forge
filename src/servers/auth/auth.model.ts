@@ -1,17 +1,18 @@
 import { sessions, users } from '../../integrations/postgres/postgres.definitions';
-import { actorSchema, ActorRow, Actor } from '../users/users.types';
+import { createSecret, hashSecret } from '../../helpers/secrets';
+import { ActorRow, Actor } from '../users/users.types';
 import { Postgres } from '../../integrations/postgres';
 import { and, lte, SQL, eq, gt } from 'drizzle-orm';
-import { randomBytes, createHash } from 'crypto';
 import { Auth } from '../../helpers/constants';
+import { toActor } from '../../helpers/utils';
 
 export class AuthModel {
   constructor(private readonly db: Postgres) {}
 
   // NOTE: answers the cookie's token; only its hash is stored. Expired sessions go at the same time
   async createSession(userId: string): Promise<string> {
-    const token: string = randomBytes(Auth.TOKEN_BYTES).toString(Auth.TOKEN_ENCODING);
-    const id: string = this.hash(token);
+    const token: string = createSecret();
+    const id: string = hashSecret(token);
     const created: number = Date.now();
     const expires: number = created + Auth.SESSION_TTL_MS;
     const isExpired: SQL = lte(sessions.expires, created);
@@ -24,7 +25,7 @@ export class AuthModel {
 
   // NOTE: read on every request, so a role change or a removal counts from the next one
   async getActor(token: string): Promise<Actor | undefined> {
-    const id: string = this.hash(token);
+    const id: string = hashSecret(token);
     const now: number = Date.now();
     const isOwner: SQL = eq(users.id, sessions.user_id);
     const conditions: SQL[] = [
@@ -49,31 +50,15 @@ export class AuthModel {
 
     if (!row) return undefined;
 
-    const actor: Actor = this.toActor(row);
+    const actor: Actor = toActor(row);
 
     return actor;
   }
 
   async deleteSession(token: string): Promise<void> {
-    const id: string = this.hash(token);
+    const id: string = hashSecret(token);
     const where: SQL = eq(sessions.id, id);
 
     await this.db.delete(sessions).where(where);
-  }
-
-  private toActor({ name, nickname, ...row }: ActorRow): Actor {
-    const actor: Actor = actorSchema.parse({
-      ...row,
-      ...(name && { name }),
-      ...(nickname && { nickname }),
-    });
-
-    return actor;
-  }
-
-  private hash(token: string): string {
-    const hash: string = createHash(Auth.HASH_ALGORITHM).update(token).digest(Auth.HASH_ENCODING);
-
-    return hash;
   }
 }

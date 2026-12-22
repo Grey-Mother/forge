@@ -1,0 +1,175 @@
+import { ticketSchema, gateSchema, TICKET_KEY, Ticket, Gate } from '../tickets/tickets.types';
+import { GateDecisionInput, TicketView, BoardView } from './mcp.types';
+import { Headers, Common, Mcp } from '../../helpers/constants';
+import { ShownPage, ShownRun, Caller } from './mcp.types';
+import { withoutImages, plain } from './mcp.drawing';
+import { ForgeRefusal } from '../../helpers/errors';
+import { env } from '../../helpers/env';
+import * as Shown from './mcp.types';
+import { z } from 'zod';
+
+const identified = z.object({ id: z.string() });
+const readable = z.object({ content: z.string() });
+const listed = z.object({ data: z.array(identified) });
+const refusal = z.object({ description: z.string() });
+
+type BoardAnswers = [ShownPage, ShownPage, ShownPage, ShownPage, ShownPage, unknown];
+
+// NOTE: forge's own API over loopback, with the caller's token, so every rule, role and log line of it applies
+export class ForgeClient {
+  constructor(readonly caller: Caller) {}
+
+  async request(method: string, path: string, body?: object): Promise<unknown> {
+    const { url, headers }: Caller = this.caller;
+    const response: Response = await fetch(`${url}${path}`, {
+      method,
+      headers: { ...headers, [Headers.CONTENT_TYPE]: Common.JSON_TYPE },
+      ...(body && { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(env.HTTP_TIMEOUT),
+    });
+
+    const answer: unknown = await response.json();
+
+    if (response.ok) return answer;
+
+    const { data } = refusal.safeParse(answer);
+
+    throw new ForgeRefusal(data?.description ?? response.statusText);
+  }
+
+  // NOTE: people say GM-123, the API's paths take the ID
+  async toTicketId(ticket: string): Promise<string> {
+    const name: string = ticket.trim();
+    const key: string = name.toUpperCase();
+
+    if (z.uuid().safeParse(name).success) return name;
+
+    if (!TICKET_KEY.test(key)) throw new ForgeRefusal(`'${name}' is not a ticket's key or ID`);
+
+    const answer: unknown = await this.request('GET', `/v1/tickets?key=${key}`);
+    const [found]: { id: string }[] = listed.parse(answer).data;
+
+    if (!found) throw new ForgeRefusal(`Ticket '${key}' does not exist`);
+
+    return found.id;
+  }
+
+  async getTicket(ticket: string): Promise<Ticket> {
+    const id: string = await this.toTicketId(ticket);
+    const answer: unknown = await this.request('GET', `/v1/tickets/${id}`);
+    const found: Ticket = ticketSchema.parse(answer);
+
+    return found;
+  }
+
+  // NOTE: the last one attached, as the build follows that one, whichever was created last
+  async getPlan(name: string): Promise<string> {
+    const { key, artifacts }: Ticket = await this.getTicket(name);
+    const plan: Ticket['artifacts'][number] | undefined = artifacts.findLast(
+      ({ type }) => type === 'plan',
+    );
+
+    if (!plan) throw new ForgeRefusal(`Ticket '${key}' has no plan yet`);
+
+    const answer: unknown = await this.request('GET', `/v1/artifacts/${plan.id}`);
+    const { content }: { content: string } = readable.parse(answer);
+    const text: string = `**Plan of ${key} · ${plain(plan.name)}**\n\n${withoutImages(content)}`;
+
+    return text;
+  }
+
+  async viewTicket(name: string): Promise<TicketView> {
+    const ticket: Ticket = await this.getTicket(name);
+    // NOTE: stations are in the order they ran, so the last of each name is the latest
+    const latest: string[] = [
+      ...new Map(ticket.stations.map((run) => [run.name, run.id])).values(),
+    ];
+    const [pipeline, ...runs]: unknown[] = await Promise.all([
+      this.request('GET', '/v1/pipeline'),
+      ...latest.map((id) => this.request('GET', `/v1/tickets/${ticket.id}/runs/${id}`)),
+    ]);
+
+    const shown: ShownRun[] = runs.map((run) => Shown.shownRunSchema.parse(run));
+    const view: TicketView = {
+      ticket,
+      runs: shown,
+      pipeline: Shown.shownPipelineSchema.parse(pipeline),
+      ...(env.PUBLIC_URL && { url: `${env.PUBLIC_URL}/tickets/${ticket.id}` }),
+      now: Date.now(),
+    };
+
+    return view;
+  }
+
+  async viewBoard(): Promise<BoardView> {
+    const all: number = Common.MAX_PAGE_SIZE;
+    const [waiting, working, backlog, done, failed, budget]: BoardAnswers = await Promise.all([
+      this.getPage(`status=waiting&sort=modified&limit=${all}`),
+      this.getPage(`status=in_progress&sort=-modified&limit=${all}`),
+      this.getPage(`status=ready&sort=rank&limit=${Mcp.BOARD_ROWS}`),
+      this.getPage(`status=done&sort=-modified&limit=${Mcp.BOARD_ROWS}`),
+      this.getPage(`status=failed&sort=-modified&limit=${Mcp.BOARD_ROWS}`),
+      this.request('GET', '/v1/budget'),
+    ]);
+
+    const view: BoardView = {
+      waiting,
+      working,
+      backlog,
+      done,
+      failed,
+      budget: Shown.shownBudgetSchema.parse(budget),
+      now: Date.now(),
+    };
+
+    return view;
+  }
+
+  // NOTE: checked against the gate itself, so a decision meant for a plan can never merge code
+  async decideGate(input: GateDecisionInput): Promise<void> {
+    const { gate_id, gate: kind, decision, comment }: GateDecisionInput = input;
+    const ticketId: string = await this.toTicketId(input.ticket);
+    const answer: unknown = await this.request('GET', `/v1/gates/${gate_id}`);
+    const gate: Gate = gateSchema.parse(answer);
+
+    if (gate.kind !== kind || gate.ticket_id !== ticketId)
+      throw new ForgeRefusal(`Gate '${gate_id}' is not the ${kind} gate of ${input.ticket}`);
+
+    await this.request('PATCH', `/v1/gates/${gate_id}`, {
+      status: decision,
+      ...(comment && { comment }),
+    });
+  }
+
+  // NOTE: an attach that is refused leaves the artifact, so its ID is in the message
+  async addArtifact(ticket: string, input: object): Promise<unknown> {
+    const ticketId: string = await this.toTicketId(ticket);
+
+    // NOTE: first, so an unknown ticket leaves no artifact behind
+    await this.request('GET', `/v1/tickets/${ticketId}`);
+
+    const created: unknown = await this.request('POST', '/v1/artifacts', input);
+    const { id }: { id: string } = identified.parse(created);
+
+    try {
+      const attached: unknown = await this.request('POST', `/v1/tickets/${ticketId}/artifacts`, {
+        id,
+      });
+
+      return attached;
+    } catch (err: unknown) {
+      if (!(err instanceof ForgeRefusal)) throw err;
+
+      throw new ForgeRefusal(
+        `Artifact '${id}' was saved but not attached: ${err.message}. Do not save it again: it can be attached in the UI`,
+      );
+    }
+  }
+
+  private async getPage(query: string): Promise<ShownPage> {
+    const answer: unknown = await this.request('GET', `/v1/tickets?${query}`);
+    const page: ShownPage = Shown.shownPageSchema.parse(answer);
+
+    return page;
+  }
+}

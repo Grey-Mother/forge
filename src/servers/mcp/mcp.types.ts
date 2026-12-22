@@ -1,0 +1,188 @@
+import { RUN_STATUSES, TICKET_TYPES, GATE_KINDS, STATIONS } from '../tickets/tickets.types';
+import { TICKET_PRIORITIES, TICKET_STATUSES, RISK_LEVELS } from '../tickets/tickets.types';
+import { ticketSummarySchema, GATE_STATUSES, Ticket } from '../tickets/tickets.types';
+import { PipelineGate, PipelineRisk } from '../pipeline/pipeline.types';
+import { ARTIFACT_TYPES } from '../artifacts/artifacts.types';
+import { RequestContext } from '../../middlewares/context';
+import { RunResource } from '../tickets/tickets.types';
+import { Common, Mcp } from '../../helpers/constants';
+import { GateKind } from '../tickets/tickets.types';
+import { Budget } from '../budget/budget.types';
+import { z } from 'zod';
+
+// NOTE: these describe the inputs to the model; the API behind each tool is what validates them
+const ticket = z.string().describe('The ticket: its key, such as GM-123, or its ID');
+
+const risk = z
+  .object({ level: z.enum(RISK_LEVELS).exclude(['R0']), reason: z.string().optional() })
+  .describe(
+    'How risky the change is, R1 lowest to R3 highest. Lowering it needs a reason. R0, which has no gates, is set in the UI.',
+  );
+
+const fields = {
+  title: z.string().describe('Up to 300 characters'),
+  description: z.string().describe('Markdown: what to change and why'),
+  dod: z
+    .array(z.string())
+    .min(1)
+    .describe('Definition of done: one item per entry, each checkable as pass or fail'),
+  type: z.enum(TICKET_TYPES).optional(),
+  priority: z.enum(TICKET_PRIORITIES).optional(),
+  risk: risk.optional(),
+  repositories: z
+    .array(z.string())
+    .optional()
+    .describe('owner/name on GitHub. May be left out: the plan names them.'),
+  tags: z.array(z.string()).optional(),
+};
+
+export const listTicketsInput = z.object({
+  status: z
+    .enum(TICKET_STATUSES)
+    .optional()
+    .describe('ready is the backlog; waiting means a person must decide its gate'),
+  station: z.enum(STATIONS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+  tag: z.string().optional(),
+  user_id: z.string().optional().describe('The email of who created the ticket'),
+  sort: z.enum(['-created', 'created', '-modified', 'modified', 'rank']).optional(),
+  page: z.number().int().min(1).optional(),
+  limit: z.number().int().min(1).max(Common.MAX_PAGE_SIZE).default(Mcp.LIST_LIMIT),
+});
+
+export const ticketInput = z.object({ ticket });
+
+export const runInput = z.object({
+  ticket,
+  run_id: z.uuid().describe("The ID of one of the ticket's `stations`, from get_ticket"),
+});
+
+export const artifactInput = z.object({
+  artifact_id: z.uuid().describe("The ID of one of the ticket's `artifacts`, from get_ticket"),
+});
+
+export const createTicketInput = z.object(fields);
+
+export const updateTicketInput = z.object(fields).partial().extend({ ticket });
+
+export const addArtifactInput = z.object({
+  ticket,
+  type: z.enum(ARTIFACT_TYPES),
+  name: z.string().describe('Up to 300 characters'),
+  content: z.string().describe("Markdown, up to 1 MB. A link's content is its URL."),
+});
+
+export const listArtifactsInput = z.object({
+  type: z.enum(ARTIFACT_TYPES).optional(),
+  user_id: z.string().optional().describe('The email of who created it'),
+  sort: z.enum(['-created', 'created', '-modified', 'modified']).optional(),
+  page: z.number().int().min(1).optional(),
+  limit: z.number().int().min(1).max(Common.MAX_PAGE_SIZE).default(Mcp.LIST_LIMIT),
+});
+
+// NOTE: the kind and the ticket are what the person reads when asked to allow the call; the ID alone says nothing
+export const decideGateInput = z.object({
+  ticket,
+  gate: z.enum(GATE_KINDS).describe('Which gate it is, as show_ticket names it'),
+  gate_id: z.uuid().describe('The ID of the open gate, from show_ticket'),
+  decision: z.enum(GATE_STATUSES).exclude(['open']),
+  comment: z
+    .string()
+    .optional()
+    .describe('Why. With changes_requested, what the agents should change: they read it.'),
+});
+
+export type GateDecisionInput = z.infer<typeof decideGateInput>;
+
+export const statusInput = z.object({
+  ticket: z.string().optional().describe('A ticket such as GM-123; the whole board without one'),
+});
+
+// NOTE: what the drawings read of a run, of the pipeline, of a page of tickets and of the budget
+export const shownRunSchema = z.object({
+  name: z.enum(STATIONS),
+  status: z.enum(RUN_STATUSES),
+  started: z.string().optional(),
+  finished: z.string().optional(),
+  error: z.string().optional(),
+}) satisfies z.ZodType<Pick<RunResource, 'name' | 'status' | 'started' | 'finished' | 'error'>>;
+
+export const shownPipelineSchema = z.object({
+  gates: z.array(
+    z.object({ name: z.string(), title: z.string() }) satisfies z.ZodType<
+      Pick<PipelineGate, 'name' | 'title'>
+    >,
+  ),
+  risks: z.record(
+    z.enum(RISK_LEVELS),
+    z.object({ gates: z.array(z.string()) }) satisfies z.ZodType<PipelineRisk>,
+  ),
+});
+
+export const shownPageSchema = z.object({
+  metadata: z.object({ total: z.number() }),
+  data: z.array(ticketSummarySchema),
+});
+
+export const shownBudgetSchema = z.object({
+  month: z.string(),
+  spent_usd: z.number(),
+  monthly_usd: z.number().optional(),
+}) satisfies z.ZodType<Pick<Budget, 'month' | 'spent_usd' | 'monthly_usd'>>;
+
+export type ShownRun = z.infer<typeof shownRunSchema>;
+export type ShownPage = z.infer<typeof shownPageSchema>;
+
+// NOTE: runs has the latest of each station. The pipeline is today's: the ticket's own copy is not in the API,
+// so a gate that was added to or taken from its risk since is drawn as it is now
+export interface TicketView {
+  ticket: Ticket;
+  runs: ShownRun[];
+  pipeline: z.infer<typeof shownPipelineSchema>;
+  url?: string;
+  now: number;
+}
+
+export interface BoardView {
+  waiting: ShownPage;
+  working: ShownPage;
+  backlog: ShownPage;
+  done: ShownPage;
+  failed: ShownPage;
+  budget: z.infer<typeof shownBudgetSchema>;
+  now: number;
+}
+
+// NOTE: what is drawn, twice from the same data: as Markdown for the reply, and by views/card.html in clients that show cards
+export type State = 'passed' | 'working' | 'gate' | 'stuck' | 'ended' | 'ahead';
+
+export interface TicketCard {
+  key: string;
+  title: string;
+  facts: string[];
+  steps: { state: State; label: string; notes: string[]; details: string[] }[];
+  gate?: GateKind;
+  next: string;
+  url?: string;
+}
+
+export interface BoardRow {
+  key: string;
+  title: string;
+  at: string;
+  risk: string;
+  age: string;
+}
+
+export interface BoardCard {
+  facts: string[];
+  groups: { title: string; state: State; rows: BoardRow[] }[];
+}
+
+// NOTE: who calls a tool, as the requests to forge's API carry it
+export interface Caller {
+  url: string;
+  headers: Record<string, string>;
+  // NOTE: for the logs
+  context: RequestContext;
+}

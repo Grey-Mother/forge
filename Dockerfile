@@ -27,6 +27,8 @@ COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/package*.json ./
 COPY --from=builder --chown=node:node /app/src/docs/swagger.yaml ./dist/docs/swagger.yaml
+COPY --from=builder --chown=node:node /app/src/servers/mcp/skills ./dist/servers/mcp/skills
+COPY --from=builder --chown=node:node /app/src/servers/mcp/views ./dist/servers/mcp/views
 COPY --from=builder --chown=node:node /app/src/integrations/postgres/migrations ./dist/integrations/postgres/migrations
 
 # Switch to the non-root user that ships with the official node image

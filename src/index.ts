@@ -5,10 +5,12 @@ import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { BudgetService } from './servers/budget/budget.service';
+import { TokensService } from './servers/tokens/tokens.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { OidcClient } from './integrations/oidc/oidc.client';
 import { Pipeline } from './servers/pipeline/pipeline.types';
 import { BudgetModel } from './servers/budget/budget.model';
+import { TokensModel } from './servers/tokens/tokens.model';
 import { AuthService } from './servers/auth/auth.service';
 import { UsersModel } from './servers/users/users.model';
 import { Postgres, Pg } from './integrations/postgres';
@@ -29,6 +31,7 @@ interface Wired {
   budgetService: BudgetService;
   usersModel: UsersModel;
   authService: AuthService;
+  tokensService: TokensService;
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
@@ -41,7 +44,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 
   const wired: Wired = wire(pg, producer, pipeline);
   const { ticketsModel, artifactsModel, ticketsService, budgetService }: Wired = wired;
-  const { usersModel, authService }: Wired = wired;
+  const { usersModel, authService, tokensService }: Wired = wired;
   const app: Koa = await createApplication(
     ticketsModel,
     ticketsService,
@@ -50,6 +53,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     budgetService,
     usersModel,
     authService,
+    tokensService,
   );
 
   const server: Server = serve(app.callback());
@@ -88,6 +92,8 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const authModel: AuthModel = new AuthModel(pg);
   const oidc: OidcClient = new OidcClient();
   const authService: AuthService = new AuthService(authModel, usersModel, oidc);
+  const tokensModel: TokensModel = new TokensModel(pg);
+  const tokensService: TokensService = new TokensService(tokensModel);
 
   const wired: Wired = {
     ticketsModel,
@@ -96,6 +102,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     budgetService,
     usersModel,
     authService,
+    tokensService,
   };
 
   return wired;
