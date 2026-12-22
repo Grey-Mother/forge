@@ -7,7 +7,7 @@ import {
 } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
-import { ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { ForbiddenError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Database } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
@@ -54,7 +54,8 @@ describe('When creating an artifact', function () {
 
 describe('When updating an artifact', function () {
   const update: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { update } as unknown as ArtifactsModel;
+  const findUngatedRisk: Mock = vi.fn();
+  const artifactsModel: ArtifactsModel = { update, findUngatedRisk } as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let input: UpdateArtifactInput;
   let artifactId: string;
@@ -65,7 +66,10 @@ describe('When updating an artifact', function () {
 
     artifactId = randomUUID();
     input = { content: `# Plan ${randomUUID()}` };
-    ctx = { params: { id: artifactId } } as unknown as Context;
+    ctx = {
+      params: { id: artifactId },
+      state: { user: { id: randomUUID(), email: 'maya@example.com', role: 'member' } },
+    } as unknown as Context;
   });
 
   it('should update the artifact of the id in the path', async function () {
@@ -87,6 +91,20 @@ describe('When updating an artifact', function () {
     const result: Promise<Artifact> = artifactsService.updateArtifact(ctx, input);
 
     await expect(result).rejects.toEqual(expected);
+  });
+
+  it("should refuse a member's change to an artifact of an R0 ticket, and change nothing", async function () {
+    const expected: ForbiddenError = new ForbiddenError(
+      'Your role, member, cannot change an artifact of a ticket with risk R0: nobody would approve the ticket before it merges',
+    );
+
+    findUngatedRisk.mockResolvedValue('R0');
+
+    const result: Promise<Artifact> = artifactsService.updateArtifact(ctx, input);
+
+    await expect(result).rejects.toEqual(expected);
+    expect(findUngatedRisk).toHaveBeenCalledWith(artifactId);
+    expect(update).not.toHaveBeenCalled();
   });
 });
 

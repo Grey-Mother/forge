@@ -77,6 +77,8 @@ describe('When booting the server', function () {
       expect.anything(),
       pipelineService,
       budgetService,
+      expect.anything(),
+      expect.anything(),
     );
     expect(register).toHaveBeenCalledWith(
       expect.objectContaining({ clients: [Pg, producer, orchestrator] }),

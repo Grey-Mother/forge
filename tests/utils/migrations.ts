@@ -122,6 +122,16 @@ export class ScratchDatabase {
     );
   }
 
+  async insertUser(email: string): Promise<void> {
+    const id: string = randomUUID();
+
+    await this.query(
+      `INSERT INTO users (id, email, role, status, created, modified)
+      VALUES ($1, $2, 'viewer', 'invited', 0, 0)`,
+      [id, email],
+    );
+  }
+
   // NOTE: a run as the migrations before runs store it, in the stations table
   async insertStation(station: SeededStation): Promise<void> {
     const { id, ticket_id, status, attempt, output, created, modified }: SeededStation = station;

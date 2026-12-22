@@ -191,8 +191,8 @@ describe('When getting the instructions of a run', function () {
   ];
 
   const comments: string = [
-    '- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
-    '- (no comment) (github:octocat, 2026-12-17T11:00:00.000Z)',
+    '- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
+    '- (no comment) (2026-12-17T11:00:00.000Z)',
   ].join('\n');
 
   // NOTE: a plan the ticket has attached, which {plan} reads
@@ -464,7 +464,7 @@ describe('When getting the instructions of a run', function () {
     });
 
     expect(instructions.task).toBe(
-      'Plan GM-042: # New\n\nEarlier:\n# New\n- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
+      'Plan GM-042: # New\n\nEarlier:\n# New\n- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
     );
     expect(artifactsModel.getById).toHaveBeenCalledExactlyOnceWith(latest.id);
   });
@@ -585,7 +585,7 @@ describe('When getting the instructions of a run', function () {
         'Not {key}, {worker} or {station}.',
         '',
         'Asked on GM-042:',
-        '- Use {title} of {key}, not {comments}. (dana, 2026-12-16T09:30:00.000Z)',
+        '- Use {title} of {key}, not {comments}. (2026-12-16T09:30:00.000Z)',
       ].join('\n'),
     );
   });
@@ -791,12 +791,12 @@ describe('When getting the instructions of a run', function () {
     {
       name: 'a comment of only whitespace as no comment',
       comment: ' \n\t ',
-      item: '- (no comment) (dana, 2026-12-16T09:30:00.000Z)',
+      item: '- (no comment) (2026-12-16T09:30:00.000Z)',
     },
     {
       name: 'a comment of several lines as one item, its later lines indented',
       comment: 'Split the migration:\n- first the column\n\n- then the backfill',
-      item: '- Split the migration:\n  - first the column\n  \n  - then the backfill (dana, 2026-12-16T09:30:00.000Z)',
+      item: '- Split the migration:\n  - first the column\n  \n  - then the backfill (2026-12-16T09:30:00.000Z)',
     },
   ])('should write $name', async function ({ comment, item }) {
     const run: StationRecord = buildRun({ name: 'build' });
@@ -1016,8 +1016,8 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
   ];
 
   const comments: string = [
-    '- Keep the flag in the admin panel. (dana, 2026-12-16T09:30:00.000Z)',
-    '- (no comment) (github:octocat, 2026-12-17T11:00:00.000Z)',
+    '- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
+    '- (no comment) (2026-12-17T11:00:00.000Z)',
   ].join('\n');
 
   let seed: Pipeline;
@@ -1464,8 +1464,12 @@ describe('When attaching an artifact to a ticket', function () {
 });
 
 describe('When removing an artifact from a ticket', function () {
+  const getByIdForUpdate: Mock = vi.fn();
   const detachArtifact: Mock = vi.fn();
-  const ticketsModel: TicketsModel = { detachArtifact } as unknown as TicketsModel;
+  const locked: object = { getByIdForUpdate, detachArtifact };
+  // NOTE: runs the work with the mocks, as the model bound to the transaction
+  const transaction: Mock = vi.fn();
+  const ticketsModel: TicketsModel = { transaction } as unknown as TicketsModel;
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
@@ -1484,7 +1488,16 @@ describe('When removing an artifact from a ticket', function () {
 
     ticketId = randomUUID();
     artifactId = randomUUID();
-    ctx = { params: { id: ticketId, artifact_id: artifactId } } as unknown as Context;
+    ctx = {
+      params: { id: ticketId, artifact_id: artifactId },
+      state: { user: { role: 'member' } },
+    } as unknown as Context;
+
+    transaction.mockImplementation((work: (model: TicketsModel) => unknown) =>
+      work(locked as TicketsModel),
+    );
+
+    getByIdForUpdate.mockResolvedValue(buildPipelineTicket({ id: ticketId }));
   });
 
   it('should delete the link of the ticket and the artifact in the path', async function () {
@@ -1493,6 +1506,7 @@ describe('When removing an artifact from a ticket', function () {
     const result: Promise<void> = ticketsService.detachArtifact(ctx);
 
     await expect(result).resolves.toBeUndefined();
+    expect(getByIdForUpdate).toHaveBeenCalledWith(ticketId, false);
     expect(detachArtifact).toHaveBeenCalledWith(ticketId, artifactId);
   });
 

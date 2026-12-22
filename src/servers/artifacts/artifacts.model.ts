@@ -9,13 +9,19 @@ import {
   ArtifactPage,
   Artifact,
 } from './artifacts.types';
+import {
+  ticketArtifacts,
+  artifacts,
+  tickets,
+} from '../../integrations/postgres/postgres.definitions';
 import { artifactSummaryColumns } from '../../integrations/postgres/postgres.definitions';
-import { artifacts } from '../../integrations/postgres/postgres.definitions';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { inArray, desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { toArtifactSummary, toArtifact } from '../../helpers/utils';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { Postgres } from '../../integrations/postgres';
+import { GATE_KINDS } from '../tickets/tickets.types';
+import { UNSET_RISK } from '../../helpers/constants';
 import { PgColumn } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'crypto';
 
@@ -52,6 +58,28 @@ export class ArtifactsModel {
     const artifact: Artifact = toArtifact(row);
 
     return artifact;
+  }
+
+  // NOTE: the risk of a ticket that has the artifact and whose risk opens no gate, as TicketsService.isUngated tells; undefined when none has it
+  async findUngatedRisk(artifactId: string): Promise<string | undefined> {
+    const level: SQL<string> = sql<string>`coalesce(${tickets.risk_level}, ${UNSET_RISK})`;
+    const gates: SQL = sql`${tickets.pipeline} -> 'risks' -> ${level} -> 'gates'`;
+    const opened: SQL = sql`${sql.param([...GATE_KINDS])}::text[]`;
+    const where: SQL | undefined = and(
+      eq(ticketArtifacts.artifact_id, artifactId),
+      sql`not ${gates} ?| ${opened}`,
+    );
+
+    const [row]: { level: string }[] = await this.db
+      .select({ level })
+      .from(ticketArtifacts)
+      .innerJoin(tickets, eq(tickets.id, ticketArtifacts.ticket_id))
+      .where(where)
+      .limit(1);
+
+    const ungated: string | undefined = row?.level;
+
+    return ungated;
   }
 
   async getById(artifactId: string): Promise<Artifact | undefined> {

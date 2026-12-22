@@ -15,13 +15,32 @@ info:
     opens. Forge loads it from one file at startup and never changes it. A ticket keeps the pipeline
     it was created under.
 
-    Every ticket, pipeline, gate, artifact and budget request needs an `X-Request-Id` header, which is used to follow
-    the request in the logs. Ticket, pipeline and artifact requests and a gate decision also need `X-User-Id`,
-    the user who makes the request: any non-empty string; an agent sends `*`. Submitting a ticket works without it. Reading a gate needs no
-    `X-User-Id`. The agent pod's run routes (`/v1/tickets/{id}/runs/...`) need `X-Request-Id` too,
-    and take no `X-User-Id`. The budget (`/v1/budget`), which the runner controller reads, takes no
-    `X-User-Id` either. The GitHub hook uses `X-GitHub-Delivery` as its request id and is
-    checked by its signature.
+    People sign in with their work account (`GET /v1/auth/login`), and only those an admin invited
+    get in. Every request for a ticket, gate, artifact, the pipeline or a person needs the session
+    cookie this sets, else it is 401. What a person can do depends on their role, else it is 403:
+
+    - viewer: read everything.
+    - member: also create, edit, reorder, start and cancel tickets, and add, edit, attach and detach
+      artifacts.
+    - approver: also decide gates, set a risk whose tickets open no gate (R0), and change what such a
+      ticket asks for, the artifacts attached to it and their content included.
+    - admin: also delete tickets and artifacts, and invite people, change their role and remove them.
+
+    A signed-in person's change, except signing out, must come from a page of `PUBLIC_URL` (its
+    `Origin`), else it is 403. The callers below that have no session send no `Origin`.
+
+    Three callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
+    (`/v1/tickets/{id}/runs/...`) take none. `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
+    `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
+    `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
+    network policy limits who reaches these, so a proxy for browsers must not pass them on.
+    The GitHub hook uses `X-GitHub-Delivery` as its request id and is checked by its signature.
+
+    Every request except the health check, the sign-in redirects and the hook needs an `X-Request-Id`
+    header, which is used to follow the request in the logs.
+
+    With `AUTH_DISABLED=true`, for local development only, there is no sign-in: every request acts
+    as an admin, named by `X-User-Id`, or `anonymous` without it.
 
     A field with no value is left out of a response, never sent as `null`.
 servers:
@@ -53,8 +72,8 @@ paths:
         Tickets that match every filter sent, sorted and paged. Each filter takes one value. Tickets
         come without their `stations` and `artifacts`; get a ticket by ID for those.
 
-        `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
-        query parameter for that. `metadata.total` is the number of matching tickets over all pages.
+        The signed-in person does not filter the list; use the `user_id` query parameter for that.
+        `metadata.total` is the number of matching tickets over all pages.
 
         Example: `GET /v1/tickets?status=in_progress&tag=cleanup&sort=-modified&page=1&limit=25`
       tags:
@@ -152,6 +171,8 @@ paths:
                     modified: '2026-12-08T10:15:00.000Z'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -166,12 +187,13 @@ paths:
         answers 201: the run stays requested until the timeout sweep fails and retries it. With
         `status` ready the ticket is saved to the backlog instead: ready at intake, with no run and
         nothing published, until `PATCH /v1/tickets/{id}` with `status` in_progress starts it. A
-        `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH.
+        `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH. A `risk`
+        whose tickets open no gate needs an approver, else 403; so does leaving it out, when R3 opens none.
       tags:
         - Tickets
       parameters:
         - $ref: '#/components/parameters/RequestId'
-        - $ref: '#/components/parameters/OptionalUserId'
+        - $ref: '#/components/parameters/UserId'
       requestBody:
         required: true
         content:
@@ -187,6 +209,10 @@ paths:
                 $ref: '#/components/schemas/Ticket'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -210,6 +236,8 @@ paths:
                 $ref: '#/components/schemas/Ticket'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -220,7 +248,10 @@ paths:
       summary: Edit, start or cancel a ticket
       description: |
         Changes the fields sent and leaves the rest, in one transaction under the ticket's lock.
-        `X-User-Id` is the user who makes the change.
+        A `risk` whose tickets open no gate needs an approver, and so does a change to its
+        `reason`: 403 for a member, and nothing changes.
+        So does a change to the `title`, `description`, `repositories`, `dod` or `tags` of a ticket
+        that has such a risk and keeps it.
 
         - Fields: `title`, `description`, `dod`, `repositories`, `tags`, `priority`, `type`, `risk`
           and `rank`. A run already going is not restarted; the next `GET .../instructions` reads the
@@ -233,7 +264,7 @@ paths:
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
           with one requested run, as after `POST /v1/tickets`.
         - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
-          as rejected, decided by `X-User-Id`; the open run ends as failed with reason `cancelled`,
+          as rejected, decided by the signed-in person; the open run ends as failed with reason `cancelled`,
           so a late report from its pod changes nothing; after the commit forge closes the
           unmerged pull requests of the latest build run, best effort: only those still open, not
           from a fork and opened by the App. If a build the cancel ended
@@ -267,6 +298,10 @@ paths:
           $ref: '#/components/responses/UpdatedTicket'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -300,6 +335,10 @@ paths:
           description: Deleted ticket
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -311,12 +350,13 @@ paths:
       summary: Attach an artifact to a ticket
       description: |
         Links an existing artifact to the ticket. One artifact can be on many tickets, and a ticket
-        has at most 20 artifacts. `X-User-Id` is saved as the user who attached it.
+        has at most 20 artifacts. The signed-in person is saved as who attached it.
 
         Idempotent: when the ticket already has the artifact, it is returned with `200` and nothing
         changes. A new link on a ticket that has 20 artifacts is a `409` and nothing is saved. The
-        ticket's status is not checked. 503 when the ticket stays locked or the database is too
-        slow; the request can be sent again.
+        ticket's status is not checked. On a ticket whose risk opens no gate (R0) only an approver or
+        an admin can attach, else it is a `403`: nobody would approve the ticket before it merges.
+        503 when the ticket stays locked or the database is too slow; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -336,6 +376,10 @@ paths:
           $ref: '#/components/responses/AttachedArtifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -351,7 +395,9 @@ paths:
       summary: Remove an artifact from a ticket
       description: >-
         Deletes the link only. The artifact is kept, and so are its links to other tickets. 404 when
-        the ticket does not exist or does not have the artifact.
+        the ticket does not exist or does not have the artifact. On a ticket whose risk opens no gate
+        (R0) only an approver or an admin can do this, else it is a 403. 503 when the ticket stays
+        locked or the database is too slow; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -364,6 +410,10 @@ paths:
           $ref: '#/components/responses/NoContent'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -427,6 +477,8 @@ paths:
           $ref: '#/components/responses/Run'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -538,6 +590,8 @@ paths:
           $ref: '#/components/responses/Pipeline'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -552,8 +606,8 @@ paths:
         has reached it; the runner controller then waits before it starts more runs, and the run
         timeout sweep does not fail runs still `requested`. The limit is soft: a run's cost is
         known only once it ends, so runs already going can take the spend past it. A limit that is
-        not set is left out, with `remaining_usd`. Called by the runner controller, so it takes no
-        `X-User-Id`.
+        not set is left out, with `remaining_usd`. Called by the runner controller, so it needs no
+        session and takes no `X-User-Id`.
       tags:
         - Budget
       parameters:
@@ -585,6 +639,8 @@ paths:
           $ref: '#/components/responses/Gate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -595,8 +651,7 @@ paths:
       summary: Decide a gate
       description: |
         Closes an open gate with a decision and moves its ticket on, in one transaction: the gate
-        closes with the move or not at all. `X-User-Id` is saved as `decided_by`, with `decided`.
-        Anyone who sends `X-User-Id` can decide a gate; there are no roles yet.
+        closes with the move or not at all. The signed-in person is saved as `decided_by`, with `decided`. Needs the role approver or admin.
 
         - `plan_approval` approved: build is requested. changes_requested: plan is requested again,
           and its `task` carries the decision, through `{comments}`; it does not count
@@ -630,6 +685,10 @@ paths:
           $ref: '#/components/responses/DecidedGate'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -696,8 +755,8 @@ paths:
         Artifacts that match every filter sent, sorted and paged. Each filter takes one value. An
         artifact is listed without its `content`, which can be large; `GET /v1/artifacts/{id}` has it.
 
-        `X-User-Id` is the user who makes the request and does not filter the list; use the `user_id`
-        query parameter for that. `metadata.total` is the number of matching artifacts over all pages.
+        The signed-in person does not filter the list; use the `user_id` query parameter for that.
+        `metadata.total` is the number of matching artifacts over all pages.
 
         Example: `GET /v1/artifacts?type=plan&sort=-modified&page=1&limit=25`
       tags:
@@ -732,6 +791,8 @@ paths:
           $ref: '#/components/responses/ArtifactList'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -759,6 +820,10 @@ paths:
           $ref: '#/components/responses/CreatedArtifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -778,6 +843,8 @@ paths:
           $ref: '#/components/responses/Artifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -788,8 +855,9 @@ paths:
       summary: Update an artifact
       description: >-
         Changes the artifact's `name`, its `content`, or both; at least one is sent. `type` cannot
-        change: a body with it is a 400. For an agent that changes what it wrote. The answer is the
-        artifact, with its content, and its `modified` set to now.
+        change: a body with it is a 400. The answer is the artifact, with its content, and its
+        `modified` set to now. A member's change to an artifact that a ticket whose risk opens no gate
+        (R0) has is a 403: that ticket's agents read it, and nobody approves the ticket.
       tags:
         - Artifacts
       parameters:
@@ -807,6 +875,10 @@ paths:
           $ref: '#/components/responses/Artifact'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -829,6 +901,10 @@ paths:
           $ref: '#/components/responses/NoContent'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -837,6 +913,244 @@ paths:
           $ref: '#/components/responses/InternalServerError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/auth/login:
+    get:
+      operationId: startLogin
+      summary: Start a sign-in
+      description: >-
+        A page to open, not to fetch: redirects to the sign-in provider and sets a short-lived cookie
+        that ties the answer to this browser. When the provider cannot be reached it redirects to
+        `PUBLIC_URL` with `?signin=failed`.
+      tags:
+        - Auth
+      responses:
+        '302':
+          $ref: '#/components/responses/Redirect'
+        '404':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/auth/callback:
+    get:
+      operationId: finishLogin
+      summary: Finish a sign-in
+      description: |
+        Where the provider sends the browser back. With sign-in on it always redirects to `PUBLIC_URL`:
+
+        - Signed in: with the session cookie, which lasts 24 hours.
+        - `?signin=no_access`: the person was not invited or was removed, or their email now belongs
+          to another account of the provider.
+        - `?signin=failed`: anything else, such as a cancelled or expired sign-in, or an email the
+          provider has not verified. They can try again.
+      tags:
+        - Auth
+      parameters:
+        - in: query
+          name: code
+          description: The provider's one-time code
+          schema:
+            type: string
+        - in: query
+          name: state
+          description: Must match the sign-in this browser started
+          schema:
+            type: string
+      responses:
+        '302':
+          $ref: '#/components/responses/Redirect'
+        '404':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/auth/session:
+    delete:
+      operationId: deleteSession
+      summary: Sign out
+      description: Ends this browser's session. Also 204 when there is none.
+      tags:
+        - Auth
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '204':
+          description: Signed out
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/me:
+    get:
+      operationId: getMe
+      summary: Get the signed-in person
+      description: Who is signed in, their role and what it lets them do besides reading.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The signed-in person
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    patch:
+      operationId: updateMe
+      summary: Change your nickname
+      description: >-
+        Everyone signed in, for themselves only. An empty nickname, or one of only spaces, takes it
+        away. 409 with `AUTH_DISABLED=true`, when nobody is signed in.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMe'
+      responses:
+        '200':
+          description: The signed-in person after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users:
+    get:
+      operationId: listUsers
+      summary: List people
+      description: Everyone who was invited, removed people included, by email.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of people
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      operationId: inviteUser
+      summary: Invite a person
+      description: >-
+        Admins only. Lets the person with this email sign in, with this role. Forge sends no email:
+        tell them to open `PUBLIC_URL`. The email is saved in lower case. 409 when it was invited
+        before, also when the person was removed since; restore them with
+        `PATCH /v1/users/{id}`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUser'
+      responses:
+        '201':
+          description: The invited person
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/EmailTaken'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/{id}:
+    patch:
+      operationId: updateUser
+      summary: Change a person's role, remove or restore them
+      description: |
+        Admins only. Counts from the person's next request.
+
+        - `status` disabled removes them: they are signed out everywhere and cannot sign in again.
+        - `status` active restores them: they are `invited` again until they sign in.
+
+        A `status` ends the person's sessions also when it is the one they have: send only `role` to
+        change the role of someone who should stay signed in.
+
+        Nobody can change their own access, or that of an admin of forge's `ADMIN_EMAILS` setting
+        while they are in it: both are 409.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The person's ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUser'
+      responses:
+        '200':
+          description: The person after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AccessFixed'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
 components:
   parameters:
@@ -852,22 +1166,15 @@ components:
     UserId:
       in: header
       name: X-User-Id
-      required: true
-      schema:
-        type: string
-        minLength: 1
-        maxLength: 200
-      description: The user who makes the request
-
-    OptionalUserId:
-      in: header
-      name: X-User-Id
       required: false
       schema:
         type: string
         minLength: 1
         maxLength: 200
-      description: The user who makes the request; without it the ticket's `user_id` is `anonymous`
+      description: >-
+        Not for people: forge replaces it with the email of the signed-in person. `*` lets an agent
+        read a ticket, and create and read an artifact, without a session. With `AUTH_DISABLED=true`
+        it names who makes the request, `anonymous` when it is not sent.
 
     GitHubDelivery:
       in: header
@@ -961,6 +1268,44 @@ components:
         default: 25
 
   responses:
+    Redirect:
+      description: To the sign-in provider, or to `PUBLIC_URL`, as the operation says
+
+    SignInOff:
+      description: There is no sign-in, as `AUTH_DISABLED` is `true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    EmailTaken:
+      description: The email was already invited
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    AccessFixed:
+      description: It is your own access, or that of an admin of `ADMIN_EMAILS`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    SignInNeeded:
+      description: No session, or it ended
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Forbidden:
+      description: The person's role does not allow this, or the request did not come from `PUBLIC_URL`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
     BadRequest:
       description: Bad Request
       content:
@@ -1122,8 +1467,8 @@ components:
                   Grey-Mother/checkout
 
                   ## Changes requested at code review
-                  - Split the migration into two steps (4b1f6f0e-9d0c-4c57-8a35-7a1c6f3f2b10, 2026-12-16T09:30:00.000Z)
-                  - (no comment) (4b1f6f0e-9d0c-4c57-8a35-7a1c6f3f2b10, 2026-12-17T11:00:00.000Z)
+                  - Split the migration into two steps (2026-12-16T09:30:00.000Z)
+                  - (no comment) (2026-12-17T11:00:00.000Z)
 
                   Push your fixes to the ticket's existing pull requests. Open no new pull request.
                 system_prompt: |-
@@ -2052,6 +2397,157 @@ components:
             $ref: '#/components/schemas/ArtifactSummary'
       additionalProperties: false
 
+    Role:
+      type: string
+      description: What a person can do, each role more than the one before it
+      enum: [viewer, member, approver, admin]
+      example: member
+
+    User:
+      type: object
+      required:
+        - id
+        - email
+        - role
+        - status
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7c1e-2f5b-4a39-8f0e-6a0b8c1d9e42
+        email:
+          type: string
+          description: In lower case; the `user_id` of what the person does
+          example: maya@example.com
+        name:
+          type: string
+          description: From the sign-in provider. Left out until the first sign-in.
+          example: Maya Levi
+        nickname:
+          $ref: '#/components/schemas/Nickname'
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          type: string
+          description: >-
+            `invited` until the first sign-in, then `active`. `disabled` is a removed person.
+          enum: [invited, active, disabled]
+          example: active
+        invited_by:
+          type: string
+          description: The email of the admin who invited them. Left out for an admin of `ADMIN_EMAILS`.
+          example: noa@example.com
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+      additionalProperties: false
+
+    Me:
+      type: object
+      required:
+        - id
+        - email
+        - role
+        - permissions
+      properties:
+        id:
+          type: string
+          description: The person's ID. With `AUTH_DISABLED=true`, the same as `email`.
+          example: 5d0c7c1e-2f5b-4a39-8f0e-6a0b8c1d9e42
+        email:
+          type: string
+          description: The `user_id` of what the person does
+          example: maya@example.com
+        name:
+          type: string
+          example: Maya Levi
+        nickname:
+          $ref: '#/components/schemas/Nickname'
+        role:
+          $ref: '#/components/schemas/Role'
+        permissions:
+          type: array
+          description: What the role lets the person do besides reading
+          items:
+            type: string
+            enum:
+              - tickets:write
+              - tickets:delete
+              - gates:decide
+              - risks:ungate
+              - artifacts:write
+              - artifacts:delete
+              - users:manage
+          example: [tickets:write, artifacts:write]
+      additionalProperties: false
+
+    UserList:
+      type: object
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+      additionalProperties: false
+
+    CreateUser:
+      type: object
+      required:
+        - email
+        - role
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 100
+          example: maya@example.com
+        role:
+          $ref: '#/components/schemas/Role'
+      additionalProperties: false
+
+    Nickname:
+      type: string
+      description: >-
+        What the person wants to be called, for display only: two people can have the same one.
+        Left out when they set none. Refused: `@` and its look-alikes, so it cannot pass for an email; control
+        characters, line breaks and text direction overrides; and one of only invisible characters.
+      maxLength: 50
+      pattern: '^(?!\s*[\u00AD\u061C\u200B-\u200F\u2060\uFEFF][\s\u00AD\u061C\u200B-\u200F\u2060\uFEFF]*$)[^@\u0000-\u001F\u007F-\u009F\u2028-\u202E\u2066-\u2069]*$'
+      example: Maya
+
+    UpdateMe:
+      type: object
+      required:
+        - nickname
+      properties:
+        nickname:
+          $ref: '#/components/schemas/Nickname'
+      additionalProperties: false
+
+    UpdateUser:
+      type: object
+      minProperties: 1
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          type: string
+          enum: [active, disabled]
+          example: disabled
+      additionalProperties: false
+
     Pagination:
       type: object
       required:
@@ -2502,7 +2998,7 @@ components:
             over 200 KB and still answers. Once a person decided the station's gate
             changes_requested (plan_approval for plan; code_review for build and review), the entry's
             `changes` follows after a blank line, with `{comments}` filled: one `- ` item per such
-            decision, oldest first, as `- <comment> (<decided_by>, <decided>)`: `(no comment)` for a blank comment,
+            decision, oldest first, as `- <comment> (<decided>)`: `(no comment)` for a blank comment,
             and a comment's later lines indented by two spaces
           example: Promote GM-042.
         system_prompt:

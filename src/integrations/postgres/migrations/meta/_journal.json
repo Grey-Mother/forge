@@ -36,6 +36,20 @@
       "when": 1797529941978,
       "tag": "0004_artifacts_content",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797772076448,
+      "tag": "0005_users",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797934695983,
+      "tag": "0006_users_nickname",
+      "breakpoints": true
     }
   ]
 }

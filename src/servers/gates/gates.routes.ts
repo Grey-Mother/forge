@@ -3,6 +3,7 @@ import { TicketsModel } from '../tickets/tickets.model';
 import { validate } from '../../middlewares/swagger';
 import { GatesController } from './gates.controller';
 import GateById from '../../middlewares/gate-by-id';
+import { allow } from '../../middlewares/allow';
 import { Middleware, Context, Next } from 'koa';
 import Router from '@koa/router';
 
@@ -25,8 +26,13 @@ export function gatesRouter(
     gatesController.getGateById(ctx),
   );
 
-  router.patch('/:id', context, validate, gateById, (ctx: Context): Promise<void> =>
-    gatesController.decideGate(ctx),
+  router.patch(
+    '/:id',
+    context,
+    allow('gates:decide'),
+    validate,
+    gateById,
+    (ctx: Context): Promise<void> => gatesController.decideGate(ctx),
   );
 
   // NOTE: @koa/router's composed middleware type does not match koa's Middleware context

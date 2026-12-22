@@ -1,0 +1,131 @@
+import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput, UpdateMeInput } from './users.types';
+import { BadRequestError, ConflictError, NotFoundError } from '../../helpers/errors';
+import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
+import { UserList, UserPage, Actor, User, Me } from './users.types';
+import { isDisplayName, isSent } from '../../helpers/utils';
+import { Pagination } from '../../middlewares/paginate';
+import { logger } from '../../helpers/logger';
+import { UsersModel } from './users.model';
+import { env } from '../../helpers/env';
+import { Context } from 'koa';
+
+export class UsersService {
+  constructor(private readonly usersModel: UsersModel) {}
+
+  getMe(ctx: Context): Me {
+    const me: Me = this.toMe(ctx.state.user);
+
+    return me;
+  }
+
+  async updateMe(ctx: Context, { nickname }: UpdateMeInput): Promise<Me> {
+    if (env.AUTH_DISABLED)
+      throw new ConflictError('Sign-in is off: AUTH_DISABLED is true, so there is nobody to name');
+
+    if (isSent(nickname) && !isDisplayName(nickname))
+      throw new BadRequestError('A nickname needs visible characters, and no @ or line breaks');
+
+    const { id }: Actor = ctx.state.user;
+    const user: User | undefined = await this.usersModel.setNickname(id, nickname);
+
+    if (!user) throw this.notFound(id);
+
+    const me: Me = this.toMe(user);
+
+    return me;
+  }
+
+  async list(ctx: Context): Promise<UserList> {
+    const pagination: Pagination = ctx.state.pagination;
+    const { page, limit }: Pagination = pagination;
+    const { data, total }: UserPage = await this.usersModel.list(pagination);
+    const list: UserList = { metadata: { limit, page, total }, data };
+
+    return list;
+  }
+
+  async invite(ctx: Context, input: CreateUserInput): Promise<User> {
+    const user: User = await this.createInvited(ctx, input);
+
+    logger.info({ context: ctx.context, invited: user.id, role: user.role }, 'Invited a person');
+
+    return user;
+  }
+
+  async update(ctx: Context, input: UpdateUserInput): Promise<User> {
+    const userId: string = ctx.params.id;
+    const previous: User = await this.getById(userId);
+
+    this.checkChangeable(ctx.state.user, previous);
+
+    const user: User | undefined = await this.usersModel.update(userId, input);
+
+    if (!user) throw this.notFound(userId);
+
+    logger.info(
+      {
+        context: ctx.context,
+        changed: userId,
+        role_from: previous.role,
+        role_to: user.role,
+        status_from: previous.status,
+        status_to: user.status,
+      },
+      "Changed a person's access",
+    );
+
+    return user;
+  }
+
+  private toMe({ id, email, name, nickname, role }: Actor): Me {
+    const me: Me = {
+      id,
+      email,
+      ...(name && { name }),
+      ...(nickname && { nickname }),
+      role,
+      permissions: ROLE_PERMISSIONS[role],
+    };
+
+    return me;
+  }
+
+  private async createInvited(ctx: Context, input: CreateUserInput): Promise<User> {
+    try {
+      const { email }: Actor = ctx.state.user;
+      const user: User = await this.usersModel.invite(input, email);
+
+      return user;
+    } catch (err: unknown) {
+      const isTaken: boolean = isUniqueViolation(err);
+
+      if (isTaken) throw new ConflictError('A person with this email was already invited');
+
+      throw err;
+    }
+  }
+
+  private async getById(userId: string): Promise<User> {
+    const user: User | undefined = await this.usersModel.getById(userId);
+
+    if (!user) throw this.notFound(userId);
+
+    return user;
+  }
+
+  private notFound(userId: string): NotFoundError {
+    const error: NotFoundError = new NotFoundError(`User '${userId}' does not exist`);
+
+    return error;
+  }
+
+  // NOTE: so an admin cannot lock themselves out, and nobody lowers an admin the next sign-in would raise again
+  private checkChangeable(actor: Actor, { id, email }: User): void {
+    if (id === actor.id) throw new ConflictError('You cannot change your own access');
+
+    if (env.ADMIN_EMAILS.includes(email))
+      throw new ConflictError(
+        `'${email}' is an admin by ADMIN_EMAILS: take them off that list first, then change them here`,
+      );
+  }
+}

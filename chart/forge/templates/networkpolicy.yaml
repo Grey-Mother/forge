@@ -1,5 +1,5 @@
 {{- if .Values.networkPolicy.enabled }}
-{{- $peers := list .Values.networkPolicy.agents .Values.networkPolicy.ui }}
+{{- $peers := list .Values.networkPolicy.agents .Values.networkPolicy.controller .Values.networkPolicy.ui }}
 {{- if .Values.ingress.enabled }}
 {{- $controller := .Values.networkPolicy.ingressController }}
 {{- if not (or (include "forge.selectorSet" $controller.namespaceSelector) (include "forge.selectorSet" $controller.podSelector)) }}
@@ -22,7 +22,7 @@
 {{- end }}
 {{- end }}
 {{- if not (or $from .Values.networkPolicy.extraIngress) }}
-{{- fail "networkPolicy.enabled is true but no peer may reach Forge: set the selectors of networkPolicy.agents, networkPolicy.ui or networkPolicy.ingressController (with ingress.enabled), or add networkPolicy.extraIngress" }}
+{{- fail "networkPolicy.enabled is true but no peer may reach Forge: set the selectors of networkPolicy.agents, networkPolicy.controller, networkPolicy.ui or networkPolicy.ingressController (with ingress.enabled), or add networkPolicy.extraIngress" }}
 {{- end }}
 # Forge's pods: inbound traffic only on the API's port, and only from the peers in
 # networkPolicy. Outbound is not limited. Needs a CNI that enforces NetworkPolicy.
