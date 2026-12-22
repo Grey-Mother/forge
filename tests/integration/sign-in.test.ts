@@ -855,6 +855,53 @@ describe('Signing in and roles', function () {
       expect(answerOf(cleared)).toEqual({ status: HttpStatusCodes.OK, body: me });
     });
 
+    it('should take one of exactly 50 characters, and names with marks and joiners', async function () {
+      const { headers }: SignedIn = await forge.signInWith('member');
+      const nicknames: string[] = [
+        'x'.repeat(50),
+        "Zoë O'Neil-Łuk 2",
+        'می\u200Cخواهم',
+        '<b>Maya</b>',
+      ];
+
+      for (const nickname of nicknames) {
+        const { data }: AxiosResponse = await setNickname(nickname, headers);
+
+        expect(data.nickname).toBe(nickname);
+      }
+    });
+
+    it('should change nothing but the nickname, and only their own', async function () {
+      const { user, headers }: SignedIn = await forge.signInWith('member');
+      const other: SignedIn = await forge.signInWith('member');
+      const raised: AxiosResponse = await forge.client.patch(
+        'v1/users/me',
+        { nickname: 'Maya', role: 'admin' },
+        { headers },
+      );
+
+      await setNickname('Maya', headers);
+
+      const me: AxiosResponse = await forge.getMe(headers);
+      const them: AxiosResponse = await forge.getMe(other.headers);
+
+      expect(raised.status).toBe(HttpStatusCodes.BAD_REQUEST);
+      expect(me.data).toEqual(
+        expect.objectContaining({ id: user.id, role: 'member', nickname: 'Maya' }),
+      );
+      expect(them.data).not.toHaveProperty('nickname');
+    });
+
+    it('should keep the tickets they create under their email', async function () {
+      const { user, headers }: SignedIn = await forge.signInWith('member');
+
+      await setNickname('Maya', headers);
+
+      const created: AxiosResponse<Ticket> = await forge.createTicket(buildTicketInput(), headers);
+
+      expect(created.data.user_id).toBe(user.email);
+    });
+
     it('should forget it when the person is removed', async function () {
       const { user, headers }: SignedIn = await forge.signInWith('member');
 
@@ -869,7 +916,11 @@ describe('Signing in and roles', function () {
       { name: 'over 50 characters', nickname: 'x'.repeat(51) },
       { name: 'with a NUL', nickname: 'Ma\u0000ya' },
       { name: 'that turns the text around it', nickname: '\u202Eayam' },
+      { name: 'that is an email', nickname: 'noa@example.com' },
+      { name: 'over two lines', nickname: 'Maya\u2028Admin' },
+      { name: 'nobody can see', nickname: ' \u200B\u200D ' },
       { name: 'that is no text', nickname: 7 },
+      { name: 'that is missing', nickname: undefined },
     ])('should refuse one $name', async function ({ nickname }) {
       const { headers }: SignedIn = await forge.signInWith('member');
       const { status }: AxiosResponse = await setNickname(nickname, headers);
