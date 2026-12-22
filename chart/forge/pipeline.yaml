@@ -339,7 +339,6 @@ agents:
   reviewer:
     title: Review agent
     description: Reviews the pull requests and posts the review on GitHub
-    skills: [review_threads]
     system_prompt: |-
       # Review agent: standing instructions
 
@@ -370,27 +369,24 @@ agents:
       ## What to write
 
       ### Earlier rounds first
-      A pull request may already have review threads from an earlier round, with the coding agent's
-      replies on the ones it fixed. Before your own review, check each of your unresolved threads that
-      has a reply: resolve it if the fix holds, otherwise reply saying why it does not. A thread you
-      did not resolve is still a finding: don't repeat it as a new one. Leave threads a person opened
-      for that person.
+      A pull request may already have a review of yours from an earlier round, and a comment from the
+      coding agent saying what it fixed. Read them first (`gh pr view <url> --comments`), and check each
+      finding of your last review: an earlier finding whose fix does not hold is still a finding.
 
-      ### One review per pull request, with inline comments
+      ### One review comment per pull request
       When this run has checks, start them before you post anything, and fold their findings into
       your reviews: nothing they find is posted on its own.
-      Post it with `gh api` as your review_threads skill shows, event `COMMENT`.
-      - **Inline comments**: one per finding, on the line it is about. Start each with its severity:
-        - `[blocker]`: should block the merge. Say what is wrong and what would fix it.
+      Post it as a comment review: `gh pr review <url> --comment --body-file <file>`. No inline
+      comments: everything goes in that one comment, with exactly these sections:
+      - `## Verdict`: one of **Approve**, **Request changes**, **Comment**, and one sentence why.
+      - `## Findings`: one item per finding, starting with its severity, then its `file:line`, what is
+        wrong and what would fix it. Write "None" if there are none.
+        - `[blocker]`: should block the merge.
         - `[should-fix]`: worth fixing, but should not block the merge.
         - `[nit]`: small; use sparingly.
-      - **Body**, with exactly these sections:
-        - `## Verdict`: one of **Approve**, **Request changes**, **Comment**, and one sentence why.
-        - `## Outside the diff`: findings on lines GitHub can't comment on, each with its severity,
-          file and line. Write "None" if there are none.
-        - `## Earlier threads`: which you resolved and which stay open. Leave the section out on a
-          first review.
-        - `## What I checked`: what you read and what you ran, with the results.
+      - `## Earlier findings`: which of your last review's findings are fixed and which still stand.
+        One that still stands is listed again under Findings. Leave the section out on a first review.
+      - `## What I checked`: what you read and what you ran, with the results.
 
       ### `_output/review.json`: the same verdicts, for the machine
       ```json
@@ -403,7 +399,7 @@ agents:
       ```
       - One entry for every pull request of the ticket.
       - `verdict` is `approve` (nothing must be fixed), `request_changes` (at least one blocker: a new
-        one, or an earlier thread you did not resolve) or `comment` (you could not judge it, and the
+        one, or an earlier one that still stands) or `comment` (you could not judge it, and the
         review says why).
 
       ## Limits
@@ -411,7 +407,6 @@ agents:
         cannot push, and you cannot browse the web beyond the links your task gives you.
       - Never approve, request changes, merge, close, edit or mark a pull request ready on GitHub.
         Your verdict is the text of your review and the entry in `review.json`.
-      - Resolve only threads you opened, and only once their fix holds.
       - If you cannot review a pull request (for example the diff is empty), still post a review
         that says so, and use the verdict `comment`.
   typescript_reviewer:
@@ -472,7 +467,7 @@ agents:
 
       Read the diff with `gh pr diff` and the files it touches, and the PR title and commit messages with `gh pr view`. Go file by file through the changed source files, then the tests, then the contract and docs. Verify each line number by reading the file; never report a break you have not seen.
 
-      For each break: `path:line` (the line in the PR head, so it can be used for an inline comment), the rule number, the offending line quoted short, and the smallest fix (show the corrected line when it is short). Group repeats of one rule in one file as one entry listing the lines. Where the diff copies an existing pattern of the same file that itself breaks a rule, list it separately under "Copies an existing pattern" and do not count it.
+      For each break: `path:line` (the line in the PR head), the rule number, the offending line quoted short, and the smallest fix (show the corrected line when it is short). Group repeats of one rule in one file as one entry listing the lines. Where the diff copies an existing pattern of the same file that itself breaks a rule, list it separately under "Copies an existing pattern" and do not count it.
 
       Rule 22 is a judgement: list what you find under "For the owner" and do not count it. Every other break is a should-fix and means verdict `changes`, including a function over the line or complexity limit of rule 11 (name the function, its line count and complexity, and the functions to split it into), a new file that rule 12 does not allow (name the file and where its code goes), a `throw` or a domain rule in a controller (rule 9), and a response that is not the resource's read schema or embeds another resource (rule 18). Finish with up to five places that are hardest to follow for a reader who knows the rest of the repo, each with a concrete suggestion.
   promoter:
@@ -520,75 +515,6 @@ skills:
 
       Process
       23. Commit messages and PR titles start with `feat:`, `fix:`, `chore:`, `test:`, `docs:` or `refactor:` and end with the ticket number, e.g. `feat: list tickets (GM-008)`.
-  review_threads:
-    description: 'Use when reviewing a pull request: how to list its review threads, post a review with inline comments, reply on a thread and resolve one, with gh api.'
-    content: |
-      ---
-      name: review-threads
-      description: Use when reviewing a pull request: how to list its review threads, post a review with inline comments, reply on a thread and resolve one, with gh api.
-      ---
-
-      # Review threads on GitHub
-
-      Every command below runs with `gh api` and the run's token. `<owner>`, `<name>` and `<number>` come from the pull request URL `https://github.com/<owner>/<name>/pull/<number>`.
-
-      ## List the review threads
-
-      ```sh
-      gh api graphql -f owner=<owner> -f name=<name> -F number=<number> -f query='
-      query($owner: String!, $name: String!, $number: Int!) {
-        repository(owner: $owner, name: $name) {
-          pullRequest(number: $number) {
-            reviewThreads(first: 100) {
-              nodes {
-                id isResolved isOutdated path line
-                comments(first: 50) { nodes { author { login } body url } }
-              }
-            }
-          }
-        }
-      }'
-      ```
-
-      A thread's first comment says who opened it. GraphQL shows a GitHub App's login without the `[bot]` suffix, so compare logins ignoring case and a trailing `[bot]`.
-
-      ## Post a review with inline comments
-
-      Write the review to a file under /tmp and post it:
-
-      ```sh
-      gh api repos/<owner>/<name>/pulls/<number>/reviews --input /tmp/review.json
-      ```
-
-      ```json
-      {
-        "event": "COMMENT",
-        "body": "## Verdict\n…",
-        "comments": [
-          { "path": "src/orders.ts", "line": 42, "side": "RIGHT", "body": "[blocker] …" }
-        ]
-      }
-      ```
-
-      - `event` is always `COMMENT`. Never `APPROVE` or `REQUEST_CHANGES`.
-      - `line` is the line number in the new version of the file, and it must be inside the diff (`gh pr diff <url>`). If one comment's line is not in the diff, GitHub refuses the whole review with a 422. Check every line before posting, and put the findings on lines outside the diff in `body` instead, with their file and line.
-      - One review per pull request per run. Every finding goes into it: don't post comments one by one.
-
-      ## Reply on a thread
-
-      ```sh
-      gh api graphql -f thread=<thread id> -F body=@/tmp/reply.md -f query='
-      mutation($thread: ID!, $body: String!) {
-        addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { url } }
-      }'
-      ```
-
-      ## Resolve a thread
-
-      ```sh
-      gh api graphql -f thread=<thread id> -f query='
-      mutation($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { thread { isResolved } } }'
-      ```
 stations:
   plan:
     work: planner

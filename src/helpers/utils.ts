@@ -2,11 +2,12 @@ import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipel
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
+import { ROLE_PERMISSIONS, Permission, Actor } from '../servers/users/users.types';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
-import { Pipelines, Prompts, Common } from './constants';
+import { Pipelines, Prompts, Common, Names } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
 
@@ -19,6 +20,15 @@ export type Callback = (
   req: IncomingMessage | Http2ServerRequest,
   res: ServerResponse | Http2ServerResponse,
 ) => Promise<void>;
+
+// NOTE: a name people see in place of an email: it must not look like one, turn the text around it, or be blank
+export function isDisplayName(name: string): boolean {
+  const normalized: string = name.normalize('NFKC');
+  const visible: string = normalized.replace(Names.INVISIBLE, Common.EMPTY_STRING);
+  const isShowable: boolean = isSent(visible) && !Names.REFUSED.test(normalized);
+
+  return isShowable;
+}
 
 // NOTE: Postgres text and jsonb cannot hold U+0000, so it is dropped before a value is stored
 export function stripNul(text: string): string {
@@ -98,6 +108,19 @@ export function isSent(header: string): boolean {
   const isPresent: boolean = header !== Common.EMPTY_STRING;
 
   return isPresent;
+}
+
+export function isHttps(protocol: string): boolean {
+  const isSecure: boolean = protocol === Common.HTTPS_PROTOCOL;
+
+  return isSecure;
+}
+
+// NOTE: whether the role of the person who makes a request has the permission
+export function can({ role }: Actor, permission: Permission): boolean {
+  const isAllowed: boolean = ROLE_PERMISSIONS[role].includes(permission);
+
+  return isAllowed;
 }
 
 export function isEmpty(items: readonly unknown[]): boolean {
