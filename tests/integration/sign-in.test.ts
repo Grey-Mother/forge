@@ -11,6 +11,7 @@ import { AuthModel } from '../../src/servers/auth/auth.model';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
 import { FakePerson, OidcFake } from '../utils/oidc';
+import { ticketCap } from '../utils/pipeline';
 import Koa, { Middleware, Context, Next } from 'koa';
 import { logger } from '../../src/helpers/logger';
 import HttpStatusCodes from 'http-status-codes';
@@ -515,7 +516,12 @@ describe('Signing in and roles', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: expect.any(String), spent_usd: expect.any(Number), allowed: true },
+        body: {
+          month: expect.any(String),
+          spent_usd: expect.any(Number),
+          allowed: true,
+          ticket_cap_usd: ticketCap,
+        },
       });
     });
   });

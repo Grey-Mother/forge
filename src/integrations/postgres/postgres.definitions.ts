@@ -8,34 +8,43 @@ import { Database } from '../../helpers/constants';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id and pipeline_id until those tables exist
-export const tickets = pgTable('tickets', {
-  id: uuid('id').primaryKey(),
-  key: text('key').notNull().unique(),
-  title: text('title').notNull(),
-  description: text('description').notNull(),
-  type: text('type').notNull(),
-  status: text('status').notNull(),
-  origin: text('origin').notNull(),
-  risk_level: text('risk_level'),
-  risk_reason: text('risk_reason'),
-  repositories: text('repositories').array().notNull(),
-  tags: text('tags').array().notNull(),
-  priority: text('priority'),
-  dod: text('dod').array().notNull(),
-  project_id: uuid('project_id'),
-  pipeline_id: uuid('pipeline_id').notNull(),
-  user_id: text('user_id').notNull(),
-  station: text('station').notNull(),
-  auto_approve: boolean('auto_approve').notNull(),
-  // NOTE: the resolved pipeline the ticket was created under
-  pipeline: jsonb('pipeline').$type<Pipeline>().notNull(),
-  // NOTE: its place in its board column, lowest first; an insert without one, from an older pod, lands on top
-  rank: doublePrecision('rank')
-    .notNull()
-    .default(sql`-floor(extract(epoch from clock_timestamp()) * 1000)`),
-  created: bigint('created', { mode: 'number' }).notNull(),
-  modified: bigint('modified', { mode: 'number' }).notNull(),
-});
+export const tickets = pgTable(
+  'tickets',
+  {
+    id: uuid('id').primaryKey(),
+    key: text('key').notNull().unique(),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    type: text('type').notNull(),
+    status: text('status').notNull(),
+    origin: text('origin').notNull(),
+    risk_level: text('risk_level'),
+    risk_reason: text('risk_reason'),
+    repositories: text('repositories').array().notNull(),
+    tags: text('tags').array().notNull(),
+    priority: text('priority'),
+    dod: text('dod').array().notNull(),
+    project_id: uuid('project_id'),
+    pipeline_id: uuid('pipeline_id').notNull(),
+    user_id: text('user_id').notNull(),
+    station: text('station').notNull(),
+    auto_approve: boolean('auto_approve').notNull(),
+    // NOTE: the resolved pipeline the ticket was created under
+    pipeline: jsonb('pipeline').$type<Pipeline>().notNull(),
+    // NOTE: its place in its board column, lowest first; an insert without one, from an older pod, lands on top
+    rank: doublePrecision('rank')
+      .notNull()
+      .default(sql`-floor(extract(epoch from clock_timestamp()) * 1000)`),
+    // NOTE: set when a budget gate is approved; no run starts once the spend reaches it or BUDGET_TICKET_CAP_USD, the higher
+    cost_cap_usd: numeric('cost_cap_usd', { ...Database.COST_USD, mode: 'number' }),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    // NOTE: the database refuses a negative cap, whatever writes it
+    check('tickets_cost_cap_usd_check', sql`${table.cost_cap_usd} >= 0`),
+  ],
+);
 
 // NOTE: a failed insert still uses its number, so ticket keys can have gaps
 export const ticketsKeySeq = pgSequence('tickets_key_seq');

@@ -24,6 +24,11 @@ export const ticketInput: Types.CreateTicketInput = {
 // NOTE: the task every reported run copies into its output, as the agent does with its instructions'
 export const runTask: string = '# Remove the legacy checkout flag';
 
+// NOTE: the running forge's BUDGET_TICKET_CAP_USD (loadEnv.sh local), read from the same .env
+export const ticketCap: number = readTicketCap();
+// NOTE: what a run past the cap costs; the cap is checked after the fact, so one run goes over
+const overCapCost: number = ticketCap + 0.5;
+
 const results: Record<Types.AgentType, Record<string, unknown>> = {
   plan: { title: 'Remove the flag', repos: [], plan_md: '## Goal' },
   code: {
@@ -39,6 +44,17 @@ const results: Record<Types.AgentType, Record<string, unknown>> = {
   },
   review: { reviews: [{ repository: 'Grey-Mother/forge', number: 87, verdict: 'approve' }] },
 };
+
+// NOTE: fails at load, so a stale .env is named instead of every budget test failing on NaN
+function readTicketCap(): number {
+  const cap: number = Number(process.env.BUDGET_TICKET_CAP_USD);
+
+  if (!Number.isFinite(cap)) {
+    throw new Error('BUDGET_TICKET_CAP_USD is not a number in .env; rerun ./loadEnv.sh local');
+  }
+
+  return cap;
+}
 
 function isCreated(status: number): boolean {
   const created: boolean = status === HttpStatusCodes.CREATED;
@@ -265,6 +281,36 @@ export async function succeedWithCost(cost: number): Promise<Types.Ticket> {
   return waiting;
 }
 
+// NOTE: ends the ticket's open run as succeeded with a cost that takes the ticket past its cap
+export async function succeedOverCap(
+  ticket: Types.Ticket,
+  agentType: Types.AgentType,
+  result: Record<string, unknown> = results[agentType],
+): Promise<Types.Ticket> {
+  const next: Types.Ticket = await end(ticket, agentType, 'succeeded', result, {
+    cost: overCapCost,
+  });
+
+  return next;
+}
+
+// NOTE: an R1 ticket whose plan cost past its cap, waiting at a budget gate at build
+export async function atBudgetGate(): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const waiting: Types.Ticket = await succeedOverCap(created, 'plan');
+
+  return waiting;
+}
+
+// NOTE: an R1 ticket whose build opened these pull requests and cost past its cap, waiting at a budget gate at review
+export async function builtOverCap(pulls: PullRequestRef[]): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+  const waiting: Types.Ticket = await succeedOverCap(planned, 'code', codeResultOf(pulls));
+
+  return waiting;
+}
+
 // NOTE: an R2 ticket whose plan succeeded, waiting at its plan_approval gate
 export async function atPlanApproval(): Promise<Types.Ticket> {
   const created: Types.Ticket = await createTicket('R2');
@@ -328,6 +374,7 @@ export async function doneTicket(tags: string[] = []): Promise<Types.Ticket> {
 const gateTickets: Record<Types.GateKind, () => Promise<Types.Ticket>> = {
   plan_approval: atPlanApproval,
   code_review: () => atCodeReview(),
+  budget: atBudgetGate,
 };
 
 // NOTE: a ticket waiting at an open gate of this kind

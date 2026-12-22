@@ -250,10 +250,19 @@
               ...(gate === 'plan_approval'
                 ? [['Show the plan', `Show me the plan of ${key}`]]
                 : []),
-              gate === 'plan_approval'
-                ? ['Approve', `Approve the plan of ${key}`, 'main']
-                : ['Approve and merge', `Approve the code review of ${key} and merge it`, 'main'],
-              ['Ask for changes', `I want changes on ${key} before I approve it`],
+              {
+                plan_approval: ['Approve', `Approve the plan of ${key}`, 'main'],
+                code_review: [
+                  'Approve and merge',
+                  `Approve the code review of ${key} and merge it`,
+                  'main',
+                ],
+                budget: ['Approve more budget', `Approve more budget for ${key}`, 'main'],
+              }[gate],
+              // A budget gate holds a run that has not started: there is nothing to change.
+              ...(gate === 'budget'
+                ? []
+                : [['Ask for changes', `I want changes on ${key} before I approve it`]]),
               ['Reject', `Reject ${key}`],
             ]
           : [];

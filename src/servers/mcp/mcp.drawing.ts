@@ -31,6 +31,7 @@ const MARKS: Record<State, string> = {
 const GATE_NAMES: Record<GateKind, string> = {
   plan_approval: 'plan approval',
   code_review: 'code review',
+  budget: 'budget',
 };
 
 const DECIDED: Record<GateStatus, string> = {
@@ -183,6 +184,9 @@ function toSteps({ ticket, pipeline }: TicketView): Step[] {
   );
 
   const steps: Step[] = STATIONS.flatMap((station) => [
+    ...(isHeldAt(ticket, station)
+      ? [{ label: 'Approve more budget', station, gate: 'budget' as const }]
+      : []),
     { label: station, station },
     ...kinds
       .filter((kind) => GATE_STATIONS[kind] === station)
@@ -190,6 +194,15 @@ function toSteps({ ticket, pipeline }: TicketView): Step[] {
   ]);
 
   return steps;
+}
+
+// NOTE: a budget gate belongs to no station: it holds the run of the one the ticket is at, so it is drawn before that,
+// and only while it does; which run an approved one held, forge does not say
+function isHeldAt({ gates, station: current }: Ticket, station: Station): boolean {
+  const { kind, status }: Partial<Ticket['gates'][number]> = gates.at(-1) ?? {};
+  const isUndone: boolean = status === 'open' || status === 'rejected';
+
+  return kind === 'budget' && isUndone && station === current;
 }
 
 // NOTE: a gate the risk asks for today was not there if the risk was raised after it; a tick would say a person approved
@@ -332,7 +345,7 @@ function toNext({ status, gate, station }: Ticket): string {
       return `Next: nothing to do, forge is working at ${station}`;
     case 'waiting':
       return gate
-        ? `Next: approve, ask for changes or reject the ${GATE_NAMES[gate.kind]}`
+        ? toDecide(gate.kind)
         : `Next: stuck at ${station} with no gate to decide; the last run says why`;
     case 'done':
     case 'failed':
@@ -341,6 +354,15 @@ function toNext({ status, gate, station }: Ticket): string {
     default:
       return `This ticket is ${status}`;
   }
+}
+
+function toDecide(kind: GateKind): string {
+  const next: string =
+    kind === 'budget'
+      ? 'Next: it reached its spending cap; approve more budget, or reject to cancel it'
+      : `Next: approve, ask for changes or reject the ${GATE_NAMES[kind]}`;
+
+  return next;
 }
 
 function riskOf({ risk }: Pick<TicketSummary, 'risk'>): string {

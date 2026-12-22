@@ -41,11 +41,14 @@ A gate is a person's decision. You carry it out; you never make it.
 1. `show_ticket`, for the open gate and its ID.
 2. Show what is being decided. For `plan_approval`: the plan, with its open questions and risks first.
    For `code_review`: the links to the pull requests, and the review run's summary from `get_run`.
+   For `budget`: what the ticket has cost so far, and which station waits to run.
 3. Ask for the decision, unless the user already gave it for this ticket and this gate after seeing that.
 4. `decide_gate`, with the gate's ID from step 1.
 
 - **Approving `code_review` merges the pull requests.** Say so before you do it.
 - **Rejecting cancels the ticket**, and closes its pull requests at `code_review`.
+- **Approving `budget` spends more money**: the ticket reached its cap, and gets as much again. It can only
+  be approved or rejected.
 - `changes_requested` sends the agents back to work, and they read the comment: write there exactly
   what should change.
 - "Looks good" about one ticket is not a decision about another. For several tickets, ask for each.

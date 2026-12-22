@@ -34,7 +34,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
-- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged, without their content; `200` with `{ metadata, data }`
@@ -141,16 +141,16 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 sessions. It takes a personal token only, never the UI's session cookie; with `AUTH_DISABLED=true`
 it takes requests without one. forge-ui's Settings page creates the token and shows the setup.
 
-| Tool                                         | Does                                                                                                            |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                 |
-| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                   |
-| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                   |
-| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent                                                      |
-| `update_ticket`                              | Changes fields, never the status                                                                                |
-| `start_ticket`                               | Starts a backlog ticket                                                                                         |
-| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                 |
-| `decide_gate`                                | Approves, rejects or asks for changes. Needs an `approve` token, and Claude Code asks the person on every call. |
+| Tool                                         | Does                                                                                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                          |
+| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
+| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
+| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent                                                                               |
+| `update_ticket`                              | Changes fields, never the status                                                                                                         |
+| `start_ticket`                               | Starts a backlog ticket                                                                                                                  |
+| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                          |
+| `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate). Needs an `approve` token, and Claude Code asks the person on every call. |
 
 A tool (`src/servers/mcp/mcp.server.ts`) calls forge's own REST API over loopback with the caller's
 token, so validation, roles and logs are the same as for any request, and forge's reason for a refusal
@@ -226,10 +226,11 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   on the ticket and in the list, so a person can find the gate to decide. The ticket (not the list)
   also has `gates`: every gate it came to, the oldest first, with who decided it, when and the
   comment. It is not capped, on purpose: it is the ticket's decision history, and grows by one gate
-  per plan approval or code review the ticket reaches. Deciding one (`PATCH /v1/gates/:id`, with the
-  signed-in person saved as `decided_by`) closes it in the same transaction as the ticket's move. A
-  `code_review` with changes requested keeps its comment on the gate and requests a build run whose
-  `task` carries it. At most one gate of a kind is open per ticket (a partial unique index).
+  per plan approval, code review or budget gate the ticket reaches. Deciding one (`PATCH /v1/gates/:id`,
+  with the signed-in person saved as `decided_by`) closes it in the same transaction as the ticket's
+  move. A `code_review` with changes requested keeps its comment on the gate and requests a build run
+  whose `task` carries it. A `budget` gate opens instead of a run once the ticket's spend reaches its
+  cap (see [Budget](#budget)). At most one gate of a kind is open per ticket (a partial unique index).
 - **Stations:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `name`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
   and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
@@ -268,6 +269,9 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Merge failed                                      | Open a `code_review` gate and wait, `R0` too                             |
 | `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task     |
 | `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                       |
+| Any of the above requests a run, spend at the cap | Open a `budget` gate and wait at the run's station; request no run       |
+| `budget` approved                                 | Request the held run, and raise the ticket's cap                         |
+| `budget` rejected                                 | Cancel, and close the run's unmerged pull requests                       |
 | Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
 
 Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
@@ -330,8 +334,9 @@ stateDiagram-v2
 ```
 
 A person can cancel a ticket from any state but done (`PATCH /v1/tickets/:id`); the diagram leaves
-those edges out. Anything else (a report for a station the ticket is not at, a gate decision while
-nothing waits) is refused with `409` and changes nothing.
+those edges out, and the `budget` gate's too (see [Budget](#budget)). Anything else (a report for a
+station the ticket is not at, a gate decision while nothing waits) is refused with `409` and changes
+nothing.
 
 **Runs.** Forge saves every run (a `stations` row, `requested`, and its `runs` row) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
@@ -623,9 +628,27 @@ run, and waits while `allowed` is false.
   `remaining_usd` with the monthly one. `allowed` is false only when `BUDGET_MONTHLY_USD` is set and
   `spent_usd` has reached it, so with no limits it is always true. `remaining_usd` is
   `monthly_usd - spent_usd`, never below 0. A limit of `0` allows nothing. `BUDGET_TICKET_CAP_USD`
-  is only reported for now (GM-036).
+  holds one ticket's runs at a `budget` gate (below), not the month's.
 - **Soft limit.** A run's cost is known only once it ends, so runs already going can take the month
   past its limit. This is accepted.
+- **The ticket cap.** With `BUDGET_TICKET_CAP_USD` set, a move that would start a run (the next
+  station, a retry, a gate approval that starts one) checks the ticket's `cost_usd` first. Once it
+  has reached the ticket's cap, the ticket waits at a new `budget` gate at the station of the run it
+  holds, and no run is requested. The cap is the higher of `tickets.cost_cap_usd` (null until a
+  `budget` gate is approved) and `BUDGET_TICKET_CAP_USD`. So raising the setting lifts the caps
+  approved under a lower one, and lowering it never lowers a cap already approved. Raising it does
+  not close a `budget` gate already open: that one still needs a person's approval.
+  - Approving the gate requests the held run and sets `cost_cap_usd` to the ticket's spend then plus
+    `BUDGET_TICKET_CAP_USD`, so the ticket gets one more cap's worth of spend. It is kept at most
+    999999.999999, the column's largest value.
+  - Like every gate, only a signed-in approver or admin decides it.
+  - Rejecting it cancels the ticket like a person's cancel: its unmerged pull requests are closed,
+    and it is a `409` once one of them is merged.
+  - `changes_requested` is a `400`: there is nothing for an agent to change.
+  - Merges and cancels are never held: forge's own merge, a pull request merged on GitHub (which
+    also closes an open `budget` gate as approved, by `github:<login>`) and a person's cancel.
+  - The cap is checked after the fact, so a ticket can go over it by one run. A run that reports no
+    cost counts as 0. Unset, nothing is held.
 - **Headers.** `X-Request-Id` is required (`400` without it); no session and no `X-User-Id`, like the run routes.
 - **Network.** With `networkPolicy.enabled`, `networkPolicy.controller` lets the runner controller
   reach `GET /v1/budget` by default (see [NetworkPolicy](#networkpolicy)). Real authentication is
@@ -692,8 +715,8 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 - `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id. Each delivery is applied once,
   in the same transaction as the move: a redelivery answers `200` and changes nothing.
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
-  ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` gate
-  closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
+  ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` or
+  `budget` gate closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
   no run opened, and one of a done or cancelled ticket answer `200` and change nothing. One a fix run
   replaced is only recorded as merged.
 - Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
@@ -999,7 +1022,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `GITHUB_API_URL`                | optional | `https://api.github.com`      | an https URL; http when `CLUSTER` is `local`                   | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                         | any string                                                     | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
 | `BUDGET_MONTHLY_USD`            | optional | unset                         | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |
-| `BUDGET_TICKET_CAP_USD`         | optional | unset                         | a number, `0` or more                                          | The spend allowed on one ticket (US dollars). Unset, there is no limit. Reported by `GET /v1/budget`; not enforced yet (GM-036).                |
+| `BUDGET_TICKET_CAP_USD`         | optional | unset                         | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget) |
 | `OIDC_ISSUER_URL`               | optional | `https://accounts.google.com` | an https URL; http when `CLUSTER` is `local`                   | The sign-in provider, any with OpenID Connect discovery.                                                                                        |
 | `AUTH_DISABLED`                 | optional | `false`                       | `true` (only when `CLUSTER` is `local`) or `false`             | `true`: no sign-in, every request acts as an admin. The four sign-in settings above are then not needed.                                        |
 
@@ -1025,6 +1048,8 @@ What it does:
   GitHub the integration tests serve. Never put a real key here.
 - Turns sign-in off with `AUTH_DISABLED=true`.
 - Points `PIPELINE_CONFIG_PATH` at the repo's `chart/forge/pipeline.yaml`.
+- Sets `BUDGET_TICKET_CAP_USD=1000`, which the integration tests take a ticket past to open a
+  `budget` gate; no other test's runs cost that much.
 - Writes a few settings at their defaults, because `pnpm devstack` or the integration tests read
   them from `.env`, plus `HOST_IP` and `APP_URL` for the tests.
 

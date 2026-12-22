@@ -199,6 +199,59 @@ describe('drawTicket', function () {
   });
 });
 
+describe('a budget gate', function () {
+  const budget: Gate = buildGate({ kind: 'budget', status: 'open', created: at(5) });
+  const held: Partial<Ticket> = {
+    status: 'waiting',
+    station: 'build',
+    risk: { level: 'R1' },
+    gate: { id: budget.id, kind: 'budget', created: budget.created },
+    gates: [budget],
+  };
+
+  it('should be drawn before the station whose run it holds', function () {
+    const card: TicketCard = toTicketCard(view(held));
+
+    expect(card.gate).toBe('budget');
+    expect(card.next).toContain('approve more budget');
+    expect(pathOf(card)).toEqual([
+      'passed intake',
+      'passed plan',
+      'gate Approve more budget',
+      'ahead build',
+      'ahead review',
+      'ahead Check and merge',
+      'ahead deploy',
+    ]);
+  });
+
+  it('should leave the path once it is approved, with the ticket at work at that station', function () {
+    const gates: Gate[] = [{ ...budget, status: 'approved' }];
+    const card: TicketCard = toTicketCard(
+      view({ ...held, status: 'in_progress', gate: undefined, gates }),
+    );
+
+    expect(pathOf(card)).toEqual([
+      'passed intake',
+      'passed plan',
+      'working build',
+      'ahead review',
+      'ahead Check and merge',
+      'ahead deploy',
+    ]);
+  });
+
+  it('should be where a ticket ended that was rejected there', function () {
+    const gates: Gate[] = [{ ...budget, status: 'rejected' }];
+    const card: TicketCard = toTicketCard(
+      view({ ...held, status: 'cancelled', gate: undefined, gates }),
+    );
+
+    expect(pathOf(card)).toContain('ended Approve more budget');
+    expect(pathOf(card)).toContain('ahead build');
+  });
+});
+
 describe('plain and withoutImages', function () {
   it('should keep the address of a pull request whole, and escape what follows', function () {
     const url: string = 'https://github.com/Grey-Mother/my_repo/pull/3';
