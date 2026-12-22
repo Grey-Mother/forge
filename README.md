@@ -729,9 +729,10 @@ The chart installs none of its prerequisites:
 - **The GitHub App's Secret** `github-app` (keys `app-id`, `org`, `private-key.pem`, and optionally
   `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write. It
   must be in Forge's namespace; copy it when the agents run in another one.
-- **The sign-in Secret** `forge-auth` (keys `public-url`, `client-id`, `client-secret` and
-  `admin-emails`): see [Signing in and roles](#signing-in-and-roles). Forge does not start without
-  it: on an upgrade from a chart that had no sign-in, create it first. Upgrade forge-ui right after, to
+- **Sign-in.** An OpenID Connect client (see [Signing in and roles](#signing-in-and-roles)): its ID,
+  the address people open forge-ui at and the first admins go into `auth`, and its secret into the
+  Secret `forge-auth`, key `client-secret`. The chart refuses to install without the values, and the
+  pods do not start without the Secret: on an upgrade from a chart that had no sign-in, set both first. Upgrade forge-ui right after, to
   its first version with sign-in: an older one has no sign-in page, and its proxy lets a browser reach
   the routes that need no session.
 
@@ -742,13 +743,14 @@ kubectl -n grey-mother create secret generic forge-postgres \
   --from-literal=DATABASE_URL='postgres://forge:<password>@my-postgres.db.svc:5432/forge'
 
 kubectl -n grey-mother create secret generic forge-auth \
-  --from-literal=public-url='https://forge-ui.example.com' \
-  --from-literal=client-id='<client id>' --from-literal=client-secret='<client secret>' \
-  --from-literal=admin-emails='you@example.com'
+  --from-literal=client-secret='<client secret>'
 
 helm install forge oci://ghcr.io/grey-mother/charts/forge \
   --namespace grey-mother \
-  --set kafka.brokers=my-kafka.kafka.svc:9092
+  --set kafka.brokers=my-kafka.kafka.svc:9092 \
+  --set auth.publicUrl=https://forge-ui.example.com \
+  --set auth.clientId='<client id>' \
+  --set 'auth.adminEmails={you@example.com}'
 ```
 
 To install from a clone, name an image yourself. The chart's default is the image of its own
@@ -757,7 +759,10 @@ release, and a clone has no release:
 ```bash
 helm install forge ./chart/forge --namespace grey-mother \
   --set image.repository=ghcr.io/grey-mother/forge/main --set image.tag=main \
-  --set kafka.brokers=my-kafka.kafka.svc:9092
+  --set kafka.brokers=my-kafka.kafka.svc:9092 \
+  --set auth.publicUrl=https://forge-ui.example.com \
+  --set auth.clientId='<client id>' \
+  --set 'auth.adminEmails={you@example.com}'
 ```
 
 The settings you are most likely to change. All of them, with their defaults, are in
@@ -778,7 +783,9 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
-| `auth.secret`                                       | `forge-auth`                     | The Secret with `PUBLIC_URL`, `OIDC_CLIENT_ID`, its secret, `ADMIN_EMAILS`. |
+| `auth.publicUrl`, `auth.clientId`                   | none, required                   | `PUBLIC_URL` and `OIDC_CLIENT_ID`.                                          |
+| `auth.adminEmails`                                  | none, required                   | `ADMIN_EMAILS`: a list, or one comma-separated string.                      |
+| `auth.clientSecret.name`, `auth.clientSecret.key`   | `forge-auth`, `client-secret`    | The Secret and key that hold `OIDC_CLIENT_SECRET`.                          |
 | `auth.issuerUrl`                                    | `https://accounts.google.com`    | `OIDC_ISSUER_URL`.                                                          |
 | `ingress.enabled`                                   | `false`                          | `true`: expose only `POST /v1/hooks/github` (pathType `Exact`).             |
 | `ingress.host`, `ingress.className`                 | none                             | The hook's host (required when enabled) and the Ingress class.              |

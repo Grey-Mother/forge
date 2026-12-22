@@ -130,16 +130,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: azure/setup-helm@v5
-      - run: helm lint chart/forge --strict --set kafka.brokers=kafka:9092
+      - run: helm lint chart/forge --strict -f chart/forge/ci/ci-values.yaml
       - name: Renders with the required values, as its own release and inside another one
         run: |
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 > /dev/null
-          helm template grey-mother chart/forge --set 'global.kafka.brokers={a:9092,b:9092}' > /dev/null
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml > /dev/null
+          helm template grey-mother chart/forge -f chart/forge/ci/ci-values.yaml --set kafka.brokers=null --set 'global.kafka.brokers={a:9092,b:9092}' > /dev/null
       # The chart sets every variable of env.ts, the optional ones too, so its values are what runs:
       # a missing required one stops the pod at startup, a missing optional one runs the code's default.
       - name: Sets every variable of env.ts
         run: |
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml > rendered.yaml
           missing=0
           for name in $(grep -oE '^  [A-Z][A-Z0-9_]*:' src/helpers/env.ts | tr -d ' :'); do
             if ! grep -Eq "name: $name(,|$)" rendered.yaml; then
@@ -150,12 +150,12 @@ jobs:
           exit $missing
       - name: Exposes only the GitHub hook, and only when enabled
         run: |
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml > rendered.yaml
           if grep -q '^kind: Ingress' rendered.yaml; then
             echo "::error::The Ingress must be off by default."
             exit 1
           fi
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 --set ingress.enabled=true \
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set ingress.enabled=true \
             --set ingress.host=forge.example.com --show-only templates/ingress.yaml > ingress.yaml
           paths=$(grep -E '^ +(- )?path(Type)?:' ingress.yaml | tr '\n' ' ' | tr -s ' ')
           if [ "$paths" != " - path: /v1/hooks/github pathType: Exact " ]; then
@@ -164,20 +164,20 @@ jobs:
           fi
       - name: The NetworkPolicy is off by default, and on lets only its peers into port 3000
         run: |
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml > rendered.yaml
           if grep -q '^kind: NetworkPolicy' rendered.yaml; then
             echo "::error::The NetworkPolicy must be off by default."
             exit 1
           fi
           np() {
-            helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
+            helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set networkPolicy.enabled=true \
               --set networkPolicy.ingressController.namespaceSelector.matchLabels.name=ingress-nginx \
               "$@" --show-only templates/networkpolicy.yaml | sed -n '/^  policyTypes:/,$p' | grep -v '^$'
           }
           fails_with() {
             local message="$1"
             shift
-            helm template forge chart/forge --set kafka.brokers=kafka:9092 --set networkPolicy.enabled=true \
+            helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set networkPolicy.enabled=true \
               "$@" 2>&1 > /dev/null | grep -q "$message"
           }
           # The ingress controller's peer is set, but ingress.enabled is not: it must not be let in.
@@ -234,8 +234,8 @@ jobs:
           fi
       - name: Mounts the pipeline from its own ConfigMap, or from pipeline.existingConfigMap
         run: |
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 > rendered.yaml
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 \
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml > rendered.yaml
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml \
             --show-only templates/configmap.yaml > configmap.yaml
           # The file as the pod reads it: the ConfigMap's pipeline.yaml as YAML parses it (yq is on the runner).
           if ! yq -e '.data["pipeline.yaml"] == load_str("chart/forge/pipeline.yaml")' configmap.yaml; then
@@ -259,7 +259,7 @@ jobs:
             echo "::error::By default the pods must mount the chart's ConfigMap, forge-pipeline."
             exit 1
           fi
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 \
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml \
             --set pipeline.existingConfigMap=my-pipeline > existing.yaml
           if grep -q '^kind: ConfigMap' existing.yaml || grep -q 'checksum/pipeline' existing.yaml; then
             echo "::error::With pipeline.existingConfigMap the chart must render no ConfigMap and no checksum of its own file."
@@ -272,7 +272,7 @@ jobs:
           fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL
         run: |
-          helm template forge chart/forge --set kafka.brokers=kafka:9092 \
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml \
             --show-only templates/migrate-job.yaml > migrate-job.yaml
           names=$(grep -oE '^ +- (\{ )?name: [A-Z][A-Z0-9_]*' migrate-job.yaml | grep -oE '[A-Z][A-Z0-9_]*$' | tr '\n' ' ')
           if [ "$names" != "DATABASE_URL LOG_LEVEL " ]; then
@@ -281,17 +281,41 @@ jobs:
           fi
       - name: Refuses a logLevel pino does not have
         run: |
-          if ! helm template forge chart/forge --set kafka.brokers=kafka:9092 --set logLevel=verbose 2>&1 > /dev/null \
+          if ! helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set logLevel=verbose 2>&1 > /dev/null \
             | grep -q "logLevel must be one of pino's levels"; then
             echo "::error::The chart rendered with logLevel=verbose; it must fail, naming why."
             exit 1
           fi
       - name: Refuses to render without Kafka brokers
         run: |
-          if helm template forge chart/forge > /dev/null 2>&1; then
-            echo "::error::The chart rendered without kafka.brokers; it must fail."
+          if ! helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set kafka.brokers=null 2>&1 > /dev/null \
+            | grep -q 'kafka.brokers is required'; then
+            echo "::error::The chart rendered without kafka.brokers; it must fail, naming why."
             exit 1
           fi
+      - name: Sets up sign-in from auth, and refuses to render without it
+        run: |
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --show-only templates/deployment.yaml > deployment.yaml
+          setting() {
+            yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2" deployment.yaml
+          }
+          got="$(setting PUBLIC_URL .value) $(setting OIDC_CLIENT_ID .value) $(setting ADMIN_EMAILS .value) $(setting AUTH_DISABLED .value)"
+          if [ "$got" != "https://forge-ui.example.com ci-client maya@example.com,noa@example.com false" ]; then
+            echo "::error::The pods must get the sign-in settings of auth, got: $got"
+            exit 1
+          fi
+          secret="$(setting OIDC_CLIENT_SECRET '.valueFrom.secretKeyRef | .name + "/" + .key')"
+          if [ "$secret" != "forge-auth/client-secret" ]; then
+            echo "::error::The client's secret must come from the Secret forge-auth, got: $secret"
+            exit 1
+          fi
+          for name in publicUrl clientId adminEmails clientSecret.name; do
+            if ! helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set "auth.$name=null" 2>&1 > /dev/null \
+              | grep -q "auth.$name is required"; then
+              echo "::error::The chart rendered without auth.$name; it must fail, naming why."
+              exit 1
+            fi
+          done
 
   # Image names follow the reusable backend CI: <repo>/main:main, <repo>/branches:<branch-slug>.
   # tags.yaml adds <repo>/tags:<version>.

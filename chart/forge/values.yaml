@@ -7,7 +7,8 @@
 #   - The Kafka topic named in kafka.stationRequestedTopic. Forge does not create it and does not
 #     start without it.
 #   - The GitHub App's Secret in the release's namespace (see github.appSecret).
-#   - The sign-in settings' Secret in the release's namespace (see auth.secret).
+#   - An OpenID Connect client, such as Google's: set auth, and put its secret in a Secret in the
+#     release's namespace (see auth.clientSecret).
 
 # Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
@@ -114,11 +115,17 @@ github:
 
 # How people sign in: an OpenID Connect client of your identity provider, e.g. Google Workspace.
 auth:
-  # Secret, in the release's namespace, with keys client-id and client-secret, the provider's client;
-  # public-url, the address people open forge-ui at (https, or http://localhost:<port> for a
-  # port-forward); and admin-emails, the emails of the people who are admins once they sign in,
-  # separated by commas. The pods do not start without it.
-  secret: forge-auth
+  # Required. The address people open forge-ui at, without a path: https, or http://localhost:<port>
+  # for a port-forward. The client's redirect URI at the provider is <publicUrl>/api/v1/auth/callback.
+  publicUrl: ''
+  # Required. The client's ID at the provider.
+  clientId: ''
+  # Secret, in the release's namespace, with the client's secret. The pods do not start without it.
+  clientSecret:
+    name: forge-auth
+    key: client-secret
+  # Required. The emails of the people who are admins once they sign in; they invite everyone else.
+  adminEmails: []
   issuerUrl: https://accounts.google.com
 
 # Exposes only the GitHub webhook, POST /v1/hooks/github, so GitHub can tell Forge a pull request

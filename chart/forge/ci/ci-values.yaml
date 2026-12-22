@@ -1,0 +1,7 @@
+# The smallest set of values the chart renders with. CI lints and renders the chart with it.
+kafka:
+  brokers: [kafka:9092]
+auth:
+  publicUrl: https://forge-ui.example.com
+  clientId: ci-client
+  adminEmails: [maya@example.com, noa@example.com]
