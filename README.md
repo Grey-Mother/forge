@@ -586,9 +586,9 @@ run, and waits while `allowed` is false.
 - **Soft limit.** A run's cost is known only once it ends, so runs already going can take the month
   past its limit. This is accepted.
 - **Headers.** `X-Request-Id` is required (`400` without it); no session and no `X-User-Id`, like the run routes.
-- **Network.** With `networkPolicy.enabled`, the runner controller reaches `GET /v1/budget` only once
-  its pods are added under `networkPolicy.extraIngress` (see [NetworkPolicy](#networkpolicy)). Real
-  authentication and the controller as a named peer are GM-050.
+- **Network.** With `networkPolicy.enabled`, `networkPolicy.controller` lets the runner controller
+  reach `GET /v1/budget` by default (see [NetworkPolicy](#networkpolicy)). Real authentication is
+  GM-050.
 - **The sweep holds requested runs.** While `allowed` is false the controller holds their
   `station.requested` messages on purpose, so the timeout sweep does not fail runs still
   `requested`: failing them would strand their tickets and later start Jobs for ended runs.
@@ -847,8 +847,8 @@ NetworkPolicy that lets in only:
 - the agent pods (`networkPolicy.agents`; by default, pods labelled `app.kubernetes.io/name: agent`
   in the release's namespace),
 - forge-controller (`networkPolicy.controller`; by default, pods labelled
-  `app.kubernetes.io/name: forge-controller` in the release's namespace), which reads a ticket before it
-  starts a Job,
+  `app.kubernetes.io/name: forge-controller` in the release's namespace), which reads the budget, and
+  a ticket before it starts a Job,
 - forge-ui's nginx (`networkPolicy.ui`),
 - the ingress controller (`networkPolicy.ingressController`), only when `ingress.enabled`, so
   GitHub's deliveries reach the hook. It is then required: the install fails without it,

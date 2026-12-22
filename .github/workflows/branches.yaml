@@ -316,6 +316,14 @@ jobs:
               exit 1
             fi
           done
+          for wrong in publicUrl=forge.example.com publicUrl=http://forge.example.com publicUrl=https://forge.example.com/board \
+            'adminEmails={,}' adminEmails=maya; do
+            if ! helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --set "auth.$wrong" 2>&1 > /dev/null \
+              | grep -q "auth.${wrong%%=*} must be"; then
+              echo "::error::The chart took auth.$wrong; it must fail, naming why."
+              exit 1
+            fi
+          done
 
   # Image names follow the reusable backend CI: <repo>/main:main, <repo>/branches:<branch-slug>.
   # tags.yaml adds <repo>/tags:<version>.

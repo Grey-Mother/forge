@@ -503,9 +503,7 @@ describe('Signing in and roles', function () {
     it('should let an agent create an artifact and read it, and not edit or list them', async function () {
       const headers: Record<string, string> = { 'x-user-id': '*', 'x-request-id': randomUUID() };
       const input: CreateArtifactInput = buildArtifactInput();
-      const created: AxiosResponse<Artifact> = await forge.client.post('v1/artifacts', input, {
-        headers,
-      });
+      const created: AxiosResponse<Artifact> = await forge.postArtifact(input, headers);
       const url: string = `v1/artifacts/${created.data.id}`;
       const read: AxiosResponse = await forge.client.get(url, { headers });
       const edited: AxiosResponse = await forge.client.patch(url, { name: 'Other' }, { headers });
@@ -823,6 +821,34 @@ describe('Signing in and roles', function () {
   });
 
   describe('When a person picks a nickname', function () {
+    it('should answer 409 when AUTH_DISABLED turns sign-in off', async function () {
+      Object.assign(signIn, { AUTH_DISABLED: true, PUBLIC_URL: '' });
+
+      const response: AxiosResponse = await setNickname('Maya', { 'x-request-id': randomUUID() });
+
+      expect(answerOf(response)).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: {
+          description: 'Sign-in is off: AUTH_DISABLED is true, so there is nobody to name',
+        },
+      });
+    });
+
+    it.each(['noa@example.com', '\u202Eayam', '\u3164'])(
+      'should leave out the name %j of the provider, held to the same rule',
+      async function (name) {
+        const person: FakePerson = forge.buildPerson({ name });
+
+        await forge.invite(person.email, 'viewer');
+
+        const response: AxiosResponse = await forge.signIn(person);
+        const me: AxiosResponse = await forge.getMe(forge.headersOf(response));
+
+        expect(me.data).toMatchObject({ email: person.email });
+        expect(me.data).not.toHaveProperty('name');
+      },
+    );
+
     function setNickname(nickname: unknown, headers: SignedIn['headers']): Promise<AxiosResponse> {
       return forge.client.patch('v1/users/me', { nickname }, { headers });
     }
@@ -919,6 +945,9 @@ describe('Signing in and roles', function () {
       { name: 'that is an email', nickname: 'noa@example.com' },
       { name: 'over two lines', nickname: 'Maya\u2028Admin' },
       { name: 'nobody can see', nickname: ' \u200B\u200D ' },
+      { name: 'of a blank letter', nickname: '\u3164' },
+      { name: 'of a blank braille cell', nickname: '\u2800' },
+      { name: 'that looks like an email', nickname: 'noa\uFF20example.com' },
       { name: 'that is no text', nickname: 7 },
       { name: 'that is missing', nickname: undefined },
     ])('should refuse one $name', async function ({ nickname }) {

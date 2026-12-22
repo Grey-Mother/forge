@@ -1,7 +1,8 @@
 import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput, UpdateMeInput } from './users.types';
+import { BadRequestError, ConflictError, NotFoundError } from '../../helpers/errors';
 import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
 import { UserList, UserPage, Actor, User, Me } from './users.types';
-import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { isDisplayName, isSent } from '../../helpers/utils';
 import { Pagination } from '../../middlewares/paginate';
 import { logger } from '../../helpers/logger';
 import { UsersModel } from './users.model';
@@ -20,6 +21,9 @@ export class UsersService {
   async updateMe(ctx: Context, { nickname }: UpdateMeInput): Promise<Me> {
     if (env.AUTH_DISABLED)
       throw new ConflictError('Sign-in is off: AUTH_DISABLED is true, so there is nobody to name');
+
+    if (isSent(nickname) && !isDisplayName(nickname))
+      throw new BadRequestError('A nickname needs visible characters, and no @ or line breaks');
 
     const { id }: Actor = ctx.state.user;
     const user: User | undefined = await this.usersModel.setNickname(id, nickname);

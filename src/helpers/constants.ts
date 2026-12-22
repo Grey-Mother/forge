@@ -131,6 +131,13 @@ export const Logs = {
   LEVELS: { ERROR: 'error', INFO: 'info' } as const,
 };
 
+export const Names = {
+  // NOTE: checked after NFKC, which turns look-alikes of @ into it
+  REFUSED: /[@\p{Cc}\u2028-\u202E\u2066-\u2069]/u,
+  // NOTE: U+2800 is a braille cell with no dots
+  INVISIBLE: /[\p{Default_Ignorable_Code_Point}\s\u2800]/gu,
+};
+
 export const Auth = {
   // NOTE: served by the UI's proxy under PUBLIC_URL, so the cookie belongs to the UI's origin
   CALLBACK_PATH: '/api/v1/auth/callback',

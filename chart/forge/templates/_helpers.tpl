@@ -155,8 +155,19 @@ not the code's defaults, are what runs.
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
 {{- $auth := .Values.auth }}
 {{- /* A list, or an already comma-separated string. */}}
+{{- if kindIs "map" $auth.adminEmails }}
+{{- fail "auth.adminEmails must be a list of emails, or one comma-separated string" }}
+{{- end }}
 {{- $admins := kindIs "string" $auth.adminEmails | ternary $auth.adminEmails (join "," $auth.adminEmails) }}
-- { name: PUBLIC_URL, value: {{ required "auth.publicUrl is required: the address people open forge-ui at" $auth.publicUrl | quote }} }
+{{- /* As env.ts checks them, so Helm stops before it changes anything instead of the pod at startup. */}}
+{{- if and $admins (not (regexMatch "^[\\s,]*[^\\s@,]+@[^\\s@,]+(\\s*,[\\s,]*[^\\s@,]+@[^\\s@,]+)*[\\s,]*$" $admins)) }}
+{{- fail (printf "auth.adminEmails must be emails, got: %s" $admins) }}
+{{- end }}
+{{- $publicUrl := required "auth.publicUrl is required: the address people open forge-ui at" $auth.publicUrl | toString }}
+{{- if not (regexMatch "^(https://[^/\\s?#]+|http://localhost(:[0-9]+)?)/?$" $publicUrl) }}
+{{- fail (printf "auth.publicUrl must be an https:// address without a path, or http://localhost with a port, got: %s" $publicUrl) }}
+{{- end }}
+- { name: PUBLIC_URL, value: {{ $publicUrl | quote }} }
 - { name: OIDC_ISSUER_URL, value: {{ required "auth.issuerUrl is required" $auth.issuerUrl | quote }} }
 - { name: OIDC_CLIENT_ID, value: {{ required "auth.clientId is required: the ID of your OpenID Connect client" $auth.clientId | quote }} }
 - name: OIDC_CLIENT_SECRET

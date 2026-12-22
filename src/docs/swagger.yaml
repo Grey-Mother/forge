@@ -2520,7 +2520,7 @@ components:
       type: string
       description: >-
         What the person wants to be called, for display only: two people can have the same one.
-        Left out when they set none. Refused: `@`, so it cannot pass for an email; control
+        Left out when they set none. Refused: `@` and its look-alikes, so it cannot pass for an email; control
         characters, line breaks and text direction overrides; and one of only invisible characters.
       maxLength: 50
       pattern: '^(?!\s*[\u00AD\u061C\u200B-\u200F\u2060\uFEFF][\s\u00AD\u061C\u200B-\u200F\u2060\uFEFF]*$)[^@\u0000-\u001F\u007F-\u009F\u2028-\u202E\u2066-\u2069]*$'

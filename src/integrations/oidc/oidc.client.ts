@@ -1,8 +1,8 @@
 import { LoginChecks, LoginStart } from '../../servers/auth/auth.types';
+import { isDisplayName, isHttps } from '../../helpers/utils';
 import { claimsSchema, Claims, Tokens } from './oidc.types';
 import { Identity } from '../../servers/users/users.types';
 import { Common, Auth } from '../../helpers/constants';
-import { isHttps } from '../../helpers/utils';
 import * as openid from 'openid-client';
 import { env } from '../../helpers/env';
 
@@ -52,7 +52,8 @@ export class OidcClient {
     const identity: Identity = {
       subject: sub,
       email: email.toLowerCase(),
-      ...(name && { name }),
+      // NOTE: some providers let people edit it, so it is held to the rule of a nickname
+      ...(name && isDisplayName(name) && { name }),
     };
 
     return identity;

@@ -1,4 +1,5 @@
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { Role, User } from '../../src/servers/users/users.types';
@@ -148,15 +149,23 @@ export class SignInForge {
   }
 
   async createArtifact(): Promise<Artifact> {
-    const { data }: AxiosResponse<Artifact> = await this.client.post(
-      'v1/artifacts',
-      buildArtifactInput(),
-      { headers: this.adminHeaders },
-    );
-
-    this.artifacts.push(data.id);
+    const input: CreateArtifactInput = buildArtifactInput();
+    const { data }: AxiosResponse<Artifact> = await this.postArtifact(input, this.adminHeaders);
 
     return data;
+  }
+
+  async postArtifact(
+    input: CreateArtifactInput,
+    headers: Record<string, string>,
+  ): Promise<AxiosResponse<Artifact>> {
+    const response: AxiosResponse<Artifact> = await this.client.post('v1/artifacts', input, {
+      headers,
+    });
+
+    if (this.isCreated(response.status)) this.artifacts.push(response.data.id);
+
+    return response;
   }
 
   async attachArtifact(ticketId: string, id: string): Promise<void> {

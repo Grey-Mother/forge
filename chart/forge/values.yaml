@@ -158,7 +158,7 @@ networkPolicy:
     namespaceSelector: {}
     podSelector:
       matchLabels: { app.kubernetes.io/name: agent }
-  # forge-controller, which reads a ticket before it starts an agent Job. The default matches its
+  # forge-controller, which reads the budget, and a ticket before it starts an agent Job. The default matches its
   # chart's pods in the release's namespace. To drop this peer, set its podSelector to null.
   controller:
     namespaceSelector: {}
