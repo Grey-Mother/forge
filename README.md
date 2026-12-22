@@ -45,6 +45,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/auth/callback`: Where the provider sends the person back; sets the session cookie and redirects to `PUBLIC_URL`
 - `DELETE /v1/auth/session`: Sign out; `204`
 - `GET /v1/users/me`: The signed-in person, their role and what it lets them do; `401` when nobody is signed in
+- `PATCH /v1/users/me`: Change your own nickname, whatever your role; an empty one takes it away
 - `GET /v1/users/`: List the people who were invited; `200` with `{ metadata, data }`
 - `POST /v1/users/`: Invite a person by email with a role (admin); `201`, or `409` when the email was already invited
 - `PATCH /v1/users/:id`: Change a person's role, remove or restore them (admin); `409` for yourself and the admins of `ADMIN_EMAILS`
@@ -87,6 +88,9 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
   can change them on the People page while they are listed. They invite the others. Taking an email off
   the list does not lower the role: change or remove the person on the People page afterwards. If no
   admin is left, add the email of someone whose account did not change: they become one.
+- **Names:** the provider's `name` is saved at every sign-in. `nickname` is what a person picks for
+  themselves; it is only for display, need not be unique, and is forgotten when they are removed.
+  Tickets, gates and artifacts keep the email.
 - **Invites:** `POST /v1/users` saves the email with a role. Forge sends no email: tell the person to
   open `PUBLIC_URL`. Their first sign-in ties the invite to their account at the provider, so another
   account that later gets the same email is refused, also for an email in `ADMIN_EMAILS`. The log then
@@ -1162,7 +1166,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `stations`         | One row per run (attempt of a station)                                                                                                                                                                          | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                               |
 | `runs`             | One row per run, with the `id` of its `stations` row: its `status` (kept in step with the station's, so it outlives it), job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`. |
 | `gates`            | One row per human decision point on a ticket                                                                                                                                                                    | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                     |
-| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `role`, `status` and the provider's `subject`                                                                                              | `email` is unique, in lower case (a CHECK).                                                                                                                          |
+| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                                  | `email` is unique, in lower case (a CHECK).                                                                                                                          |
 | `sessions`         | One row per signed-in browser                                                                                                                                                                                   | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                 |
 | `artifacts`        | One row per artifact                                                                                                                                                                                            | `url` is unique.                                                                                                                                                     |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                               | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                |

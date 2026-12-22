@@ -1004,6 +1004,40 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+    patch:
+      operationId: updateMe
+      summary: Change your nickname
+      description: >-
+        Everyone signed in, for themselves only. An empty nickname, or one of only spaces, takes it
+        away. 409 with `AUTH_DISABLED=true`, when nobody is signed in.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMe'
+      responses:
+        '200':
+          description: The signed-in person after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /v1/users:
     get:
       operationId: listUsers
@@ -2390,6 +2424,8 @@ components:
           type: string
           description: From the sign-in provider. Left out until the first sign-in.
           example: Maya Levi
+        nickname:
+          $ref: '#/components/schemas/Nickname'
         role:
           $ref: '#/components/schemas/Role'
         status:
@@ -2431,6 +2467,8 @@ components:
         name:
           type: string
           example: Maya Levi
+        nickname:
+          $ref: '#/components/schemas/Nickname'
         role:
           $ref: '#/components/schemas/Role'
         permissions:
@@ -2476,6 +2514,24 @@ components:
           example: maya@example.com
         role:
           $ref: '#/components/schemas/Role'
+      additionalProperties: false
+
+    Nickname:
+      type: string
+      description: >-
+        What the person wants to be called, for display only: two people can have the same one.
+        Left out when they set none. No control characters or text direction overrides.
+      maxLength: 50
+      pattern: '^[^\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]*$'
+      example: Maya
+
+    UpdateMe:
+      type: object
+      required:
+        - nickname
+      properties:
+        nickname:
+          $ref: '#/components/schemas/Nickname'
       additionalProperties: false
 
     UpdateUser:

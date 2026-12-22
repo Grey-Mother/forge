@@ -578,6 +578,7 @@ describe('Signing in and roles', function () {
       { route: 'DELETE /v1/artifacts/:id', roles: admins },
       { route: 'POST /v1/users', roles: admins },
       { route: 'PATCH /v1/users/:id', roles: admins },
+      { route: 'PATCH /v1/users/me', roles: [...ROLES] },
     ];
 
     function isForbidden(status: number): boolean {
@@ -818,6 +819,62 @@ describe('Signing in and roles', function () {
       const response: AxiosResponse = await send(member.headers);
 
       expect(answerOf(response)).toMatchObject({ status, body });
+    });
+  });
+
+  describe('When a person picks a nickname', function () {
+    function setNickname(nickname: unknown, headers: SignedIn['headers']): Promise<AxiosResponse> {
+      return forge.client.patch('v1/users/me', { nickname }, { headers });
+    }
+
+    it('should show it to everyone, keep it at the next sign-in, and take it away when empty', async function () {
+      const { person, user, headers }: SignedIn = await forge.signInWith('viewer');
+      const me: object = {
+        id: user.id,
+        email: user.email,
+        name: person.name,
+        role: 'viewer',
+        permissions: [],
+      };
+
+      const named: AxiosResponse = await setNickname('  מאיה 👩‍💻 ', headers);
+
+      await forge.signIn(person);
+
+      const after: AxiosResponse = await forge.getMe(headers);
+      const changed: AxiosResponse<User> = await forge.updateUser(user.id, { role: 'viewer' });
+      const cleared: AxiosResponse = await setNickname('   ', headers);
+
+      expect(answerOf(named)).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...me, nickname: 'מאיה 👩‍💻' },
+      });
+
+      expect(answerOf(after)).toEqual(answerOf(named));
+      expect(changed.data.nickname).toBe('מאיה 👩‍💻');
+      expect(answerOf(cleared)).toEqual({ status: HttpStatusCodes.OK, body: me });
+    });
+
+    it('should forget it when the person is removed', async function () {
+      const { user, headers }: SignedIn = await forge.signInWith('member');
+
+      await setNickname('Maya', headers);
+
+      const removed: AxiosResponse<User> = await forge.updateUser(user.id, { status: 'disabled' });
+
+      expect(removed.data).not.toHaveProperty('nickname');
+    });
+
+    it.each([
+      { name: 'over 50 characters', nickname: 'x'.repeat(51) },
+      { name: 'with a NUL', nickname: 'Ma\u0000ya' },
+      { name: 'that turns the text around it', nickname: '\u202Eayam' },
+      { name: 'that is no text', nickname: 7 },
+    ])('should refuse one $name', async function ({ nickname }) {
+      const { headers }: SignedIn = await forge.signInWith('member');
+      const { status }: AxiosResponse = await setNickname(nickname, headers);
+
+      expect(status).toBe(HttpStatusCodes.BAD_REQUEST);
     });
   });
 

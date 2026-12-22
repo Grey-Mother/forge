@@ -36,7 +36,13 @@ export class AuthModel {
     const where: SQL | undefined = and(...conditions);
 
     const [row]: ActorRow[] = await this.db
-      .select({ id: users.id, email: users.email, name: users.name, role: users.role })
+      .select({
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        nickname: users.nickname,
+        role: users.role,
+      })
       .from(sessions)
       .innerJoin(users, isOwner)
       .where(where);
@@ -55,8 +61,12 @@ export class AuthModel {
     await this.db.delete(sessions).where(where);
   }
 
-  private toActor({ name, ...row }: ActorRow): Actor {
-    const actor: Actor = actorSchema.parse({ ...row, ...(name && { name }) });
+  private toActor({ name, nickname, ...row }: ActorRow): Actor {
+    const actor: Actor = actorSchema.parse({
+      ...row,
+      ...(name && { name }),
+      ...(nickname && { nickname }),
+    });
 
     return actor;
   }

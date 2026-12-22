@@ -33,6 +33,7 @@ export const userSchema = z
     id: z.string(),
     email: z.string(),
     name: z.string().optional(),
+    nickname: z.string().optional(),
     role: z.enum(ROLES),
     status: z.enum(USER_STATUSES),
     invited_by: z.string().optional(),
@@ -44,11 +45,17 @@ export const userSchema = z
 export type User = z.infer<typeof userSchema>;
 
 // NOTE: who a request acts as: the signed-in person, or the local user with AUTH_DISABLED
-export const actorSchema = userSchema.pick({ id: true, email: true, name: true, role: true });
+export const actorSchema = userSchema.pick({
+  id: true,
+  email: true,
+  name: true,
+  nickname: true,
+  role: true,
+});
 
 export type Actor = z.infer<typeof actorSchema>;
 
-export type ActorRow = Pick<UserRow, 'id' | 'email' | 'name' | 'role'>;
+export type ActorRow = Pick<UserRow, 'id' | 'email' | 'name' | 'nickname' | 'role'>;
 
 export interface Me extends Actor {
   permissions: Permission[];
@@ -65,6 +72,11 @@ export const updateUserSchema = z.object({
 });
 
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
+// NOTE: an empty nickname takes it away
+export const updateMeSchema = z.object({ nickname: z.string().trim() });
+
+export type UpdateMeInput = z.infer<typeof updateMeSchema>;
 
 // NOTE: who the provider says signed in
 export interface Identity {

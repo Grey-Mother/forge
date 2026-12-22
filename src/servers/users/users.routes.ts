@@ -18,6 +18,9 @@ export function usersRouter(usersModel: UsersModel): Middleware {
 
   router.get('/me', validate, (ctx: Context): void => usersController.getMe(ctx));
 
+  // NOTE: no role check: everyone signed in may name themselves
+  router.patch('/me', validate, (ctx: Context): Promise<void> => usersController.updateMe(ctx));
+
   router.post('/', allow('users:manage'), validate, (ctx: Context): Promise<void> =>
     usersController.inviteUser(ctx),
   );

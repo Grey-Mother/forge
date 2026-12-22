@@ -1,4 +1,4 @@
-import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput } from './users.types';
+import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput, UpdateMeInput } from './users.types';
 import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
 import { UserList, UserPage, Actor, User, Me } from './users.types';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
@@ -12,14 +12,21 @@ export class UsersService {
   constructor(private readonly usersModel: UsersModel) {}
 
   getMe(ctx: Context): Me {
-    const { id, email, name, role }: Actor = ctx.state.user;
-    const me: Me = {
-      id,
-      email,
-      ...(name && { name }),
-      role,
-      permissions: ROLE_PERMISSIONS[role],
-    };
+    const me: Me = this.toMe(ctx.state.user);
+
+    return me;
+  }
+
+  async updateMe(ctx: Context, { nickname }: UpdateMeInput): Promise<Me> {
+    if (env.AUTH_DISABLED)
+      throw new ConflictError('Sign-in is off: AUTH_DISABLED is true, so there is nobody to name');
+
+    const { id }: Actor = ctx.state.user;
+    const user: User | undefined = await this.usersModel.setNickname(id, nickname);
+
+    if (!user) throw this.notFound(id);
+
+    const me: Me = this.toMe(user);
 
     return me;
   }
@@ -64,6 +71,19 @@ export class UsersService {
     );
 
     return user;
+  }
+
+  private toMe({ id, email, name, nickname, role }: Actor): Me {
+    const me: Me = {
+      id,
+      email,
+      ...(name && { name }),
+      ...(nickname && { nickname }),
+      role,
+      permissions: ROLE_PERMISSIONS[role],
+    };
+
+    return me;
   }
 
   private async createInvited(ctx: Context, input: CreateUserInput): Promise<User> {

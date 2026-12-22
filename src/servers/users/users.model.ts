@@ -76,7 +76,7 @@ export class UsersModel {
         .update(users)
         .set({
           ...(role && { role }),
-          ...(this.isDisabled(status) && { status, subject: null }),
+          ...(this.isDisabled(status) && { status, subject: null, nickname: null }),
           ...(this.isActive(status) && { status: restored }),
           modified,
         })
@@ -87,6 +87,23 @@ export class UsersModel {
 
       return updated;
     });
+
+    if (!row) return undefined;
+
+    const user: User = this.toUser(row);
+
+    return user;
+  }
+
+  async setNickname(userId: string, nickname: string): Promise<User | undefined> {
+    const where: SQL = eq(users.id, userId);
+    const modified: number = Date.now();
+
+    const [row]: UserRow[] = await this.db
+      .update(users)
+      .set({ nickname: nickname || null, modified })
+      .where(where)
+      .returning();
 
     if (!row) return undefined;
 
@@ -183,11 +200,13 @@ export class UsersModel {
 
   // NOTE: the provider's subject stays in the database
   private toUser({ subject: _subject, ...row }: UserRow): User {
-    const { name, invited_by, created, modified, ...rest }: Omit<UserRow, 'subject'> = row;
+    const { name, nickname, invited_by, created, modified, ...rest }: Omit<UserRow, 'subject'> =
+      row;
 
     const user: User = userSchema.parse({
       ...rest,
       ...(name && { name }),
+      ...(nickname && { nickname }),
       ...(invited_by && { invited_by }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),

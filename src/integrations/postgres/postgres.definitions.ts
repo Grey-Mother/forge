@@ -215,7 +215,9 @@ export const users = pgTable(
     id: uuid('id').primaryKey(),
     // NOTE: lower case, so one person is one row
     email: text('email').notNull().unique(),
+    // NOTE: the provider's, written again at every sign-in; nickname is the person's own
     name: text('name'),
+    nickname: text('nickname'),
     role: text('role').notNull(),
     status: text('status').notNull(),
     subject: text('subject'),
