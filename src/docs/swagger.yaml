@@ -29,11 +29,11 @@ info:
     A signed-in person's change, except signing out, must come from a page of `PUBLIC_URL` (its
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
-    Two callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
+    Three callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
     (`/v1/tickets/{id}/runs/...`) take none. `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
-    `user_id`. Only the network policy limits who reaches these, so a proxy for browsers must not
-    pass them on.
+    `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
+    network policy limits who reaches these, so a proxy for browsers must not pass them on.
     The GitHub hook uses `X-GitHub-Delivery` as its request id and is checked by its signature.
 
     Every request except the health check, the sign-in redirects and the hook needs an `X-Request-Id`
@@ -605,8 +605,8 @@ paths:
         has reached it; the runner controller then waits before it starts more runs, and the run
         timeout sweep does not fail runs still `requested`. The limit is soft: a run's cost is
         known only once it ends, so runs already going can take the spend past it. A limit that is
-        not set is left out, with `remaining_usd`. Called by the runner controller, so it takes no
-        `X-User-Id`.
+        not set is left out, with `remaining_usd`. Called by the runner controller, so it needs no
+        session and takes no `X-User-Id`.
       tags:
         - Budget
       parameters:

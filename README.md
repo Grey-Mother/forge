@@ -111,8 +111,8 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
   `PUBLIC_URL` as its `Origin`, else it is `403`.
 - **Without a session:** the agent pods' run routes (`GET .../instructions` and `PATCH` of a run), and
   `GET /v1/tickets/:id`, `POST /v1/artifacts` and `GET /v1/artifacts/:id` with `X-User-Id: *`, which
-  forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Only the
-  network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
+  forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Also
+  `GET /v1/budget`, which the runner controller reads. Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
   [NetworkPolicy](#networkpolicy) on.
 - **Setting up Google:** in the Google Cloud console of your Workspace, set the OAuth consent screen
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
@@ -581,7 +581,7 @@ run, and waits while `allowed` is false.
   is only reported for now (GM-036).
 - **Soft limit.** A run's cost is known only once it ends, so runs already going can take the month
   past its limit. This is accepted.
-- **Headers.** `X-Request-Id` is required (`400` without it); no `X-User-Id`, like the run routes.
+- **Headers.** `X-Request-Id` is required (`400` without it); no session and no `X-User-Id`, like the run routes.
 - **Network.** With `networkPolicy.enabled`, the runner controller reaches `GET /v1/budget` only once
   its pods are added under `networkPolicy.extraIngress` (see [NetworkPolicy](#networkpolicy)). Real
   authentication and the controller as a named peer are GM-050.

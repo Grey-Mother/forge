@@ -1,3 +1,5 @@
+import { BudgetService } from '../../src/servers/budget/budget.service';
+import { BudgetModel } from '../../src/servers/budget/budget.model';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -100,6 +102,7 @@ describe('Signing in and roles', function () {
     'DELETE /v1/auth/session',
     'GET /v1/tickets/:id/runs/:run_id/instructions',
     'PATCH /v1/tickets/:id/runs/:run_id',
+    'GET /v1/budget',
   ];
 
   let settings: Record<string, unknown>;
@@ -169,12 +172,14 @@ describe('Signing in and roles', function () {
     const ticketsModel: TicketsModel = new TicketsModel(db);
     const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
     const producer = { publish: vi.fn(), send: vi.fn() } as unknown as KafkaProducer;
+    const budgetService: BudgetService = new BudgetService(new BudgetModel(db));
     const ticketsService: TicketsService = new TicketsService(
       ticketsModel,
       artifactsModel,
       producer,
       {} as GitHubClient,
       buildPipeline(),
+      budgetService,
     );
 
     authService = new AuthService(new AuthModel(db), usersModel, new OidcClient());
@@ -183,6 +188,7 @@ describe('Signing in and roles', function () {
       ticketsService,
       artifactsModel,
       new PipelineService(),
+      budgetService,
       usersModel,
       authService,
     );
@@ -538,6 +544,19 @@ describe('Signing in and roles', function () {
       expect(answerOf(response)).toEqual({
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Ticket '${id}' does not exist` },
+      });
+    });
+
+    it('should let the runner controller read the budget', async function () {
+      const { status, data: body }: AxiosResponse = await forge.client.request({
+        method: 'GET',
+        url: 'v1/budget',
+        headers: { 'x-request-id': randomUUID() },
+      });
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { month: expect.any(String), spent_usd: expect.any(Number), allowed: true },
       });
     });
   });
