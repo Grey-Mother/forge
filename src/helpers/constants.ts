@@ -378,10 +378,11 @@ export const CHANGES_GATES: Record<StationKey, GateKind | undefined> = {
   deploy: undefined,
 };
 
-// NOTE: the station a ticket waits at while a gate of this kind is open
-export const GATE_STATIONS: Record<GateKind, Station> = {
+// NOTE: the station a ticket waits at while a gate of this kind is open; a budget gate waits at the station of the run it holds
+export const GATE_STATIONS: Record<GateKind, Station | undefined> = {
   plan_approval: 'plan',
   code_review: 'review',
+  budget: undefined,
 };
 
 // NOTE: the verdict of an unmerged pull request the review left out: not approved

@@ -1,7 +1,7 @@
 import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Database, Headers } from '../../src/helpers/constants';
 import { Budget } from '../../src/servers/budget/budget.types';
-import { succeedWithCost } from '../utils/pipeline';
+import { succeedWithCost, ticketCap } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -13,7 +13,7 @@ afterAll(async function () {
   await tearDown();
 });
 
-// NOTE: the app under test sets no budget limit: one would hold every later test's requested runs until the month ends
+// NOTE: no monthly limit, which would hold every later test's runs until the month ends; the ticket cap holds only tickets past it
 describe('GET /v1/budget', function () {
   // NOTE: the costs the runs report, one per test
   const COST: number = 1.25;
@@ -40,12 +40,17 @@ describe('GET /v1/budget', function () {
   });
 
   describe('2xx', function () {
-    it('should answer the UTC month, its spend and allowed true, with no limits', async function () {
+    it('should answer the UTC month, its spend, allowed true and the ticket cap, with no monthly limit', async function () {
       const { status, data: body }: AxiosResponse<Budget> = await API.getBudget(requestId);
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd: expect.any(Number), allowed: true },
+        body: {
+          month: before.month,
+          spent_usd: expect.any(Number),
+          allowed: true,
+          ticket_cap_usd: ticketCap,
+        },
       });
 
       expect(body.spent_usd).toBeGreaterThanOrEqual(0);
@@ -59,7 +64,7 @@ describe('GET /v1/budget', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd, allowed: true },
+        body: { month: before.month, spent_usd, allowed: true, ticket_cap_usd: ticketCap },
       });
     });
 
@@ -76,7 +81,7 @@ describe('GET /v1/budget', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd, allowed: true },
+        body: { month: before.month, spent_usd, allowed: true, ticket_cap_usd: ticketCap },
       });
     });
 
@@ -98,7 +103,7 @@ describe('GET /v1/budget', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { month: before.month, spent_usd, allowed: true },
+        body: { month: before.month, spent_usd, allowed: true, ticket_cap_usd: ticketCap },
       });
     });
   });

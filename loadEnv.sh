@@ -144,6 +144,7 @@ setv GITHUB_API_URL="http://$HOST_IP:4510" # Fake GitHub, never the real one; th
 setv GITHUB_WEBHOOK_SECRET=local-webhook-secret
 setv AUTH_DISABLED=true # No sign-in locally: every request is an admin, named by X-User-Id
 setv PIPELINE_CONFIG_PATH=chart/forge/pipeline.yaml # The repo's pipeline file; pnpm devstack mounts it into the app container
+setv BUDGET_TICKET_CAP_USD=1000 # The integration tests take a ticket past it to open a budget gate; no other test's runs cost that much
 
 # At their defaults, but pnpm devstack or the integration tests read them from .env
 setv APP_NAME=forge

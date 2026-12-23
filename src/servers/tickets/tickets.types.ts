@@ -16,7 +16,7 @@ export const RUN_STATUSES = ['requested', 'running', 'succeeded', 'incomplete', 
 export const OPEN_RUN_STATUSES = ['requested', 'running'] as const;
 export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
 export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
-export const GATE_KINDS = ['plan_approval', 'code_review'] as const;
+export const GATE_KINDS = ['plan_approval', 'code_review', 'budget'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
 export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
 // NOTE: a ticket still moving through the pipeline; its pull requests are not another run's to take
@@ -474,6 +474,8 @@ export interface PipelineTicket extends TicketFields {
   stations: Run[];
   // NOTE: the pipeline stamped at submit
   copy: Pipeline;
+  // NOTE: left out until a budget gate is approved; the cap is the higher of it and BUDGET_TICKET_CAP_USD
+  cost_cap_usd?: number;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
@@ -491,6 +493,8 @@ export interface PipelineState {
   risk?: RiskLevel;
   pipeline: RiskPipeline;
   maxAttempts: number;
+  // NOTE: the ticket's spend has reached its cap, so a new run waits at a budget gate
+  overCap: boolean;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -520,7 +524,24 @@ export type PipelineAction =
   | { type: 'request_run'; station: AgentStation }
   | { type: 'open_gate'; kind: GateKind }
   | { type: 'merge' }
-  | { type: 'close_pull_requests' };
+  | { type: 'close_pull_requests' }
+  // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
+  | { type: 'raise_cap' };
+
+// NOTE: the ticket's spend and the cap it is held at, read only while BUDGET_TICKET_CAP_USD is set
+export interface TicketBudget {
+  cost_usd: number;
+  cap_usd: number;
+}
+
+// NOTE: the state a move is decided from, and the budget its overCap was read from
+export interface BudgetedState {
+  state: PipelineState;
+  budget?: TicketBudget;
+}
+
+// NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
+export type MovedState = Omit<PipelineState, 'pipeline' | 'maxAttempts' | 'overCap'>;
 
 export interface Transition {
   state: PipelineState;
