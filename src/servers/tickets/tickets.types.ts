@@ -21,6 +21,8 @@ export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested
 export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
 // NOTE: a ticket still moving through the pipeline; its pull requests are not another run's to take
 export const LIVE_TICKET_STATUSES = ['ready', 'in_progress', 'waiting'] as const;
+export const TICKET_KEY: RegExp = /^[A-Z]{2,10}-[0-9]+$/;
+
 export const TICKET_STATUSES = [
   'ready',
   'in_progress',
@@ -132,7 +134,7 @@ export type TicketPipeline = z.infer<typeof ticketPipelineSchema>;
 export const ticketSchema = z
   .object({
     id: z.uuid(),
-    key: z.string().regex(/^[A-Z]{2,10}-[0-9]+$/),
+    key: z.string().regex(TICKET_KEY),
     title: z.string().min(1).max(300),
     description: z.string(),
     type: z.enum(TICKET_TYPES),
@@ -184,6 +186,7 @@ export type TicketFields = z.infer<typeof ticketFieldsSchema>;
 
 // NOTE: only narrows the type; swagger validated the filters, paginate reads page, limit and sort
 export const ticketFiltersSchema = z.object({
+  key: z.string().optional(),
   status: z.enum(TICKET_STATUSES).optional(),
   station: z.enum(STATIONS).optional(),
   risk: z.enum(RISK_LEVELS).optional(),

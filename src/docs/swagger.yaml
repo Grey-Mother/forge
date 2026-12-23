@@ -26,6 +26,11 @@ info:
       ticket asks for, the artifacts attached to it and their content included.
     - admin: also delete tickets and artifacts, and invite people, change their role and remove them.
 
+    A client that is not the UI sends a personal token instead of the cookie, as
+    `Authorization: Bearer <token>` (`POST /v1/users/me/tokens`). It acts as its owner, up to the
+    token's `access`. `POST /mcp`, the MCP server for AI clients, takes only such a token; the README
+    describes it.
+
     A signed-in person's change, except signing out, must come from a page of `PUBLIC_URL` (its
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
@@ -81,6 +86,13 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RequestId'
         - $ref: '#/components/parameters/UserId'
+        - in: query
+          name: key
+          description: Only the ticket with this key
+          schema:
+            type: string
+            pattern: '^[A-Z]{2,10}-[0-9]+$'
+          example: GM-123
         - in: query
           name: status
           description: Only tickets with this status
@@ -1038,6 +1050,106 @@ paths:
           $ref: '#/components/responses/SignInNeeded'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/me/tokens:
+    get:
+      operationId: listTokens
+      summary: List your personal tokens
+      description: >-
+        The newest first, expired ones included, never with the token itself. 403 when asked with a
+        token, 409 with `AUTH_DISABLED=true`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The signed-in person's tokens
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      operationId: createToken
+      summary: Create a personal token
+      description: >-
+        For a client that is not the UI, such as an MCP client. It works for `expires_in_days` as
+        `Authorization: Bearer <token>`, and this answer is the only one that has it. It does what
+        its owner can, up to its `access`: `read` as a viewer, `write` as a member, `approve` as an
+        approver, who decides gates. 403 when asked with a token, or for `approve` by someone who
+        cannot approve, 409 with `AUTH_DISABLED=true`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateToken'
+      responses:
+        '201':
+          description: The token, shown this once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedToken'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/me/tokens/{id}:
+    delete:
+      operationId: revokeToken
+      summary: Revoke a personal token
+      description: >-
+        Your own only, else 404. It stops working at once. 403 when asked with a token, 409 with
+        `AUTH_DISABLED=true`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Token ID
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/SignInOff'
         '500':
@@ -2508,6 +2620,83 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/User'
+      additionalProperties: false
+
+    CreateToken:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          description: What the person calls it, to tell their tokens apart
+          maxLength: 100
+          pattern: '\S'
+          example: my laptop
+        access:
+          type: string
+          enum: [read, write, approve]
+          default: write
+        expires_in_days:
+          type: integer
+          enum: [7, 30, 60, 90]
+          default: 90
+      additionalProperties: false
+
+    Token:
+      type: object
+      required:
+        - id
+        - name
+        - access
+        - expires
+        - created
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 8c0f6f0e-5a43-4c58-9d0b-1f2e3d4c5b6a
+        name:
+          type: string
+          example: my laptop
+        access:
+          type: string
+          enum: [read, write, approve]
+          example: write
+        expires:
+          type: string
+          format: date-time
+          example: '2027-03-22T10:15:00.000Z'
+        last_used:
+          type: string
+          format: date-time
+          description: When a request last used it, to the minute. Left out when none has.
+          example: '2026-12-23T08:00:00.000Z'
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-22T10:15:00.000Z'
+
+    CreatedToken:
+      allOf:
+        - $ref: '#/components/schemas/Token'
+        - type: object
+          required:
+            - token
+          properties:
+            token:
+              type: string
+              example: forge_x8fK...
+
+    TokenList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Token'
       additionalProperties: false
 
     CreateUser:

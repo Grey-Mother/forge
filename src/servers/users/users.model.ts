@@ -1,4 +1,4 @@
-import { sessions, users } from '../../integrations/postgres/postgres.definitions';
+import { apiTokens, sessions, users } from '../../integrations/postgres/postgres.definitions';
 import { CreateUserInput, UpdateUserInput, CountedUser } from './users.types';
 import { userSchema, UserPage, Identity, User } from './users.types';
 import { UserRow } from '../../integrations/postgres/postgres.types';
@@ -63,11 +63,12 @@ export class UsersModel {
     return { data, total };
   }
 
-  // NOTE: both end the sessions: one a sign-in saved next to the disabling must not come back on a restore
+  // NOTE: removing and restoring both end the sessions and tokens, so one saved next to the removal does not come back
   async update(userId: string, input: UpdateUserInput): Promise<User | undefined> {
     const { role, status }: UpdateUserInput = input;
     const where: SQL = eq(users.id, userId);
     const isTheirs: SQL = eq(sessions.user_id, userId);
+    const isTheirToken: SQL = eq(apiTokens.user_id, userId);
     const restored: SQL = this.toRestoredStatus();
     const modified: number = Date.now();
 
@@ -83,7 +84,10 @@ export class UsersModel {
         .where(where)
         .returning();
 
-      if (status) await tx.delete(sessions).where(isTheirs);
+      if (status) {
+        await tx.delete(sessions).where(isTheirs);
+        await tx.delete(apiTokens).where(isTheirToken);
+      }
 
       return updated;
     });

@@ -2,6 +2,7 @@ import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { TokenAccess, CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { Role, User } from '../../src/servers/users/users.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import { buildArtifactInput } from './builders';
@@ -18,6 +19,16 @@ export interface SignedIn {
   person: FakePerson;
   user: User;
   headers: Record<string, string>;
+}
+
+// NOTE: as a client that is not a browser sends it: no cookie and no Origin
+export function bearer(token: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    'x-request-id': randomUUID(),
+  };
+
+  return headers;
 }
 
 // NOTE: serves a forge that has sign-in on, and does there what people do in a browser
@@ -146,6 +157,24 @@ export class SignInForge {
     if (this.isCreated(response.status)) this.tickets.push(response.data.id);
 
     return response;
+  }
+
+  // NOTE: what a test made without the methods here, for stop() to delete
+  track({ tickets = [], artifacts = [] }: { tickets?: string[]; artifacts?: string[] }): void {
+    this.tickets.push(...tickets);
+    this.artifacts.push(...artifacts);
+  }
+
+  async createToken(headers: Record<string, string>, access?: TokenAccess): Promise<CreatedToken> {
+    const { status, data }: AxiosResponse<CreatedToken> = await this.client.post(
+      'v1/users/me/tokens',
+      { name: 'my laptop', access },
+      { headers },
+    );
+
+    expect(status).toBe(HttpStatusCodes.CREATED);
+
+    return data;
   }
 
   async createArtifact(): Promise<Artifact> {

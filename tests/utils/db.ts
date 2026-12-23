@@ -1,7 +1,7 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
-import { sessions, users } from '../../src/integrations/postgres/postgres.definitions';
+import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
 import { stations, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
@@ -176,6 +176,13 @@ class DB {
     const expires: number = Date.now() - 1;
 
     await this.db.update(sessions).set({ expires }).where(eq(sessions.user_id, userId));
+  }
+
+  // NOTE: as expireSessions, for personal tokens
+  async expireTokens(userId: string): Promise<void> {
+    const expires: number = Date.now() - 1;
+
+    await this.db.update(apiTokens).set({ expires }).where(eq(apiTokens.user_id, userId));
   }
 
   // NOTE: what forge stores of the sessions, which no API shows

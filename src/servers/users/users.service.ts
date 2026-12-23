@@ -1,5 +1,10 @@
+import {
+  BadRequestError,
+  ForbiddenError,
+  ConflictError,
+  NotFoundError,
+} from '../../helpers/errors';
 import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput, UpdateMeInput } from './users.types';
-import { BadRequestError, ConflictError, NotFoundError } from '../../helpers/errors';
 import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
 import { UserList, UserPage, Actor, User, Me } from './users.types';
 import { isDisplayName, isSent } from '../../helpers/utils';
@@ -21,6 +26,9 @@ export class UsersService {
   async updateMe(ctx: Context, { nickname }: UpdateMeInput): Promise<Me> {
     if (env.AUTH_DISABLED)
       throw new ConflictError('Sign-in is off: AUTH_DISABLED is true, so there is nobody to name');
+
+    // NOTE: no role guards this change, so without it a read token could write
+    if (ctx.state.token) throw new ForbiddenError('Change your name in the UI, not with a token');
 
     if (isSent(nickname) && !isDisplayName(nickname))
       throw new BadRequestError('A nickname needs visible characters, and no @ or line breaks');

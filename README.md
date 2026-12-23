@@ -46,6 +46,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/auth/session`: Sign out; `204`
 - `GET /v1/users/me`: The signed-in person, their role and what it lets them do; `401` when nobody is signed in
 - `PATCH /v1/users/me`: Change your own nickname, whatever your role; an empty one takes it away
+- `GET /v1/users/me/tokens`: Your personal tokens, expired ones included, without the token itself
+- `POST /v1/users/me/tokens`: Create one with a `name` and an `access` of `read`, `write` (the default) or `approve`; `201`, the only answer that has the token
+- `DELETE /v1/users/me/tokens/:id`: Revoke one of yours; `204`, or `404` when you have no such token
+- `POST /mcp`: The MCP server, for AI clients with a personal token; see [MCP server](#mcp-server)
 - `GET /v1/users/`: List the people who were invited; `200` with `{ metadata, data }`
 - `POST /v1/users/`: Invite a person by email with a role (admin); `201`, or `409` when the email was already invited
 - `PATCH /v1/users/:id`: Change a person's role, remove or restore them (admin); `409` for yourself and the admins of `ADMIN_EMAILS`
@@ -109,6 +113,12 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
   UPDATE users SET subject = NULL;
   ```
 
+- **Personal tokens** are for clients that are not the UI, sent as `Authorization: Bearer forge_...`. They
+  last 7, 30, 60 or 90 days (`expires_in_days`, 90 when left out), only their hash is stored, and they end when revoked or when their owner is removed. A
+  token acts as its owner with today's role, up to its `access`: `read` as a `viewer`, `write` as a
+  `member`, `approve` as an `approver`. Only people who can decide gates can create an `approve` token:
+  whatever holds it, such as an AI agent with a shell, can approve too, and that can merge code. No token
+  acts as an admin, and only a signed-in person can manage tokens.
 - **Who did it:** `user_id`, `decided_by` and the like are the email of the signed-in person. Forge
   overwrites the `X-User-Id` a caller sends with it.
 - **Changes from other sites:** a signed-in person's change, except signing out, must have
@@ -124,6 +134,37 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 - **Locally:** `AUTH_DISABLED=true` (what `loadEnv.sh` writes) turns sign-in off: every request acts
   as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`. It is refused unless
   `CLUSTER` is `local`.
+
+## MCP server
+
+`/mcp` lets an AI client such as Claude Code or Cursor work with forge: Streamable HTTP, without
+sessions. It takes a personal token only, never the UI's session cookie; with `AUTH_DISABLED=true`
+it takes requests without one. forge-ui's Settings page creates the token and shows the setup.
+
+| Tool                                         | Does                                                                                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                          |
+| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
+| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
+| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent                                                                               |
+| `update_ticket`                              | Changes fields, never the status                                                                                                         |
+| `start_ticket`                               | Starts a backlog ticket                                                                                                                  |
+| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                          |
+| `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate). Needs an `approve` token, and Claude Code asks the person on every call. |
+
+A tool (`src/servers/mcp/mcp.server.ts`) calls forge's own REST API over loopback with the caller's
+token, so validation, roles and logs are the same as for any request, and forge's reason for a refusal
+is what the client reads.
+
+A drawing is made once, as data (`mcp.drawing.ts`), and shown twice: as Markdown, which a terminal draws
+itself, and as `src/servers/mcp/views/card.html`, which clients with
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) show in the chat. The card's buttons
+only write a message into the chat, so a gate is still decided by `decide_gate`. Claude Code asks
+the person before each `decide_gate` and `start_ticket`; whether another client asks is up to its settings.
+
+The `forge` skill (`src/servers/mcp/skills/forge/SKILL.md`) comes with the server, through MCP's skills
+extension: Claude Code reads it from 2.1.331 on. For every other client the `status` prompt carries the
+same text, in Claude Code as `/mcp__forge__status [ticket]`.
 
 ## Tickets
 
@@ -973,7 +1014,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                       | whole number                                                   | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                   |
 | `KAFKA_ACKS`                    | optional | `1`                           | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                    |
 | `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`     | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                         |
-| `TICKET_KEY_PREFIX`             | optional | `GM`                          | any string                                                     | Prefix of ticket keys, as in `GM-123`.                                                                                                          |
+| `TICKET_KEY_PREFIX`             | optional | `GM`                          | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                          |
 | `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often the run timeout sweep runs (ms).                                                                                                      |
 | `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                               |
 | `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                    |
@@ -1192,16 +1233,17 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                                                                                                                                                                                           | Notes                                                                                                                                                                |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                                                                                                                                                                              | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.                                          |
-| `stations`         | One row per run (attempt of a station)                                                                                                                                                                          | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                               |
-| `runs`             | One row per run, with the `id` of its `stations` row: its `status` (kept in step with the station's, so it outlives it), job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`. |
-| `gates`            | One row per human decision point on a ticket                                                                                                                                                                    | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                     |
-| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                                  | `email` is unique, in lower case (a CHECK).                                                                                                                          |
-| `sessions`         | One row per signed-in browser                                                                                                                                                                                   | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                 |
-| `artifacts`        | One row per artifact                                                                                                                                                                                            | `url` is unique.                                                                                                                                                     |
-| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                               | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                |
+| Table              | Holds                                                                                                                                                                                                           | Notes                                                                                                                                                                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                                                                                                                                                                              | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.                                                               |
+| `stations`         | One row per run (attempt of a station)                                                                                                                                                                          | `ticket_id` references `tickets.id`. Unique on (`ticket_id`, `name`, `attempt`). Partial index on open runs' `status`.                                                                    |
+| `runs`             | One row per run, with the `id` of its `stations` row: its `status` (kept in step with the station's, so it outlives it), job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | No foreign key to `stations`. `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Indexed on `ticket_id` and `finished`.                      |
+| `gates`            | One row per human decision point on a ticket                                                                                                                                                                    | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                          |
+| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                                  | `email` is unique, in lower case (a CHECK).                                                                                                                                               |
+| `sessions`         | One row per signed-in browser                                                                                                                                                                                   | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                      |
+| `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                                     | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another. |
+| `artifacts`        | One row per artifact                                                                                                                                                                                            | `url` is unique.                                                                                                                                                                          |
+| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                               | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                     |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -1325,6 +1367,8 @@ src/
     tickets/             # /v1/tickets (create, list, getById, deleteById, run instructions and reports): routes, controller, service, model, types
     pipeline/            # /v1/pipeline, and loading pipeline.yaml at boot: routes, controller, service, types
     auth/                # /v1/auth (sign in, sign out): routes, controller, service, model, types
+    tokens/              # /v1/users/me/tokens (personal tokens): routes, controller, service, model, types
+    mcp/                 # /mcp, the MCP server: routes, tools (mcp.server.ts), client of forge's own API, types
     users/               # /v1/users (me, list, invite, change access): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
     budget/              # /v1/budget, the month's spend against its limits, and the sweep's hold rule: routes, controller, service, model, types

@@ -1,4 +1,5 @@
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
+import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
@@ -6,10 +7,12 @@ import { pipelineRouter } from './servers/pipeline/pipeline.routes';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { BudgetService } from './servers/budget/budget.service';
+import { TokensService } from './servers/tokens/tokens.service';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
 import { budgetRouter } from './servers/budget/budget.routes';
+import { tokensRouter } from './servers/tokens/tokens.routes';
 import { usersRouter } from './servers/users/users.routes';
 import { gatesRouter } from './servers/gates/gates.routes';
 import { hooksRouter } from './servers/hooks/hooks.routes';
@@ -17,7 +20,9 @@ import { errorHandler } from './middlewares/error-handler';
 import { AuthService } from './servers/auth/auth.service';
 import { UsersModel } from './servers/users/users.model';
 import { authRouter } from './servers/auth/auth.routes';
+import { mcpRouter } from './servers/mcp/mcp.routes';
 import Koa, { Middleware, Context, Next } from 'koa';
+import { loadSkill } from './servers/mcp/mcp.skill';
 import { Common, Runs } from './helpers/constants';
 import { identity } from './middlewares/identity';
 import { context } from './middlewares/context';
@@ -47,6 +52,16 @@ function endMetrics(): Middleware {
   };
 }
 
+function useCommon(app: Koa): void {
+  app.use(koaPinoLogger());
+  app.use(errorHandler());
+  app.use(metrics());
+  app.use(endMetrics());
+  app.use(context());
+  // NOTE: the limit is the run report's, the largest body forge accepts
+  app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
+}
+
 async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
@@ -55,18 +70,15 @@ async function createApplication(
   budgetService: BudgetService,
   usersModel: UsersModel,
   authService: AuthService,
+  tokensService: TokensService,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
   const app: Koa = new Koa();
+  // NOTE: awaited here, so a skill that clients would refuse stops forge at its start
+  const skills: SkillCatalog = await loadSkill();
 
-  app.use(koaPinoLogger());
-  app.use(errorHandler());
-  app.use(metrics());
-  app.use(endMetrics());
-  app.use(context());
-  // NOTE: the limit is the run report's, the largest body forge accepts
-  app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
+  useCommon(app);
 
   app.use(healthRouter());
   app.use(hooksRouter(ticketsService));
@@ -76,13 +88,15 @@ async function createApplication(
   app.use(authRouter(authService));
 
   // NOTE: every router below needs a signed-in person; one above it is open to anyone who reaches forge
-  app.use(identity(authService));
+  app.use(identity(authService, tokensService));
 
+  app.use(tokensRouter(tokensService));
   app.use(usersRouter(usersModel));
   app.use(ticketsRouter(ticketsModel, ticketsService));
   app.use(gatesRouter(ticketsModel, ticketsService));
   app.use(artifactsRouter(artifactsModel));
   app.use(pipelineRouter(pipelineService));
+  app.use(mcpRouter(skills));
 
   return app;
 }
