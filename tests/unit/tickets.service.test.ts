@@ -4,9 +4,9 @@ import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipe
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
 import { buildPipelineTicket, buildRun, buildTicket, buildGate } from '../utils/builders';
-import { RunInstructions, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { RunInstructions, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { PipelineTask, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
@@ -231,11 +231,11 @@ describe('When getting the instructions of a run', function () {
   }
 
   function instructionsOf(
-    run: StationRecord,
+    run: RunSummary,
     changes: Partial<Ticket> = {},
   ): Promise<RunInstructions> {
-    const { stations = [] }: Partial<Ticket> = changes;
-    const read: Ticket = { ...ticket, ...changes, stations: [...stations, run] };
+    const { runs = [] }: Partial<Ticket> = changes;
+    const read: Ticket = { ...ticket, ...changes, runs: [...runs, run] };
     const ctx: Context = requestFor(read, run.id);
     const instructions: Promise<RunInstructions> = ticketsService.getRunInstructions(ctx);
 
@@ -256,7 +256,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it("should give a plan run its station's brief filled as its system prompt, its task filled from the ticket and a context of the ticket alone, with no model", async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
     const expected: RunInstructions = {
       context: {
         ticket: {
@@ -280,7 +280,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should give a run every context field that has data: the ticket with its risk, pull requests and artifacts without their content', async function () {
-    const run: StationRecord = buildRun({ name: 'review' });
+    const run: RunSummary = buildRun({ station: 'review' });
     const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
     const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
     const merged: string = '2026-12-17T11:00:00.000Z';
@@ -322,7 +322,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should still answer a context over 200 KB, and warn with its size', async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
     const tags: string[] = ['x'.repeat(Pipelines.MAX_PROMPT_BYTES)];
 
     const instructions: RunInstructions = await instructionsOf(run, { tags });
@@ -357,7 +357,7 @@ describe('When getting the instructions of a run', function () {
   ] as const)(
     'should give a $station run its task alone until its $kind gate asked for changes, then with every decision, oldest first',
     async function ({ station, kind, task, asked }) {
-      const run: StationRecord = buildRun({ name: station });
+      const run: RunSummary = buildRun({ station });
 
       const first: RunInstructions = await instructionsOf(run);
 
@@ -372,7 +372,7 @@ describe('When getting the instructions of a run', function () {
   );
 
   it('should give a deploy run its task and read no gate, since none sends work back to it', async function () {
-    const run: StationRecord = buildRun({ name: 'deploy' });
+    const run: RunSummary = buildRun({ station: 'deploy' });
 
     model.listGates.mockResolvedValue(decisions);
 
@@ -383,7 +383,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should add nothing after the task of a station whose entry has no changes', async function () {
-    const run: StationRecord = buildRun({ name: 'build' });
+    const run: RunSummary = buildRun({ station: 'build' });
     const copy: Pipeline = copyWithTask('build', { task: 'Build {key}' });
 
     model.getPipeline.mockResolvedValue(copy);
@@ -426,7 +426,7 @@ describe('When getting the instructions of a run', function () {
       task: 'key=GM-042\ntitle=T\ndescription=(none)\ndod=(none)\ntags=(none)\ntype=chore\npriority=(none)\nrisk=R3\nrepositories=(none)\nplan=(none)',
     },
   ] as const)('should fill every ticket placeholder for $name', async function ({ changes, task }) {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
     const copy: Pipeline = copyWithTask('plan', {
       task: 'key={key}\ntitle={title}\ndescription={description}\ndod={dod}\ntags={tags}\ntype={type}\npriority={priority}\nrisk={risk}\nrepositories={repositories}\nplan={plan}',
     });
@@ -446,7 +446,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should fill {plan} with the content of the latest plan attached, read once, in the task and in its changes', async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
     const earlier: Artifact = buildArtifact({ type: 'plan', name: 'Old', content: '# Old' });
     const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content: 'figma' });
     const latest: Artifact = buildArtifact({ type: 'plan', name: 'New', content: '# New' });
@@ -470,7 +470,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should leave {plan_url} as written, since it is no ticket placeholder', async function () {
-    const run: StationRecord = buildRun({ name: 'build' });
+    const run: RunSummary = buildRun({ station: 'build' });
     const copy: Pipeline = copyWithTask('build', { task: 'Follow {plan_url}' });
     const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
 
@@ -483,7 +483,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should fill {plan} with (none) when the plan the ticket lists no longer exists', async function () {
-    const run: StationRecord = buildRun({ name: 'build' });
+    const run: RunSummary = buildRun({ station: 'build' });
     const copy: Pipeline = copyWithTask('build', { task: 'Plan:\n{plan}' });
 
     model.getPipeline.mockResolvedValue(copy);
@@ -502,7 +502,7 @@ describe('When getting the instructions of a run', function () {
   ] as const)(
     'should still answer $name whose ticket has no plan artifact, and warn',
     async function ({ station, risk }) {
-      const run: StationRecord = buildRun({ name: station });
+      const run: RunSummary = buildRun({ station });
 
       const instructions: RunInstructions = await instructionsOf(run, { risk });
 
@@ -524,7 +524,7 @@ describe('When getting the instructions of a run', function () {
       plans: 1,
     },
   ] as const)('should not warn about a missing plan for $name', async function (row) {
-    const run: StationRecord = buildRun({ name: row.station });
+    const run: RunSummary = buildRun({ station: row.station });
     const plan: Artifact = buildArtifact({ type: 'plan', name: 'Plan', content: '# Plan' });
 
     await instructionsOf(run, {
@@ -536,7 +536,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should still answer a task over 200 KB, and warn with its size', async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
     const description: string = 'x'.repeat(Pipelines.MAX_PROMPT_BYTES);
     const copy: Pipeline = copyWithTask('plan', { task: '{description}!' });
 
@@ -558,7 +558,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should fill in one pass: a placeholder inside a ticket value or a comment stays as written, and changes take the ticket too', async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
     const copy: Pipeline = copyWithTask('plan', {
       task: '{title}\n{description}',
       changes: 'Asked on {key}:\n{comments}',
@@ -591,7 +591,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it("should give the model of the station's worker, first in the answer", async function () {
-    const run: StationRecord = buildRun({ name: 'deploy' });
+    const run: RunSummary = buildRun({ station: 'deploy' });
     const copy: Pipeline = buildPipeline({
       stations: [
         {
@@ -634,7 +634,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it("should build both from the ticket's copy, not the loaded pipeline, without the agents that are off", async function () {
-    const run: StationRecord = buildRun({ name: 'build' });
+    const run: RunSummary = buildRun({ station: 'build' });
     const copy: Pipeline = buildPipeline({
       tasks: { ...loaded.tasks, build: { task: 'Ship {key}' } },
       stations: [
@@ -699,7 +699,7 @@ describe('When getting the instructions of a run', function () {
     { name: 'was incomplete', status: 'incomplete' },
     { name: 'failed', status: 'failed' },
   ] as const)('should answer not found for a run that $name', async function ({ status }) {
-    const run: StationRecord = buildRun({ name: 'plan', status });
+    const run: RunSummary = buildRun({ station: 'plan', status });
 
     await expect(instructionsOf(run)).rejects.toEqual(
       new NotFoundError(`Run '${run.id}' has ended`),
@@ -707,7 +707,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should answer not found for a requested run of a cancelled ticket', async function () {
-    const run: StationRecord = buildRun({ name: 'plan', status: 'requested' });
+    const run: RunSummary = buildRun({ station: 'plan', status: 'requested' });
 
     await expect(instructionsOf(run, { status: 'cancelled' })).rejects.toEqual(
       new NotFoundError(`Ticket '${ticket.id}' was cancelled`),
@@ -717,7 +717,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should answer not found for a requested run of a done ticket', async function () {
-    const run: StationRecord = buildRun({ name: 'review', status: 'requested' });
+    const run: RunSummary = buildRun({ station: 'review', status: 'requested' });
 
     await expect(instructionsOf(run, { status: 'done', station: 'deploy' })).rejects.toEqual(
       new NotFoundError(`Ticket '${ticket.id}' is done`),
@@ -728,7 +728,7 @@ describe('When getting the instructions of a run', function () {
 
   it('should answer not found for a run of another ticket', async function () {
     const runId: string = randomUUID();
-    const read: Ticket = { ...ticket, stations: [buildRun()] };
+    const read: Ticket = { ...ticket, runs: [buildRun()] };
     const ctx: Context = requestFor(read, runId);
 
     await expect(ticketsService.getRunInstructions(ctx)).rejects.toEqual(
@@ -737,7 +737,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it('should answer not found for a ticket deleted since it was read', async function () {
-    const run: StationRecord = buildRun({ name: 'plan' });
+    const run: RunSummary = buildRun({ station: 'plan' });
 
     model.getPipeline.mockResolvedValue(undefined);
 
@@ -747,7 +747,7 @@ describe('When getting the instructions of a run', function () {
   });
 
   it("should answer not found for a run whose station is not in the ticket's pipeline", async function () {
-    const run: StationRecord = buildRun({ name: 'build' });
+    const run: RunSummary = buildRun({ station: 'build' });
     const copy: Pipeline = buildPipeline({ stations: [] });
 
     model.getPipeline.mockResolvedValue(copy);
@@ -769,7 +769,7 @@ describe('When getting the instructions of a run', function () {
   ])(
     'should answer not found, with no made-up wording, and warn for a ticket $name',
     async function ({ tasks }) {
-      const run: StationRecord = buildRun({ name: 'plan' });
+      const run: RunSummary = buildRun({ station: 'plan' });
 
       model.getPipeline.mockResolvedValue({ ...loaded, tasks });
 
@@ -799,7 +799,7 @@ describe('When getting the instructions of a run', function () {
       item: '- Split the migration:\n  - first the column\n  \n  - then the backfill (2026-12-16T09:30:00.000Z)',
     },
   ])('should write $name', async function ({ comment, item }) {
-    const run: StationRecord = buildRun({ name: 'build' });
+    const run: RunSummary = buildRun({ station: 'build' });
     const asked: Gate = buildGate({
       status: 'changes_requested',
       comment,
@@ -1042,9 +1042,9 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     artifactsModel.getById.mockResolvedValue(plan);
   });
 
-  function instructionsOf(name: StationRecord['name']): Promise<RunInstructions> {
-    const run: StationRecord = buildRun({ name });
-    const read: Ticket = { ...ticket, stations: [run] };
+  function instructionsOf(station: RunSummary['station']): Promise<RunInstructions> {
+    const run: RunSummary = buildRun({ station });
+    const read: Ticket = { ...ticket, runs: [run] };
     const ctx = { context: {}, state: { ticket: read }, params: { id: read.id, run_id: run.id } };
     const instructions: Promise<RunInstructions> = ticketsService.getRunInstructions(
       ctx as unknown as Context,
@@ -1158,8 +1158,8 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
   );
 
   it('should give a build run of a ticket with no plan, as on R0, (none) under its Plan', async function () {
-    const run: StationRecord = buildRun({ name: 'build' });
-    const read: Ticket = { ...ticket, artifacts: [], stations: [run] };
+    const run: RunSummary = buildRun({ station: 'build' });
+    const read: Ticket = { ...ticket, artifacts: [], runs: [run] };
     const ctx = { context: {}, state: { ticket: read }, params: { id: read.id, run_id: run.id } };
 
     const instructions: RunInstructions = await ticketsService.getRunInstructions(
@@ -1293,7 +1293,7 @@ describe('When deleting a ticket', function () {
   beforeEach(function () {
     vi.clearAllMocks();
 
-    ticket = buildPipelineTicket({ stations: [buildRun({ status: 'running' })] });
+    ticket = buildPipelineTicket({ runs: [buildRun({ status: 'running' })] });
 
     getByIdForUpdate.mockResolvedValue(ticket);
     deleteById.mockResolvedValue(true);

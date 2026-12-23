@@ -1,5 +1,5 @@
-import { StationRow, TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
+import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
@@ -65,18 +65,18 @@ export const STATION_AGENT_TYPES = {
 
 export type AgentStation = keyof typeof STATION_AGENT_TYPES;
 
-// NOTE: one record per run, that is one attempt of a station on the ticket; its id is the run_id
-export const stationRecordSchema = z
+// NOTE: a run, one attempt of a station on the ticket, as the ticket lists it; its id is the run_id
+export const runSummarySchema = z
   .object({
     id: z.uuid(),
-    name: z.enum(STATIONS),
+    station: z.enum(STATIONS),
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
     cost_usd: z.number().optional(),
   })
   .strict();
 
-export type StationRecord = z.infer<typeof stationRecordSchema>;
+export type RunSummary = z.infer<typeof runSummarySchema>;
 
 // NOTE: the gate a ticket waits at, so a person can find its id to decide it
 export const openGateSchema = z
@@ -149,7 +149,7 @@ export const ticketSchema = z
     pipeline: ticketPipelineSchema,
     user_id: z.string(),
     station: z.enum(STATIONS),
-    stations: z.array(stationRecordSchema),
+    runs: z.array(runSummarySchema),
     pull_requests: z.array(ticketPullRequestSchema),
     artifacts: z.array(artifactSummarySchema),
     gate: openGateSchema.optional(),
@@ -164,9 +164,9 @@ export const ticketSchema = z
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
-// NOTE: a ticket as the list returns it, without its station records, its gates and its artifacts
+// NOTE: a ticket as the list returns it, without its runs, its gates and its artifacts
 export const ticketSummarySchema = ticketSchema.omit({
-  stations: true,
+  runs: true,
   artifacts: true,
   gates: true,
 });
@@ -175,7 +175,7 @@ export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
 // NOTE: a ticket's own fields, without what other tables hold for it
 export const ticketFieldsSchema = ticketSchema.omit({
-  stations: true,
+  runs: true,
   gates: true,
   pull_requests: true,
   artifacts: true,
@@ -463,7 +463,7 @@ export interface RunUsageRecord {
 }
 
 // NOTE: a run starts at created, and modified is when its status last moved
-export interface Run extends StationRecord {
+export interface Run extends RunSummary {
   job_name?: string;
   usage?: RunUsageRecord;
   started?: number;
@@ -474,7 +474,7 @@ export interface Run extends StationRecord {
 
 // NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
-  stations: Run[];
+  runs: Run[];
   // NOTE: the pipeline stamped at submit
   copy: Pipeline;
   // NOTE: left out until a budget gate is approved; the cap is the higher of it and BUDGET_TICKET_CAP_USD
@@ -553,7 +553,7 @@ export interface Transition {
 
 // NOTE: a run just requested, with the agent station it was requested for
 export interface RequestedRun extends Run {
-  name: AgentStation;
+  station: AgentStation;
 }
 
 // NOTE: `actions` are the move's actions: those that call out run after the commit
@@ -602,7 +602,7 @@ export interface RunOutcome {
 }
 
 // NOTE: a run as GET and PATCH /v1/tickets/{id}/runs/{run_id} answer it (Run in swagger.yaml)
-export interface RunResource extends StationRecord {
+export interface RunResource extends RunSummary {
   ticket_id: string;
   error?: string;
   result?: Record<string, unknown>;
@@ -614,6 +614,16 @@ export interface RunResource extends StationRecord {
   created: string;
   modified: string;
 }
+
+// NOTE: a ticket's runs, oldest first; not paged, as a ticket has a handful
+export interface RunList {
+  data: RunSummary[];
+}
+
+// NOTE: the query of GET /v1/tickets/{id}/runs, which swagger.yaml validated
+export const runFiltersSchema = z.object({ station: z.enum(STATIONS).optional() });
+
+export type RunFilters = z.infer<typeof runFiltersSchema>;
 
 export type RunReportedFields = Pick<RunResource, 'error' | 'result' | 'summary'>;
 
@@ -650,13 +660,8 @@ export interface Cutoffs {
   running: number;
 }
 
-export type StationColumns = Pick<
-  StationRow,
-  'id' | 'name' | 'status' | 'attempt' | 'created' | 'modified'
->;
-
-// NOTE: a run's station columns with its runs row's, null when it has none
-export type RunColumns = StationColumns & RunRowSaved;
+// NOTE: a run's row as the model reads it: its documents only where they are needed
+export type RunColumns = Omit<RunRow, 'ticket_id' | 'ticket_key' | 'output' | 'reason'>;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
@@ -671,21 +676,6 @@ export interface TicketWithGate {
   ticket: TicketColumns;
   gate: GateRow | null;
 }
-
-// NOTE: what an update of a runs row answers
-export type RunRowSaved = Pick<
-  RunRow,
-  | 'job_name'
-  | 'model'
-  | 'input_tokens'
-  | 'output_tokens'
-  | 'reasoning_tokens'
-  | 'cache_read_tokens'
-  | 'cache_write_tokens'
-  | 'cost_usd'
-  | 'started'
-  | 'finished'
->;
 
 // NOTE: cost_usd is the sum over the ticket's runs, 0 when none has a cost
 export interface CostedTicket extends TicketWithGate {

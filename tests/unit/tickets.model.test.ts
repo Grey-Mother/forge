@@ -1,4 +1,4 @@
-import { RunColumns, StationRecord, Run } from '../../src/servers/tickets/tickets.types';
+import { RunColumns, RunSummary, Run } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
 import { Runs } from '../../src/helpers/constants';
@@ -10,12 +10,12 @@ import { vi } from 'vitest';
 // NOTE: env.ts hard-exits when a var is missing (no .env in CI)
 vi.mock('../../src/helpers/env', () => ({ env: { TICKET_KEY_PREFIX: 'GM' } }));
 
-describe('When the model maps a run to its station record', function () {
+describe('When the model maps a run to its summary', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);
   let row: RunColumns;
 
-  function toRecord(columns: RunColumns): StationRecord {
-    const record: StationRecord = model['toStationRecord'](columns);
+  function toRecord(columns: RunColumns): RunSummary {
+    const record: RunSummary = model['toRunSummary'](columns);
 
     return record;
   }
@@ -25,7 +25,7 @@ describe('When the model maps a run to its station record', function () {
 
     row = {
       id: randomUUID(),
-      name: 'build',
+      station: 'build',
       status: 'succeeded',
       attempt: 1,
       job_name: null,
@@ -48,12 +48,12 @@ describe('When the model maps a run to its station record', function () {
     { name: 'a cost of 0', cost_usd: 0, expected: { cost_usd: 0 } },
     { name: 'no cost', cost_usd: null, expected: {} },
   ])('should map a run with $name', function ({ cost_usd, expected }) {
-    const { id, name, status, attempt }: RunColumns = row;
-    const record: StationRecord = toRecord({ ...row, cost_usd });
+    const { id, station, status, attempt }: RunColumns = row;
+    const record: RunSummary = toRecord({ ...row, cost_usd });
 
     expect(record).toStrictEqual({
       id,
-      name,
+      station,
       status,
       attempt,
       ...expected,
@@ -61,7 +61,7 @@ describe('When the model maps a run to its station record', function () {
   });
 });
 
-describe('When the model maps a run with its runs row', function () {
+describe('When the model maps a row to a run', function () {
   const NOW: number = 10_000_000;
   const model: TicketsModel = new TicketsModel({} as Postgres);
   let row: RunColumns;
@@ -75,7 +75,7 @@ describe('When the model maps a run with its runs row', function () {
   beforeEach(function () {
     row = {
       id: randomUUID(),
-      name: 'build',
+      station: 'build',
       status: 'succeeded',
       attempt: 1,
       job_name: null,
@@ -108,7 +108,7 @@ describe('When the model maps a run with its runs row', function () {
 
     expect(run).toStrictEqual({
       id: row.id,
-      name: 'build',
+      station: 'build',
       status: 'succeeded',
       attempt: 1,
       cost_usd: 1.25,
@@ -120,12 +120,12 @@ describe('When the model maps a run with its runs row', function () {
     });
   });
 
-  it('should leave out usage and times while the runs row has none', function () {
+  it('should leave out usage and times while the row has none', function () {
     const run: Run = toRun(row);
 
     expect(run).toStrictEqual({
       id: row.id,
-      name: 'build',
+      station: 'build',
       status: 'succeeded',
       attempt: 1,
       created: NOW,

@@ -13,7 +13,7 @@ import {
   succeed,
   fail,
 } from '../utils/pipeline';
-import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { OpenGate, RunSummary, Ticket } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { deliver, pullRequestEvent, sign } from '../utils/hooks';
 import { Headers } from '../../src/helpers/constants';
@@ -133,12 +133,12 @@ describe('POST /v1/hooks/github', function () {
       await deliver(pullRequestEvent(pull, login));
 
       const done: Ticket = await getTicket(reviewing.id);
-      const [plan, build, reviewRun]: StationRecord[] = done.stations;
+      const [plan, build, reviewRun]: RunSummary[] = done.runs;
       const after: Ticket = await succeed(done, 'review', reviewResultOf([pull]));
 
       expect(after).toEqual({
         ...done,
-        stations: [plan, build, { ...reviewRun, status: 'succeeded' }],
+        runs: [plan, build, { ...reviewRun, status: 'succeeded' }],
       });
 
       expect(githubFake.requests).toEqual([]);
@@ -183,7 +183,7 @@ describe('POST /v1/hooks/github', function () {
       const after: Ticket = await succeed(done, 'code', result);
 
       expect(stateOf(after)).toEqual({ status: 'done', station: 'deploy' });
-      expect(after.stations.at(-1)).toMatchObject({ name: 'build', status: 'succeeded' });
+      expect(after.runs.at(-1)).toMatchObject({ station: 'build', status: 'succeeded' });
       expect(after.pull_requests).toEqual([
         shownPullRequestOf(pull, { merged: expect.any(String) }),
       ]);

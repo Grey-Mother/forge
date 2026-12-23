@@ -1,4 +1,4 @@
-import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunSummary, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Database, Headers } from '../../src/helpers/constants';
 import { Budget } from '../../src/servers/budget/budget.types';
 import { succeedWithCost, ticketCap } from '../utils/pipeline';
@@ -91,8 +91,8 @@ describe('GET /v1/budget', function () {
       const start: number = Date.parse(first);
       const lastMonth: Ticket = await succeedWithCost(LAST_MONTH_COST);
       const firstMillisecond: Ticket = await succeedWithCost(FIRST_MILLISECOND_COST);
-      const [lastMonthRun]: StationRecord[] = lastMonth.stations;
-      const [firstMillisecondRun]: StationRecord[] = firstMillisecond.stations;
+      const [lastMonthRun]: RunSummary[] = lastMonth.runs;
+      const [firstMillisecondRun]: RunSummary[] = firstMillisecond.runs;
       const lastMillisecond: number = start - 1;
 
       await DB.setRunFinished(lastMonthRun.id, lastMillisecond);

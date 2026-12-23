@@ -18,7 +18,7 @@ const valid: Ticket = {
   pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
   user_id: 'user-123',
   station: 'plan',
-  stations: [],
+  runs: [],
   gates: [],
   pull_requests: [],
   artifacts: [],
@@ -40,10 +40,10 @@ describe('ticketSchema', function () {
       risk: { level: 'R1', reason: 'Copy change only' },
       priority: 'medium',
       project_id: randomUUID(),
-      stations: [
+      runs: [
         {
           id: randomUUID(),
-          name: 'build',
+          station: 'build',
           status: 'succeeded',
           attempt: 1,
         },
@@ -75,11 +75,11 @@ describe('ticketSchema', function () {
     ['an epoch timestamp', { ...valid, created: 1716206400000 }],
     ['an unknown field', { ...valid, revision: 1 }],
     ['an unknown station', { ...valid, station: 'verify' }],
-    ['a station record without a status', { ...valid, stations: [{ name: 'build' }] }],
+    ['a run without a status', { ...valid, runs: [{ station: 'build' }] }],
     ['an artifact without a url', { ...valid, artifacts: [{ id: randomUUID(), type: 'plan' }] }],
     [
-      'a station record with an unknown status',
-      { ...valid, stations: [{ id: randomUUID(), name: 'build', status: 'done', attempt: 1 }] },
+      'a run with an unknown status',
+      { ...valid, runs: [{ id: randomUUID(), station: 'build', status: 'done', attempt: 1 }] },
     ],
   ])('should reject %s', function (_label, input) {
     expect(ticketSchema.safeParse(input).success).toBe(false);

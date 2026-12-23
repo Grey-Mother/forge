@@ -1,5 +1,5 @@
-import { TicketSummary, StationRecord } from '../../src/servers/tickets/tickets.types';
 import { PipelineStation, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { TicketSummary, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { getInstructions, getPipeline, createTicket } from '../utils/pipeline';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { TicketList, Ticket } from '../../src/servers/tickets/tickets.types';
@@ -116,7 +116,7 @@ describe("A ticket's pipeline copy", function () {
 
     it("should give the plan run the instructions of its station of the ticket's pipeline", async function () {
       const ticket: Ticket = await createTicket('R2');
-      const [planRun]: StationRecord[] = ticket.stations;
+      const [planRun]: RunSummary[] = ticket.runs;
       const expected: RunInstructions = await getInstructions('plan', ticket);
       const { status, data: body }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         ticket.id,
@@ -173,7 +173,7 @@ describe("A ticket's pipeline copy", function () {
     });
 
     it("should give the plan run the copy's station, without the check the copy turns off", async function () {
-      const [planRun]: StationRecord[] = ticket.stations;
+      const [planRun]: RunSummary[] = ticket.runs;
 
       const planWithoutOff: RunInstructions = buildInstructions(copy, 'plan', ticket);
       const { status, data: body }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
@@ -186,7 +186,7 @@ describe("A ticket's pipeline copy", function () {
     });
 
     it('should return 404 for the plan run once the copy has no tasks, as one stamped before tasks existed', async function () {
-      const [planRun]: StationRecord[] = ticket.stations;
+      const [planRun]: RunSummary[] = ticket.runs;
       const { tasks: _tasks, ...stamped }: Pipeline = copy;
 
       // NOTE: through the database, since no API can stamp a ticket with an older pipeline
@@ -209,9 +209,9 @@ describe("A ticket's pipeline copy", function () {
       const planned: Ticket = await succeed(ticket, 'plan');
 
       expect(stateOf(planned)).toEqual({ status: 'in_progress', station: 'build' });
-      expect(planned.stations.map(({ name, status }) => ({ name, status }))).toEqual([
-        { name: 'plan', status: 'succeeded' },
-        { name: 'build', status: 'requested' },
+      expect(planned.runs.map(({ station, status }) => ({ station, status }))).toEqual([
+        { station: 'plan', status: 'succeeded' },
+        { station: 'build', status: 'requested' },
       ]);
     });
   });

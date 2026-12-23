@@ -176,7 +176,7 @@ describe('MCP server', function () {
 
     const early: ToolAnswer = await call(token, 'get_plan', { ticket: key });
     const started: ToolAnswer = await call(token, 'start_ticket', { ticket: key });
-    const [{ id: runId }]: Ticket['stations'] = JSON.parse(started.text).stations;
+    const [{ id: runId }]: Ticket['runs'] = JSON.parse(started.text).runs;
     const plan: ToolAnswer = await call(token, 'add_artifact', {
       ticket: key,
       type: 'plan',
@@ -261,7 +261,7 @@ describe('MCP server', function () {
     const artifact: ToolAnswer = await call(token, 'get_artifact', { artifact_id });
     const [content, note]: string[] = artifact.text.split('\n');
     const started: ToolAnswer = await call(token, 'start_ticket', { ticket: ticket.id });
-    const [{ id: run_id }]: Ticket['stations'] = JSON.parse(started.text).stations;
+    const [{ id: run_id }]: Ticket['runs'] = JSON.parse(started.text).runs;
     const run: ToolAnswer = await call(token, 'get_run', { ticket: key, run_id });
     const found: ToolAnswer = await call(token, 'get_ticket', { ticket: key });
     const list: ToolAnswer = await call(token, 'list_tickets', { user_id: user.email });

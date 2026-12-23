@@ -48,12 +48,12 @@ describe('drawTicket', function () {
           gate: { id: openPlan.id, kind: 'plan_approval', created: openPlan.created },
           gates: [openPlan],
           artifacts: [plan],
-          stations: [
-            { id: 'a', name: 'plan', status: 'failed', attempt: 1, cost_usd: 0.5 },
-            { id: 'b', name: 'plan', status: 'succeeded', attempt: 2, cost_usd: 1 },
+          runs: [
+            { id: 'a', station: 'plan', status: 'failed', attempt: 1, cost_usd: 0.5 },
+            { id: 'b', station: 'plan', status: 'succeeded', attempt: 2, cost_usd: 1 },
           ],
         },
-        [{ name: 'plan', status: 'succeeded', started: at(136), finished: at(130) }],
+        [{ station: 'plan', status: 'succeeded', started: at(136), finished: at(130) }],
       ),
       url: 'https://forge.example.com/tickets/1',
     });
@@ -113,7 +113,7 @@ describe('drawTicket', function () {
         risk: { level: 'R1' },
         gates: [buildGate({ kind: 'code_review', status: 'changes_requested' })],
       },
-      runs: [{ name: 'review', status: 'succeeded' }],
+      runs: [{ station: 'review', status: 'succeeded' }],
       path: [
         'passed intake',
         'passed plan',
@@ -126,7 +126,7 @@ describe('drawTicket', function () {
     {
       name: 'stuck at review with no gate',
       ticket: { status: 'waiting', station: 'review', risk: { level: 'R1' } },
-      runs: [{ name: 'review', status: 'succeeded' }],
+      runs: [{ station: 'review', status: 'succeeded' }],
       path: [
         'passed intake',
         'passed plan',
@@ -143,7 +143,7 @@ describe('drawTicket', function () {
         risk: { level: 'R1' },
         gates: [buildGate({ kind: 'code_review', status: 'approved' })],
       },
-      runs: [{ name: 'review', status: 'succeeded' }],
+      runs: [{ station: 'review', status: 'succeeded' }],
       path: [
         'passed intake',
         'passed plan',
@@ -191,7 +191,7 @@ describe('drawTicket', function () {
     {
       name: 'merging at R0, where no gate follows the review',
       ticket: { station: 'review', risk: { level: 'R0' } },
-      runs: [{ name: 'review', status: 'succeeded' }],
+      runs: [{ station: 'review', status: 'succeeded' }],
       path: ['passed intake', 'passed plan', 'passed build', 'working review', 'ahead deploy'],
     },
     {

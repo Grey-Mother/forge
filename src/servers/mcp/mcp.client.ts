@@ -98,10 +98,8 @@ export class ForgeClient {
 
   async viewTicket(name: string): Promise<TicketView> {
     const ticket: Ticket = await this.getTicket(name);
-    // NOTE: stations are in the order they ran, so the last of each name is the latest
-    const latest: string[] = [
-      ...new Map(ticket.stations.map((run) => [run.name, run.id])).values(),
-    ];
+    // NOTE: runs are in the order they ran, so the last of each station is the latest
+    const latest: string[] = [...new Map(ticket.runs.map((run) => [run.station, run.id])).values()];
     const [pipeline, ...runs]: unknown[] = await Promise.all([
       this.request('GET', '/v1/pipeline'),
       ...latest.map((id) => this.request('GET', `/v1/tickets/${ticket.id}/runs/${id}`)),

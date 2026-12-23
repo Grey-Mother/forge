@@ -5,7 +5,6 @@ import {
   ticketsKeySeq,
   pullRequests,
   artifacts,
-  stations,
   tickets,
   gates,
   runs,
@@ -13,7 +12,7 @@ import {
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, lt, ne, or } from 'drizzle-orm';
-import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'drizzle-orm';
+import { arrayContains, isNotNull, notExists, inArray, desc } from 'drizzle-orm';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
@@ -46,46 +45,14 @@ const ticketColumns = {
   pipeline_version: sql<number>`(${tickets.pipeline}->>'version')::int`,
 };
 
-// NOTE: a run's station columns, as an insert or update of the station returns them
-const stationColumns = {
-  id: stations.id,
-  name: stations.name,
-  status: stations.status,
-  attempt: stations.attempt,
-  created: stations.created,
-  modified: stations.modified,
-};
-
-// NOTE: a run's runs row columns, as an update of the row returns them
-const runRowColumns = {
-  job_name: runs.job_name,
-  model: runs.model,
-  input_tokens: runs.input_tokens,
-  output_tokens: runs.output_tokens,
-  reasoning_tokens: runs.reasoning_tokens,
-  cache_read_tokens: runs.cache_read_tokens,
-  cache_write_tokens: runs.cache_write_tokens,
-  cost_usd: runs.cost_usd,
-  started: runs.started,
-  finished: runs.finished,
-};
-
 // NOTE: `output` is read only where it is needed, so a ticket's runs never load their documents
-const runColumns = { ...stationColumns, ...runRowColumns };
-
-// NOTE: a run with no runs row yet: what createRun inserts, and every column it leaves unset
-const EMPTY_RUN_ROW: Types.RunRowSaved = {
-  job_name: null,
-  model: null,
-  input_tokens: null,
-  output_tokens: null,
-  reasoning_tokens: null,
-  cache_read_tokens: null,
-  cache_write_tokens: null,
-  cost_usd: null,
-  started: null,
-  finished: null,
-};
+const {
+  ticket_key: _key,
+  ticket_id: _ticketId,
+  output: _output,
+  reason: _reason,
+  ...runColumns
+} = getTableColumns(runs);
 
 // NOTE: plain SQL, so the subquery keeps its qualified columns; numeric, so money is never a float in SQL
 const sumOfTicketRuns: string = `select sum("runs"."cost_usd") from "runs" where "runs"."ticket_id" = "tickets"."id"`;
@@ -138,7 +105,7 @@ export class TicketsModel {
 
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate: null }),
-      stations: [],
+      runs: [],
       copy: pipeline,
     };
 
@@ -215,7 +182,7 @@ export class TicketsModel {
     const gate: GateRow | null = this.openGateIn(await this.listGateRows(ticketId));
     const ticket: Types.PipelineTicket = {
       ...this.toFields({ ticket: row, gate }),
-      stations: runs,
+      runs,
       copy,
       ...(cost_cap_usd !== null && { cost_cap_usd }),
     };
@@ -273,10 +240,9 @@ export class TicketsModel {
   private async listRuns(ticketId: string): Promise<Types.Run[]> {
     const rows: Types.RunColumns[] = await this.db
       .select(runColumns)
-      .from(stations)
-      .leftJoin(runs, eq(runs.id, stations.id))
-      .where(eq(stations.ticket_id, ticketId))
-      .orderBy(stations.created, stations.attempt);
+      .from(runs)
+      .where(eq(runs.ticket_id, ticketId))
+      .orderBy(runs.created, runs.attempt);
 
     const listed: Types.Run[] = rows.map((row) => this.toRun(row));
 
@@ -376,7 +342,7 @@ export class TicketsModel {
     return where;
   }
 
-  // NOTE: its stations go with it through ON DELETE CASCADE; its runs rows stay with ticket_id null
+  // NOTE: its runs stay, with ticket_id null (see finishRuns)
   async deleteById(ticketId: string): Promise<boolean> {
     const deleted: Pick<TicketRow, 'id'>[] = await this.db
       .delete(tickets)
@@ -426,7 +392,7 @@ export class TicketsModel {
   async saveLateOutput(runId: string, output: Record<string, unknown>): Promise<void> {
     const modified: number = Date.now();
 
-    await this.db.update(stations).set({ output, modified }).where(eq(stations.id, runId));
+    await this.db.update(runs).set({ output, modified }).where(eq(runs.id, runId));
   }
 
   // NOTE: a field left out is not changed; a risk sent without a reason clears the stored one.
@@ -522,83 +488,49 @@ export class TicketsModel {
     return where;
   }
 
-  // NOTE: its runs row from the start, with the ticket's key, so its cost outlives the ticket
+  // NOTE: with the ticket's key, so its cost still names the ticket after the ticket is deleted
   async createRun(
     ticketId: string,
     ticketKey: string,
-    name: Types.AgentStation,
+    station: Types.AgentStation,
     attempt: number,
   ): Promise<Types.Run> {
-    const id: string = randomUUID();
     const created: number = Date.now();
 
-    const [row]: Types.StationColumns[] = await this.db
-      .insert(stations)
+    const [row]: Types.RunColumns[] = await this.db
+      .insert(runs)
       .values({
-        id,
+        id: randomUUID(),
         ticket_id: ticketId,
-        name,
+        ticket_key: ticketKey,
+        station,
         status: 'requested',
         attempt,
         created,
         modified: created,
       })
-      .returning(stationColumns);
+      .returning(runColumns);
 
-    await this.db.insert(runs).values({
-      id,
-      ticket_id: ticketId,
-      ticket_key: ticketKey,
-      name,
-      attempt,
-      status: 'requested',
-      created,
-    });
-
-    const run: Types.Run = this.toRun({ ...row, ...EMPTY_RUN_ROW });
+    const run: Types.Run = this.toRun(row);
 
     return run;
   }
 
-  // NOTE: the runs row first, so a run without one throws before its station moves
   async updateRun(runId: string, report: Types.RunReport, modified: number): Promise<Types.Run> {
-    const { status, output, reason, job_name, ...data }: Types.RunReport = report;
-    const values: PgUpdateSetSource<typeof runs> = {
-      ...data,
-      status,
-      job_name: this.keepFirst(runs.job_name, job_name),
-    };
+    const { job_name, ...data }: Types.RunReport = report;
 
-    const saved: Types.RunRowSaved = await this.setRunRow(runId, values);
+    const [row]: (Types.RunColumns | undefined)[] = await this.db
+      .update(runs)
+      .set({ ...data, job_name: this.keepFirst(runs.job_name, job_name), modified })
+      .where(and(eq(runs.id, runId), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])))
+      .returning(runColumns);
 
-    const [row]: (Types.StationColumns | undefined)[] = await this.db
-      .update(stations)
-      .set({ status, output, reason, modified })
-      .where(and(eq(stations.id, runId), inArray(stations.status, [...Types.OPEN_RUN_STATUSES])))
-      .returning(stationColumns);
-
-    // NOTE: callers move only open runs under the ticket's lock; this throw rolls the runs row back too
+    // NOTE: callers move only open runs under the ticket's lock
     if (!row) throw new Error(`Run '${runId}' is not open`);
 
-    const run: Types.Run = this.toRun({ ...row, ...saved });
+    const run: Types.Run = this.toRun(row);
 
     return run;
-  }
-
-  // NOTE: GM-034 writes a run's station and runs row together, so a missing row is a fault, not a run to repair
-  private async setRunRow(
-    runId: string,
-    values: PgUpdateSetSource<typeof runs>,
-  ): Promise<Types.RunRowSaved> {
-    const [saved]: (Types.RunRowSaved | undefined)[] = await this.db
-      .update(runs)
-      .set(values)
-      .where(eq(runs.id, runId))
-      .returning(runRowColumns);
-
-    if (!saved) throw new Error(`Run '${runId}' has no runs row`);
-
-    return saved;
   }
 
   // NOTE: an ignored report fills only empty fields and never the times, so its cost's month stays
@@ -617,19 +549,11 @@ export class TicketsModel {
       cost_usd: this.keepFirst(runs.cost_usd, cost_usd),
     };
 
-    await this.setRunRow(runId, values);
-
-    const run: Types.Run = await this.getRun(runId);
-
-    return run;
-  }
-
-  private async getRun(runId: string): Promise<Types.Run> {
     const [row]: Types.RunColumns[] = await this.db
-      .select(runColumns)
-      .from(stations)
-      .leftJoin(runs, eq(runs.id, stations.id))
-      .where(eq(stations.id, runId));
+      .update(runs)
+      .set(values)
+      .where(eq(runs.id, runId))
+      .returning(runColumns);
 
     const run: Types.Run = this.toRun(row);
 
@@ -639,10 +563,9 @@ export class TicketsModel {
   // NOTE: GET /v1/tickets/{id}/runs/{run_id}: one of the ticket's runs, with its output and reason
   async getStoredRun(ticketId: string, runId: string): Promise<Types.StoredRun | undefined> {
     const [row]: (Types.RunColumns & Types.RunOutcome)[] = await this.db
-      .select({ ...runColumns, output: stations.output, reason: stations.reason })
-      .from(stations)
-      .leftJoin(runs, eq(runs.id, stations.id))
-      .where(and(eq(stations.id, runId), eq(stations.ticket_id, ticketId)));
+      .select({ ...runColumns, output: runs.output, reason: runs.reason })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.ticket_id, ticketId)));
 
     if (!row) return undefined;
 
@@ -662,26 +585,28 @@ export class TicketsModel {
     return filled;
   }
 
-  // NOTE: before a ticket is deleted, so every runs row it leaves has an end; an ended station keeps its own
+  // NOTE: before a ticket is deleted: its runs stay for their cost, so each gets an end and loses its documents
   async finishRuns(ticketId: string): Promise<void> {
     const now: number = Date.now();
-    const hasEnded: SQL | undefined = inArray(stations.status, [...Types.ENDED_RUN_STATUSES]);
-    const status: SQL<string> = sql<string>`case when ${hasEnded} then ${stations.status} else 'failed' end`;
-    const finished: SQL<number> = sql<number>`case when ${hasEnded} then ${stations.modified} else ${now} end`;
+    const isOpen: SQL = inArray(runs.status, [...Types.OPEN_RUN_STATUSES]);
 
     await this.db
       .update(runs)
-      .set({ status, finished })
-      .from(stations)
-      .where(and(eq(stations.id, runs.id), eq(runs.ticket_id, ticketId), isNull(runs.finished)));
+      .set({ status: 'failed', finished: now, modified: now })
+      .where(and(eq(runs.ticket_id, ticketId), isOpen));
+
+    await this.db
+      .update(runs)
+      .set({ output: null, reason: null })
+      .where(eq(runs.ticket_id, ticketId));
   }
 
   // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
   async getRunOutcome(runId: string): Promise<Types.RunOutcome> {
     const [outcome]: Types.RunOutcome[] = await this.db
-      .select({ output: stations.output, reason: stations.reason })
-      .from(stations)
-      .where(eq(stations.id, runId));
+      .select({ output: runs.output, reason: runs.reason })
+      .from(runs)
+      .where(eq(runs.id, runId));
 
     return outcome;
   }
@@ -798,16 +723,16 @@ export class TicketsModel {
     if (isEmpty(ticketIds)) return [];
 
     const builds: SQLWrapper = this.db
-      .selectDistinctOn([stations.ticket_id], { id: stations.id })
-      .from(stations)
+      .selectDistinctOn([runs.ticket_id], { id: runs.id })
+      .from(runs)
       .where(
         and(
-          inArray(stations.ticket_id, ticketIds),
-          eq(stations.name, 'build'),
-          eq(stations.status, 'succeeded'),
+          inArray(runs.ticket_id, ticketIds),
+          eq(runs.station, 'build'),
+          eq(runs.status, 'succeeded'),
         ),
       )
-      .orderBy(stations.ticket_id, desc(stations.attempt));
+      .orderBy(runs.ticket_id, desc(runs.attempt));
 
     const rows: PullRequestRow[] = await this.db
       .select()
@@ -942,20 +867,20 @@ export class TicketsModel {
 
     // NOTE: held requested runs are left out in SQL, so they never fill SWEEP_LIMIT
     if (requestedBefore !== undefined) {
-      conditions.push(and(eq(stations.status, 'requested'), lt(stations.created, requestedBefore)));
+      conditions.push(and(eq(runs.status, 'requested'), lt(runs.created, requestedBefore)));
     }
 
-    conditions.push(and(eq(stations.status, 'running'), lt(stations.modified, runningBefore)));
+    conditions.push(and(eq(runs.status, 'running'), lt(runs.modified, runningBefore)));
 
     const overdue: Types.OverdueRun[] = await this.db
-      .select({ id: stations.id, ticket_id: tickets.id })
-      .from(stations)
-      .innerJoin(tickets, eq(tickets.id, stations.ticket_id))
+      .select({ id: runs.id, ticket_id: tickets.id })
+      .from(runs)
+      .innerJoin(tickets, eq(tickets.id, runs.ticket_id))
       .where(
         and(
           // NOTE: a done ticket's run, still open when it was merged, times out too; the ticket stays done
           or(
-            and(eq(tickets.status, 'in_progress'), eq(tickets.station, stations.name)),
+            and(eq(tickets.status, 'in_progress'), eq(tickets.station, runs.station)),
             eq(tickets.status, 'done'),
           ),
           or(...conditions),
@@ -969,13 +894,10 @@ export class TicketsModel {
   // NOTE: TicketsService.isMergePending defines merge-pending too; change both together
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const openRun: SQLWrapper = this.db
-      .select({ id: stations.id })
-      .from(stations)
+      .select({ id: runs.id })
+      .from(runs)
       .where(
-        and(
-          eq(stations.ticket_id, tickets.id),
-          inArray(stations.status, [...Types.OPEN_RUN_STATUSES]),
-        ),
+        and(eq(runs.ticket_id, tickets.id), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])),
       );
 
     const rows: Pick<TicketRow, 'id'>[] = await this.db
@@ -1004,12 +926,12 @@ export class TicketsModel {
 
   private toRun(row: Types.RunColumns): Types.Run {
     const { job_name, started, finished, created, modified }: Types.RunColumns = row;
-    const record: Types.StationRecord = this.toStationRecord(row);
+    const summary: Types.RunSummary = this.toRunSummary(row);
     const usage: Types.RunUsageRecord = this.toUsage(row);
     const usageFields: string[] = Object.keys(usage);
     const hasUsage: boolean = !isEmpty(usageFields);
     const run: Types.Run = {
-      ...record,
+      ...summary,
       ...(job_name && { job_name }),
       ...(hasUsage && { usage }),
       ...(started !== null && { started }),
@@ -1021,10 +943,10 @@ export class TicketsModel {
     return run;
   }
 
-  // NOTE: the report's names for the runs row's usage columns, each left out when it is null
-  private toUsage(row: Types.RunRowSaved): Types.RunUsageRecord {
-    const { model, input_tokens, output_tokens, reasoning_tokens }: Types.RunRowSaved = row;
-    const { cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunRowSaved = row;
+  // NOTE: the report's names for the run's usage columns, each left out when it is null
+  private toUsage(row: Types.RunColumns): Types.RunUsageRecord {
+    const { model, input_tokens, output_tokens, reasoning_tokens }: Types.RunColumns = row;
+    const { cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunColumns = row;
     const usage: Types.RunUsageRecord = {
       ...(model !== null && { model }),
       ...(input_tokens !== null && { input_tokens }),
@@ -1039,22 +961,22 @@ export class TicketsModel {
   }
 
   // NOTE: cost_usd is left out while the run has none (GM-033)
-  private toStationRecord({
+  private toRunSummary({
     id,
-    name,
+    station,
     status,
     attempt,
     cost_usd,
-  }: Types.RunColumns | Types.Run): Types.StationRecord {
-    const record: Types.StationRecord = Types.stationRecordSchema.parse({
+  }: Types.RunColumns | Types.Run): Types.RunSummary {
+    const summary: Types.RunSummary = Types.runSummarySchema.parse({
       id,
-      name,
+      station,
       status,
       attempt,
       ...(this.hasCost(cost_usd) && { cost_usd }),
     });
 
-    return record;
+    return summary;
   }
 
   private hasCost(cost_usd?: number | null): cost_usd is number {
@@ -1113,12 +1035,12 @@ export class TicketsModel {
     pulls: PullRequestRow[],
     attached: ArtifactSummary[],
   ): Types.Ticket {
-    const stationRecords: Types.StationRecord[] = runs.map((run) => this.toStationRecord(run));
+    const summaries: Types.RunSummary[] = runs.map((run) => this.toRunSummary(run));
     const summary: Types.TicketSummary = this.toSummary(row, pulls);
 
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
-      stations: stationRecords,
+      runs: summaries,
       gates: gateRows.map((gateRow) => this.toGate(gateRow)),
       artifacts: attached,
     });

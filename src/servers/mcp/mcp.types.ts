@@ -54,7 +54,7 @@ export const ticketInput = z.object({ ticket });
 
 export const runInput = z.object({
   ticket,
-  run_id: z.uuid().describe("The ID of one of the ticket's `stations`, from get_ticket"),
+  run_id: z.uuid().describe("The ID of one of the ticket's `runs`, from get_ticket"),
 });
 
 export const artifactInput = z.object({
@@ -100,12 +100,12 @@ export const statusInput = z.object({
 
 // NOTE: what the drawings read of a run, of the pipeline, of a page of tickets and of the budget
 export const shownRunSchema = z.object({
-  name: z.enum(STATIONS),
+  station: z.enum(STATIONS),
   status: z.enum(RUN_STATUSES),
   started: z.string().optional(),
   finished: z.string().optional(),
   error: z.string().optional(),
-}) satisfies z.ZodType<Pick<RunResource, 'name' | 'status' | 'started' | 'finished' | 'error'>>;
+}) satisfies z.ZodType<Pick<RunResource, 'station' | 'status' | 'started' | 'finished' | 'error'>>;
 
 export const shownPipelineSchema = z.object({
   gates: z.array(

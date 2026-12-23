@@ -252,7 +252,7 @@ async function end(
   result: Record<string, unknown>,
   usage?: Record<string, unknown>,
 ): Promise<Types.Ticket> {
-  const run: Types.StationRecord = ticket.stations[ticket.stations.length - 1];
+  const run: Types.RunSummary = ticket.runs[ticket.runs.length - 1];
   const error: string | undefined = errors[status];
   const output: Record<string, unknown> = {
     version: 1,
@@ -444,12 +444,7 @@ export function gatesAfter({ gates }: Types.Ticket, status: Types.GateDecision):
 
 // NOTE: a ticket as the list answers it
 export function summaryOf(ticket: Types.Ticket): Types.TicketSummary {
-  const {
-    stations: _stations,
-    gates: _gates,
-    artifacts: _artifacts,
-    ...summary
-  }: Types.Ticket = ticket;
+  const { runs: _runs, gates: _gates, artifacts: _artifacts, ...summary }: Types.Ticket = ticket;
 
   return summary;
 }
@@ -460,7 +455,7 @@ export function startedOf(ticket: Types.Ticket, station: Types.AgentStation): Ty
     ...ticket,
     status: 'in_progress',
     station,
-    stations: [{ id: expect.any(String), name: station, status: 'requested', attempt: 1 }],
+    runs: [{ id: expect.any(String), station, status: 'requested', attempt: 1 }],
     rank: expect.any(Number),
     modified: expect.any(String),
   };
@@ -468,7 +463,7 @@ export function startedOf(ticket: Types.Ticket, station: Types.AgentStation): Ty
   return started;
 }
 
-function isOpenRun({ status }: Types.StationRecord): boolean {
+function isOpenRun({ status }: Types.RunSummary): boolean {
   const open: boolean = status === 'requested' || status === 'running';
 
   return open;
@@ -477,14 +472,14 @@ function isOpenRun({ status }: Types.StationRecord): boolean {
 // NOTE: a ticket as a cancel answers it: its open run failed and its gate gone, at the same station and rank
 export function cancelledOf(before: Types.Ticket): Types.Ticket {
   const { gate: _gate, ...rest }: Types.Ticket = before;
-  const stations: Types.StationRecord[] = before.stations.map((run): Types.StationRecord =>
+  const runs: Types.RunSummary[] = before.runs.map((run): Types.RunSummary =>
     isOpenRun(run) ? { ...run, status: 'failed' } : run,
   );
 
   const cancelled: Types.Ticket = {
     ...rest,
     status: 'cancelled',
-    stations,
+    runs,
     gates: gatesAfter(before, 'rejected'),
     modified: expect.any(String),
   };
@@ -495,7 +490,7 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
 // NOTE: an R0 ticket a person cancelled while its build was running; its build run ended cancelled
 export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
   const ticket: Types.Ticket = await atBuild();
-  const [, run]: Types.StationRecord[] = ticket.stations;
+  const [, run]: Types.RunSummary[] = ticket.runs;
   const sent: Record<string, string> = headers();
 
   await API.reportRun(ticket.id, run.id, { status: 'running' });
@@ -509,13 +504,13 @@ export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
 // NOTE: a cancelled build run as a late succeeded report is answered: still failed, with the late result
 export function lateBuildOf(
   ticket: Types.Ticket,
-  run: Types.StationRecord,
+  run: Types.RunSummary,
   result: Record<string, unknown>,
 ): Record<string, unknown> {
   const late: Record<string, unknown> = {
     id: run.id,
     ticket_id: ticket.id,
-    name: 'build',
+    station: 'build',
     attempt: 1,
     status: 'failed',
     error: 'cancelled',

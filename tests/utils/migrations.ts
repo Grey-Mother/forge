@@ -88,6 +88,15 @@ export class ScratchDatabase {
     }
   }
 
+  // NOTE: runs the migrations from `first` up to, not including, `last`, in order
+  async migrateBetween(first: string, last: string): Promise<void> {
+    const tags: string[] = listTags();
+
+    for (const listed of tags.slice(tags.indexOf(first), tags.indexOf(last))) {
+      await this.migrate(listed);
+    }
+  }
+
   // NOTE: runs one migration file in a transaction, statement by statement, as drizzle's migrator does
   async migrate(tag: string): Promise<void> {
     const path: string = join(MIGRATIONS, `${tag}.sql`);
@@ -141,6 +150,40 @@ export class ScratchDatabase {
       VALUES ($1, $2, 'plan', $3, $4, $5, $6, $7)`,
       [id, ticket_id, status, attempt, output, created, modified],
     );
+  }
+
+  // NOTE: what 0003's rollout could leave: a run without its runs row, or one its station moved past
+  async deleteRun(id: string): Promise<void> {
+    await this.query('DELETE FROM runs WHERE id = $1', [id]);
+  }
+
+  async endStation(id: string, output: Record<string, unknown>, modified: number): Promise<void> {
+    await this.query(
+      `UPDATE stations SET status = 'succeeded', output = $2, modified = $3 WHERE id = $1`,
+      [id, output, modified],
+    );
+  }
+
+  async deleteTicket(id: string): Promise<void> {
+    await this.query('DELETE FROM tickets WHERE id = $1', [id]);
+  }
+
+  async insertPullRequest(ticketId: string, runId: string): Promise<void> {
+    await this.query(
+      `INSERT INTO pull_requests (id, ticket_id, run_id, repo, number, url, created, modified)
+      VALUES ($1, $2, $3, 'grey-mother/forge', 1, 'https://github.com', 0, 0)`,
+      [randomUUID(), ticketId, runId],
+    );
+  }
+
+  async listPullRequestRuns(): Promise<string[]> {
+    const { rows }: QueryResult<{ run_id: string }> = await this.query(
+      'SELECT run_id FROM pull_requests',
+    );
+
+    const ids: string[] = rows.map(({ run_id }) => run_id);
+
+    return ids;
   }
 
   // NOTE: an artifact as the migrations before artifacts_content store it: a link, by its url

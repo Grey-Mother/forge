@@ -13,7 +13,7 @@ import {
   stateOf,
   succeed,
 } from '../utils/pipeline';
-import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { OpenGate, RunSummary, Ticket } from '../../src/servers/tickets/tickets.types';
 import githubFake, { FakePullRequest } from '../utils/github';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import { Headers } from '../../src/helpers/constants';
@@ -241,7 +241,7 @@ describe('Merging a ticket', function () {
   it('should merge again, once, a ticket left waiting for its merge past RUN_MERGE_TIMEOUT', async function () {
     const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
-    const reviewRun: StationRecord = built.stations[built.stations.length - 1];
+    const reviewRun: RunSummary = built.runs[built.runs.length - 1];
 
     // NOTE: through the database: no API leaves a ticket merge-pending, as a crash before merging
     await DB.succeedRun(reviewRun.id);
@@ -330,8 +330,8 @@ describe('Raising risk from a run', function () {
     };
 
     const reviewed: Ticket = await succeed(built, 'review', result);
-    const runs: string[] = reviewed.stations.map(
-      ({ name, status }: StationRecord) => `${name}:${status}`,
+    const runs: string[] = reviewed.runs.map(
+      ({ station, status }: RunSummary) => `${station}:${status}`,
     );
 
     expect({ ...stateOf(reviewed), risk: reviewed.risk, runs }).toEqual({

@@ -105,6 +105,17 @@ class API {
     return response;
   }
 
+  async listRuns(
+    id: string,
+    params: any = {},
+    headers: any = { 'x-request-id': randomUUID() },
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/runs`;
+    const response: AxiosResponse<any> = await this.client.get(url, { params, headers });
+
+    return response;
+  }
+
   // NOTE: sends a new X-Request-Id unless the test sets its own headers
   async getRun(
     id: string,

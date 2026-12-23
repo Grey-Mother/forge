@@ -242,7 +242,7 @@ function toCurrent(view: TicketView, steps: Step[]): number {
 
 function isMerging({ ticket, runs }: TicketView): boolean {
   const isReviewed: boolean = runs.some(
-    ({ name, status }) => name === 'review' && status === 'succeeded',
+    ({ station, status }) => station === 'review' && status === 'succeeded',
   );
   const merging: boolean =
     ticket.status === 'in_progress' && ticket.station === 'review' && isReviewed;
@@ -310,11 +310,11 @@ function stationNotes(view: TicketView, step: Step, offset: number): string[] {
 }
 
 function runNotes({ ticket, runs, now }: TicketView, { station }: Step): string[] {
-  const run: ShownRun | undefined = runs.find(({ name }) => name === station);
+  const run: ShownRun | undefined = runs.find((ran) => ran.station === station);
 
   if (!run) return [];
 
-  const attempts: Ticket['stations'] = ticket.stations.filter(({ name }) => name === station);
+  const attempts: Ticket['runs'] = ticket.runs.filter((ran) => ran.station === station);
   const cost: number = attempts.reduce((sum, { cost_usd = 0 }) => sum + cost_usd, 0);
 
   return [
@@ -326,7 +326,7 @@ function runNotes({ ticket, runs, now }: TicketView, { station }: Step): string[
 }
 
 function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
-  const error: string | undefined = runs.find(({ name }) => name === station)?.error;
+  const error: string | undefined = runs.find((ran) => ran.station === station)?.error;
   const plan: string | undefined = ticket.artifacts.findLast(({ type }) => type === 'plan')?.name;
   const pulls: Detail[] = ticket.pull_requests.map(({ url, merged, merge_error }) => ({
     url,

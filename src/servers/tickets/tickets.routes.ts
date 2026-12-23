@@ -83,6 +83,10 @@ export function ticketsRouter(
     (ctx: Context): Promise<void> => ticketsController.detachArtifact(ctx),
   );
 
+  router.get('/:id/runs', context, validate, ticketById, (ctx: Context): void =>
+    ticketsController.listRuns(ctx),
+  );
+
   router.get('/:id/runs/:run_id', context, validate, ticketById, (ctx: Context): Promise<void> =>
     ticketsController.getRun(ctx),
   );

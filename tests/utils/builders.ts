@@ -177,7 +177,7 @@ export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket
     pipeline: { id: randomUUID(), config: buildPipelineConfig(), version: 1 },
     user_id: randomUUID(),
     station: 'plan',
-    stations: [],
+    runs: [],
     gates: [],
     pull_requests: [],
     artifacts: [],
@@ -195,7 +195,7 @@ export function buildPipelineTicket(
   overrides: Partial<Types.PipelineTicket> = {},
 ): Types.PipelineTicket {
   const {
-    stations: _stations,
+    runs: _runs,
     gates: _gates,
     pull_requests: _pulls,
     artifacts: _artifacts,
@@ -205,7 +205,7 @@ export function buildPipelineTicket(
 
   const pipelineTicket: Types.PipelineTicket = {
     ...ticket,
-    stations: [],
+    runs: [],
     copy: buildPipeline(),
     ...overrides,
   };
@@ -218,7 +218,7 @@ export function buildRun(overrides: Partial<Types.Run> = {}): Types.Run {
 
   return {
     id: randomUUID(),
-    name: 'plan',
+    station: 'plan',
     status: 'requested',
     attempt: 1,
     created: now,

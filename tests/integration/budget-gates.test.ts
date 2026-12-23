@@ -1,4 +1,4 @@
-import { OpenGate, StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { OpenGate, RunSummary, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import HttpStatusCodes from 'http-status-codes';
@@ -25,13 +25,13 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
   let login: string;
 
   // NOTE: each run's station and status, without its id, cost and times
-  function runsOf({ stations }: Ticket): Pick<StationRecord, 'name' | 'status'>[] {
-    const runs: Pick<StationRecord, 'name' | 'status'>[] = stations.map(({ name, status }) => ({
-      name,
+  function runsOf({ runs }: Ticket): Pick<RunSummary, 'station' | 'status'>[] {
+    const shown: Pick<RunSummary, 'station' | 'status'>[] = runs.map(({ station, status }) => ({
+      station,
       status,
     }));
 
-    return runs;
+    return shown;
   }
 
   beforeEach(function () {
@@ -54,7 +54,7 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
         gate: { id: expect.any(String), kind: 'budget', created: expect.any(String) },
       });
 
-      expect(runsOf(waiting)).toEqual([{ name: 'plan', status: 'succeeded' }]);
+      expect(runsOf(waiting)).toEqual([{ station: 'plan', status: 'succeeded' }]);
     });
 
     it('should request build when the budget gate is approved, and raise the cap so review is requested after it', async function () {
@@ -75,8 +75,8 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
 
       expect(Pipeline.stateOf(building)).toEqual({ status: 'in_progress', station: 'build' });
       expect(runsOf(building)).toEqual([
-        { name: 'plan', status: 'succeeded' },
-        { name: 'build', status: 'requested' },
+        { station: 'plan', status: 'succeeded' },
+        { station: 'build', status: 'requested' },
       ]);
 
       const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
@@ -102,7 +102,7 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
       const cancelled: Ticket = await Pipeline.getTicket(waiting.id);
 
       expect(Pipeline.stateOf(cancelled)).toEqual({ status: 'cancelled', station: 'build' });
-      expect(runsOf(cancelled)).toEqual([{ name: 'plan', status: 'succeeded' }]);
+      expect(runsOf(cancelled)).toEqual([{ station: 'plan', status: 'succeeded' }]);
     });
 
     it('should finish a ticket waiting at a budget gate when its pull request is merged on GitHub, and close the gate as github:<login>', async function () {
