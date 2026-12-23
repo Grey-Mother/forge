@@ -132,6 +132,96 @@ describe('The runs migration on a database with stations', function () {
 });
 
 // NOTE: straight to Postgres, as no API runs a migration; the database is the test's own and dropped
+describe('The single_runs_table migration on a database with stations and runs', function () {
+  const NOW: number = 1_797_000_000_000;
+  const ticketId: string = uuid();
+  const deletedId: string = uuid();
+  const output: Record<string, unknown> = { usage: { cost: 1.25, model: 'opus' }, summary: 'Done' };
+  let scratch: ScratchDatabase;
+  let kept: SeededStation;
+  let stale: SeededStation;
+  let missing: SeededStation;
+  let orphan: SeededStation;
+  let open: SeededStation;
+
+  function seed(attempt: number, change: Partial<SeededStation> = {}): SeededStation {
+    const station: SeededStation = {
+      id: uuid(),
+      ticket_id: ticketId,
+      status: 'succeeded',
+      attempt,
+      output,
+      created: NOW + attempt,
+      modified: NOW + 500 + attempt,
+      ...change,
+    };
+
+    return station;
+  }
+
+  beforeAll(async function () {
+    const tag: string = findTag('single_runs_table');
+
+    kept = seed(1);
+    stale = seed(2, { status: 'running', output: null });
+    missing = seed(3);
+    orphan = seed(4, { ticket_id: deletedId });
+    open = seed(5, { ticket_id: deletedId, status: 'running', output: null });
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrateBefore(findTag('runs'));
+    await scratch.insertTicket(ticketId, 'GM-1', NOW);
+    await scratch.insertTicket(deletedId, 'GM-2', NOW);
+
+    for (const station of [kept, stale, missing, orphan, open]) {
+      await scratch.insertStation(station);
+    }
+
+    await scratch.insertPullRequest(ticketId, kept.id);
+
+    // NOTE: every migration from runs up to this one, on the seeded rows
+    await scratch.migrateBetween(findTag('runs'), tag);
+    await scratch.deleteRun(missing.id);
+    await scratch.endStation(stale.id, output, NOW + 900);
+    await scratch.deleteTicket(deletedId);
+    await scratch.migrate(tag);
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should drop stations and keep each pull request on its run', async function () {
+    expect(await scratch.getKind('stations')).toBeNull();
+    expect(await scratch.listPullRequestRuns()).toEqual([kept.id]);
+  });
+
+  it('should hold every run whole: a stale row ended, a missing one added, and those of a deleted ticket kept and ended', async function () {
+    const rows: Record<string, unknown>[] = await scratch.listRuns();
+    const ended: Record<string, unknown> = {
+      station: 'plan',
+      status: 'succeeded',
+      cost_usd: '1.250000',
+      model: 'opus',
+    };
+
+    const times = (modified: number): Record<string, string> => ({
+      finished: String(modified),
+      modified: String(modified),
+    });
+
+    expect(rows).toMatchObject([
+      { ...ended, id: kept.id, ticket_id: ticketId, output, ...times(kept.modified) },
+      { ...ended, id: stale.id, ticket_id: ticketId, output, ...times(NOW + 900) },
+      { ...ended, id: missing.id, ticket_key: 'GM-1', output, ...times(missing.modified) },
+      { ...ended, id: orphan.id, ticket_id: null, output: null, ...times(orphan.modified) },
+      { id: open.id, ticket_id: null, status: 'failed', ...times(open.modified) },
+    ]);
+  });
+});
+
+// NOTE: straight to Postgres, as no API runs a migration; the database is the test's own and dropped
 describe('The artifacts_content migration on a database with artifacts', function () {
   const NOW: number = 1_797_000_000_000;
 

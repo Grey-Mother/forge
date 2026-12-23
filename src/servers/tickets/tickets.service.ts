@@ -55,7 +55,7 @@ export class TicketsService {
   // NOTE: who the agent is, from the ticket's pipeline alone, and what to do in this run, from its task wording and the ticket
   async getRunInstructions(ctx: Context): Promise<Types.RunInstructions> {
     const ticket: Types.Ticket = ctx.state.ticket;
-    const run: Types.StationRecord = this.getOpenRun(ticket, ctx.params.run_id);
+    const run: Types.RunSummary = this.getOpenRun(ticket, ctx.params.run_id);
     const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
     const station: PipelineStation = this.getRunStation(pipeline, run);
     const entry: PipelineTask = this.getStationTask(
@@ -125,6 +125,14 @@ export class TicketsService {
     };
 
     return contextTicket;
+  }
+
+  listRuns(ctx: Context, { station }: Types.RunFilters): Types.RunList {
+    const { runs }: Types.Ticket = ctx.state.ticket;
+    const data: Types.RunSummary[] = station ? runs.filter((run) => run.station === station) : runs;
+    const list: Types.RunList = { data };
+
+    return list;
   }
 
   // NOTE: an ended run too, as the same Run its report answers
@@ -351,9 +359,9 @@ export class TicketsService {
     return isFull;
   }
 
-  private getRunStation(pipeline: Pipeline, run: Types.StationRecord): PipelineStation {
+  private getRunStation(pipeline: Pipeline, run: Types.RunSummary): PipelineStation {
     const found: PipelineStation | undefined = pipeline.stations.find(
-      ({ key }) => key === run.name,
+      ({ key }) => key === run.station,
     );
 
     if (!found) throw new NotFoundError(`Run '${run.id}' has no station in the pipeline`);
@@ -365,7 +373,7 @@ export class TicketsService {
   private getStationTask(
     context: RequestContext,
     ticket: Types.Ticket,
-    run: Types.StationRecord,
+    run: Types.RunSummary,
     pipeline: Pipeline,
     station: StationKey,
   ): PipelineTask {
@@ -469,7 +477,7 @@ export class TicketsService {
   private warnOversized(
     context: RequestContext,
     ticket: Types.Ticket,
-    run: Types.StationRecord,
+    run: Types.RunSummary,
     { task, context: runContext }: Types.RunInstructions,
   ): void {
     const log: Record<string, unknown> = { ...this.logFields(context, ticket), run_id: run.id };
@@ -496,18 +504,14 @@ export class TicketsService {
   }
 
   // NOTE: a build or a review follows a plan: without one it still gets its task, and the gap is logged
-  private warnPlanless(
-    context: RequestContext,
-    ticket: Types.Ticket,
-    run: Types.StationRecord,
-  ): void {
-    const followsPlan: boolean = this.isBuild(run.name) || this.isReview(run.name);
+  private warnPlanless(context: RequestContext, ticket: Types.Ticket, run: Types.RunSummary): void {
+    const followsPlan: boolean = this.isBuild(run.station) || this.isReview(run.station);
     const plan: ArtifactSummary | undefined = this.findPlan(ticket);
 
     if (!followsPlan || plan) return;
 
     logger.warn(
-      { ...this.logFields(context, ticket), run_id: run.id, station: run.name },
+      { ...this.logFields(context, ticket), run_id: run.id, station: run.station },
       'A run follows a plan, and its ticket has no plan artifact',
     );
   }
@@ -571,8 +575,8 @@ export class TicketsService {
   }
 
   // NOTE: a run can get its instructions until it ends or its ticket is done or cancelled
-  private getOpenRun(ticket: Types.Ticket, runId: string): Types.StationRecord {
-    const run: Types.StationRecord | undefined = ticket.stations.find(({ id }) => id === runId);
+  private getOpenRun(ticket: Types.Ticket, runId: string): Types.RunSummary {
+    const run: Types.RunSummary | undefined = ticket.runs.find(({ id }) => id === runId);
     if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
     if (this.isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
@@ -1081,7 +1085,7 @@ export class TicketsService {
     if (this.isGuardedCancel(input)) await this.checkNoneMerged(model, ticket);
 
     const requested: Types.RequestedRun[] = await this.performAll(model, ticket, next.actions);
-    const runs: Types.Run[] = [...ticket.stations, ...requested];
+    const runs: Types.Run[] = [...ticket.runs, ...requested];
     const rank: number = this.rankAfter(ticket, next.state);
     const moved: Types.MovedState = this.toMoved(next.state);
     const updated: Types.Ticket = await model.updateState(ticket.id, moved, runs, rank);
@@ -1237,9 +1241,9 @@ export class TicketsService {
     switch (action.type) {
       case 'request_run': {
         const station: Types.AgentStation = action.station;
-        const attempt: number = this.nextAttempt(ticket.stations, station);
+        const attempt: number = this.nextAttempt(ticket.runs, station);
         const run: Types.Run = await model.createRun(ticket.id, ticket.key, station, attempt);
-        const requested: Types.RequestedRun = { ...run, name: station };
+        const requested: Types.RequestedRun = { ...run, station };
 
         return requested;
       }
@@ -1272,8 +1276,8 @@ export class TicketsService {
     await model.raiseCostCap(ticketId, step);
   }
 
-  private nextAttempt(runs: Types.Run[], station: Types.RequestedRun['name']): number {
-    const attempts: number[] = runs.filter(({ name }) => name === station).map((r) => r.attempt);
+  private nextAttempt(runs: Types.Run[], station: Types.RequestedRun['station']): number {
+    const attempts: number[] = runs.filter((run) => run.station === station).map((r) => r.attempt);
     const attempt: number = Math.max(0, ...attempts) + 1;
 
     return attempt;
@@ -1359,7 +1363,7 @@ export class TicketsService {
   ): Promise<Types.CheckedReport> {
     if (!this.isSucceeded(report)) return { report };
 
-    switch (run.name) {
+    switch (run.station) {
       case 'build': {
         const checked: Types.CheckedReport = await this.checkCode(model, ticket, report, log);
 
@@ -1375,7 +1379,7 @@ export class TicketsService {
       case 'deploy':
         return { report };
       default: {
-        const unhandled: never = run.name;
+        const unhandled: never = run.station;
 
         return unhandled;
       }
@@ -1579,7 +1583,7 @@ export class TicketsService {
 
   // NOTE: optional: a missing risk is ignored and never fails the run
   private readRisk(run: Types.Run, report: Types.RunReport): Types.Risk | undefined {
-    if (!this.isSucceeded(report) || !this.isAgentStation(run.name)) return undefined;
+    if (!this.isSucceeded(report) || !this.isAgentStation(run.station)) return undefined;
 
     const parsed: ZodSafeParseResult<Types.RiskOutput> = Types.riskOutputSchema.safeParse(
       report.output,
@@ -1588,7 +1592,7 @@ export class TicketsService {
     if (!parsed.success) return undefined;
 
     const reported: Types.RiskOutput['result']['risk'] = parsed.data.result.risk;
-    const reason: string = `raised by the ${Types.STATION_AGENT_TYPES[run.name]} agent: ${reported.reason}`;
+    const reason: string = `raised by the ${Types.STATION_AGENT_TYPES[run.station]} agent: ${reported.reason}`;
     const risk: Types.Risk = {
       level: reported.level,
       reason: reason.slice(0, Constants.Runs.MAX_REASON_LENGTH),
@@ -1599,7 +1603,7 @@ export class TicketsService {
 
   // NOTE: only the plan run decides the repositories; one that reports none leaves them as they are
   private readRepositories(run: Types.Run, report: Types.RunReport): string[] | undefined {
-    if (!this.isSucceeded(report) || !this.isPlan(run.name)) return undefined;
+    if (!this.isSucceeded(report) || !this.isPlan(run.station)) return undefined;
 
     const parsed: ZodSafeParseResult<Types.RepositoriesOutput> =
       Types.repositoriesOutputSchema.safeParse(report.output);
@@ -1842,8 +1846,8 @@ export class TicketsService {
           run_id: run.id,
           ticket_id: ticket.id,
           ticket_key: ticket.key,
-          station: run.name,
-          agent_type: Types.STATION_AGENT_TYPES[run.name],
+          station: run.station,
+          agent_type: Types.STATION_AGENT_TYPES[run.station],
           attempt: run.attempt,
           repositories: ticket.repositories,
         });
@@ -1917,7 +1921,7 @@ export class TicketsService {
   }
 
   private findOpenRun(ticket: Types.PipelineTicket): Types.Run | undefined {
-    const open: Types.Run | undefined = ticket.stations.find(({ status }) => !this.isEnded(status));
+    const open: Types.Run | undefined = ticket.runs.find(({ status }) => !this.isEnded(status));
 
     return open;
   }
@@ -2300,7 +2304,7 @@ export class TicketsService {
     const { copy: _copy, ...fields }: Types.PipelineTicket = created;
     const ticket: Types.Ticket = {
       ...fields,
-      stations: [],
+      runs: [],
       gates: [],
       pull_requests: [],
       artifacts: [],
@@ -2777,7 +2781,7 @@ export class TicketsService {
     log: object,
   ): Promise<Types.LatePullRequests | undefined> {
     const isLateBuild: boolean =
-      this.isBuild(run.name) &&
+      this.isBuild(run.station) &&
       this.isEndedByCancel(outcome) &&
       !this.hasLateOutput(outcome) &&
       this.isSucceeded(reported);
@@ -2989,9 +2993,9 @@ export class TicketsService {
     const current: Types.PipelineTicket = await this.saveOutput(model, log, withRun, run, checked);
     const input: Types.RunEndedInput = {
       type: 'run_ended',
-      station: run.name,
+      station: run.station,
       status,
-      failures: this.countFailures(current.stations, run),
+      failures: this.countFailures(current.runs, run),
       verdicts: checked.verdicts,
     };
 
@@ -3146,17 +3150,15 @@ export class TicketsService {
   }
 
   private findRun(ticket: Types.PipelineTicket, runId: string): Types.Run | undefined {
-    const run: Types.Run | undefined = ticket.stations.find(({ id }) => id === runId);
+    const run: Types.Run | undefined = ticket.runs.find(({ id }) => id === runId);
 
     return run;
   }
 
   // NOTE: the ticket with `run` in place of its stored copy
   private withRun(ticket: Types.PipelineTicket, run: Types.Run): Types.PipelineTicket {
-    const stations: Types.Run[] = ticket.stations.map((stored) =>
-      stored.id === run.id ? run : stored,
-    );
-    const current: Types.PipelineTicket = { ...ticket, stations };
+    const runs: Types.Run[] = ticket.runs.map((stored) => (stored.id === run.id ? run : stored));
+    const current: Types.PipelineTicket = { ...ticket, runs };
 
     return current;
   }
@@ -3167,7 +3169,7 @@ export class TicketsService {
     run: Types.Run,
     outcome: Types.RunOutcome,
   ): Types.RunResource {
-    const { id, name, attempt, status, cost_usd, job_name, usage }: Types.Run = run;
+    const { id, station, attempt, status, cost_usd, job_name, usage }: Types.Run = run;
     const { created, modified }: Types.Run = run;
     const reported: Types.RunReportedFields = this.toReportedFields(outcome);
     const times: Types.RunTimeFields = this.toTimeFields(run);
@@ -3175,7 +3177,7 @@ export class TicketsService {
     const resource: Types.RunResource = {
       id,
       ticket_id: ticketId,
-      name,
+      station,
       attempt,
       status,
       ...reported,
@@ -3216,7 +3218,7 @@ export class TicketsService {
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended
   private countFailures(runs: Types.Run[], ended: Types.Run): number {
     const history: Types.Run[] = runs
-      .filter(({ name }) => name === ended.name)
+      .filter(({ station }) => station === ended.station)
       .toSorted((a, b) => b.attempt - a.attempt);
 
     const lastSuccess: number = history.findIndex((run) => this.isSucceeded(run));

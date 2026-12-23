@@ -162,7 +162,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
     it('should give a running plan the edit in its next prompt, without restarting it', async function () {
       const ticket: Types.Ticket = await Pipeline.createTicket('R1');
-      const [run]: Types.StationRecord[] = ticket.stations;
+      const [run]: Types.RunSummary[] = ticket.runs;
       const title: string = 'Remove the old checkout flag';
 
       await API.reportRun(ticket.id, run.id, { status: 'running' });
@@ -209,7 +209,7 @@ describe('PATCH /v1/tickets/:id', function () {
         expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: started });
         expect(events).toEqual([
           {
-            run_id: body.stations[0].id,
+            run_id: body.runs[0].id,
             ticket_id: ticket.id,
             ticket_key: ticket.key,
             station,
@@ -263,7 +263,7 @@ describe('PATCH /v1/tickets/:id', function () {
       expect(stored).toEqual(started);
       expect(events).toEqual([
         {
-          run_id: stored.stations[0].id,
+          run_id: stored.runs[0].id,
           ticket_id: ticket.id,
           ticket_key: ticket.key,
           station: 'plan',
@@ -294,7 +294,7 @@ describe('PATCH /v1/tickets/:id', function () {
         name: 'a ticket whose build run is running',
         setup: async (): Promise<Types.Ticket> => {
           const ticket: Types.Ticket = await Pipeline.atBuild();
-          const [, build]: Types.StationRecord[] = ticket.stations;
+          const [, build]: Types.RunSummary[] = ticket.runs;
 
           await API.reportRun(ticket.id, build.id, { status: 'running' });
 
@@ -400,7 +400,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
     it("should answer a late report of a cancelled ticket's run with 200, and change nothing", async function () {
       const ticket: Types.Ticket = await Pipeline.createTicket('R1');
-      const [run]: Types.StationRecord[] = ticket.stations;
+      const [run]: Types.RunSummary[] = ticket.runs;
 
       await API.updateTicket(ticket.id, { status: 'cancelled' }, headers);
 
@@ -418,7 +418,7 @@ describe('PATCH /v1/tickets/:id', function () {
         body: {
           id: run.id,
           ticket_id: ticket.id,
-          name: 'plan',
+          station: 'plan',
           attempt: 1,
           status: 'failed',
           error: 'cancelled',
@@ -490,7 +490,7 @@ describe('PATCH /v1/tickets/:id', function () {
         if (held) await Pipeline.inReview([pull]);
 
         const ticket: Types.Ticket = await Pipeline.cancelledWhileBuilding();
-        const [, run]: Types.StationRecord[] = ticket.stations;
+        const [, run]: Types.RunSummary[] = ticket.runs;
         const result: Record<string, unknown> = readable ? Pipeline.codeResultOf([pull]) : {};
 
         const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
@@ -511,7 +511,7 @@ describe('PATCH /v1/tickets/:id', function () {
 
     it('should close the pull requests of a late build once, though it reports again after a reopen', async function () {
       const ticket: Types.Ticket = await Pipeline.cancelledWhileBuilding();
-      const [, run]: Types.StationRecord[] = ticket.stations;
+      const [, run]: Types.RunSummary[] = ticket.runs;
       const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
       const report: Record<string, unknown> = { status: 'succeeded', result };
 
@@ -547,9 +547,9 @@ describe('PATCH /v1/tickets/:id', function () {
         ...rest,
         status: 'in_progress',
         station: 'build',
-        stations: [
-          ...waiting.stations,
-          { id: expect.any(String), name: 'build', status: 'requested', attempt: 1 },
+        runs: [
+          ...waiting.runs,
+          { id: expect.any(String), station: 'build', status: 'requested', attempt: 1 },
         ],
         gates: Pipeline.gatesAfter(waiting, 'approved'),
         rank: expect.any(Number),

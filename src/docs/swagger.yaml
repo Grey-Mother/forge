@@ -75,7 +75,7 @@ paths:
       summary: List tickets
       description: |
         Tickets that match every filter sent, sorted and paged. Each filter takes one value. Tickets
-        come without their `stations` and `artifacts`; get a ticket by ID for those.
+        come without their `runs`, `gates` and `artifacts`; get a ticket by ID for those.
 
         The signed-in person does not filter the list; use the `user_id` query parameter for that.
         `metadata.total` is the number of matching tickets over all pages.
@@ -232,7 +232,7 @@ paths:
     get:
       operationId: getTicketById
       summary: Get a ticket by ID
-      description: The ticket with its station records, its gates and its artifacts, the oldest first.
+      description: The ticket with its runs, its gates and its artifacts, the oldest first.
       tags:
         - Tickets
       parameters:
@@ -426,6 +426,37 @@ paths:
           $ref: '#/components/responses/SignInNeeded'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/runs:
+    get:
+      operationId: listRuns
+      summary: List a ticket's runs
+      description: >-
+        The ticket's `runs`, the oldest first, or only those of one station. Not paged: a ticket has a
+        handful. 404 when the ticket does not exist.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - in: query
+          name: station
+          description: Only the runs of this station
+          schema:
+            $ref: '#/components/schemas/Station'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -1334,7 +1365,7 @@ components:
       schema:
         type: string
         format: uuid
-      description: Run ID, the ID of the run's station record
+      description: Run ID
 
     GateId:
       in: path
@@ -1444,7 +1475,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     UpdatedTicket:
-      description: The ticket after the change, with its station records, its gates and its artifacts
+      description: The ticket after the change, with its runs, its gates and its artifacts
       content:
         application/json:
           schema:
@@ -1481,6 +1512,21 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Run'
+
+    RunList:
+      description: The ticket's runs, the oldest first
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - data
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunSummary'
+            additionalProperties: false
 
     RunInstructions:
       description: Who the agent is and what to do in this run
@@ -2068,20 +2114,22 @@ components:
       example: ready
 
     Ticket:
-      description: A ticket with its station records, its gates and its artifacts
+      description: A ticket with its runs, its gates and its artifacts
       allOf:
         - $ref: '#/components/schemas/TicketSummary'
         - type: object
           required:
-            - stations
+            - runs
             - gates
             - artifacts
           properties:
-            stations:
+            runs:
               type: array
-              description: One record per station run
+              description: >-
+                Every run of the ticket, the oldest first. A station has one per attempt; `station` is
+                where the ticket is now.
               items:
-                $ref: '#/components/schemas/StationRecord'
+                $ref: '#/components/schemas/RunSummary'
             gates:
               type: array
               description: >-
@@ -2099,7 +2147,7 @@ components:
 
     TicketSummary:
       type: object
-      description: A ticket without its station records, its gates and its artifacts, as the list returns it
+      description: A ticket without its runs, its gates and its artifacts, as the list returns it
       required:
         - id
         - key
@@ -2771,14 +2819,15 @@ components:
       enum: [intake, plan, build, review, deploy]
       example: plan
 
-    StationRecord:
+    RunSummary:
       type: object
       description: >-
         One run: an attempt of a station on the ticket. Its id is the run_id. Written by forge and the
-        run reports, never by the tickets endpoints.
+        run reports, never by the tickets endpoints. The run in full is at
+        `GET /v1/tickets/{id}/runs/{run_id}`.
       required:
         - id
-        - name
+        - station
         - status
         - attempt
       properties:
@@ -2786,7 +2835,7 @@ components:
           type: string
           format: uuid
           example: 5d0f7a3c-91b2-4e6a-b8c4-2f1e9a7d6c30
-        name:
+        station:
           $ref: '#/components/schemas/Station'
         status:
           $ref: '#/components/schemas/RunStatus'
@@ -2811,7 +2860,7 @@ components:
       required:
         - id
         - ticket_id
-        - name
+        - station
         - attempt
         - status
         - created
@@ -2826,7 +2875,7 @@ components:
           type: string
           format: uuid
           example: 35c396a1-bff2-46c2-9354-3b5216996597
-        name:
+        station:
           $ref: '#/components/schemas/Station'
         attempt:
           type: integer

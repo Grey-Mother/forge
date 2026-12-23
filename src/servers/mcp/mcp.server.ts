@@ -90,7 +90,7 @@ function registerReads(server: McpServer, forge: ForgeClient): void {
     'get_ticket',
     {
       description:
-        'Get one ticket with its runs (stations), gates, pull requests, cost and the artifacts attached to it.',
+        'Get one ticket with its runs, gates, pull requests, cost and the artifacts attached to it.',
       inputSchema: Inputs.ticketInput,
       annotations: READS,
     },

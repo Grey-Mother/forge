@@ -28,7 +28,7 @@ describe('When a run reports', function () {
     const run: RunResource = {
       id: randomUUID(),
       ticket_id: randomUUID(),
-      name: 'plan',
+      station: 'plan',
       attempt: 1,
       status: 'succeeded',
       result: { artifacts: [] },

@@ -1,6 +1,6 @@
-import { RunResource, StationRecord, TicketList } from '../../src/servers/tickets/tickets.types';
-import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
-import { RunRow, StationRow } from '../../src/integrations/postgres/postgres.types';
+import { RunResource, RunSummary, TicketList } from '../../src/servers/tickets/tickets.types';
+import { CreateTicketInput, RunList, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Headers } from '../../src/helpers/constants';
 import { buildTicketInput } from '../utils/builders';
 import { deleteTickets } from '../utils/teardown';
@@ -43,7 +43,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
   let headers: Record<string, string>;
   let ticketInput: CreateTicketInput;
   let ticket: Ticket;
-  let run: StationRecord;
+  let run: RunSummary;
 
   async function getTicket(): Promise<Ticket> {
     const { data }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
@@ -60,15 +60,15 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
   }
 
   // NOTE: the plan run of a ticket that just failed its first one
-  function retryOf(after: Ticket): StationRecord {
-    const [, retry]: StationRecord[] = after.stations;
+  function retryOf(after: Ticket): RunSummary {
+    const [, retry]: RunSummary[] = after.runs;
 
     return retry;
   }
 
   // NOTE: the whole Run a report or a read answers, with the times forge sets matched by type
   function runOf(
-    record: StationRecord,
+    record: RunSummary,
     fields: Record<string, unknown> = {},
   ): Record<string, unknown> {
     const expected: Record<string, unknown> = {
@@ -86,7 +86,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     ticketInput = buildTicketInput();
     ({ data: ticket } = await API.createTicket(ticketInput, headers));
-    [run] = ticket.stations;
+    [run] = ticket.runs;
   });
 
   describe('2xx', function () {
@@ -98,7 +98,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
 
       expect({ cost_usd: ticket.cost_usd, record: run }).toEqual({
         cost_usd: 0,
-        record: { id: run.id, name: 'plan', status: 'requested', attempt: 1 },
+        record: { id: run.id, station: 'plan', status: 'requested', attempt: 1 },
       });
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: runOf(run) });
     });
@@ -130,9 +130,9 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
         status: HttpStatusCodes.OK,
         body: reported.data,
       });
-      expect({ cost_usd: after.cost_usd, stations: after.stations }).toEqual({
+      expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 1.25,
-        stations: [{ ...run, status: 'succeeded', cost_usd: 1.25 }],
+        runs: [{ ...run, status: 'succeeded', cost_usd: 1.25 }],
       });
       expect(listed).toEqual(summaryOf(after));
     });
@@ -145,16 +145,16 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       });
 
       const failed: Ticket = await getTicket();
-      const retry: StationRecord = retryOf(failed);
+      const retry: RunSummary = retryOf(failed);
 
       await API.reportRun(ticket.id, retry.id, { status: 'succeeded', usage: { cost: 0.75 } });
 
       const after: Ticket = await getTicket();
       const [listed]: TicketList['data'] = await listTicket();
 
-      expect({ cost_usd: after.cost_usd, stations: after.stations }).toEqual({
+      expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 1.25,
-        stations: [
+        runs: [
           { ...run, status: 'failed', cost_usd: 0.5 },
           { ...retry, status: 'succeeded', cost_usd: 0.75 },
         ],
@@ -170,7 +170,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       });
 
       const failed: Ticket = await getTicket();
-      const retry: StationRecord = retryOf(failed);
+      const retry: RunSummary = retryOf(failed);
       const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
         ticket.id,
         retry.id,
@@ -183,9 +183,9 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
         status: HttpStatusCodes.OK,
         body: runOf(retry, { status: 'succeeded', finished: expect.any(String) }),
       });
-      expect({ cost_usd: after.cost_usd, stations: after.stations }).toEqual({
+      expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 0.5,
-        stations: [
+        runs: [
           { ...run, status: 'failed', cost_usd: 0.5 },
           { ...retry, status: 'succeeded' },
         ],
@@ -321,9 +321,9 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
               finished: expect.any(String),
             }),
           });
-          expect({ cost_usd: after.cost_usd, stations: after.stations }).toEqual({
+          expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
             cost_usd: cost ?? 0,
-            stations: [{ ...run, status: 'succeeded', ...(stored && { cost_usd: cost }) }],
+            runs: [{ ...run, status: 'succeeded', ...(stored && { cost_usd: cost }) }],
           });
         },
       );
@@ -398,52 +398,29 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       });
     });
   });
-
-  describe('5xx', function () {
-    it('should answer a report on a run without its runs row with 500 and leave its station as it was', async function () {
-      await API.reportRun(ticket.id, run.id, { status: 'running' });
-      await DB.deleteRunRow(run.id);
-
-      const before: StationRow = await DB.getRun(run.id);
-
-      const { status, data: body }: AxiosResponse<unknown> = await API.reportRun(
-        ticket.id,
-        run.id,
-        { status: 'succeeded', usage },
-      );
-
-      const after: StationRow = await DB.getRun(run.id);
-
-      expect({ status, body, after }).toEqual({
-        status: HttpStatusCodes.INTERNAL_SERVER_ERROR,
-        body: { description: 'Internal Server Error' },
-        after: before,
-      });
-    });
-  });
 });
 
 describe('DELETE /v1/tickets/:id with an open run', function () {
   let headers: Record<string, string>;
   let ticketInput: CreateTicketInput;
   let ticket: Ticket;
-  let run: StationRecord;
+  let run: RunSummary;
 
   beforeEach(async function () {
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     ticketInput = buildTicketInput();
     ({ data: ticket } = await API.createTicket(ticketInput, headers));
-    [run] = ticket.stations;
+    [run] = ticket.runs;
   });
 
-  // NOTE: the run's row is read from the database, as no API reads the runs of a deleted ticket
-  it('should keep its runs rows, unlinked with their ticket key, and end the open one failed', async function () {
+  // NOTE: these tests read the run's row from the database, as no API reads the runs of a deleted ticket
+  it('should keep its runs, unlinked with their ticket key, and end the open one failed', async function () {
     const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
     const reported: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',
     });
 
-    const row: RunRow = await DB.getRunRow(run.id);
+    const row: RunRow = await DB.getRun(run.id);
 
     expect({ status: deleted.status, body: deleted.data }).toEqual({
       status: HttpStatusCodes.NO_CONTENT,
@@ -457,7 +434,7 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
       id: run.id,
       ticket_id: null,
       ticket_key: ticket.key,
-      name: run.name,
+      station: run.station,
       attempt: run.attempt,
       status: 'failed',
       job_name: null,
@@ -471,44 +448,97 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
       started: null,
       finished: expect.any(Number),
       created: expect.any(Number),
+      modified: expect.any(Number),
+      output: null,
+      reason: null,
     });
   });
 
-  // NOTE: an open runs row under an ended station, which only the database can stage, checks finishRuns' own end
-  it('should keep the status and end of a run its station ended, though its runs row was left open', async function () {
+  it('should keep the status, end and cost of an ended run, without its output', async function () {
     const { data: ended }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, {
       status: 'succeeded',
+      result: { note: 'done' },
+      usage: { cost: 1.25 },
     });
 
-    await DB.reopenRunRow(run.id);
+    const before: RunRow = await DB.getRun(run.id);
 
-    const deleted: AxiosResponse<unknown> = await API.deleteTicketById(ticket.id, headers);
+    await API.deleteTicketById(ticket.id, headers);
 
-    const row: RunRow = await DB.getRunRow(run.id);
-    const modified: number = Date.parse(ended.modified);
+    const row: RunRow = await DB.getRun(run.id);
 
-    expect({ status: deleted.status, body: deleted.data }).toEqual({
-      status: HttpStatusCodes.NO_CONTENT,
-      body: '',
-    });
-    expect(row).toEqual({
-      id: run.id,
-      ticket_id: null,
-      ticket_key: ticket.key,
-      name: run.name,
-      attempt: run.attempt,
+    expect(before.output).toMatchObject({ result: { note: 'done' } });
+    expect(row).toEqual({ ...before, ticket_id: null, output: null });
+    expect(row).toMatchObject({
       status: 'succeeded',
-      job_name: null,
-      model: null,
-      input_tokens: null,
-      output_tokens: null,
-      reasoning_tokens: null,
-      cache_read_tokens: null,
-      cache_write_tokens: null,
-      cost_usd: null,
-      started: null,
-      finished: modified,
-      created: expect.any(Number),
+      cost_usd: 1.25,
+      finished: Date.parse(ended.finished!),
+    });
+  });
+});
+
+describe('GET /v1/tickets/:id/runs', function () {
+  let ticket: Ticket;
+
+  // NOTE: a ticket whose first plan run failed, so it has two plan runs
+  beforeEach(async function () {
+    const headers: Record<string, string> = {
+      [Headers.X_REQUEST_ID]: uuid(),
+      [Headers.X_USER_ID]: uuid(),
+    };
+
+    const input: CreateTicketInput = buildTicketInput();
+    const { data: created }: AxiosResponse<Ticket> = await API.createTicket(input, headers);
+
+    await API.reportRun(created.id, created.runs[0].id, { status: 'failed', error: 'no' });
+    ({ data: ticket } = await API.getTicketById(created.id, headers));
+  });
+
+  it("should answer the ticket's runs, the oldest first, as the ticket shows them", async function () {
+    const { status, data: body }: AxiosResponse<unknown> = await API.listRuns(ticket.id);
+
+    expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: { data: ticket.runs } });
+    expect(ticket.runs).toMatchObject([
+      { station: 'plan', attempt: 1, status: 'failed' },
+      { station: 'plan', attempt: 2, status: 'requested' },
+    ]);
+  });
+
+  it('should answer only the runs of the station asked for', async function () {
+    const plan: AxiosResponse<RunList> = await API.listRuns(ticket.id, { station: 'plan' });
+    const build: AxiosResponse<RunList> = await API.listRuns(ticket.id, { station: 'build' });
+
+    expect({ status: plan.status, body: plan.data }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: { data: ticket.runs },
+    });
+    expect({ status: build.status, body: build.data }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: { data: [] },
+    });
+  });
+
+  it('should answer 400 for an unknown station', async function () {
+    const { status, data: body }: AxiosResponse<unknown> = await API.listRuns(ticket.id, {
+      station: 'x',
+    });
+
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.BAD_REQUEST,
+      body: {
+        description:
+          '["query/station should be equal to one of the allowed values [intake,plan,build,review,deploy]"]',
+      },
+    });
+  });
+
+  it('should answer 404 for an unknown ticket', async function () {
+    const unknownId: string = uuid();
+    const { status, data: body }: AxiosResponse<unknown> = await API.listRuns(unknownId);
+
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.NOT_FOUND,
+      body: { description: `Ticket '${unknownId}' does not exist` },
     });
   });
 });

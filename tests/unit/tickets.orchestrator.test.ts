@@ -6,11 +6,11 @@ import {
   UpdateTicketInput,
   DecideGateInput,
   PipelineTicket,
-  StationRecord,
   RunReportBody,
   RunResource,
   RunArtifact,
   TicketState,
+  RunSummary,
   RunReport,
   OpenGate,
   Recorded,
@@ -148,7 +148,7 @@ describe('TicketsOrchestrator', function () {
   function reads(ticket: PipelineTicket): void {
     model.getByIdForUpdate.mockResolvedValue(ticket);
     model.updateRun.mockImplementation(async (id: string, { status }: RunReport) => ({
-      ...ticket.stations.find((run) => run.id === id),
+      ...ticket.runs.find((run) => run.id === id),
       status,
     }));
   }
@@ -173,8 +173,8 @@ describe('TicketsOrchestrator', function () {
     return wired;
   }
 
-  function toRecord({ id, name, status, attempt }: Run): StationRecord {
-    return { id, name, status, attempt };
+  function toRecord({ id, station, status, attempt }: Run): RunSummary {
+    return { id, station, status, attempt };
   }
 
   beforeEach(function () {
@@ -192,13 +192,13 @@ describe('TicketsOrchestrator', function () {
     // NOTE: the run's pull request, merged by the time a merge reads it
     model.listPullRequests.mockResolvedValue([buildPullRequest({ merged: Date.now() })]);
     pullRequests.merge.mockResolvedValue(true);
-    model.createRun.mockImplementation(async (_ticketId, _ticketKey, name, attempt) =>
-      buildRun({ name, attempt }),
+    model.createRun.mockImplementation(async (_ticketId, _ticketKey, station, attempt) =>
+      buildRun({ station, attempt }),
     );
     model.updateRun.mockImplementation(async (id, { status }) => buildRun({ id, status }));
     model.updateState.mockImplementation(
       async (id: string, { status, station }: TicketState, runs: Run[]) =>
-        buildTicket({ id, status, station, stations: runs.map(toRecord) }),
+        buildTicket({ id, status, station, runs: runs.map(toRecord) }),
     );
   });
 
@@ -217,8 +217,8 @@ describe('TicketsOrchestrator', function () {
 
     it('should request plan and publish station.requested for the saved run', async function () {
       const saved: PipelineTicket = buildPipelineTicket({ status: 'ready', station: 'intake' });
-      const run: Run = buildRun({ name: 'plan', attempt: 1 });
-      const started: Ticket = buildTicket({ id: saved.id, stations: [toRecord(run)] });
+      const run: Run = buildRun({ station: 'plan', attempt: 1 });
+      const started: Ticket = buildTicket({ id: saved.id, runs: [toRecord(run)] });
 
       model.create.mockResolvedValue(saved);
       model.createRun.mockResolvedValue(run);
@@ -299,7 +299,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should keep a ticket whose publish failed, and retry its run once the sweep fails it', async function () {
       const saved: PipelineTicket = buildPipelineTicket({ status: 'ready', station: 'intake' });
-      const run: Run = buildRun({ name: 'plan', attempt: 1 });
+      const run: Run = buildRun({ station: 'plan', attempt: 1 });
       const overdue: Run = { ...run, created: Date.now() - 2 * REQUESTED_TIMEOUT };
 
       model.create.mockResolvedValue(saved);
@@ -310,7 +310,7 @@ describe('TicketsOrchestrator', function () {
 
       model.listOverdueRuns.mockResolvedValue([{ id: run.id, ticket_id: ticket.id }]);
       model.getByIdForUpdate.mockResolvedValue(
-        buildPipelineTicket({ id: ticket.id, key: ticket.key, stations: [overdue] }),
+        buildPipelineTicket({ id: ticket.id, key: ticket.key, runs: [overdue] }),
       );
 
       await orchestrator.sweep();
@@ -339,7 +339,7 @@ describe('TicketsOrchestrator', function () {
     it('should save it ready at intake, with no run, and publish nothing', async function () {
       const input: CreateTicketInput = { ...buildTicketInput(), status: 'ready' };
       const saved: PipelineTicket = buildPipelineTicket({ status: 'ready', station: 'intake' });
-      const { stations: _runs, copy: _copy, ...fields }: PipelineTicket = saved;
+      const { runs: _runs, copy: _copy, ...fields }: PipelineTicket = saved;
 
       model.create.mockResolvedValue(saved);
 
@@ -347,7 +347,7 @@ describe('TicketsOrchestrator', function () {
 
       expect(ticket).toEqual({
         ...fields,
-        stations: [],
+        runs: [],
         gates: [],
         pull_requests: [],
         artifacts: [],
@@ -387,12 +387,12 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should keep its rank when it stays at its station', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R2' },
         rank: 42.5,
-        stations: [run],
+        runs: [run],
       });
 
       reads(ticket);
@@ -535,11 +535,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should refuse to cancel a ticket while forge merges it, and change nothing', async function () {
-      const reviewed: Run = buildRun({ name: 'review', status: 'succeeded' });
+      const reviewed: Run = buildRun({ station: 'review', status: 'succeeded' });
       const ticket: PipelineTicket = locks({
         status: 'in_progress',
         station: 'review',
-        stations: [reviewed],
+        runs: [reviewed],
       });
 
       await expect(update(ticket, { status: 'cancelled' })).rejects.toEqual(
@@ -643,11 +643,11 @@ describe('TicketsOrchestrator', function () {
         created: buildGate().created,
       };
 
-      const reviewed: Run = buildRun({ name: 'review', status: 'succeeded' });
+      const reviewed: Run = buildRun({ station: 'review', status: 'succeeded' });
       const ticket: PipelineTicket = locks({
         status: 'waiting',
         station: 'review',
-        stations: [reviewed],
+        runs: [reviewed],
         gate,
       });
 
@@ -678,8 +678,8 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should cancel a ticket with an open run: end the run as failed, reason cancelled', async function () {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
-      const ticket: PipelineTicket = locks({ station: 'build', stations: [run] });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = locks({ station: 'build', runs: [run] });
 
       model.listPullRequests.mockResolvedValue([]);
 
@@ -750,7 +750,7 @@ describe('TicketsOrchestrator', function () {
       const resource: RunResource = {
         id: run.id,
         ticket_id: ticket.id,
-        name: run.name,
+        station: run.station,
         attempt: run.attempt,
         status: run.status,
         ...(error && { error }),
@@ -764,7 +764,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should move a requested run to running and nothing else', async function () {
       const run: Run = buildRun({ status: 'requested' });
-      const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+      const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
 
       reads(ticket);
 
@@ -795,7 +795,7 @@ describe('TicketsOrchestrator', function () {
       'should quietly change nothing for a repeated $name report',
       async function ({ stored }) {
         const run: Run = buildRun({ status: stored });
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
         const output: Record<string, unknown> = { status: stored, result: { title: 'Plan' } };
 
         reads(ticket);
@@ -838,7 +838,7 @@ describe('TicketsOrchestrator', function () {
         const run: Run = buildRun({ status: stored });
         const ticket: PipelineTicket = buildPipelineTicket({
           status: ticketStatus,
-          stations: [run],
+          runs: [run],
         });
 
         reads(ticket);
@@ -865,7 +865,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should record a running report with nothing else', async function () {
       const run: Run = buildRun({ status: 'requested' });
-      const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+      const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
 
       reads(ticket);
 
@@ -909,8 +909,8 @@ describe('TicketsOrchestrator', function () {
     ] as const)(
       'should answer $name with the run, its reason as error and its result',
       async function ({ body, error, result }) {
-        const run: Run = buildRun({ name: 'plan', status: 'requested' });
-        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+        const run: Run = buildRun({ station: 'plan', status: 'requested' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
 
         reads(ticket);
 
@@ -923,8 +923,8 @@ describe('TicketsOrchestrator', function () {
     );
 
     it('should keep the error of a failed run as its reason, cut to 2,000 characters', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
       const body: RunReportBody = { status: 'failed', error: 'e'.repeat(3_000) };
 
       reads(ticket);
@@ -944,11 +944,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should give a succeeded run no reason, even with an error', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R2' },
-        stations: [run],
+        runs: [run],
       });
       const body: RunReportBody = { status: 'succeeded', error: 'a warning' };
 
@@ -968,8 +968,8 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should drop U+0000 from the output document and the reason', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
       const body: RunReportBody = {
         status: 'incomplete',
         error: 'stopped\u0000',
@@ -998,11 +998,11 @@ describe('TicketsOrchestrator', function () {
 
       beforeEach(function () {
         item = { id: randomUUID() };
-        run = buildRun({ name: 'plan', status: 'running' });
+        run = buildRun({ station: 'plan', status: 'running' });
       });
 
       it('should attach them before it updates the run, and store and answer each with its type and name', async function () {
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
         const other: AttachArtifactInput = { id: randomUUID() };
         const body: RunReportBody = {
           status: 'succeeded',
@@ -1044,7 +1044,7 @@ describe('TicketsOrchestrator', function () {
       });
 
       it('should store an empty list of artifacts as it was sent', async function () {
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
         const body: RunReportBody = { status: 'succeeded', result: { artifacts: [] } };
 
         reads(ticket);
@@ -1068,7 +1068,7 @@ describe('TicketsOrchestrator', function () {
         { name: 'a result that is not an object', result: 'Plan' },
         { name: 'a result that is a list', result: ['Plan'] },
       ])('should save none for $name', async function ({ result }) {
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
 
         reads(ticket);
 
@@ -1083,7 +1083,7 @@ describe('TicketsOrchestrator', function () {
       ])(
         'should refuse a running report with $name, and record nothing',
         async function ({ count }) {
-          const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+          const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
           const artifacts: AttachArtifactInput[] = [item].slice(0, count);
           const expected: BadRequestError = new BadRequestError(
             'A running report cannot have result.artifacts',
@@ -1110,7 +1110,7 @@ describe('TicketsOrchestrator', function () {
         const ignored: Run = buildRun({ status: stored });
         const ticket: PipelineTicket = buildPipelineTicket({
           status: ticketStatus,
-          stations: [ignored],
+          runs: [ignored],
         });
 
         reads(ticket);
@@ -1121,7 +1121,7 @@ describe('TicketsOrchestrator', function () {
       });
 
       it('should keep the run open when the ticket cannot take them', async function () {
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [run] });
+        const ticket: PipelineTicket = buildPipelineTicket({ runs: [run] });
         const expected: ConflictError = new ConflictError(
           `Ticket '${ticket.id}' has ${Artifacts.MAX_PER_TICKET} artifacts`,
         );
@@ -1144,7 +1144,7 @@ describe('TicketsOrchestrator', function () {
         const ticket: PipelineTicket = buildPipelineTicket({
           status: 'done',
           station: 'deploy',
-          stations: [run],
+          runs: [run],
         });
 
         const saved: RunArtifact[] = [{ ...item, type: 'plan', name: 'Plan' }];
@@ -1172,11 +1172,11 @@ describe('TicketsOrchestrator', function () {
     ] as const)(
       'should record a $name report on a run of a done ticket without moving the ticket',
       async function ({ status }) {
-        const run: Run = buildRun({ name: 'review', status: 'running' });
+        const run: Run = buildRun({ station: 'review', status: 'running' });
         const ticket: PipelineTicket = buildPipelineTicket({
           status: 'done',
           station: 'deploy',
-          stations: [run],
+          runs: [run],
         });
         const output: Record<string, unknown> = { result: { reviews: [approve] } };
 
@@ -1214,7 +1214,7 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should answer not found for a run the ticket does not have', async function () {
-      const ticket: PipelineTicket = buildPipelineTicket({ stations: [buildRun()] });
+      const ticket: PipelineTicket = buildPipelineTicket({ runs: [buildRun()] });
       const runId: string = randomUUID();
 
       reads(ticket);
@@ -1225,8 +1225,8 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should log a pull request the build run took from an ended ticket', async function () {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });
       const taken: PullRequestRow = buildPullRequest();
       const output: Record<string, unknown> = {
         status: 'succeeded',
@@ -1254,11 +1254,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should store the output, request the next station and log the move', async function () {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'build',
         risk: { level: 'R1' },
-        stations: [run],
+        runs: [run],
       });
       const pullRequest: ReportedPullRequest = {
         repository: 'Grey-Mother/forge',
@@ -1292,7 +1292,7 @@ describe('TicketsOrchestrator', function () {
         { status: 'in_progress', station: 'review', risk: 'R1' },
         [
           expect.objectContaining({ id: run.id, status: 'succeeded' }),
-          expect.objectContaining({ name: 'review' }),
+          expect.objectContaining({ station: 'review' }),
         ],
         expect.any(Number),
       );
@@ -1315,8 +1315,8 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should retry a first failure as the next attempt', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running', attempt: 1 });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const run: Run = buildRun({ station: 'plan', status: 'running', attempt: 1 });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
 
       reads(ticket);
 
@@ -1326,11 +1326,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should fail the ticket on a second plan failure in a row, and warn', async function () {
-      const first: Run = buildRun({ name: 'plan', status: 'failed', attempt: 1 });
-      const second: Run = buildRun({ name: 'plan', status: 'running', attempt: 2 });
+      const first: Run = buildRun({ station: 'plan', status: 'failed', attempt: 1 });
+      const second: Run = buildRun({ station: 'plan', status: 'running', attempt: 2 });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
-        stations: [first, second],
+        runs: [first, second],
       });
 
       reads(ticket);
@@ -1355,8 +1355,8 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should log the reason cut to 200 characters', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running', attempt: 1 });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const run: Run = buildRun({ station: 'plan', status: 'running', attempt: 1 });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
       const reason: string = 'x'.repeat(2_000);
 
       reads(ticket);
@@ -1381,11 +1381,11 @@ describe('TicketsOrchestrator', function () {
 
     it('should count failures only since the last success', async function () {
       const runs: Run[] = [
-        buildRun({ name: 'plan', status: 'failed', attempt: 1 }),
-        buildRun({ name: 'plan', status: 'succeeded', attempt: 2 }),
-        buildRun({ name: 'plan', status: 'running', attempt: 3 }),
+        buildRun({ station: 'plan', status: 'failed', attempt: 1 }),
+        buildRun({ station: 'plan', status: 'succeeded', attempt: 2 }),
+        buildRun({ station: 'plan', status: 'running', attempt: 3 }),
       ];
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: runs });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs });
 
       reads(ticket);
 
@@ -1396,12 +1396,12 @@ describe('TicketsOrchestrator', function () {
 
     it('should retry a fix run that fails after a succeeded build, as its first failure', async function () {
       const runs: Run[] = [
-        buildRun({ name: 'build', status: 'failed', attempt: 1 }),
-        buildRun({ name: 'build', status: 'succeeded', attempt: 2 }),
-        buildRun({ name: 'review', status: 'succeeded', attempt: 1 }),
-        buildRun({ name: 'build', status: 'running', attempt: 3 }),
+        buildRun({ station: 'build', status: 'failed', attempt: 1 }),
+        buildRun({ station: 'build', status: 'succeeded', attempt: 2 }),
+        buildRun({ station: 'review', status: 'succeeded', attempt: 1 }),
+        buildRun({ station: 'build', status: 'running', attempt: 3 }),
       ];
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: runs });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs });
 
       reads(ticket);
 
@@ -1411,11 +1411,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should open plan_approval and publish nothing when plan succeeds on R2', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R2' },
-        stations: [run],
+        runs: [run],
       });
 
       reads(ticket);
@@ -1443,11 +1443,11 @@ describe('TicketsOrchestrator', function () {
         },
       });
 
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R1' },
-        stations: [run],
+        runs: [run],
         copy,
       });
 
@@ -1467,11 +1467,11 @@ describe('TicketsOrchestrator', function () {
 
     it("should not retry a failed run when the ticket's own copy allows one attempt", async function () {
       const copy: Pipeline = buildPipeline({ defaults: { max_attempts: 1, max_rounds: 2 } });
-      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'build',
         risk: { level: 'R1' },
-        stations: [run],
+        runs: [run],
         copy,
       });
 
@@ -1489,11 +1489,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should open a code_review gate when every PR is approved on R1', async function () {
-      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const run: Run = buildRun({ station: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R1' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = {
         result: { reviews: [approve, { ...approve, number: 88 }] },
@@ -1517,11 +1517,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should open no gate, stay in progress, publish nothing and merge after the commit when R0 is approved', async function () {
-      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const run: Run = buildRun({ station: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = { result: { reviews: [approve] } };
 
@@ -1548,11 +1548,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should not merge an R0 run of two pull requests when the review approves only one', async function () {
-      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const run: Run = buildRun({ station: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = { result: { reviews: [approve] } };
 
@@ -1578,11 +1578,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should merge the rest of an R0 ticket when the review leaves out a pull request merged already', async function () {
-      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const run: Run = buildRun({ station: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = { result: { reviews: [approve] } };
 
@@ -1604,11 +1604,11 @@ describe('TicketsOrchestrator', function () {
     ])(
       'should not merge an R0 run when its review lists a pull request twice and $name',
       async function ({ verdicts }) {
-        const run: Run = buildRun({ name: 'review', status: 'running' });
+        const run: Run = buildRun({ station: 'review', status: 'running' });
         const ticket: PipelineTicket = buildPipelineTicket({
           station: 'review',
           risk: { level: 'R0' },
-          stations: [run],
+          runs: [run],
         });
 
         const reviews: Record<string, unknown>[] = verdicts.map((verdict) => ({
@@ -1639,8 +1639,8 @@ describe('TicketsOrchestrator', function () {
     ])(
       'should record a succeeded review with $name as failed and retry it',
       async function ({ output }) {
-        const run: Run = buildRun({ name: 'review', status: 'running' });
-        const ticket: PipelineTicket = buildPipelineTicket({ station: 'review', stations: [run] });
+        const run: Run = buildRun({ station: 'review', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'review', runs: [run] });
 
         reads(ticket);
 
@@ -1681,8 +1681,8 @@ describe('TicketsOrchestrator', function () {
     ])(
       'should record a succeeded build run with $name as failed and retry it',
       async function ({ pulls, problem }) {
-        const run: Run = buildRun({ name: 'build', status: 'running' });
-        const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+        const run: Run = buildRun({ station: 'build', status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });
         const output: Record<string, unknown> = { result: { pull_requests: pulls } };
 
         reads(ticket);
@@ -1710,8 +1710,8 @@ describe('TicketsOrchestrator', function () {
     );
 
     it('should record a build run as failed when another live ticket holds its pull request', async function () {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });
       const output: Record<string, unknown> = { result: { pull_requests: [reportedPull] } };
 
       reads(ticket);
@@ -1736,11 +1736,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should refuse and log a report the ticket state cannot take', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         status: 'waiting',
         station: 'plan',
-        stations: [run],
+        runs: [run],
       });
 
       reads(ticket);
@@ -1779,7 +1779,7 @@ describe('TicketsOrchestrator', function () {
 
       run = buildRun({ status: 'running' });
       // NOTE: a done ticket records the run without moving, so only the report is checked
-      ticket = buildPipelineTicket({ status: 'done', stations: [run] });
+      ticket = buildPipelineTicket({ status: 'done', runs: [run] });
 
       reads(ticket);
     });
@@ -1958,7 +1958,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should refuse usage on a running report with 400 and record nothing', async function () {
       const requested: Run = buildRun({ status: 'requested' });
-      const open: PipelineTicket = buildPipelineTicket({ stations: [requested] });
+      const open: PipelineTicket = buildPipelineTicket({ runs: [requested] });
 
       reads(open);
 
@@ -1971,7 +1971,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should set started, not finished, on the running report, with its job name', async function () {
       const requested: Run = buildRun({ status: 'requested' });
-      const open: PipelineTicket = buildPipelineTicket({ stations: [requested] });
+      const open: PipelineTicket = buildPipelineTicket({ runs: [requested] });
 
       reads(open);
 
@@ -1990,7 +1990,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should only fill the job name and usage the run has none of, for a repeated report', async function () {
       const ended: Run = buildRun({ status: 'succeeded', cost_usd: 1.25 });
-      const done: PipelineTicket = buildPipelineTicket({ status: 'done', stations: [ended] });
+      const done: PipelineTicket = buildPipelineTicket({ status: 'done', runs: [ended] });
 
       reads(done);
 
@@ -2012,7 +2012,7 @@ describe('TicketsOrchestrator', function () {
         run: {
           id: ended.id,
           ticket_id: done.id,
-          name: ended.name,
+          station: ended.station,
           attempt: ended.attempt,
           status: 'succeeded',
           cost_usd: 1.25,
@@ -2025,7 +2025,7 @@ describe('TicketsOrchestrator', function () {
 
     it('should keep the usage of a report that came after the run timed out, and answer its cost', async function () {
       const timedOut: Run = buildRun({ status: 'failed' });
-      const done: PipelineTicket = buildPipelineTicket({ status: 'done', stations: [timedOut] });
+      const done: PipelineTicket = buildPipelineTicket({ status: 'done', runs: [timedOut] });
 
       reads(done);
       model.getRunOutcome.mockResolvedValue({ output: null, reason: 'timeout' });
@@ -2042,7 +2042,7 @@ describe('TicketsOrchestrator', function () {
         run: {
           id: timedOut.id,
           ticket_id: done.id,
-          name: timedOut.name,
+          station: timedOut.station,
           attempt: timedOut.attempt,
           status: 'failed',
           error: 'timeout',
@@ -2112,11 +2112,11 @@ describe('TicketsOrchestrator', function () {
     }
 
     it('should raise an R1 ticket whose plan reports R2, and open plan_approval', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R1', reason: 'Copy change only' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = outputWith(
         {},
@@ -2141,11 +2141,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should open code_review instead of merging when an R0 review reports R1', async function () {
-      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const run: Run = buildRun({ station: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = outputWith(
         { reviews: [approve] },
@@ -2170,11 +2170,11 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should request review as usual when an R0 build reports R2, then open code_review', async function () {
-      const codeRun: Run = buildRun({ name: 'build', status: 'running' });
+      const codeRun: Run = buildRun({ station: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'build',
         risk: { level: 'R0' },
-        stations: [codeRun],
+        runs: [codeRun],
       });
       const output: Record<string, unknown> = outputWith(
         { pull_requests: pullRequests },
@@ -2189,11 +2189,11 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateRisk).toHaveBeenCalledExactlyOnceWith(ticket.id, raised);
       expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'review', 1);
 
-      const reviewRun: Run = buildRun({ name: 'review', status: 'running' });
+      const reviewRun: Run = buildRun({ station: 'review', status: 'running' });
       const atReview: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: raised,
-        stations: [{ ...codeRun, status: 'succeeded' }, reviewRun],
+        runs: [{ ...codeRun, status: 'succeeded' }, reviewRun],
       });
 
       reads(atReview);
@@ -2207,12 +2207,12 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should raise an R0 ticket to R1 when its plan changes a repository it was not sent with', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R0' },
         repositories: ['Grey-Mother/forge'],
-        stations: [run],
+        runs: [run],
       });
       const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/agent'];
 
@@ -2241,12 +2241,12 @@ describe('TicketsOrchestrator', function () {
         repositories: ['Grey-Mother/agent'],
       },
     ] as const)('should not raise $name', async function ({ risk, repositories }) {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk,
         repositories: [...repositories],
-        stations: [run],
+        runs: [run],
       });
       const planned: string[] = ['Grey-Mother/forge'];
 
@@ -2258,7 +2258,7 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should raise to the lowest level with code_review in the copy when R1 has none', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const pipeline: Pipeline = buildPipeline();
       const copy: Pipeline = buildPipeline({
         risks: { ...pipeline.risks, R1: { gates: [] }, R2: { gates: ['code_review'] } },
@@ -2267,7 +2267,7 @@ describe('TicketsOrchestrator', function () {
         station: 'plan',
         risk: { level: 'R0' },
         repositories: ['Grey-Mother/forge'],
-        stations: [run],
+        runs: [run],
         copy,
       });
       const repositories: string[] = ['Grey-Mother/agent'];
@@ -2284,12 +2284,12 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should keep the agent risk when it is higher than an added repository', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R0' },
         repositories: ['Grey-Mother/forge'],
-        stations: [run],
+        runs: [run],
       });
       const repositories: string[] = ['Grey-Mother/agent'];
       const output: Record<string, unknown> = outputWith(
@@ -2312,11 +2312,11 @@ describe('TicketsOrchestrator', function () {
       { name: 'the same level', risk: { level: 'R2', reason: 'Same' } },
       { name: 'no risk', risk: undefined },
     ])('should change nothing for $name, and the run still succeeds', async function ({ risk }) {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R2' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = outputWith({}, risk);
 
@@ -2338,8 +2338,8 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should leave an unset risk unset', async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
       const output: Record<string, unknown> = outputWith({}, { level: 'R3', reason: 'Big' });
 
       reads(ticket);
@@ -2368,11 +2368,11 @@ describe('TicketsOrchestrator', function () {
         output: outputWith({}, { level: 'R3', reason: 'Big' }),
       },
     ] as const)("should ignore a $name run's risk", async function ({ status, output }) {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'build',
         risk: { level: 'R1' },
-        stations: [run],
+        runs: [run],
       });
 
       reads(ticket);
@@ -2388,8 +2388,8 @@ describe('TicketsOrchestrator', function () {
     const repositories: string[] = ['Grey-Mother/forge', 'Grey-Mother/billing'];
 
     it("should replace the ticket's repositories with those a succeeded plan run reports", async function () {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', stations: [run] });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
       const output: Record<string, unknown> = { result: { repositories } };
 
       reads(ticket);
@@ -2402,13 +2402,13 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
-      { name: 'build', result: { repositories, pull_requests: [reportedPull] } },
-      { name: 'review', result: { repositories, reviews: [approve] } },
+      { station: 'build', result: { repositories, pull_requests: [reportedPull] } },
+      { station: 'review', result: { repositories, reviews: [approve] } },
     ] as const)(
-      'should ignore the repositories a succeeded $name run reports',
-      async function ({ name, result }) {
-        const run: Run = buildRun({ name, status: 'running' });
-        const ticket: PipelineTicket = buildPipelineTicket({ station: name, stations: [run] });
+      'should ignore the repositories a succeeded $station run reports',
+      async function ({ station, result }) {
+        const run: Run = buildRun({ station, status: 'running' });
+        const ticket: PipelineTicket = buildPipelineTicket({ station, runs: [run] });
 
         reads(ticket);
         model.listPullRequests.mockResolvedValue([buildPullRequest()]);
@@ -2425,8 +2425,8 @@ describe('TicketsOrchestrator', function () {
     );
 
     it("should refuse a build pull request outside the ticket's repositories, though the report names its repository", async function () {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });
       const pull: ReportedPullRequest = { ...reportedPull, repository: 'Grey-Mother/billing' };
       const output: Record<string, unknown> = {
         result: { repositories, pull_requests: [pull] },
@@ -2460,8 +2460,8 @@ describe('TicketsOrchestrator', function () {
         result: { repositories },
       },
     ] as const)("should ignore a $name run's repositories", async function ({ status, result }) {
-      const run: Run = buildRun({ name: 'build', status: 'running' });
-      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', stations: [run] });
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });
 
       reads(ticket);
 
@@ -2476,13 +2476,13 @@ describe('TicketsOrchestrator', function () {
     // NOTE: a ticket waiting at its open gate as the model reads it under the lock; a budget gate's at build by default
     function waitingAt(
       kind: Gate['kind'],
-      station: Run['name'] = GATE_STATIONS[kind] ?? 'build',
+      station: Run['station'] = GATE_STATIONS[kind] ?? 'build',
     ): { gate: Gate; ticket: PipelineTicket } {
       const ticket: PipelineTicket = buildPipelineTicket({
         status: 'waiting',
         station,
         risk: { level: 'R2' },
-        stations: [buildRun({ name: station, status: 'succeeded' })],
+        runs: [buildRun({ station, status: 'succeeded' })],
       });
       const gate: Gate = buildGate({ ticket_id: ticket.id, kind });
       const locked: PipelineTicket = {
@@ -2572,13 +2572,13 @@ describe('TicketsOrchestrator', function () {
 
     it('should merge after an approved code_review and finish the ticket at deploy', async function () {
       const { gate, ticket } = waitingAt('code_review');
-      const reviewed: Run[] = ticket.stations;
+      const reviewed: Run[] = ticket.runs;
 
       model.getByIdForUpdate.mockResolvedValueOnce(ticket).mockResolvedValueOnce({
         ...ticket,
         status: 'in_progress',
         gate: undefined,
-        stations: reviewed,
+        runs: reviewed,
       });
 
       await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
@@ -2712,11 +2712,11 @@ describe('TicketsOrchestrator', function () {
   describe("When a run ends with the ticket's spend at its cap", function () {
     // NOTE: an R1 ticket whose plan run is running, so its success requests build
     function planning(): { ticket: PipelineTicket; run: Run } {
-      const run: Run = buildRun({ name: 'plan', status: 'running' });
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
         risk: { level: 'R1' },
-        stations: [run],
+        runs: [run],
       });
 
       reads(ticket);
@@ -2786,16 +2786,16 @@ describe('TicketsOrchestrator', function () {
       run: Run;
       output: Record<string, unknown>;
     } {
-      const run: Run = buildRun({ name: 'review', status: 'running' });
+      const run: Run = buildRun({ station: 'review', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
-        stations: [run],
+        runs: [run],
       });
       const output: Record<string, unknown> = { result: { reviews: [approve] } };
       const reviewed: PipelineTicket = {
         ...ticket,
-        stations: [{ ...run, status: 'succeeded' }],
+        runs: [{ ...run, status: 'succeeded' }],
         ...locked,
       };
 
@@ -3051,7 +3051,7 @@ describe('TicketsOrchestrator', function () {
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'review',
         risk: { level: 'R0' },
-        stations: [buildRun({ name: 'review', status: 'succeeded' })],
+        runs: [buildRun({ station: 'review', status: 'succeeded' })],
         modified: new Date(CUTOFF - 1_000).toISOString(),
         ...overrides,
       });
@@ -3106,7 +3106,7 @@ describe('TicketsOrchestrator', function () {
       },
       {
         name: 'that has an open run again',
-        locked: { stations: [buildRun({ name: 'review', status: 'requested' })] },
+        locked: { runs: [buildRun({ station: 'review', status: 'requested' })] },
       },
       {
         name: 'another replica claimed since it was listed',
@@ -3176,8 +3176,8 @@ describe('TicketsOrchestrator', function () {
     const LATE: number = NOW - 2 * RUNNING_TIMEOUT;
 
     // NOTE: a run the sweep lists, as it reads it again under the ticket's lock
-    function overdue(run: Run, station: Run['name'] = 'plan'): PipelineTicket {
-      const ticket: PipelineTicket = buildPipelineTicket({ station, stations: [run] });
+    function overdue(run: Run, station: Run['station'] = 'plan'): PipelineTicket {
+      const ticket: PipelineTicket = buildPipelineTicket({ station, runs: [run] });
 
       model.listOverdueRuns.mockResolvedValue([{ id: run.id, ticket_id: ticket.id }]);
       reads(ticket);
@@ -3230,7 +3230,7 @@ describe('TicketsOrchestrator', function () {
       function listBoth(): Run[] {
         const requested: Run = buildRun({ status: 'requested', created: LATE, modified: LATE });
         const running: Run = buildRun({ status: 'running', created: LATE, modified: LATE });
-        const ticket: PipelineTicket = buildPipelineTicket({ stations: [requested, running] });
+        const ticket: PipelineTicket = buildPipelineTicket({ runs: [requested, running] });
 
         const listed: OverdueRun[] = [requested, running].map(({ id }) => ({
           id,
@@ -3313,9 +3313,9 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should wait rather than fail the ticket when a second plan run times out', async function () {
-      const first: Run = buildRun({ name: 'plan', status: 'failed', attempt: 1 });
+      const first: Run = buildRun({ station: 'plan', status: 'failed', attempt: 1 });
       const second: Run = buildRun({
-        name: 'plan',
+        station: 'plan',
         status: 'running',
         attempt: 2,
         created: LATE,
@@ -3323,7 +3323,7 @@ describe('TicketsOrchestrator', function () {
       });
       const ticket: PipelineTicket = buildPipelineTicket({
         station: 'plan',
-        stations: [first, second],
+        runs: [first, second],
       });
 
       model.listOverdueRuns.mockResolvedValue([{ id: second.id, ticket_id: ticket.id }]);
@@ -3369,7 +3369,7 @@ describe('TicketsOrchestrator', function () {
         buildRun({ status: 'requested', created: LATE }),
         buildRun({ status: 'requested', created: LATE }),
       ];
-      const ticket: PipelineTicket = buildPipelineTicket({ stations: [runs[1]] });
+      const ticket: PipelineTicket = buildPipelineTicket({ runs: [runs[1]] });
 
       model.listOverdueRuns.mockResolvedValue(runs.map(({ id }) => ({ id, ticket_id: ticket.id })));
       model.getByIdForUpdate
@@ -3398,7 +3398,7 @@ describe('TicketsOrchestrator', function () {
         buildRun({ status: 'requested', created: LATE }),
         buildRun({ status: 'requested', created: LATE }),
       ];
-      const ticket: PipelineTicket = buildPipelineTicket({ stations: runs });
+      const ticket: PipelineTicket = buildPipelineTicket({ runs });
       let release: (held: undefined) => void = () => {};
 
       model.listOverdueRuns.mockResolvedValue(runs.map(({ id }) => ({ id, ticket_id: ticket.id })));

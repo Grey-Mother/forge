@@ -2,9 +2,9 @@ import {
   AttachArtifactInput,
   CreateTicketInput,
   RunInstructions,
-  StationRecord,
   RunArtifact,
   RunResource,
+  RunSummary,
   RunStatus,
   OpenGate,
   Ticket,
@@ -44,7 +44,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
   let ticketInput: CreateTicketInput;
   let artifact: ArtifactSummary;
   let ref: AttachArtifactInput;
-  let run: StationRecord;
+  let run: RunSummary;
   let ticket: Ticket;
 
   // NOTE: a ticket of unset risk waits for plan approval once its plan run succeeds
@@ -52,7 +52,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     const waiting: Ticket = {
       ...ticket,
       status: 'waiting',
-      stations: [{ ...run, status: 'succeeded' }],
+      runs: [{ ...run, status: 'succeeded' }],
       gate: { id: expect.any(String), kind: 'plan_approval', created: expect.any(String) },
       gates: [
         {
@@ -132,7 +132,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     artifact = await createArtifact();
     ref = { id: artifact.id };
     ({ data: ticket } = await API.createTicket(ticketInput, headers));
-    [run] = ticket.stations;
+    [run] = ticket.runs;
   });
 
   describe('2xx', function () {
@@ -227,9 +227,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       'should attach the artifact of a report with the status $status',
       async function ({ status: reported }) {
         const report: Record<string, unknown> = buildRunReport(reported, [ref]);
-        const retry: StationRecord = {
+        const retry: RunSummary = {
           id: expect.any(String),
-          name: 'plan',
+          station: 'plan',
           status: 'requested',
           attempt: 2,
         };
@@ -247,7 +247,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
         await expectTicket({
           ...ticket,
-          stations: [{ ...run, status: reported }, retry],
+          runs: [{ ...run, status: reported }, retry],
           artifacts: [artifact],
           modified: expect.any(String),
         });
@@ -573,7 +573,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
   // NOTE: the run as a report answers it; forge sets its times
   function answered(
     ticket: Ticket,
-    run: StationRecord,
+    run: RunSummary,
     status: RunStatus,
     result?: Record<string, unknown>,
   ): RunResource {
@@ -608,11 +608,11 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 
   it('should attach the artifacts and save the pull requests of a build run, and move the ticket on', async function () {
     const created: Ticket = await PipelineUtils.atBuild();
-    const [plan, run]: StationRecord[] = created.stations;
+    const [plan, run]: RunSummary[] = created.runs;
     const report: object = codeReportOf(pull, ref);
-    const review: StationRecord = {
+    const review: RunSummary = {
       id: expect.any(String),
-      name: 'review',
+      station: 'review',
       status: 'requested',
       attempt: 1,
     };
@@ -626,7 +626,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(created.id, {
       ...created,
       station: 'review',
-      stations: [plan, { ...run, status: 'succeeded' }, review],
+      runs: [plan, { ...run, status: 'succeeded' }, review],
       pull_requests: [PipelineUtils.shownPullRequestOf(pull)],
       artifacts: [artifact],
       // NOTE: a ticket that changes station lands at the top of its new column
@@ -648,7 +648,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
   it('should attach nothing for a report on a cancelled ticket', async function () {
     const waiting: Ticket = await PipelineUtils.atPlanApproval();
     const gate: OpenGate = PipelineUtils.openGateOf(waiting);
-    const [run]: StationRecord[] = waiting.stations;
+    const [run]: RunSummary[] = waiting.runs;
     const report: Record<string, unknown> = buildRunReport('failed', [ref]);
 
     await API.decideGate(gate.id, { status: 'rejected' }, headers);
@@ -686,7 +686,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await deliver(event);
 
     const done: Ticket = await PipelineUtils.getTicket(reviewing.id);
-    const run: StationRecord = done.stations[done.stations.length - 1];
+    const run: RunSummary = done.runs[done.runs.length - 1];
     const reviews: Record<string, unknown> = PipelineUtils.reviewResultOf([pull]);
     const report: object = { status: 'succeeded', result: { ...reviews, artifacts: [ref] } };
     const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
@@ -698,7 +698,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(done.id, {
       ...done,
       status: 'done',
-      stations: [...done.stations.slice(0, -1), { ...run, status: 'succeeded' }],
+      runs: [...done.runs.slice(0, -1), { ...run, status: 'succeeded' }],
       artifacts: [artifact],
     });
 
@@ -712,7 +712,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
 describe('When a run route is called without a request id', function () {
   let headers: Record<string, string>;
   let ticketInput: CreateTicketInput;
-  let run: StationRecord;
+  let run: RunSummary;
   let ticket: Ticket;
 
   type Call = (sent: Record<string, string>) => Promise<AxiosResponse<unknown>>;
@@ -733,7 +733,7 @@ describe('When a run route is called without a request id', function () {
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
     ticketInput = buildTicketInput();
     ({ data: ticket } = await API.createTicket(ticketInput, headers));
-    [run] = ticket.stations;
+    [run] = ticket.runs;
   });
 
   it.each(cases)(

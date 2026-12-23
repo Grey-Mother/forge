@@ -1,10 +1,9 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
-import { GateRow, Postgres, StationRow } from '../../src/integrations/postgres/postgres.types';
+import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
-import { stations, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { RunRow } from '../../src/integrations/postgres/postgres.types';
+import { runs } from '../../src/integrations/postgres/postgres.definitions';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
@@ -31,10 +30,10 @@ class DB {
     columns: ('created' | 'modified')[] = ['created', 'modified'],
   ): Promise<void> {
     const changes = Object.fromEntries(
-      columns.map((column) => [column, sql`${stations[column]} - ${ms}`]),
+      columns.map((column) => [column, sql`${runs[column]} - ${ms}`]),
     );
 
-    await this.db.update(stations).set(changes).where(eq(stations.id, runId));
+    await this.db.update(runs).set(changes).where(eq(runs.id, runId));
   }
 
   // NOTE: moves a ticket's `modified`, when it last moved, `ms` back, as if it had waited that long
@@ -52,7 +51,7 @@ class DB {
 
   // NOTE: ends a run without the orchestrator, as if forge stopped right after it committed it
   async succeedRun(runId: string): Promise<void> {
-    await this.db.update(stations).set({ status: 'succeeded' }).where(eq(stations.id, runId));
+    await this.db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, runId));
   }
 
   // NOTE: inserts a copy of a ticket without a rank, as a pod older than the rank default does; answers its id
@@ -78,36 +77,17 @@ class DB {
       .where(inArray(webhookDeliveries.delivery_id, deliveryIds));
   }
 
-  async getRun(runId: string): Promise<StationRow> {
-    const [row]: StationRow[] = await this.db.select().from(stations).where(eq(stations.id, runId));
-
-    return row;
-  }
-
-  async listRuns(ticketId: string): Promise<StationRow[]> {
-    const rows: StationRow[] = await this.db
-      .select()
-      .from(stations)
-      .where(eq(stations.ticket_id, ticketId));
-
-    return rows;
-  }
-
-  // NOTE: what a run used and when; it stays after its ticket is deleted
-  async getRunRow(runId: string): Promise<RunRow> {
+  // NOTE: with its output and reason; it stays after its ticket is deleted
+  async getRun(runId: string): Promise<RunRow> {
     const [row]: RunRow[] = await this.db.select().from(runs).where(eq(runs.id, runId));
 
     return row;
   }
 
-  // NOTE: a run without its runs row, a fault forge no longer repairs, which only the database can stage
-  async deleteRunRow(runId: string): Promise<void> {
-    await this.db.delete(runs).where(eq(runs.id, runId));
-  }
+  async listRuns(ticketId: string): Promise<RunRow[]> {
+    const rows: RunRow[] = await this.db.select().from(runs).where(eq(runs.ticket_id, ticketId));
 
-  // NOTE: an ended run whose runs row is still open, the state finishRuns must close
-  async reopenRunRow(runId: string): Promise<void> {
-    await this.db.update(runs).set({ status: 'running', finished: null }).where(eq(runs.id, runId));
+    return rows;
   }
 
   // NOTE: moves when a run finished, as no API ends a run in another month
@@ -115,7 +95,7 @@ class DB {
     await this.db.update(runs).set({ finished }).where(eq(runs.id, runId));
   }
 
-  // NOTE: a deleted ticket keeps its runs rows (GM-034) and no API deletes one, so tests delete them here
+  // NOTE: a deleted ticket keeps its runs (GM-034) and no API deletes one, so tests delete them here
   async deleteRuns(ticketKeys: string[]): Promise<void> {
     await this.db
       .delete(runs)

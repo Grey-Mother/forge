@@ -200,7 +200,7 @@ describe('PATCH /v1/gates/:id', function () {
       expect(after.gates).toEqual([decided]);
 
       expect(
-        after.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
+        after.runs.map(({ station, status, attempt }) => `${station}:${status}:${attempt}`),
       ).toEqual(runs);
     });
 
@@ -223,7 +223,7 @@ describe('PATCH /v1/gates/:id', function () {
       const replan: Ticket = await Pipeline.getTicket(waiting.id);
       const again: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         replan.id,
-        replan.stations[1].id,
+        replan.runs[1].id,
       );
 
       expect({ status: again.status, body: again.data }).toEqual({
@@ -262,7 +262,7 @@ describe('PATCH /v1/gates/:id', function () {
       const third: Ticket = await Pipeline.getTicket(waiting.id);
       const twice: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         third.id,
-        third.stations[2].id,
+        third.runs[2].id,
       );
 
       expect({ status: twice.status, body: twice.data }).toEqual({
@@ -287,7 +287,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       const build: AxiosResponse<RunInstructions> = await API.getRunInstructions(
         building.id,
-        building.stations[3].id,
+        building.runs[3].id,
       );
 
       expect({ status: build.status, body: build.data }).toEqual({
@@ -323,7 +323,7 @@ describe('PATCH /v1/gates/:id', function () {
       it('should give the fix run the build task with the comment, and its review the review task with it, then gate it again', async function () {
         const fix: AxiosResponse<RunInstructions> = await API.getRunInstructions(
           fixing.id,
-          fixing.stations[3].id,
+          fixing.runs[3].id,
         );
 
         expect({ status: fix.status, body: fix.data }).toEqual({
@@ -356,7 +356,7 @@ describe('PATCH /v1/gates/:id', function () {
         const fixed: Ticket = await Pipeline.succeed(fixing, 'code', codeResult);
         const review: AxiosResponse<RunInstructions> = await API.getRunInstructions(
           fixed.id,
-          fixed.stations[4].id,
+          fixed.runs[4].id,
         );
 
         expect({ status: review.status, body: review.data }).toEqual({
@@ -402,7 +402,7 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect(Pipeline.stateOf(failed)).toEqual({ status: 'waiting', station: 'build' });
         expect(
-          failed.stations.map(({ name, status, attempt }) => `${name}:${status}:${attempt}`),
+          failed.runs.map(({ station, status, attempt }) => `${station}:${status}:${attempt}`),
         ).toEqual([
           'plan:succeeded:1',
           'build:succeeded:1',
@@ -550,7 +550,7 @@ describe('PATCH /v1/gates/:id', function () {
 
       const after: Ticket = await Pipeline.getTicket(waiting.id);
 
-      expect(after.stations.map(({ name, attempt }) => `${name}:${attempt}`)).toEqual([
+      expect(after.runs.map(({ station, attempt }) => `${station}:${attempt}`)).toEqual([
         'plan:1',
         'build:1',
       ]);

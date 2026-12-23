@@ -1,7 +1,7 @@
 import { CreateTicketInput, StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { StationRecord, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunSummary, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import { getPipeline, succeed, summaryOf } from '../utils/pipeline';
@@ -76,10 +76,10 @@ describe('POST /v1/tickets', function () {
         },
         user_id: userId,
         station: 'plan',
-        stations: [
+        runs: [
           {
             id: expect.stringMatching(UUID_PATTERN),
-            name: 'plan',
+            station: 'plan',
             status: 'requested',
             attempt: 1,
           },
@@ -98,7 +98,7 @@ describe('POST /v1/tickets', function () {
 
       const events: StationRequested[] = await listener.waitFor(body.id, 1);
       const expectedEvent: StationRequested = {
-        run_id: body.stations[0].id,
+        run_id: body.runs[0].id,
         ticket_id: body.id,
         ticket_key: body.key,
         station: 'plan',
@@ -123,7 +123,7 @@ describe('POST /v1/tickets', function () {
           body: { station: 'plan', repositories: [], user_id: 'anonymous' },
         });
         await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
-          { run_id: body.stations[0].id, station: 'plan', agent_type: 'plan', repositories: [] },
+          { run_id: body.runs[0].id, station: 'plan', agent_type: 'plan', repositories: [] },
         ]);
       },
     );
@@ -154,11 +154,11 @@ describe('POST /v1/tickets', function () {
           status: 'in_progress',
           station: 'plan',
           repositories: ticketInput.repositories,
-          stations: [{ name: 'plan', status: 'requested', attempt: 1 }],
+          runs: [{ station: 'plan', status: 'requested', attempt: 1 }],
         },
       });
       await expect(listener.waitFor(body.id, 1)).resolves.toMatchObject([
-        { run_id: body.stations[0].id, station: 'plan', agent_type: 'plan' },
+        { run_id: body.runs[0].id, station: 'plan', agent_type: 'plan' },
       ]);
     });
 
@@ -183,7 +183,7 @@ describe('POST /v1/tickets', function () {
           },
           user_id: userId,
           station: 'intake',
-          stations: [],
+          runs: [],
           gates: [],
           pull_requests: [],
           artifacts: [],
@@ -452,11 +452,11 @@ describe('GET /v1/tickets', function () {
   });
 
   describe('2xx', function () {
-    it('should return the newest tickets first with the default paging and no stations', async function () {
+    it('should return the newest tickets first with the default paging and no runs', async function () {
       const { status, data: body } = await API.listTickets({}, headers);
 
       const createdValues: string[] = body.data.map(({ created }: TicketSummary) => created);
-      const withStations: unknown[] = body.data.filter((item: object) => 'stations' in item);
+      const withRuns: unknown[] = body.data.filter((item: object) => 'runs' in item);
 
       expect({ status, metadata: body.metadata }).toEqual({
         status: HttpStatusCodes.OK,
@@ -466,7 +466,7 @@ describe('GET /v1/tickets', function () {
       expect(body.metadata.total).toBeGreaterThan(seeded.length);
       expect(body.data.length).toBe(Math.min(body.metadata.total, Common.DEFAULT_PAGE_SIZE));
       expect(createdValues).toEqual([...createdValues].sort().reverse());
-      expect(withStations).toEqual([]);
+      expect(withRuns).toEqual([]);
     });
 
     it.each([
@@ -794,20 +794,20 @@ describe('DELETE /v1/tickets/:id', function () {
       });
     });
 
-    it('should delete the station and gate rows of a ticket that has runs, and keep its runs row unlinked', async function () {
+    it('should delete the gates of a ticket that has runs, and keep its runs unlinked', async function () {
       // R2: a succeeded plan opens a plan_approval gate, so the ticket has a run and a gate.
       const { data: r2 } = await API.createTicket(
         { ...ticketInput, risk: { level: 'R2' } },
         headers,
       );
-      await API.reportRun(r2.id, r2.stations[0].id, { status: 'succeeded' });
+      await API.reportRun(r2.id, r2.runs[0].id, { status: 'succeeded' });
       expect((await DB.listRuns(r2.id)).length).toBe(1);
       expect((await DB.listGates(r2.id)).length).toBe(1);
 
       const { status } = await API.deleteTicketById(r2.id, headers);
 
-      const [record]: StationRecord[] = r2.stations;
-      const row: RunRow = await DB.getRunRow(record.id);
+      const [record]: RunSummary[] = r2.runs;
+      const row: RunRow = await DB.getRun(record.id);
 
       expect(status).toBe(HttpStatusCodes.NO_CONTENT);
       expect(await DB.listRuns(r2.id)).toEqual([]);

@@ -64,6 +64,13 @@
       "when": 1797951341781,
       "tag": "0008_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798031844980,
+      "tag": "0009_single_runs_table",
+      "breakpoints": true
     }
   ]
 }
