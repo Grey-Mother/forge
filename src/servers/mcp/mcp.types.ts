@@ -156,11 +156,17 @@ export interface BoardView {
 // NOTE: what is drawn, twice from the same data: as Markdown for the reply, and by views/card.html in clients that show cards
 export type State = 'passed' | 'working' | 'gate' | 'stuck' | 'ended' | 'ahead';
 
+// NOTE: the address of a pull request is apart from the text, which is escaped
+export interface Detail {
+  url?: string;
+  text: string;
+}
+
 export interface TicketCard {
   key: string;
   title: string;
   facts: string[];
-  steps: { state: State; label: string; notes: string[]; details: string[] }[];
+  steps: { state: State; label: string; notes: string[]; details: Detail[] }[];
   gate?: GateKind;
   next: string;
   url?: string;

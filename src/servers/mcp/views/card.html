@@ -280,7 +280,7 @@
                 mark(state),
                 el('b', {}, label),
                 ...(notes.length ? [el('small', {}, notes.join(' · '))] : []),
-                ...details.map((detail) => el('div', {}, detail)),
+                ...details.map(({ url, text }) => el('div', {}, url ? `${url} · ${text}` : text)),
               ),
             ),
           ),

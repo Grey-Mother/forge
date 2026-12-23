@@ -1,3 +1,4 @@
+import { Mcp } from '../../src/helpers/constants';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
@@ -258,6 +259,7 @@ describe('MCP server', function () {
     forge.track({ artifacts: [artifact_id] });
 
     const artifact: ToolAnswer = await call(token, 'get_artifact', { artifact_id });
+    const [content, note]: string[] = artifact.text.split('\n');
     const started: ToolAnswer = await call(token, 'start_ticket', { ticket: ticket.id });
     const [{ id: run_id }]: Ticket['stations'] = JSON.parse(started.text).stations;
     const run: ToolAnswer = await call(token, 'get_run', { ticket: key, run_id });
@@ -272,7 +274,8 @@ describe('MCP server', function () {
     });
 
     expect(JSON.parse(updated.text)).toMatchObject({ title: 'New', description, dod });
-    expect(JSON.parse(artifact.text)).toMatchObject({ content: '# Notes', user_id: user.email });
+    expect(JSON.parse(content)).toMatchObject({ content: '# Notes', user_id: user.email });
+    expect(note).toBe(Mcp.ARTIFACT_NOTE);
     expect(JSON.parse(run.text)).toMatchObject({ id: run_id, status: 'requested' });
     expect(JSON.parse(found.text)).toMatchObject({
       status: 'in_progress',

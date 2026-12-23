@@ -9,7 +9,7 @@ import { TicketCard, TicketView, BoardCard, BoardView, Caller } from './mcp.type
 import { toTicketCard, toBoardCard, drawTicket, drawBoard } from './mcp.drawing';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { ticketSummarySchema, Ticket } from '../tickets/tickets.types';
-import { ForgeRefusal } from '../../helpers/errors';
+import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
 import { isString } from '../../helpers/utils';
 import { CARD_PAGE, SKILL } from './mcp.skill';
 import { logger } from '../../helpers/logger';
@@ -241,12 +241,18 @@ function registerPlan(server: McpServer, forge: ForgeClient): void {
     ({ ticket }) =>
       answer(forge, async () => {
         const plan: string = await forge.getPlan(ticket);
-        const parts: string[] = [plan, Mcp.PLAN_NOTE];
-        const result: CallToolResult = { content: parts.map((text) => ({ type: 'text', text })) };
+        const result: CallToolResult = toNoted(plan, Mcp.PLAN_NOTE);
 
         return result;
       }),
   );
+}
+
+// NOTE: the note is a part of its own, so nothing in the text can pass for it
+function toNoted(...parts: [text: string, note: string]): CallToolResult {
+  const result: CallToolResult = { content: parts.map((text) => ({ type: 'text', text })) };
+
+  return result;
 }
 
 function registerArtifacts(server: McpServer, forge: ForgeClient): void {
@@ -268,7 +274,13 @@ function registerArtifacts(server: McpServer, forge: ForgeClient): void {
       inputSchema: Inputs.artifactInput,
       annotations: READS,
     },
-    ({ artifact_id }) => answer(forge, () => forge.request('GET', `/v1/artifacts/${artifact_id}`)),
+    ({ artifact_id }) =>
+      answer(forge, async () => {
+        const artifact: object = await forge.getArtifact(artifact_id);
+        const result: CallToolResult = toNoted(JSON.stringify(artifact), Mcp.ARTIFACT_NOTE);
+
+        return result;
+      }),
   );
 }
 
@@ -401,7 +413,7 @@ async function answer(forge: ForgeClient, run: () => Promise<unknown>): Promise<
 
     return { content: [{ type: 'text', text }] };
   } catch (err: unknown) {
-    const isRefusal: boolean = err instanceof ForgeRefusal;
+    const isRefusal: boolean = err instanceof ForgeRefusal && !(err instanceof ForgeUnanswered);
     const text: string =
       err instanceof ForgeRefusal ? err.message : 'Forge could not do this; its log says why';
 

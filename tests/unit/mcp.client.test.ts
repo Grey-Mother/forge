@@ -1,10 +1,11 @@
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
-import { ForgeRefusal } from '../../src/helpers/errors';
+import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { randomUUID } from 'crypto';
-import { Mock, vi } from 'vitest';
+import { Mock, MockInstance, vi } from 'vitest';
+import { Mcp } from '../../src/helpers/constants';
 
 vi.mock('../../src/helpers/env', () => ({ env: { HTTP_TIMEOUT: 1_000 } }));
 
@@ -12,15 +13,17 @@ describe('ForgeClient', function () {
   const client: ForgeClient = new ForgeClient({ url: 'http://forge', headers: {}, context: {} });
   const ticket: Ticket = buildTicket();
   const api: Mock = vi.fn();
+  const timedOut: Error = new DOMException('Timed out', 'TimeoutError');
 
   // NOTE: what forge's API answers to each `METHOD /path`; anything else is a 404
-  function answerWith(answers: Record<string, { status?: number; body: object }>): void {
+  function answerWith(answers: Record<string, { status?: number; body: object } | Error>): void {
     api.mockImplementation((url: string, { method }: RequestInit) => {
       const route: string = `${method} ${url.replace('http://forge', '')}`;
-      const { status = 200, body } = answers[route] ?? {
-        status: 404,
-        body: { description: `No ${route}` },
-      };
+      const answer = answers[route] ?? { status: 404, body: { description: `No ${route}` } };
+
+      if (answer instanceof Error) return Promise.reject(answer);
+
+      const { status = 200, body } = answer;
 
       return Promise.resolve(new Response(JSON.stringify(body), { status }));
     });
@@ -88,6 +91,57 @@ describe('ForgeClient', function () {
     await expect(client.addArtifact(ticket.id, {})).rejects.toThrow(
       /'saved' was saved but not attached: No.*Do not save it again/,
     );
+  });
+
+  it('should say that an artifact was saved when nobody knows if it was attached', async function () {
+    answerWith({
+      [`GET /v1/tickets/${ticket.id}`]: { body: ticket },
+      'POST /v1/artifacts': { status: 201, body: { id: 'saved' } },
+      [`POST /v1/tickets/${ticket.id}/artifacts`]: timedOut,
+    });
+
+    await expect(client.addArtifact(ticket.id, {})).rejects.toThrow(
+      /'saved' was saved, but Forge did not answer whether it is attached.*Do not save it again/,
+    );
+  });
+
+  it('should tell a write that nobody answered from one that failed, and a read from both', async function () {
+    answerWith({ 'POST /v1/tickets': timedOut, 'GET /v1/tickets': timedOut });
+
+    await expect(client.request('POST', '/v1/tickets', {})).rejects.toThrow(ForgeUnanswered);
+    await expect(client.request('GET', '/v1/tickets')).rejects.toBe(timedOut);
+  });
+
+  it('should wait longer for a decision, and not call it failed when no answer comes', async function () {
+    const timeout: MockInstance = vi.spyOn(AbortSignal, 'timeout');
+    const gate = buildGate({ kind: 'code_review', ticket_id: ticket.id });
+
+    answerWith({
+      [`GET /v1/gates/${gate.id}`]: { body: gate },
+      [`PATCH /v1/gates/${gate.id}`]: timedOut,
+    });
+
+    const deciding: Promise<void> = client.decideGate({
+      ticket: ticket.id,
+      gate: 'code_review',
+      gate_id: gate.id,
+      decision: 'approved',
+    });
+
+    await expect(deciding).rejects.toThrow(/may be saved.*merged: do not decide again/);
+
+    expect(timeout).toHaveBeenLastCalledWith(Mcp.DECISION_TIMEOUT_MS);
+  });
+
+  it('should take the pictures out of an artifact, and keep the rest of it', async function () {
+    const artifact = buildArtifact({ type: 'plan', name: 'The plan', content: 'a ![b](c)' });
+
+    answerWith({ 'GET /v1/artifacts/1': { body: artifact } });
+
+    await expect(client.getArtifact('1')).resolves.toEqual({
+      ...artifact,
+      content: 'a !\u200b[b](c)',
+    });
   });
 
   it.each([

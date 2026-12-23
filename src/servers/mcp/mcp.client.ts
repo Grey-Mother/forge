@@ -1,15 +1,15 @@
 import { ticketSchema, gateSchema, TICKET_KEY, Ticket, Gate } from '../tickets/tickets.types';
 import { GateDecisionInput, TicketView, BoardView } from './mcp.types';
+import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
 import { Headers, Common, Mcp } from '../../helpers/constants';
 import { ShownPage, ShownRun, Caller } from './mcp.types';
 import { withoutImages, plain } from './mcp.drawing';
-import { ForgeRefusal } from '../../helpers/errors';
 import { env } from '../../helpers/env';
 import * as Shown from './mcp.types';
 import { z } from 'zod';
 
 const identified = z.object({ id: z.string() });
-const readable = z.object({ content: z.string() });
+const readable = z.looseObject({ content: z.string() });
 const listed = z.object({ data: z.array(identified) });
 const refusal = z.object({ description: z.string() });
 
@@ -19,22 +19,33 @@ type BoardAnswers = [ShownPage, ShownPage, ShownPage, ShownPage, ShownPage, unkn
 export class ForgeClient {
   constructor(readonly caller: Caller) {}
 
-  async request(method: string, path: string, body?: object): Promise<unknown> {
-    const { url, headers }: Caller = this.caller;
-    const response: Response = await fetch(`${url}${path}`, {
-      method,
-      headers: { ...headers, [Headers.CONTENT_TYPE]: Common.JSON_TYPE },
-      ...(body && { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(env.HTTP_TIMEOUT),
-    });
+  async request(
+    method: string,
+    path: string,
+    body?: object,
+    timeout: number = env.HTTP_TIMEOUT,
+  ): Promise<unknown> {
+    try {
+      const { url, headers }: Caller = this.caller;
+      const response: Response = await fetch(`${url}${path}`, {
+        method,
+        headers: { ...headers, [Headers.CONTENT_TYPE]: Common.JSON_TYPE },
+        ...(body && { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(timeout),
+      });
 
-    const answer: unknown = await response.json();
+      const answer: unknown = await response.json();
 
-    if (response.ok) return answer;
+      if (response.ok) return answer;
 
-    const { data } = refusal.safeParse(answer);
+      const { data } = refusal.safeParse(answer);
 
-    throw new ForgeRefusal(data?.description ?? response.statusText);
+      throw new ForgeRefusal(data?.description ?? response.statusText);
+    } catch (err: unknown) {
+      if (err instanceof ForgeRefusal || method === 'GET') throw err;
+
+      throw new ForgeUnanswered(Mcp.UNANSWERED, { cause: err });
+    }
   }
 
   // NOTE: people say GM-123, the API's paths take the ID
@@ -76,6 +87,13 @@ export class ForgeClient {
     const text: string = `**Plan of ${key} · ${plain(plan.name)}**\n\n${withoutImages(content)}`;
 
     return text;
+  }
+
+  async getArtifact(id: string): Promise<object> {
+    const answer: unknown = await this.request('GET', `/v1/artifacts/${id}`);
+    const artifact: z.infer<typeof readable> = readable.parse(answer);
+
+    return { ...artifact, content: withoutImages(artifact.content) };
   }
 
   async viewTicket(name: string): Promise<TicketView> {
@@ -135,13 +153,21 @@ export class ForgeClient {
     if (gate.kind !== kind || gate.ticket_id !== ticketId)
       throw new ForgeRefusal(`Gate '${gate_id}' is not the ${kind} gate of ${input.ticket}`);
 
-    await this.request('PATCH', `/v1/gates/${gate_id}`, {
-      status: decision,
-      ...(comment && { comment }),
-    });
+    const body: object = { status: decision, ...(comment && { comment }) };
+
+    try {
+      await this.request('PATCH', `/v1/gates/${gate_id}`, body, Mcp.DECISION_TIMEOUT_MS);
+    } catch (err: unknown) {
+      if (!(err instanceof ForgeUnanswered)) throw err;
+
+      throw new ForgeUnanswered(
+        `Forge did not answer in time. The decision may be saved, and its pull requests merged: do not decide again, show_ticket says where ${input.ticket} is now`,
+        { cause: err.cause },
+      );
+    }
   }
 
-  // NOTE: an attach that is refused leaves the artifact, so its ID is in the message
+  // NOTE: an attach that fails leaves the artifact, so its ID is in the message
   async addArtifact(ticket: string, input: object): Promise<unknown> {
     const ticketId: string = await this.toTicketId(ticket);
 
@@ -159,6 +185,12 @@ export class ForgeClient {
       return attached;
     } catch (err: unknown) {
       if (!(err instanceof ForgeRefusal)) throw err;
+
+      if (err instanceof ForgeUnanswered)
+        throw new ForgeUnanswered(
+          `Artifact '${id}' was saved, but Forge did not answer whether it is attached; get_ticket says. Do not save it again: it can be attached in the UI`,
+          { cause: err.cause },
+        );
 
       throw new ForgeRefusal(
         `Artifact '${id}' was saved but not attached: ${err.message}. Do not save it again: it can be attached in the UI`,

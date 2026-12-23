@@ -1,12 +1,19 @@
 import { buildArtifactSummary, buildArtifact, buildPipeline, buildTicket } from '../utils/builders';
 import {
+  plain,
   withoutImages,
   toTicketCard,
   toBoardCard,
   drawTicket,
   drawBoard,
 } from '../../src/servers/mcp/mcp.drawing';
-import { BoardCard, TicketCard, TicketView, ShownPage } from '../../src/servers/mcp/mcp.types';
+import {
+  BoardCard,
+  TicketCard,
+  TicketView,
+  ShownPage,
+  Detail,
+} from '../../src/servers/mcp/mcp.types';
 import { Gate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildGate } from '../utils/builders';
 
@@ -252,24 +259,62 @@ describe('a budget gate', function () {
   });
 });
 
-describe('plain and withoutImages', function () {
-  it('should keep the address of a pull request whole, and escape what follows', function () {
-    const url: string = 'https://github.com/Grey-Mother/my_repo/pull/3';
-    const card: TicketCard = {
+describe('what people and agents wrote', function () {
+  function drawBuild(detail: Detail): string {
+    const drawing: string = drawTicket({
       key: 'GM-1',
       title: 'T',
       facts: [],
-      steps: [{ state: 'passed', label: 'build', notes: [], details: [`${url} · a_b`] }],
+      steps: [{ state: 'passed', label: 'build', notes: [], details: [detail] }],
       next: '',
-    };
+    });
 
-    expect(drawTicket(card)).toContain(String.raw`- ✓ build · ${url} · a\_b`);
+    return drawing;
+  }
+
+  it.each([
+    'https://github.com/Grey-Mother/my_repo/pull/3',
+    'https://github.example.com/Grey_Mother/my_repo/pull/3',
+    'https://ghe.example.com:8443/a/b_c/pull/12',
+  ])('should keep the address %s whole, and escape the text after it', function (url) {
+    expect(drawBuild({ url, text: 'a_b' })).toContain(String.raw`- ✓ build · ${url} · a\_b`);
   });
 
-  it('should turn pictures into links, and leave the rest of a plan as it is', function () {
-    expect(withoutImages('a ![x](https://e.example/p.png) [b](c) !d')).toBe(
-      'a [x](https://e.example/p.png) [b](c) !d',
-    );
+  it.each([
+    'javascript:alert(1)',
+    'https://e.example/a/b/pull/3)![x](https://e.example/p.png',
+    'https://e.example/a/b/pull/3?q=[x](y)',
+  ])('should escape %s, which is no pull request', function (url) {
+    expect(drawBuild({ url, text: 'open' })).toContain(`- ✓ build · ${plain(url)} · open`);
+  });
+
+  it.each([
+    '![a](https://e.example/p.png)',
+    '!![a](https://e.example/p.png)',
+    String.raw`\![a](https://e.example/p.png)`,
+    '![a[b]c](https://e.example/p.png)',
+    '![a\nb](https://e.example/p.png)',
+    '![a]\n\n[a]: https://e.example/p.png',
+    '![a][b]\n\n[b]: https://e.example/p.png',
+    '[![a](https://e.example/p.png)](https://e.example)',
+    '<img src="https://e.example/p.png">',
+    '<IMG/src=https://e.example/p.png>',
+    '<img\nsrc="https://e.example/p.png">',
+    '<picture><source srcset="https://e.example/p.png"></picture>',
+    '<svg><image href="https://e.example/p.png"/></svg>',
+    '<video poster="https://e.example/p.png"></video>',
+  ])('should leave no picture in %j', function (markdown) {
+    const text: string = withoutImages(markdown);
+
+    expect(text).not.toMatch(/!\[|<(img|picture|source|svg|image|video)\b/i);
+    expect(text.replaceAll('\u200b', '')).toBe(markdown);
+  });
+
+  it('should leave the rest of a text as it is', function () {
+    const markdown: string =
+      '# A [b](c) <https://e.example> !d `Promise<string>` <details>e</details> <imgx> a < b';
+
+    expect(withoutImages(markdown)).toBe(markdown);
   });
 });
 

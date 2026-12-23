@@ -5,6 +5,7 @@ import {
   BoardView,
   BoardRow,
   ShownRun,
+  Detail,
   State,
 } from './mcp.types';
 import { TicketSummary, GateStatus, GateKind, Station, Ticket } from '../tickets/tickets.types';
@@ -96,7 +97,7 @@ export function drawTicket({ key, title, facts, steps, next, url }: TicketCard):
   const path: string[] = steps.map(({ state, label, notes, details }) => {
     const isHere: boolean = state !== 'passed' && state !== 'ahead';
     const name: string = isHere ? `**${plain(label)}**` : plain(label);
-    const said: string[] = [...notes.map(plain), ...details.map(plainDetail)];
+    const said: string[] = [...notes.map(plain), ...details.map(drawDetail)];
 
     return `- ${MARKS[state]} ${[name, ...said].join(Mcp.SEPARATOR)}`;
   });
@@ -145,19 +146,22 @@ export function plain(text: string): string {
   return escaped;
 }
 
-// NOTE: a picture loads from its address when it is shown, which tells whoever wrote the plan; a link does not
+// NOTE: a picture loads from its address when it is shown, which tells whoever wrote the text; a link does not.
+// Each kind of Markdown picture starts with ![ and a space of no width there makes it a link, or text
 export function withoutImages(markdown: string): string {
-  const text: string = markdown.replaceAll(/!(\[[^\]]*\][([])/g, '$1');
+  const text: string = markdown
+    .replaceAll('![', '!\u200b[')
+    .replaceAll(Mcp.LOADING_TAGS, '<\u200b');
 
   return text;
 }
 
-// NOTE: a pull request's address stays whole, as an escape in it would break the link
-function plainDetail(detail: string): string {
-  const [url = '']: string[] = Mcp.PULL_REQUEST.exec(detail) ?? [];
-  const text: string = `${url}${plain(detail.slice(url.length))}`;
+// NOTE: only what looks like a pull request's address stays whole, as an agent reported it
+function drawDetail({ url, text }: Detail): string {
+  const address: string = url && !Mcp.PULL_REQUEST.test(url) ? plain(url) : (url ?? '');
+  const detail: string = [address, plain(text)].filter(Boolean).join(Mcp.SEPARATOR);
 
-  return text;
+  return detail;
 }
 
 function toRows({ now }: BoardView, tickets: readonly TicketSummary[]): BoardRow[] {
@@ -321,19 +325,20 @@ function runNotes({ ticket, runs, now }: TicketView, { station }: Step): string[
   ];
 }
 
-function detailsOf({ ticket, runs }: TicketView, station: Station): string[] {
+function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
   const error: string | undefined = runs.find(({ name }) => name === station)?.error;
   const plan: string | undefined = ticket.artifacts.findLast(({ type }) => type === 'plan')?.name;
-  const pulls: string[] = ticket.pull_requests.map(({ url, merged, merge_error }) =>
-    [url, merged ? 'merged' : 'open', ...(merge_error ? [short(merge_error)] : [])].join(
+  const pulls: Detail[] = ticket.pull_requests.map(({ url, merged, merge_error }) => ({
+    url,
+    text: [merged ? 'merged' : 'open', ...(merge_error ? [short(merge_error)] : [])].join(
       Mcp.SEPARATOR,
     ),
-  );
+  }));
 
   return [
-    ...(station === 'plan' && plan ? [`plan: ${short(plan)}`] : []),
+    ...(station === 'plan' && plan ? [{ text: `plan: ${short(plan)}` }] : []),
     ...(station === 'build' ? pulls : []),
-    ...(error ? [short(error)] : []),
+    ...(error ? [{ text: short(error) }] : []),
   ];
 }
 
