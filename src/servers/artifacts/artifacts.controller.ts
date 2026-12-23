@@ -39,8 +39,8 @@ export class ArtifactsController {
     ctx.status = HttpStatusCodes.OK;
   }
 
-  getArtifactById(ctx: Context): void {
-    ctx.body = ctx.state.artifact;
+  async getArtifactById(ctx: Context): Promise<void> {
+    ctx.body = await this.artifactsService.getArtifactWithTickets(ctx);
     ctx.status = HttpStatusCodes.OK;
   }
 

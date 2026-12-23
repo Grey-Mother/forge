@@ -39,7 +39,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged, without their content; `200` with `{ metadata, data }`
-- `GET /v1/artifacts/:id`: Retrieve an artifact by ID, with its content; `404` when it does not exist
+- `GET /v1/artifacts/:id`: Retrieve an artifact by ID, with its content and the `tickets` that have it (`id`, `key`, `title`, `station` and `status`); `404` when it does not exist
 - `PATCH /v1/artifacts/:id`: Change an artifact's `name` and `content`; `200` with the artifact, `404` when it does not exist
 - `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
 - `GET /v1/auth/login`: Start a sign-in: redirects to the provider
@@ -735,8 +735,9 @@ the review is merged unreviewed.
 An artifact is what a run made or uses, with its whole content: a plan's Markdown, a design, a data
 set, or a link, whose content is its link. An agent pod reaches only forge, so forge holds the
 content. The contract lives in `src/docs/swagger.yaml` (`Artifact`, `ArtifactSummary`,
-`CreateArtifact`, `UpdateArtifact`) and is mirrored by the Zod schemas in
-`src/servers/artifacts/artifacts.types.ts`.
+`ArtifactWithTickets`, `ArtifactTicket`, `CreateArtifact`, `UpdateArtifact`) and is mirrored by the
+types in `src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
+`src/servers/tickets/tickets.types.ts`.
 
 - **Headers:** every artifact request needs a non-empty `X-Request-Id`.
 - **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and
@@ -749,6 +750,8 @@ content. The contract lives in `src/docs/swagger.yaml` (`Artifact`, `ArtifactSum
   `artifacts`, the attach answers and a run's `result.artifacts` do not, as content can be large;
   a run's instructions do not either: their `context.ticket.artifacts` lists them, and the
   build task carries the latest plan's content.
+- **Tickets:** only `GET /v1/artifacts/:id` answers `tickets`, the tickets that have the artifact, in
+  the order it was attached to them; `[]` when none has it.
 - **Created by:** `user_id` is the email of the person who created the artifact, or `*` for an agent's.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.

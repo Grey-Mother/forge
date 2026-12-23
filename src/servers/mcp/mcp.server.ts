@@ -270,7 +270,8 @@ function registerArtifacts(server: McpServer, forge: ForgeClient): void {
   server.registerTool(
     'get_artifact',
     {
-      description: 'Get an artifact with its whole content, such as the plan of a ticket.',
+      description:
+        'Get an artifact with its whole content, such as the plan of a ticket, and the tickets that have it.',
       inputSchema: Inputs.artifactInput,
       annotations: READS,
     },

@@ -173,6 +173,19 @@ export const ticketSummarySchema = ticketSchema.omit({
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
+// NOTE: a ticket that has an artifact, as GET /v1/artifacts/:id shows it
+export const artifactTicketSchema = ticketSchema.pick({
+  id: true,
+  key: true,
+  title: true,
+  station: true,
+  status: true,
+});
+
+export type ArtifactTicket = z.infer<typeof artifactTicketSchema>;
+
+export type ArtifactTicketRow = Pick<TicketRow, keyof ArtifactTicket>;
+
 // NOTE: a ticket's own fields, without what other tables hold for it
 export const ticketFieldsSchema = ticketSchema.omit({
   runs: true,

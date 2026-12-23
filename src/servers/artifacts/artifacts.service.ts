@@ -1,8 +1,9 @@
+import { ArtifactWithTickets, ArtifactFilters, ArtifactList } from './artifacts.types';
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
 import { ForbiddenError, ConflictError, NotFoundError } from '../../helpers/errors';
 import { CreateArtifactInput, ArtifactPage, Artifact } from './artifacts.types';
 import { UpdateArtifactInput, DeletedArtifact } from './artifacts.types';
-import { ArtifactFilters, ArtifactList } from './artifacts.types';
+import { ArtifactTicket } from '../tickets/tickets.types';
 import { Pagination } from '../../middlewares/paginate';
 import { ArtifactsModel } from './artifacts.model';
 import { Headers } from '../../helpers/constants';
@@ -30,6 +31,14 @@ export class ArtifactsService {
     if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
 
     return artifact;
+  }
+
+  async getArtifactWithTickets(ctx: Context): Promise<ArtifactWithTickets> {
+    const artifact: Artifact = ctx.state.artifact;
+    const tickets: ArtifactTicket[] = await this.artifactsModel.listTickets(artifact.id);
+    const withTickets: ArtifactWithTickets = { ...artifact, tickets };
+
+    return withTickets;
   }
 
   async listArtifacts(ctx: Context, filters: ArtifactFilters): Promise<ArtifactList> {
