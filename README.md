@@ -872,7 +872,8 @@ How the chart runs Forge:
 
 - **Migrations.** A Job runs `node dist/integrations/postgres/migrate.js` from the new image before
   Helm installs or upgrades anything else, so the pods of the previous version still serve
-  meanwhile. A migration must therefore work with the previous version's code. When the Job fails,
+  meanwhile. A migration must therefore work with the previous version's code (`0009_single_runs_table`
+  does not: see [its upgrade steps](#database-and-migrations)). When the Job fails,
   the install or upgrade stops and the Job stays: `kubectl logs job/<release>-migrate` says why.
   `helm rollback` does not undo a migration. The Job gets only `DATABASE_URL` and `LOG_LEVEL`
   (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
@@ -1256,7 +1257,17 @@ an open run ends `failed` and every run loses its `output` and `reason` first, t
 `0009_single_runs_table` moves what `stations` held into `runs`, repairs the `runs` rows the rollout of
 `0003_runs` left stale or missing, and drops `stations`. The previous version's code cannot work without
 that table: from the migration until the new pods are ready, its ticket and run requests answer `500`
-and save nothing, and `helm rollback` to it does not work. Back up the database first.
+and save nothing, and `helm rollback` to it does not work. An agent retries its report for about half a
+minute, so a run that ends in a longer gap loses its output and cost. To upgrade a forge past it:
+
+1. Release a forge-ui that reads `runs` first. The API sends no `stations` next to it.
+2. Pick a quiet moment, and scale forge-controller to 0, so no new agent starts. Requests wait in Kafka
+   meanwhile, but forge fails a run that waits longer than `RUN_REQUESTED_TIMEOUT` (15 minutes).
+3. Wait until no agent Job is active and `SELECT count(*) FROM stations WHERE status = 'running'` is `0`.
+4. Scale forge to 0, then back up the database.
+5. Upgrade, and check that forge and forge-controller are back at their replicas.
+6. If the new pods don't become ready, fix forward, or restore the backup before going back to the
+   previous version.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
 and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.
