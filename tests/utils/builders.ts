@@ -268,7 +268,7 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     url: `https://github.com/grey-mother/forge/pull/${number}`,
     merged: null,
     merge_error: null,
-    checks_status: null,
+    checks_status: 'passed',
     failed_checks: null,
     created: now,
     modified: now,

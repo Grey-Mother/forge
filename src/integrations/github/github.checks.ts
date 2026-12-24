@@ -1,5 +1,6 @@
 import { GitHubCheckContext, PullRequestChecks, GitHubCheckRun } from './github.types';
-import { GitHubCheckSuite, ChecksStatus, FailedCheck } from './github.types';
+import { GitHubWorkflowRun, GitHubCheckSuite } from './github.types';
+import { ChecksStatus, FailedCheck } from './github.types';
 import { GitHub } from '../../helpers/constants';
 import { isEmpty } from '../../helpers/utils';
 
@@ -8,18 +9,19 @@ export function toChecks(
   contexts: GitHubCheckContext[],
   suites: GitHubCheckSuite[],
 ): Pick<PullRequestChecks, 'status' | 'failed'> {
-  const latest: GitHubCheckContext[] = latestOf(contexts);
+  const current: GitHubCheckContext[] = contexts.filter((context) => !isReplaced(context, suites));
+  const latest: GitHubCheckContext[] = latestOf(current);
   // NOTE: a suite still going may add checks (a job that needs another), so its listed ones are not all
   const pending: boolean = suites.some(isSuitePending) || latest.some(isPending);
   const failed: FailedCheck[] = [
     ...latest.filter((context) => !isPassed(context)).map(toFailedCheck),
-    ...suites.flatMap(toFailedSuite),
+    ...suites.filter((suite) => !isReplacedSuite(suite, suites)).flatMap(toFailedSuite),
   ];
   const status: ChecksStatus = toStatus(pending, failed, latest);
   const isRed: boolean = status === 'failed';
   const checks: Pick<PullRequestChecks, 'status' | 'failed'> = {
     status,
-    failed: isRed ? failed : [],
+    failed: isRed ? failed.slice(0, GitHub.MAX_FAILED_CHECKS) : [],
   };
 
   return checks;
@@ -40,20 +42,53 @@ function toStatus(
   return status;
 }
 
-// NOTE: a check that ran again is listed twice; ids only grow, and a queued run has no start time yet
+// NOTE: a check may be in several workflow runs of a commit: the newest that did not skip it counts, so a later
+// run that skips it (a label was added) hides no failure
 function latestOf(contexts: GitHubCheckContext[]): GitHubCheckContext[] {
-  const latest: Map<string, GitHubCheckContext> = new Map();
+  const groups: Map<string, GitHubCheckContext[]> = Map.groupBy(contexts, keyOf);
+  const latest: GitHubCheckContext[] = [...groups.values()].flatMap((group) => {
+    const ran: GitHubCheckContext[] = group.filter((context) => !isSkipped(context));
+    const candidates: GitHubCheckContext[] = isEmpty(ran) ? group : ran;
+    const newest: number = Math.max(...candidates.map(orderOf));
+    // NOTE: all of them: two jobs of one run may share a name, and each counts
+    const kept: GitHubCheckContext[] = candidates.filter((context) => orderOf(context) === newest);
 
-  for (const context of contexts) {
-    const key: string = keyOf(context);
-    const held: GitHubCheckContext | undefined = latest.get(key);
+    return kept;
+  });
 
-    if (!held || orderOf(context) >= orderOf(held)) latest.set(key, context);
-  }
+  return latest;
+}
 
-  const kept: GitHubCheckContext[] = [...latest.values()];
+// NOTE: a run cancelled for a newer one of its workflow stays cancelled for good; the newer one counts, unless it skipped
+function isReplaced(context: GitHubCheckContext, suites: GitHubCheckSuite[]): boolean {
+  const replaced: boolean =
+    isCheckRun(context) &&
+    context.conclusion === GitHub.CANCELLED &&
+    hasNewerRun(context.checkSuite.workflowRun, suites);
 
-  return kept;
+  return replaced;
+}
+
+function isReplacedSuite(suite: GitHubCheckSuite, suites: GitHubCheckSuite[]): boolean {
+  const replaced: boolean =
+    suite.conclusion === GitHub.CANCELLED && hasNewerRun(suite.workflowRun, suites);
+
+  return replaced;
+}
+
+function hasNewerRun(run: GitHubWorkflowRun | null, suites: GitHubCheckSuite[]): boolean {
+  if (!run) return false;
+
+  const newer: boolean = suites.some(
+    ({ workflowRun: other, conclusion }) =>
+      other !== null &&
+      other.workflow.databaseId === run.workflow.databaseId &&
+      other.event === run.event &&
+      other.databaseId > run.databaseId &&
+      conclusion !== GitHub.SKIPPED,
+  );
+
+  return newer;
 }
 
 // NOTE: with the event: one workflow run for a push and for a pull request are two checks, and both count.
@@ -72,9 +107,11 @@ function keyOf(context: GitHubCheckContext): string {
   return key;
 }
 
-// NOTE: GitHub lists only the latest status of a name, so any order does for one
+// NOTE: by the workflow run, or by the check itself for another App. GitHub lists only the latest status of a name
 function orderOf(context: GitHubCheckContext): number {
-  const order: number = isCheckRun(context) ? context.databaseId : 0;
+  if (!isCheckRun(context)) return 0;
+
+  const order: number = context.checkSuite.workflowRun?.databaseId ?? context.databaseId;
 
   return order;
 }
@@ -89,9 +126,16 @@ function nameOf(context: GitHubCheckContext): string {
   return name;
 }
 
+// NOTE: the repository's CI names it, and it goes into the agent's task: one line, of a limited length
+function toName(name: string): string {
+  const line: string = name.replace(/\s+/g, ' ').slice(0, GitHub.MAX_CHECK_NAME);
+
+  return line;
+}
+
 function toFailedCheck(context: GitHubCheckContext): FailedCheck {
   const url: string | null = isCheckRun(context) ? context.detailsUrl : context.targetUrl;
-  const failed: FailedCheck = { name: nameOf(context), ...(url && { url }) };
+  const failed: FailedCheck = { name: toName(nameOf(context)), ...(url && { url }) };
 
   return failed;
 }
@@ -139,7 +183,7 @@ function toFailedSuite(suite: GitHubCheckSuite): FailedCheck[] {
 
   if (conclusion !== null && GitHub.PASSED_CHECKS.has(conclusion)) return [];
 
-  const failed: FailedCheck[] = [{ name: workflowRun.workflow.name, url: workflowRun.url }];
+  const failed: FailedCheck[] = [{ name: toName(workflowRun.workflow.name), url: workflowRun.url }];
 
   return failed;
 }

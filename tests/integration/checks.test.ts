@@ -117,6 +117,11 @@ describe('Waiting for the checks of a build', function () {
     expect(waiting.pull_requests[0].checks).toEqual({ status: 'none', failed: [] });
     expect(stateOf(waiting)).toMatchObject({ status: 'waiting', gate: { kind: 'code_review' } });
     expect(githubFake.mergesOf(pull)).toEqual([]);
+
+    await API.decideGate(openGateOf(waiting).id, { status: 'approved' }, headers());
+
+    expect(stateOf(await getTicket(waiting.id))).toEqual({ status: 'done', station: 'deploy' });
+    expect(githubFake.mergesOf(pull)).toHaveLength(1);
   });
 
   it('should show pending, with no open run, while the checks run', async function () {

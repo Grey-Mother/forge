@@ -3178,15 +3178,15 @@ describe('TicketsOrchestrator', function () {
 
   describe('When sweeping tickets that wait for their checks', function () {
     const NOW: number = 10_000_000;
-    const passed: PullRequestChecks = { sha: 'abc', open: true, status: 'passed', failed: [] };
+    const passed: PullRequestChecks = { sha: 'abc', state: 'OPEN', status: 'passed', failed: [] };
     const failed: PullRequestChecks = {
       sha: 'abc',
-      open: true,
+      state: 'OPEN',
       status: 'failed',
       failed: [{ name: 'CI / lint', url: 'https://github.com/checks/lint' }],
     };
-    const pending: PullRequestChecks = { sha: 'abc', open: true, status: 'pending', failed: [] };
-    const none: PullRequestChecks = { sha: 'abc', open: true, status: 'none', failed: [] };
+    const pending: PullRequestChecks = { sha: 'abc', state: 'OPEN', status: 'pending', failed: [] };
+    const none: PullRequestChecks = { sha: 'abc', state: 'OPEN', status: 'none', failed: [] };
     const forge: PullRequestRow = buildPullRequest({ number: 7 });
     const agent: PullRequestRow = buildPullRequest({ number: 3 });
 
@@ -3216,7 +3216,6 @@ describe('TicketsOrchestrator', function () {
 
     beforeEach(function () {
       vi.useFakeTimers({ now: NOW });
-      model.listOverdueRuns.mockResolvedValue([]);
     });
 
     afterEach(function () {
@@ -3231,7 +3230,7 @@ describe('TicketsOrchestrator', function () {
 
       github.getChecks.mockResolvedValueOnce(passed).mockResolvedValueOnce(second);
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.listChecksPending).toHaveBeenCalledWith(NOW - CHECKS_GRACE);
       expect(model.setChecks.mock.calls).toEqual([
@@ -3247,7 +3246,7 @@ describe('TicketsOrchestrator', function () {
 
       github.getChecks.mockResolvedValueOnce(passed).mockResolvedValueOnce(failed);
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'build', 2);
       expect(model.setChecksRounds).toHaveBeenCalledExactlyOnceWith(ticket.id, 2);
@@ -3259,7 +3258,7 @@ describe('TicketsOrchestrator', function () {
 
       github.getChecks.mockResolvedValue(failed);
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
       expect(model.setChecksRounds).toHaveBeenCalledExactlyOnceWith(ticket.id, 0);
@@ -3271,11 +3270,24 @@ describe('TicketsOrchestrator', function () {
 
       github.getChecks
         .mockResolvedValueOnce(passed)
-        .mockResolvedValueOnce({ ...failed, open: false });
+        .mockResolvedValueOnce({ ...failed, state: 'CLOSED' });
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.createRun).not.toHaveBeenCalled();
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+    });
+
+    it('should record one a person merged with no hook, and open code_review', async function () {
+      const ticket: PipelineTicket = waits();
+
+      github.getChecks
+        .mockResolvedValueOnce({ ...passed, state: 'MERGED' })
+        .mockResolvedValueOnce(passed);
+
+      await orchestrator.sweepChecks();
+
+      expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(forge.id);
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
     });
 
@@ -3283,7 +3295,7 @@ describe('TicketsOrchestrator', function () {
       waits();
       github.getChecks.mockResolvedValueOnce(failed).mockResolvedValueOnce(pending);
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.setChecks).not.toHaveBeenCalled();
       expect(model.updateState).not.toHaveBeenCalled();
@@ -3293,7 +3305,7 @@ describe('TicketsOrchestrator', function () {
       waits();
       github.getChecks.mockRejectedValue(new Error('Bad gateway'));
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.updateState).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
@@ -3310,7 +3322,7 @@ describe('TicketsOrchestrator', function () {
 
       github.getChecks.mockImplementation(read);
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
     });
@@ -3333,7 +3345,7 @@ describe('TicketsOrchestrator', function () {
       github.getChecks.mockResolvedValue(passed);
       model.getByIdForUpdate.mockResolvedValue(locked && { ...ticket, ...locked });
 
-      await orchestrator.sweep();
+      await orchestrator.sweepChecks();
 
       expect(model.setChecks).not.toHaveBeenCalled();
       expect(model.updateState).not.toHaveBeenCalled();

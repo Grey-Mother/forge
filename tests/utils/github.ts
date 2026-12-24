@@ -5,6 +5,8 @@ import {
   GitHubCheckedCommit,
   GitHubCheckSuite,
   GitHubCheckRun,
+  GitHubWorkflowRun,
+  PullState,
 } from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { PullRequestRef } from './pipeline';
@@ -51,10 +53,24 @@ export interface FakePullRequest {
 export interface FakeChecks {
   contexts: GitHubCheckContext[];
   suites?: GitHubCheckSuite[];
+  // NOTE: as many as listed unless told
+  suiteCount?: number;
   // NOTE: how many contexts one page holds, all of them unless told
   pageSize?: number;
   // NOTE: answered beside the data, as GitHub does for what it could not read
   errors?: { message: string }[];
+}
+
+export function workflowRun(overrides: Partial<GitHubWorkflowRun> = {}): GitHubWorkflowRun {
+  const run: GitHubWorkflowRun = {
+    databaseId: 1,
+    event: 'push',
+    url: 'https://github.com/runs/1',
+    workflow: { databaseId: 1, name: 'CI' },
+    ...overrides,
+  };
+
+  return run;
 }
 
 export function checkRun(
@@ -71,7 +87,7 @@ export function checkRun(
     detailsUrl: `https://github.com/checks/${name}`,
     checkSuite: {
       app: { slug: 'github-actions' },
-      workflowRun: { event: 'push', workflow: { databaseId: 1, name: 'CI' } },
+      workflowRun: workflowRun(),
     },
     ...overrides,
   };
@@ -379,10 +395,11 @@ export class GitHubFake {
     const { contexts, suites = [], pageSize = 100, errors }: FakeChecks = checks;
     const start: number = Number(after ?? 0);
     const end: number = start + pageSize;
-    const pullState: string = merged ? 'MERGED' : state.toUpperCase();
+    const openState: PullState = state === 'open' ? 'OPEN' : 'CLOSED';
+    const pullState: PullState = merged ? 'MERGED' : openState;
     const commit: GitHubCheckedCommit = {
       oid: sha,
-      checkSuites: { nodes: suites },
+      checkSuites: { totalCount: checks.suiteCount ?? suites.length, nodes: suites },
       statusCheckRollup: contexts.length
         ? {
             contexts: {

@@ -258,22 +258,25 @@ two parts:
 
 The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 
-| When                                              | Then                                                                     |
-| ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Created, or a backlog ticket started              | Request plan                                                             |
-| Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build |
-| Build succeeded                                   | Request review                                                           |
-| Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge                   |
-| Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                |
-| A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it     |
-| Merged, in progress or waiting at build or review | Done, at station `deploy`                                                |
-| Merge failed                                      | Open a `code_review` gate and wait, `R0` too                             |
-| `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task     |
-| `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                       |
-| Any of the above requests a run, spend at the cap | Open a `budget` gate and wait at the run's station; request no run       |
-| `budget` approved                                 | Request the held run, and raise the ticket's cap                         |
-| `budget` rejected                                 | Cancel, and close the run's unmerged pull requests                       |
-| Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs      |
+| When                                              | Then                                                                                          |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Created, or a backlog ticket started              | Request plan                                                                                  |
+| Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build                      |
+| Build succeeded                                   | Wait for the [checks](#waiting-for-checks) of its pull requests                               |
+| Checks passed, or there are none                  | Request review                                                                                |
+| Checks failed                                     | Request build to fix them, up to `CHECKS_MAX_ROUNDS` times in a row                           |
+| Checks still failed, unfinished, or a PR closed   | Open a `code_review` gate and wait, `R0` too                                                  |
+| Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge, or a gate too when a PR has no checks |
+| Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                                     |
+| A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it                          |
+| Merged, in progress or waiting at build or review | Done, at station `deploy`                                                                     |
+| Merge failed                                      | Open a `code_review` gate and wait, `R0` too                                                  |
+| `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task                          |
+| `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                                            |
+| Any of the above requests a run, spend at the cap | Open a `budget` gate and wait at the run's station; request no run                            |
+| `budget` approved                                 | Request the held run, and raise the ticket's cap                                              |
+| `budget` rejected                                 | Cancel, and close the run's unmerged pull requests                                            |
+| Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs                           |
 
 Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
 (see [Merging](#merging-and-the-github-hook)).
@@ -289,6 +292,7 @@ stateDiagram-v2
     plan: plan · in_progress
     planGate: plan · waiting<br/>plan_approval gate open
     build: build · in_progress
+    checks: build · in_progress<br/>no run, waiting for checks
     review: review · in_progress
     reviewGate: review · waiting<br/>code_review gate open
     merging: review · in_progress<br/>merge requested
@@ -310,11 +314,15 @@ stateDiagram-v2
     planGate --> plan: changes requested, comment goes in the task (GM-025)
     planGate --> cancelled: rejected (GM-025)
 
-    build --> review: succeeded
+    build --> checks: succeeded
+    checks --> review: passed, or none
+    checks --> build: failed, fix the PRs
+    checks --> reviewGate: failed again, or not finished in time
+    checks --> done: merged on GitHub
     build --> build: first miss, retry
     build --> person: second miss
 
-    review --> reviewGate: every PR approve, R1 to R3
+    review --> reviewGate: every PR approve, R1 to R3, or R0 without checks
     review --> merging: every PR approve, R0
     review --> person: changes requested or comment
     review --> review: first miss, retry
@@ -681,7 +689,8 @@ required or not, and forge does not look at what one does: a pull request is gre
 
 - **Reading them.** Each sweep reads the last commit's check runs and commit statuses from GitHub,
   from `CHECKS_GRACE` ms after the build ended. When a check ran more than once, its latest run
-  counts. `SUCCESS`, `NEUTRAL` and `SKIPPED` pass; anything else that finished fails. Forge waits
+  counts, unless that one was skipped. A run cancelled for a newer one of its workflow does not count.
+  `SUCCESS`, `NEUTRAL` and `SKIPPED` pass; anything else that finished fails. Forge waits
   until the checks of every pull request finished. A workflow run that is queued has not finished,
   and one that ended without a job (an invalid workflow file) failed.
 - **Green, or no checks:** the review is requested. An `R0` ticket with a pull request that has no
@@ -694,15 +703,16 @@ required or not, and forge does not look at what one does: a pull request is gre
 - **Not finished** `CHECKS_TIMEOUT` ms after the build ended: a `code_review` gate, `R0` too. While
   GitHub cannot be read forge keeps waiting, up to the same limit; it never takes that for a pull
   request without checks.
-- **Closed or merged on GitHub meanwhile:** a `code_review` gate, `R0` too. Approving it records a
-  merged one.
+- **Closed on GitHub meanwhile, or merged there without the hook:** a `code_review` gate, `R0` too.
 - **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
-  or cannot be read, none is merged and its `merge_error` says why. A commit pushed after that read
+  cannot be read, was closed, or has no checks where it had some before, none is merged and its
+  `merge_error` says why. A commit pushed after that read
   makes GitHub refuse the merge. Forge cannot override a red check: a person merges on GitHub.
 - **On the ticket.** Each of `pull_requests` has `checks`: a `status` (`pending`, `passed`, `failed`
   or `none`) and the `failed` ones, each with a `name` and a `url`.
 
-The GitHub App needs Checks and Commit statuses read for this. Without them every read fails.
+The GitHub App needs Checks, Commit statuses and Actions read for this. Without them every read fails,
+and each build waits `CHECKS_TIMEOUT` for a person: add them before upgrading.
 
 ## Merging and the GitHub hook
 

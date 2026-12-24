@@ -1,10 +1,5 @@
-import {
-  GitHubCheckedCommit,
-  GitHubCheckContext,
-  GitHubCheckedPull,
-  GitHubCheckSuite,
-} from './github.types';
 import { GitHubPullRequest, GraphqlResponse, Installation, AccessToken } from './github.types';
+import { GitHubCheckedCommit, GitHubCheckContext, GitHubCheckedPull } from './github.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Headers, Common, GitHub } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
@@ -79,9 +74,11 @@ export class GitHubClient {
     );
 
     // NOTE: every page has the same suites
-    const suites: GitHubCheckSuite[] = first.checkSuites.nodes;
-    const open: boolean = state === GitHub.PULL_OPEN;
-    const checks: PullRequestChecks = { sha: first.oid, open, ...toChecks(contexts, suites) };
+    const { totalCount, nodes: suites }: GitHubCheckedCommit['checkSuites'] = first.checkSuites;
+
+    if (totalCount > suites.length) throw new Error(GitHub.TOO_MANY_SUITES);
+
+    const checks: PullRequestChecks = { sha: first.oid, state, ...toChecks(contexts, suites) };
 
     return checks;
   }

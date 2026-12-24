@@ -1,8 +1,16 @@
 import { GitHubClient, toGraphqlUrl, toPem } from '../../src/integrations/github/github.client';
 import { GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
-import { BOT_LOGIN, GitHubFake, FakeRequest, FakeChecks, checkRun } from '../utils/github';
 import {
+  BOT_LOGIN,
+  GitHubFake,
+  FakeRequest,
+  FakeChecks,
+  checkRun,
+  workflowRun,
+} from '../utils/github';
+import {
+  GitHubCheckRun,
   GitHubCheckSuite,
   PullRequestChecks,
   GitHubStatusContext,
@@ -272,8 +280,20 @@ describe('GitHubClient', function () {
       status: 'QUEUED',
       conclusion: null,
       checkRuns: { totalCount: 1 },
-      workflowRun: { url: 'https://github.com/runs/1', workflow: { name: 'CI' } },
+      workflowRun: workflowRun(),
     };
+
+    const ended: GitHubCheckSuite = { ...suite, status: 'COMPLETED', conclusion: 'SUCCESS' };
+
+    // NOTE: a check of another run of the same workflow
+    function inRun(databaseId: number): Partial<GitHubCheckRun> {
+      const run: Partial<GitHubCheckRun> = {
+        databaseId,
+        checkSuite: { app: { slug: 'github-actions' }, workflowRun: workflowRun({ databaseId }) },
+      };
+
+      return run;
+    }
 
     function status(state: string): GitHubStatusContext {
       return { __typename: 'StatusContext', context: 'ci/build', state, targetUrl: null };
@@ -324,11 +344,11 @@ describe('GitHubClient', function () {
         checks: { contexts: [checkRun('lint', 'FAILURE'), checkRun('test', null)] },
         expected: pending,
       },
-      {
-        name: 'pending on a commit status not reported yet',
-        checks: { contexts: [status('EXPECTED')] },
+      ...['EXPECTED', 'PENDING'].map((state) => ({
+        name: `pending on a commit status that is ${state}`,
+        checks: { contexts: [status(state)] },
         expected: pending,
-      },
+      })),
       {
         name: 'pending while a suite may still add checks, though the listed ones finished',
         checks: {
@@ -384,24 +404,85 @@ describe('GitHubClient', function () {
         },
       },
       {
-        name: 'passed when a failed check passed once it ran again, in any order',
+        name: 'passed when a failed check passed in a later run, in any order',
+        checks: {
+          contexts: [checkRun('lint', 'SUCCESS', inRun(9)), checkRun('lint', 'FAILURE', inRun(5))],
+        },
+        expected: passed,
+      },
+      {
+        name: 'pending when a failed check is queued in a later run',
+        checks: {
+          contexts: [checkRun('lint', 'FAILURE', inRun(5)), checkRun('lint', null, inRun(9))],
+        },
+        expected: pending,
+      },
+      {
+        name: 'failed when one of two jobs with one name in a run failed, whichever came first',
         checks: {
           contexts: [
-            checkRun('lint', 'SUCCESS', { databaseId: 9 }),
             checkRun('lint', 'FAILURE', { databaseId: 5 }),
+            checkRun('lint', 'SUCCESS', { databaseId: 9 }),
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'failed when a later run only skipped the failed check',
+        checks: {
+          contexts: [
+            checkRun('lint', 'FAILURE', inRun(5)),
+            checkRun('lint', 'SKIPPED', inRun(9)),
+            checkRun('test'),
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'passed when a run was cancelled for a newer one that passed',
+        checks: {
+          contexts: [
+            checkRun('matrix', 'CANCELLED', inRun(5)),
+            checkRun('matrix (1)', 'SUCCESS', inRun(9)),
+          ],
+          suites: [
+            {
+              ...ended,
+              conclusion: 'CANCELLED',
+              checkRuns: { totalCount: 0 },
+              workflowRun: workflowRun({ databaseId: 5 }),
+            },
+            { ...ended, workflowRun: workflowRun({ databaseId: 9 }) },
           ],
         },
         expected: passed,
       },
       {
-        name: 'pending when a failed check is queued again',
+        name: 'failed when a run was cancelled and the newer one was skipped',
         checks: {
           contexts: [
-            checkRun('lint', 'FAILURE', { databaseId: 5 }),
-            checkRun('lint', null, { databaseId: 9 }),
+            checkRun('lint', 'CANCELLED', inRun(5)),
+            checkRun('lint', 'SKIPPED', inRun(9)),
+          ],
+          suites: [
+            { ...ended, conclusion: 'SKIPPED', workflowRun: workflowRun({ databaseId: 9 }) },
           ],
         },
-        expected: pending,
+        expected: lintFailed,
+      },
+      {
+        name: 'failed, its name on one line and cut',
+        checks: {
+          contexts: [
+            checkRun(
+              `a
+## b${'c'.repeat(300)}`,
+              'FAILURE',
+              { detailsUrl: null },
+            ),
+          ],
+        },
+        expected: { status: 'failed', failed: [{ name: `CI / a ## b${'c'.repeat(189)}` }] },
       },
       {
         name: 'failed when it failed for the push and passed for the pull request',
@@ -412,7 +493,7 @@ describe('GitHubClient', function () {
               databaseId: 9,
               checkSuite: {
                 app: { slug: 'github-actions' },
-                workflowRun: { event: 'pull_request', workflow: { databaseId: 1, name: 'CI' } },
+                workflowRun: workflowRun({ event: 'pull_request' }),
               },
             }),
           ],
@@ -432,9 +513,27 @@ describe('GitHubClient', function () {
 
       await expect(new GitHubClient().getChecks(repo, 7)).resolves.toEqual({
         sha: 'abc',
-        open: true,
+        state: 'OPEN',
         ...expected,
       });
+    });
+
+    it('should throw when the commit has more check suites than one page', async function () {
+      github.setPull(repo, 7, { checks: { contexts: [checkRun('lint')], suiteCount: 101 } });
+
+      await expect(new GitHubClient().getChecks(repo, 7)).rejects.toThrow('more check suites');
+    });
+
+    // NOTE: the fake answers whatever is asked, so only this holds the query to what toChecks needs
+    it('should ask for every page of the last commit', async function () {
+      await new GitHubClient().getChecks(repo, 7);
+
+      const query: unknown = github.requests.at(-1)?.body?.query;
+
+      expect(query).toContain('commits(last: 1)');
+      expect(query).toContain('contexts(first: 100, after: $after)');
+      expect(query).toContain('checkSuites(first: 100)');
+      expect(query).toContain('name status conclusion detailsUrl');
     });
 
     it('should throw the errors of an answer that has data too', async function () {

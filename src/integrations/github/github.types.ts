@@ -47,13 +47,22 @@ export interface FailedCheck {
   url?: string;
 }
 
+export type PullState = 'OPEN' | 'CLOSED' | 'MERGED';
+
 // NOTE: the checks of a pull request's last commit, `sha`; failed is empty unless the status is failed
 export interface PullRequestChecks {
   sha: string;
-  // NOTE: false once a person closed or merged it on GitHub
-  open: boolean;
+  state: PullState;
   status: ChecksStatus;
   failed: FailedCheck[];
+}
+
+// NOTE: one run of a workflow; databaseId only grows, and a job that runs again stays in its run
+export interface GitHubWorkflowRun {
+  databaseId: number;
+  event: string;
+  url: string;
+  workflow: { databaseId: number; name: string };
 }
 
 // NOTE: a check of GitHub Actions or of another App
@@ -66,7 +75,7 @@ export interface GitHubCheckRun {
   detailsUrl: string | null;
   checkSuite: {
     app: { slug: string } | null;
-    workflowRun: { event: string; workflow: { databaseId: number; name: string } } | null;
+    workflowRun: GitHubWorkflowRun | null;
   };
 }
 
@@ -85,19 +94,19 @@ export interface GitHubCheckSuite {
   conclusion: string | null;
   checkRuns: { totalCount: number };
   // NOTE: null for an App other than GitHub Actions
-  workflowRun: { url: string; workflow: { name: string } } | null;
+  workflowRun: GitHubWorkflowRun | null;
 }
 
 // NOTE: a page of a pull request's checks
 export interface GitHubCheckedPull {
-  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  state: PullState;
   commit: GitHubCheckedCommit;
 }
 
 // NOTE: statusCheckRollup is null for a commit without checks
 export interface GitHubCheckedCommit {
   oid: string;
-  checkSuites: { nodes: GitHubCheckSuite[] };
+  checkSuites: { totalCount: number; nodes: GitHubCheckSuite[] };
   statusCheckRollup: {
     contexts: {
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
@@ -109,7 +118,7 @@ export interface GitHubCheckedCommit {
 export interface ChecksData {
   repository: {
     pullRequest: {
-      state: GitHubCheckedPull['state'];
+      state: PullState;
       commits: { nodes: { commit: GitHubCheckedCommit }[] };
     } | null;
   } | null;

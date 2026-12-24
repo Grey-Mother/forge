@@ -342,6 +342,8 @@ export const MergeRefusals = {
   CHECKS_PENDING: 'its checks have not finished',
   // NOTE: followed by the names of the checks
   CHECKS_FAILED: 'failed checks: ',
+  // NOTE: one that had checks, or was never read, may only not have started them yet
+  CHECKS_MISSING: 'it has no checks',
   CHECK_SEPARATOR: ', ',
 } as const;
 
@@ -544,20 +546,28 @@ export const GitHub = {
   // NOTE: the conclusions of a check run, and the state of a commit status, that count as passed
   PASSED_CHECKS: new Set<string>(['SUCCESS', 'NEUTRAL', 'SKIPPED']),
   SKIPPED: 'SKIPPED',
+  CANCELLED: 'CANCELLED',
   PULL_OPEN: 'OPEN',
+  PULL_CLOSED: 'CLOSED',
+  PULL_MERGED: 'MERGED',
+  // NOTE: what is kept of the failed checks: they go to the database, every list answer and the agent's task
+  MAX_FAILED_CHECKS: 50,
+  MAX_CHECK_NAME: 200,
   // NOTE: the states of a commit status still to be decided
   PENDING_STATUSES: new Set<string>(['PENDING', 'EXPECTED']),
   NO_DATA: 'GitHub answered no data',
+  TOO_MANY_SUITES: 'GitHub has more check suites for the commit than forge reads',
   NO_COMMIT: 'GitHub answered no commit for the pull request',
-  // NOTE: 100 suites is one per App and workflow run of the commit; more are not read
+  // NOTE: 100 suites is one per App and workflow run of the commit; with more the read fails
   CHECKS_QUERY: `query ($owner: String!, $name: String!, $number: Int!, $after: String) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {
         state
         commits(last: 1) { nodes { commit {
           oid
-          checkSuites(first: 100) { nodes {
-            status conclusion checkRuns(first: 1) { totalCount } workflowRun { url workflow { name } }
+          checkSuites(first: 100) { totalCount nodes {
+            status conclusion checkRuns(first: 1) { totalCount }
+            workflowRun { databaseId event url workflow { databaseId name } }
           } }
           statusCheckRollup { contexts(first: 100, after: $after) {
             pageInfo { hasNextPage endCursor }
@@ -565,7 +575,7 @@ export const GitHub = {
               __typename
               ... on CheckRun {
                 databaseId name status conclusion detailsUrl
-                checkSuite { app { slug } workflowRun { event workflow { databaseId name } } }
+                checkSuite { app { slug } workflowRun { databaseId event url workflow { databaseId name } } }
               }
               ... on StatusContext { context state targetUrl }
             }

@@ -32,6 +32,7 @@ export class TicketsService {
 
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
+  private sweepingChecks?: Promise<void>;
   private closing: boolean = false;
   // NOTE: why a state cannot take an input, as the 409 tells a person
   private readonly refusals: Record<Types.PipelineInput['type'], string> = {
@@ -1743,7 +1744,7 @@ export class TicketsService {
       return false;
     }
 
-    const unmerged: PullRequestRow[] = this.toUnmerged(pulls);
+    const unmerged: PullRequestRow[] = await this.recordMerged(log, this.toUnmerged(pulls));
     const checked: Types.CheckedPullRequest[] | undefined = await this.checkAll(log, unmerged);
 
     if (!checked) return false;
@@ -1760,6 +1761,20 @@ export class TicketsService {
     const allMerged: boolean = merged.every(Boolean);
 
     return allMerged;
+  }
+
+  // NOTE: those left to merge. First, so one a person merged is recorded whatever its checks or the others say
+  private async recordMerged(log: object, pulls: PullRequestRow[]): Promise<PullRequestRow[]> {
+    const left: PullRequestRow[] = [];
+
+    for (const pull of pulls) {
+      const merged: boolean = await this.isMergedOnGitHub(log, pull);
+
+      if (merged) await this.ticketsModel.setMerged(pull.id);
+      else left.push(pull);
+    }
+
+    return left;
   }
 
   // NOTE: all are read before the first is merged, so a red one never leaves half of a change merged; undefined when one is not ready
@@ -1781,7 +1796,7 @@ export class TicketsService {
     return ready;
   }
 
-  // NOTE: undefined for one that may not be merged, with the reason saved; one merged on GitHub already is only recorded, whatever its checks say
+  // NOTE: undefined for one that may not be merged, with the reason saved
   private async checkOne(
     log: object,
     pull: PullRequestRow,
@@ -1792,10 +1807,9 @@ export class TicketsService {
 
     if (!checks) return undefined;
 
-    const refusal: string | undefined = this.findChecksRefusal(checks);
-    const isMerged: boolean = refusal ? await this.isMergedOnGitHub(log, pull) : false;
+    const refusal: string | undefined = this.findChecksRefusal(pull, checks);
 
-    if (!refusal || isMerged) {
+    if (!refusal) {
       await this.ticketsModel.setChecks(id, checks);
 
       return checks;
@@ -1829,8 +1843,14 @@ export class TicketsService {
     }
   }
 
-  // NOTE: none is not refused here: by now a person, or the pipeline's own rules, let it through
-  private findChecksRefusal({ status, failed }: PullRequestChecks): string | undefined {
+  // NOTE: none is let through only when forge knew it before, so a person approved that. Else it may be a commit
+  // pushed since, whose checks GitHub has not started
+  private findChecksRefusal(
+    { checks_status }: PullRequestRow,
+    { state, status, failed }: PullRequestChecks,
+  ): string | undefined {
+    if (state === Constants.GitHub.PULL_CLOSED) return Constants.MergeRefusals.CLOSED;
+
     switch (status) {
       case 'pending':
         return Constants.MergeRefusals.CHECKS_PENDING;
@@ -1843,8 +1863,9 @@ export class TicketsService {
 
         return refusal;
       }
-      case 'passed':
       case 'none':
+        return checks_status === 'none' ? undefined : Constants.MergeRefusals.CHECKS_MISSING;
+      case 'passed':
         return undefined;
       default: {
         const unhandled: never = status;
@@ -2207,10 +2228,8 @@ export class TicketsService {
   }
 
   // NOTE: how forge learns that checks finished: GitHub is asked every sweep, as no hook says that all of them did
-  private async sweepChecks(now: number): Promise<void> {
-    if (this.closing) return;
-
-    const cutoff: number = now - env.CHECKS_GRACE;
+  async sweepChecks(): Promise<void> {
+    const cutoff: number = Date.now() - env.CHECKS_GRACE;
     const pending: string[] = await this.ticketsModel.listChecksPending(cutoff);
 
     // NOTE: sequential, so a slow GitHub sees one call of forge's at a time
@@ -2303,6 +2322,9 @@ export class TicketsService {
 
     for (const { pull, checks } of checked ?? []) {
       await model.setChecks(pull.id, checks);
+
+      // NOTE: merged by a person with no hook delivery: recorded, so the next build waits only for the others
+      if (this.isMergedState(checks)) await model.setMerged(pull.id);
     }
 
     const input: Types.ChecksEndedInput = { type: 'checks_ended', result };
@@ -2317,7 +2339,9 @@ export class TicketsService {
     { finished, modified }: Types.Run,
     checked?: Types.CheckedPullRequest[],
   ): Types.ChecksResult | undefined {
-    const allOpen: boolean = (checked ?? []).every(({ checks }) => checks.open);
+    const allOpen: boolean = (checked ?? []).every(
+      ({ checks }) => checks.state === Constants.GitHub.PULL_OPEN,
+    );
 
     if (!allOpen) return 'closed';
 
@@ -2334,6 +2358,12 @@ export class TicketsService {
     const result: Types.ChecksResult = statuses.includes('failed') ? 'failed' : 'passed';
 
     return result;
+  }
+
+  private isMergedState({ state }: PullRequestChecks): boolean {
+    const merged: boolean = state === Constants.GitHub.PULL_MERGED;
+
+    return merged;
   }
 
   private isModifiedBefore(ticket: Types.PipelineTicket, cutoff: number): boolean {
@@ -2929,7 +2959,6 @@ export class TicketsService {
 
     await this.sweepRuns(now);
     await this.sweepMerges(mergeCutoff);
-    await this.sweepChecks(now);
   }
 
   private async sweepRuns(now: number): Promise<void> {
@@ -2982,12 +3011,16 @@ export class TicketsService {
     }
   }
 
-  // NOTE: skips a tick while the last sweep is still running
+  // NOTE: each skips a tick while its last one still runs; the checks apart, so a slow GitHub holds up no overdue run
   startSweep(): void {
     this.sweepTimer = setInterval((): void => {
-      if (this.sweeping) return;
+      this.sweeping ??= this.tick(() => this.sweep()).finally(() => {
+        this.sweeping = undefined;
+      });
 
-      this.sweeping = this.tick();
+      this.sweepingChecks ??= this.tick(() => this.sweepChecks()).finally(() => {
+        this.sweepingChecks = undefined;
+      });
     }, env.RUN_SWEEP_INTERVAL);
   }
 
@@ -2996,18 +3029,16 @@ export class TicketsService {
     this.closing = true;
     clearInterval(this.sweepTimer);
 
-    await this.sweeping;
+    await Promise.all([this.sweeping, this.sweepingChecks]);
 
     logger.info('Stopped the run timeout sweep');
   }
 
-  private async tick(): Promise<void> {
+  private async tick(sweep: () => Promise<void>): Promise<void> {
     try {
-      await this.sweep();
+      await sweep();
     } catch (err) {
       logger.error({ err: toLoggable(err) }, 'Run timeout sweep failed');
-    } finally {
-      this.sweeping = undefined;
     }
   }
 
@@ -3355,10 +3386,11 @@ export class TicketsService {
     return applied;
   }
 
+  // NOTE: also one forge never read, of a build before it read checks
   private async hasUnchecked(model: TicketsModel, ticketId: string): Promise<boolean> {
     const pulls: PullRequestRow[] = await model.listPullRequests(ticketId);
     const unchecked: boolean = this.toUnmerged(pulls).some(
-      ({ checks_status }) => checks_status === 'none',
+      ({ checks_status }) => checks_status !== 'passed',
     );
 
     return unchecked;

@@ -554,7 +554,7 @@ paths:
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
-        A review that approves an R0 ticket makes forge merge before it answers, so the response
+        A review that approves an R0 ticket whose pull requests all have checks makes forge merge before it answers, so the response
         waits for GitHub; a report sent again after a timeout changes nothing.
 
         A report that ends the run can carry `result.artifacts`, up to 20 references `{ "id" }` to
@@ -706,7 +706,7 @@ paths:
           requested, its `task` carries the decision, through `{comments}`, and the build agent pushes its fixes to the same
           pull requests; it does not count as a failure. Review runs again after it. When it approves, a
           new `code_review` gate opens if the ticket's pipeline has one for its risk; without one (R0)
-          forge merges.
+          forge merges, unless a pull request has no checks.
         - `budget` approved: the run it held is requested, and the ticket's cap becomes its spend
           plus `BUDGET_TICKET_CAP_USD`. rejected: the ticket is cancelled and forge closes its
           unmerged pull requests the App opened; 409 once one of them is merged. changes_requested

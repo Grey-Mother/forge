@@ -224,11 +224,6 @@ describe('TicketsPullRequests', function () {
       },
       { name: 'from a fork', remote: { headRepo: 'octocat/forge' }, error: 'from a fork' },
       { name: 'whose head repo was deleted', remote: { headRepo: null }, error: 'from a fork' },
-      {
-        name: 'closed',
-        remote: { state: 'closed' as const },
-        error: 'closed without being merged',
-      },
     ])(
       'should refuse to merge a pull request $name and keep why',
       async function ({ remote, error }) {
@@ -309,6 +304,59 @@ describe('TicketsPullRequests', function () {
         expect.objectContaining({ status }),
         error,
       );
+    });
+
+    it.each([
+      { name: 'passed', checks_status: 'passed' as const },
+      { name: 'were never read', checks_status: null },
+    ])(
+      'should merge none when one has no checks now though they $name: a commit may have been pushed since',
+      async function ({ checks_status }) {
+        lists(green, { ...red, checks_status });
+        github.setPull(red.repository, red.number, { checks: { contexts: [] } });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+        expect(model.setChecks).toHaveBeenLastCalledWith(
+          red.id,
+          expect.objectContaining({ status: 'none' }),
+          'it has no checks',
+        );
+      },
+    );
+
+    it('should merge one that had no checks before either', async function () {
+      lists({ ...red, checks_status: 'none' });
+      github.setPull(red.repository, red.number, { checks: { contexts: [] } });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+    });
+
+    it('should merge none when a person closed one', async function () {
+      lists(green, red);
+      github.setPull(red.repository, red.number, { state: 'closed' });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        red.id,
+        expect.objectContaining({ state: 'CLOSED' }),
+        'closed without being merged',
+      );
+    });
+
+    it('should record one a person merged though another is red', async function () {
+      lists(green, red);
+      github.setPull(green.repository, green.number, { merged: true, state: 'closed' });
+      github.setPull(red.repository, red.number, {
+        checks: { contexts: [checkRun('lint', 'FAILURE')] },
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(green.id);
     });
 
     it('should merge none when the checks of one cannot be read, and keep why', async function () {
