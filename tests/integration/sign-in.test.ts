@@ -546,6 +546,9 @@ describe('Signing in and roles', function () {
       { route: 'PATCH /v1/users/me', roles: [...ROLES] },
       { route: 'POST /v1/users/me/tokens', roles: [...ROLES] },
       { route: 'DELETE /v1/users/me/tokens/:id', roles: [...ROLES] },
+      { route: 'PUT /v1/users/me/ai-credentials/:provider', roles: [...ROLES] },
+      { route: 'DELETE /v1/users/me/ai-credentials/:provider', roles: [...ROLES] },
+      { route: 'DELETE /v1/users/:id/ai-credentials/:provider', roles: admins },
       // NOTE: a session is 401 there, whatever the role: it takes personal tokens
       { route: 'POST /mcp', roles: [...ROLES] },
       { route: 'DELETE /mcp', roles: [...ROLES] },

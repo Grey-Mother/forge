@@ -1,4 +1,5 @@
 import {
+  AiCredentials,
   EnvDefaults,
   EnvBounds,
   LogLevels,
@@ -133,6 +134,14 @@ const emails = makeValidator<string[]>((input: string): string[] => {
   return list;
 });
 
+// NOTE: the message leaves the value out, as it is a key
+const secretKey = makeValidator<string>((input: string): string => {
+  if (!AiCredentials.KEY.test(input))
+    throw new Error('Expected 64 hex characters, as `openssl rand -hex 32` prints');
+
+  return input;
+});
+
 // NOTE: without sign-in anyone who reaches forge is an admin, so only a local run may turn it off
 const authDisabled = makeValidator<boolean>((input: string): boolean => {
   const isDisabled: boolean = isTrue(input);
@@ -194,6 +203,8 @@ const env = cleanEnv(process.env, {
   BUDGET_MONTHLY_USD: usd({ default: undefined }),
   // NOTE: optional: unset, a ticket's spend has no limit
   BUDGET_TICKET_CAP_USD: usd({ default: undefined }),
+  // NOTE: optional: unset, nobody can save an AI plan token and LiteLLM pays for every run
+  AI_CREDENTIALS_KEY: secretKey({ default: undefined }),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
   PUBLIC_URL: publicUrl(forSignIn(Common.EMPTY_STRING)),

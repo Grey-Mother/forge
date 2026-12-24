@@ -1,5 +1,7 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
+import { FallbackReason, AiProvider } from '../../servers/ai-credentials/ai-credentials.types';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
+import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
@@ -71,6 +73,9 @@ export const runs = pgTable(
     cost_usd: numeric('cost_usd', { ...Database.COST_USD, mode: 'number' }),
     started: bigint('started', { mode: 'number' }),
     finished: bigint('finished', { mode: 'number' }),
+    // NOTE: null for a run requested while AI plans were off
+    paid_by: text('paid_by').$type<Payer>(),
+    fallback_reason: text('fallback_reason').$type<FallbackReason>(),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
@@ -255,4 +260,20 @@ export const apiTokens = pgTable(
     created: bigint('created', { mode: 'number' }).notNull(),
   },
   (table) => [index('api_tokens_user_id_idx').on(table.user_id)],
+);
+
+// NOTE: secret is the token of a person's AI plan, encrypted; problem is why a run last could not use it
+export const aiCredentials = pgTable(
+  'ai_credentials',
+  {
+    user_id: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').$type<AiProvider>().notNull(),
+    secret: text('secret').notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    problem: text('problem').$type<AiProblem>(),
+    last_failed: bigint('last_failed', { mode: 'number' }),
+  },
+  (table) => [primaryKey({ columns: [table.user_id, table.provider] })],
 );

@@ -50,8 +50,12 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/users/me/tokens`: Your personal tokens, expired ones included, without the token itself
 - `POST /v1/users/me/tokens`: Create one with a `name` and an `access` of `read`, `write` (the default) or `approve`; `201`, the only answer that has the token
 - `DELETE /v1/users/me/tokens/:id`: Revoke one of yours; `204`, or `404` when you have no such token
+- `GET /v1/users/me/ai-credentials`: Your AI plans and whether forge can use them, never the token; see [AI plans](#ai-plans)
+- `PUT /v1/users/me/ai-credentials/:provider`: Save or replace the token of your plan; `200` with the plan, without the token
+- `DELETE /v1/users/me/ai-credentials/:provider`: Remove yours; `204`, or `404` when you have none
+- `DELETE /v1/users/:id/ai-credentials/:provider`: Remove someone's (admin); `204`, or `404` when they have none
 - `POST /mcp`: The MCP server, for AI clients with a personal token; see [MCP server](#mcp-server)
-- `GET /v1/users/`: List the people who were invited; `200` with `{ metadata, data }`
+- `GET /v1/users/`: List the people who were invited; `200` with `{ metadata, data }`. An admin also sees who has an AI plan, never the token
 - `POST /v1/users/`: Invite a person by email with a role (admin); `201`, or `409` when the email was already invited
 - `PATCH /v1/users/:id`: Change a person's role, remove or restore them (admin); `409` for yourself and the admins of `ADMIN_EMAILS`
 - `GET /metrics`: Prometheus metrics (provided by `prometheus-api-metrics`)
@@ -135,6 +139,16 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 - **Locally:** `AUTH_DISABLED=true` (what `loadEnv.sh` writes) turns sign-in off: every request acts
   as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`. It is refused unless
   `CLUSTER` is `local`.
+
+## AI plans
+
+A person can save the token of their own Claude plan (`claude setup-token` prints it) in forge-ui's
+Settings. No run uses it yet. Without `AI_CREDENTIALS_KEY` the feature is off: saving answers `409`.
+
+- **The token** is stored encrypted (AES-256-GCM, bound to its person and provider) and is in no
+  answer and no log. Removing the person deletes it.
+- **Turning it on.** Set the key: `openssl rand -hex 32` in a Secret, named in
+  `aiCredentials.keySecret`. Tokens saved under another key cannot be read.
 
 ## MCP server
 
@@ -846,6 +860,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
+| `aiCredentials.keySecret`                           | no `name`: AI plans are off      | The `name` and `key` of the Secret that holds `AI_CREDENTIALS_KEY`.         |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
 | `auth.publicUrl`, `auth.clientId`                   | none, required                   | `PUBLIC_URL` and `OIDC_CLIENT_ID`.                                          |
@@ -1025,6 +1040,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                         | any string                                                     | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
 | `BUDGET_MONTHLY_USD`            | optional | unset                         | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |
 | `BUDGET_TICKET_CAP_USD`         | optional | unset                         | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget) |
+| `AI_CREDENTIALS_KEY`            | optional | unset                         | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of people's AI plans. Unset: AI plans are off, LiteLLM pays for every run. See [AI plans](#ai-plans)                        |
 | `OIDC_ISSUER_URL`               | optional | `https://accounts.google.com` | an https URL; http when `CLUSTER` is `local`                   | The sign-in provider, any with OpenID Connect discovery.                                                                                        |
 | `AUTH_DISABLED`                 | optional | `false`                       | `true` (only when `CLUSTER` is `local`) or `false`             | `true`: no sign-in, every request acts as an admin. The four sign-in settings above are then not needed.                                        |
 
@@ -1243,6 +1259,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                             |
 | `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                    |
 | `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.               |
+| `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                             |
 | `artifacts`        | One row per artifact                                                                                                                                                                             | `url` is unique.                                                                                                                                                                                        |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                   |
 
@@ -1378,6 +1395,7 @@ src/
     tokens/              # /v1/users/me/tokens (personal tokens): routes, controller, service, model, types
     mcp/                 # /mcp, the MCP server: routes, tools (mcp.server.ts), client of forge's own API, types
     users/               # /v1/users (me, list, invite, change access): routes, controller, service, model, types
+    ai-credentials/      # /v1/users/me/ai-credentials and /v1/users/:id/ai-credentials (AI plans): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
     budget/              # /v1/budget, the month's spend against its limits, and the sweep's hold rule: routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec

@@ -1,3 +1,5 @@
+import { AiCredentialsService } from './servers/ai-credentials/ai-credentials.service';
+import { aiCredentialsRouter } from './servers/ai-credentials/ai-credentials.routes';
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
@@ -71,6 +73,7 @@ async function createApplication(
   usersModel: UsersModel,
   authService: AuthService,
   tokensService: TokensService,
+  aiCredentialsService: AiCredentialsService,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
@@ -91,7 +94,8 @@ async function createApplication(
   app.use(identity(authService, tokensService));
 
   app.use(tokensRouter(tokensService));
-  app.use(usersRouter(usersModel));
+  app.use(aiCredentialsRouter(aiCredentialsService));
+  app.use(usersRouter(usersModel, aiCredentialsService));
   app.use(ticketsRouter(ticketsModel, ticketsService));
   app.use(gatesRouter(ticketsModel, ticketsService));
   app.use(artifactsRouter(artifactsModel));

@@ -1,3 +1,5 @@
+import { AiCredentialsService } from './servers/ai-credentials/ai-credentials.service';
+import { AiCredentialsModel } from './servers/ai-credentials/ai-credentials.model';
 import { closeClients, register, Client } from './helpers/graceful-shutdown';
 import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
@@ -32,6 +34,7 @@ interface Wired {
   usersModel: UsersModel;
   authService: AuthService;
   tokensService: TokensService;
+  aiCredentialsService: AiCredentialsService;
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
@@ -44,7 +47,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 
   const wired: Wired = wire(pg, producer, pipeline);
   const { ticketsModel, artifactsModel, ticketsService, budgetService }: Wired = wired;
-  const { usersModel, authService, tokensService }: Wired = wired;
+  const { usersModel, authService, tokensService, aiCredentialsService }: Wired = wired;
   const app: Koa = await createApplication(
     ticketsModel,
     ticketsService,
@@ -54,6 +57,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     usersModel,
     authService,
     tokensService,
+    aiCredentialsService,
   );
 
   const server: Server = serve(app.callback());
@@ -79,6 +83,8 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const github: GitHubClient = new GitHubClient();
   const budgetModel: BudgetModel = new BudgetModel(pg);
   const budgetService: BudgetService = new BudgetService(budgetModel);
+  const aiCredentialsModel: AiCredentialsModel = new AiCredentialsModel(pg);
+  const aiCredentialsService: AiCredentialsService = new AiCredentialsService(aiCredentialsModel);
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
@@ -89,13 +95,11 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   );
 
   const usersModel: UsersModel = new UsersModel(pg);
-  const authModel: AuthModel = new AuthModel(pg);
-  const oidc: OidcClient = new OidcClient();
-  const authService: AuthService = new AuthService(authModel, usersModel, oidc);
+  const authService: AuthService = wireAuth(pg, usersModel);
   const tokensModel: TokensModel = new TokensModel(pg);
   const tokensService: TokensService = new TokensService(tokensModel);
 
-  const wired: Wired = {
+  return {
     ticketsModel,
     artifactsModel,
     ticketsService,
@@ -103,9 +107,16 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     usersModel,
     authService,
     tokensService,
+    aiCredentialsService,
   };
+}
 
-  return wired;
+function wireAuth(pg: Postgres, usersModel: UsersModel): AuthService {
+  const authModel: AuthModel = new AuthModel(pg);
+  const oidc: OidcClient = new OidcClient();
+  const authService: AuthService = new AuthService(authModel, usersModel, oidc);
+
+  return authService;
 }
 
 function serve(callback: Callback): Server {

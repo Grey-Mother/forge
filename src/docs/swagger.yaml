@@ -1186,11 +1186,99 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /v1/users/me/ai-credentials:
+    get:
+      operationId: listMyAiCredentials
+      summary: List your AI plans
+      description: >-
+        One per AI provider whose token you gave forge, never with the token itself. The runs of the
+        tickets you create use them. 403 when asked with a personal token, 409 when forge takes no
+        AI plans.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/AiCredentialList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/AiCredentialsOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/me/ai-credentials/{provider}:
+    put:
+      operationId: saveMyAiCredential
+      summary: Save or replace the token of one of your AI plans
+      description: >-
+        Forge stores the token encrypted, and no answer has it. Saving a new one clears the last
+        problem. 400 when it does not look like a token of this provider, 403 when asked with a
+        personal token, 409 when forge takes no AI plans.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/AiProvider'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAiCredential'
+      responses:
+        '200':
+          $ref: '#/components/responses/AiCredential'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/AiCredentialsOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      operationId: deleteMyAiCredential
+      summary: Remove the token of one of your AI plans
+      description: >-
+        A run that already has the token keeps it until it ends. 403 when asked with a personal
+        token, 404 when you have none for this provider, 409 with `AUTH_DISABLED=true`.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/AiProvider'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /v1/users:
     get:
       operationId: listUsers
       summary: List people
-      description: Everyone who was invited, removed people included, by email.
+      description: >-
+        Everyone who was invited, removed people included, by email. Admins also see who has an AI plan.
       tags:
         - Users
       parameters:
@@ -1296,6 +1384,39 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/AccessFixed'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/{id}/ai-credentials/{provider}:
+    delete:
+      operationId: deleteAiCredential
+      summary: Remove the token of a person's AI plan
+      description: >-
+        Admins only. A run that already has the token keeps it until it ends. 404 when the person
+        has none for this provider.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The person's ID
+        - $ref: '#/components/parameters/AiProvider'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1413,6 +1534,14 @@ components:
         minimum: 1
         maximum: 50
         default: 25
+
+    AiProvider:
+      in: path
+      name: provider
+      required: true
+      schema:
+        $ref: '#/components/schemas/AiProvider'
+      description: The company whose AI plan it is
 
   responses:
     Redirect:
@@ -1905,6 +2034,28 @@ components:
                 monthly_usd: 500
                 remaining_usd: 0
                 ticket_cap_usd: 25
+
+    AiCredential:
+      description: The AI plan, without its token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AiCredential'
+
+    AiCredentialList:
+      description: AI plans, without their tokens
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AiCredentialList'
+
+    AiCredentialsOff:
+      description: >-
+        Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set, or `AUTH_DISABLED` is `true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
     HealthResponse:
@@ -2615,6 +2766,11 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+        ai_credentials:
+          type: array
+          description: Only for admins, and left out for a person without a token. The AI plans, without their tokens.
+          items:
+            $ref: '#/components/schemas/AiCredential'
       additionalProperties: false
 
     Me:
@@ -3736,6 +3892,72 @@ components:
             The spend allowed on one ticket (`BUDGET_TICKET_CAP_USD`); past it, its next run waits
             at a budget gate. Left out when it is not set
           example: 25
+      additionalProperties: false
+
+    AiProvider:
+      type: string
+      enum: [claude]
+      example: claude
+
+    AiProblem:
+      type: string
+      enum: [refused, limit]
+      description: '`refused`: the provider did not take the token. `limit`: the plan ran out for now.'
+      example: limit
+
+    SaveAiCredential:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          description: For `claude`, what `claude setup-token` prints
+          minLength: 1
+          maxLength: 1000
+          example: sk-ant-oat01-...
+      additionalProperties: false
+
+    AiCredential:
+      type: object
+      required:
+        - user_id
+        - provider
+        - created
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          description: The ID of the person whose plan it is
+          example: 5d0c7c1e-2f5b-4a39-8f0e-6a0b8c1d9e42
+        provider:
+          $ref: '#/components/schemas/AiProvider'
+        problem:
+          $ref: '#/components/schemas/AiProblem'
+        last_failed:
+          type: string
+          format: date-time
+          description: When a run last had the `problem`. Both are left out once a run on the plan succeeds.
+          example: '2026-12-23T08:00:00.000Z'
+        created:
+          type: string
+          format: date-time
+          description: When this token was saved
+          example: '2026-12-22T10:15:00.000Z'
+      additionalProperties: false
+
+    AiCredentialList:
+      type: object
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiCredential'
       additionalProperties: false
 
     ErrorResponse:

@@ -445,6 +445,8 @@ describe('DELETE /v1/tickets/:id with an open run', function () {
       cache_read_tokens: null,
       cache_write_tokens: null,
       cost_usd: null,
+      paid_by: null,
+      fallback_reason: null,
       started: null,
       finished: expect.any(Number),
       created: expect.any(Number),
