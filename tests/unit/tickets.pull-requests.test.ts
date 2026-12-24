@@ -8,7 +8,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
-import { BOT_LOGIN, FakeRequest, GitHubFake } from '../utils/github';
+import { BOT_LOGIN, FakeRequest, GitHubFake, FakePullRequest, checkRun } from '../utils/github';
 import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -27,10 +27,11 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('TicketsPullRequests', function () {
   const github: GitHubFake = new GitHubFake();
-  const model: Record<'listPullRequests' | 'setMerged' | 'setMergeError', Mock> = {
+  const model: Record<'listPullRequests' | 'setMerged' | 'setMergeError' | 'setChecks', Mock> = {
     listPullRequests: vi.fn(),
     setMerged: vi.fn(),
     setMergeError: vi.fn(),
+    setChecks: vi.fn(),
   };
 
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
@@ -99,7 +100,11 @@ describe('TicketsPullRequests', function () {
       expect(model.listPullRequests).toHaveBeenCalledWith(ticketId);
       expect(github.requestsTo('PUT', 'grey-mother/forge', 7, '/merge')).toEqual([
         expect.objectContaining({
-          body: { merge_method: 'squash', commit_title: 'feat: remove the flag' },
+          body: {
+            merge_method: 'squash',
+            commit_title: 'feat: remove the flag',
+            sha: 'a'.repeat(40),
+          },
         }),
       ]);
 
@@ -269,6 +274,63 @@ describe('TicketsPullRequests', function () {
       expect(github.requestsTo('PUT', failed.repository, 8, '/merge')).toHaveLength(1);
       // NOTE: setMerged clears merge_error with merged
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(failed.id);
+    });
+  });
+
+  describe('When merging pull requests whose checks did not pass', function () {
+    const green: PullRequestRow = buildPullRequest({ repository: 'grey-mother/agent', number: 3 });
+    const red: PullRequestRow = buildPullRequest({ repository: 'grey-mother/forge', number: 7 });
+
+    it.each<{ name: string; state: Partial<FakePullRequest>; status: string; error: string }>([
+      {
+        name: 'failed',
+        state: {
+          checks: { contexts: [checkRun('lint', 'FAILURE'), checkRun('test', 'FAILURE')] },
+        },
+        status: 'failed',
+        error: 'failed checks: CI / lint, CI / test',
+      },
+      {
+        name: 'have not finished',
+        state: { checks: { contexts: [checkRun('lint', null)] } },
+        status: 'pending',
+        error: 'its checks have not finished',
+      },
+    ])('should merge none when the checks of one $name', async function ({ state, status, error }) {
+      lists(green, red);
+      github.setPull(red.repository, red.number, state);
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        red.id,
+        expect.objectContaining({ status }),
+        error,
+      );
+    });
+
+    it('should merge none when the checks of one cannot be read, and keep why', async function () {
+      lists(green, red);
+      github.setPull(red.repository, red.number, { failRead: true });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setMergeError).toHaveBeenCalledExactlyOnceWith(red.id, 'Server Error');
+    });
+
+    it('should record one a person merged on GitHub though its checks failed', async function () {
+      lists(red);
+      github.setPull(red.repository, red.number, {
+        merged: true,
+        checks: { contexts: [checkRun('lint', 'FAILURE')] },
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+      expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(red.id);
     });
   });
 

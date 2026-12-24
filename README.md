@@ -673,10 +673,42 @@ run, and waits while `allowed` is false.
   restart floor, so the first sweep on the new pods fails every held requested run older than
   `RUN_REQUESTED_TIMEOUT`.
 
+## Waiting for checks
+
+A build run that succeeds does not request the review yet: the ticket stays `in_progress` at
+`build`, with no open run, until the checks (CI) of its pull requests finish. Every check counts,
+required or not, and forge does not look at what one does: a pull request is green or it is not.
+
+- **Reading them.** Each sweep reads the last commit's check runs and commit statuses from GitHub,
+  from `CHECKS_GRACE` ms after the build ended. When a check ran more than once, its latest run
+  counts. `SUCCESS`, `NEUTRAL` and `SKIPPED` pass; anything else that finished fails. Forge waits
+  until the checks of every pull request finished. A workflow run that is queued has not finished,
+  and one that ended without a job (an invalid workflow file) failed.
+- **Green, or no checks:** the review is requested. An `R0` ticket with a pull request that has no
+  checks, or only skipped ones, opens a `code_review` gate after its review, where it would have merged.
+- **Failed:** a build run is requested, a fix run on the same pull requests. Its `task` ends with
+  the build entry's `failed_checks`: each failed check and its link. After `CHECKS_MAX_ROUNDS` such
+  runs in a row the ticket waits at a `code_review` gate, `R0` too. So does a ticket whose pipeline
+  copy has no `failed_checks` wording, at once. The count starts again when the ticket changes
+  station.
+- **Not finished** `CHECKS_TIMEOUT` ms after the build ended: a `code_review` gate, `R0` too. While
+  GitHub cannot be read forge keeps waiting, up to the same limit; it never takes that for a pull
+  request without checks.
+- **Closed or merged on GitHub meanwhile:** a `code_review` gate, `R0` too. Approving it records a
+  merged one.
+- **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
+  or cannot be read, none is merged and its `merge_error` says why. A commit pushed after that read
+  makes GitHub refuse the merge. Forge cannot override a red check: a person merges on GitHub.
+- **On the ticket.** Each of `pull_requests` has `checks`: a `status` (`pending`, `passed`, `failed`
+  or `none`) and the `failed` ones, each with a `name` and a `url`.
+
+The GitHub App needs Checks and Commit statuses read for this. Without them every read fails.
+
 ## Merging and the GitHub hook
 
 **Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
-forge squash-merges each of its pull requests that is not merged yet, after the commit: a draft is
+forge reads their checks (see [Waiting for checks](#waiting-for-checks)), then squash-merges each of
+its pull requests that is not merged yet, after the commit: a draft is
 marked ready first, and the PR title is the commit title. One already merged is only recorded. When
 every one is merged, the ticket is done at `deploy`. When one fails (branch protection, a required
 check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
@@ -689,7 +721,7 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
 `repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged; left
-out until then) and `merge_error` (GitHub's answer to the last failed merge; left out without one),
+out until then), `merge_error` (why the last merge failed; left out without one) and `checks`,
 ordered by repository, then number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
@@ -792,7 +824,7 @@ The chart installs none of its prerequisites:
 - **The Kafka topic** `forge.station.requested`. Forge does not create it and does not start
   without it.
 - **The GitHub App's Secret** `github-app` (keys `app-id`, `org`, `private-key.pem`, and optionally
-  `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write. It
+  `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write, and Checks, Commit statuses and Actions read. It
   must be in Forge's namespace; copy it when the agents run in another one.
 - **Sign-in.** An OpenID Connect client (see [Signing in and roles](#signing-in-and-roles)): its ID,
   the address people open forge-ui at and the first admins go into `auth`, and its secret into the
@@ -845,6 +877,8 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
+| `checks.maxRounds`                                  | `2`                              | `CHECKS_MAX_ROUNDS`.                                                        |
+| `checks.timeoutMs`, `checks.graceMs`                | `3600000`, `120000`              | `CHECKS_TIMEOUT` and `CHECKS_GRACE`.                                        |
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
@@ -1021,6 +1055,9 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                               |
 | `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                    |
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                      | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
+| `CHECKS_MAX_ROUNDS`             | optional | `2`                           | whole number, `0` to `10`                                      | How many build runs in a row may fix failed checks before a person decides. `0` turns them off.                                                 |
+| `CHECKS_TIMEOUT`                | optional | `3600000`                     | whole number, `60000` to `2147483647`                          | Checks not finished this long after the build ended wait for a person (ms).                                                                     |
+| `CHECKS_GRACE`                  | optional | `120000`                      | whole number, `0` to `2147483647`                              | Checks are first read this long after the build ended, as GitHub takes a moment to start them (ms).                                             |
 | `GITHUB_API_URL`                | optional | `https://api.github.com`      | an https URL; http when `CLUSTER` is `local`                   | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                         | any string                                                     | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
 | `BUDGET_MONTHLY_USD`            | optional | unset                         | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |

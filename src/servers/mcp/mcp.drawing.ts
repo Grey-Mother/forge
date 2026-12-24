@@ -10,6 +10,7 @@ import {
 } from './mcp.types';
 import { TicketSummary, GateStatus, GateKind, Station, Ticket } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Time, Mcp } from '../../helpers/constants';
+import { ChecksStatus } from '../../integrations/github/github.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
 import { isEmpty } from '../../helpers/utils';
 
@@ -40,6 +41,13 @@ const DECIDED: Record<GateStatus, string> = {
   approved: 'approved',
   rejected: 'rejected',
   changes_requested: 'changes asked',
+};
+
+const CHECKS_TEXTS: Record<ChecksStatus, string> = {
+  pending: 'checks running',
+  passed: 'checks passed',
+  failed: 'checks failed',
+  none: 'no checks',
 };
 
 export function toTicketCard(view: TicketView): TicketCard {
@@ -328,11 +336,13 @@ function runNotes({ ticket, runs, now }: TicketView, { station }: Step): string[
 function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
   const error: string | undefined = runs.find((ran) => ran.station === station)?.error;
   const plan: string | undefined = ticket.artifacts.findLast(({ type }) => type === 'plan')?.name;
-  const pulls: Detail[] = ticket.pull_requests.map(({ url, merged, merge_error }) => ({
+  const pulls: Detail[] = ticket.pull_requests.map(({ url, merged, merge_error, checks }) => ({
     url,
-    text: [merged ? 'merged' : 'open', ...(merge_error ? [short(merge_error)] : [])].join(
-      Mcp.SEPARATOR,
-    ),
+    text: [
+      merged ? 'merged' : 'open',
+      ...(checks && !merged ? [CHECKS_TEXTS[checks.status]] : []),
+      ...(merge_error ? [short(merge_error)] : []),
+    ].join(Mcp.SEPARATOR),
   }));
 
   return [

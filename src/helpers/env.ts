@@ -1,4 +1,5 @@
 import {
+  CHECKS_ROUNDS_LIMIT,
   EnvDefaults,
   EnvBounds,
   LogLevels,
@@ -23,10 +24,12 @@ function toInt(input: string): number {
 // NOTE: envalid's num() accepts floats; ports and timeouts must be whole numbers
 const int = makeValidator<number>(toInt);
 
-// NOTE: a delay in ms, from the setting's bound in EnvBounds up to the longest a Node timer keeps
-function timerDelay(name: keyof typeof EnvBounds): RequiredValidatorSpec<number> {
+// NOTE: a whole number from the setting's bound in EnvBounds; unless told, up to the longest delay in ms a Node timer keeps
+function bounded(
+  name: keyof typeof EnvBounds,
+  max: number = Common.MAX_TIMER_DELAY,
+): RequiredValidatorSpec<number> {
   const min: number = EnvBounds[name];
-  const max: number = Common.MAX_TIMER_DELAY;
   const validator: RequiredValidatorSpec<number> = makeValidator<number>(
     (input: string): number => {
       const coerced: number = toInt(input);
@@ -177,13 +180,19 @@ const env = cleanEnv(process.env, {
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
   TICKET_KEY_PREFIX: keyPrefix({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // NOTE: how often the timeout sweep looks for stuck runs (ms)
-  RUN_SWEEP_INTERVAL: timerDelay('RUN_SWEEP_INTERVAL'),
+  RUN_SWEEP_INTERVAL: bounded('RUN_SWEEP_INTERVAL'),
   // NOTE: a run still requested this long after it was created is failed (ms)
-  RUN_REQUESTED_TIMEOUT: timerDelay('RUN_REQUESTED_TIMEOUT'),
+  RUN_REQUESTED_TIMEOUT: bounded('RUN_REQUESTED_TIMEOUT'),
   // NOTE: at least the Job's 55-minute deadline, or the sweep would fail runs the pod still works on
-  RUN_RUNNING_TIMEOUT: timerDelay('RUN_RUNNING_TIMEOUT'),
+  RUN_RUNNING_TIMEOUT: bounded('RUN_RUNNING_TIMEOUT'),
   // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
-  RUN_MERGE_TIMEOUT: timerDelay('RUN_MERGE_TIMEOUT'),
+  RUN_MERGE_TIMEOUT: bounded('RUN_MERGE_TIMEOUT'),
+  // NOTE: how many build runs in a row may fix failed checks before a person decides; 0 turns them off
+  CHECKS_MAX_ROUNDS: bounded('CHECKS_MAX_ROUNDS', CHECKS_ROUNDS_LIMIT),
+  // NOTE: checks not finished this long after the build ended wait for a person (ms)
+  CHECKS_TIMEOUT: bounded('CHECKS_TIMEOUT'),
+  // NOTE: checks are first read this long after the build ended, as GitHub takes a moment to start them (ms)
+  CHECKS_GRACE: bounded('CHECKS_GRACE'),
   GITHUB_APP_ID: str(),
   GITHUB_ORG: str(),
   GITHUB_APP_PRIVATE_KEY: str(),

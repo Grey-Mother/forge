@@ -1,5 +1,6 @@
 import {
   shownPullRequestOf,
+  checked,
   getInstructions,
   newPullRequest,
   PullRequestRef,
@@ -22,6 +23,7 @@ import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import listener from '../utils/kafka';
+import githubFake from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
 import { vi } from 'vitest';
@@ -160,10 +162,12 @@ async function waitForRuns(ticketId: string, count: number): Promise<Types.Ticke
 }
 
 beforeAll(async function () {
+  await githubFake.serve();
   await listener.start();
 });
 
 afterAll(async function () {
+  await githubFake.stop();
   await deleteTickets();
   await deleteDeliveries();
   await listener.stop();
@@ -245,7 +249,7 @@ describe('When a ticket goes through its pipeline', function () {
 
     await API.reportRun(created.id, buildRun.id, codeOutput);
 
-    const atReview: Types.Ticket = await getTicket(created.id);
+    const atReview: Types.Ticket = await checked(created.id);
     const reviewRun: Types.RunSummary = atReview.runs[2];
 
     expect(atReview).toMatchObject({ status: 'in_progress', station: 'review' });
@@ -389,7 +393,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
           outputOf(r0, buildRun, 'code', codeResultOf([pull])),
         );
 
-        const reviewRun: Types.RunSummary = (await getTicket(r0.id)).runs[2];
+        const reviewRun: Types.RunSummary = (await checked(r0.id)).runs[2];
         const output: Record<string, unknown> = outputOf(r0, reviewRun, 'review', result);
 
         const { status, data: body } = await API.reportRun(r0.id, reviewRun.id, output);
@@ -511,7 +515,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         shownPullRequestOf(pull),
       ];
 
-      const read: Types.Ticket = await getTicket(ticket.id);
+      const read: Types.Ticket = await checked(ticket.id);
       const { status, data: body }: AxiosResponse<Types.TicketList> = await API.listTickets(
         { user_id: ticket.user_id },
         headers(),
@@ -587,7 +591,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', result));
 
-      const read: Types.Ticket = await getTicket(r0.id);
+      const read: Types.Ticket = await checked(r0.id);
 
       expect(read.repositories).toEqual(r0.repositories);
       expect(read.runs.map(({ station, status }) => ({ station, status }))).toEqual([
@@ -915,6 +919,8 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
 
     it('should give the review run a context of the ticket alone, with the pull requests the ticket has', async function () {
       const pull: PullRequestRef = newPullRequest();
+      // NOTE: the agent gets no checks here: a fix run's task lists those that failed
+      const { checks: _checks, ...contextPull }: Types.TicketPullRequest = shownPullRequestOf(pull);
       const ticket: Types.Ticket = await atBuild();
       const [, buildRun] = ticket.runs;
 
@@ -924,7 +930,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
         outputOf(ticket, buildRun, 'code', codeResultOf([pull])),
       );
 
-      const reviewing: Types.Ticket = await getTicket(ticket.id);
+      const reviewing: Types.Ticket = await checked(ticket.id);
       const reviewRun: Types.RunSummary = reviewing.runs[2];
       const expected: Types.RunInstructions = await getInstructions('review', reviewing);
       const { status, data: body }: AxiosResponse<Types.RunInstructions> =
@@ -942,7 +948,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
               risk: ticket.risk,
               tags: [],
               repositories: ticket.repositories,
-              pull_requests: [shownPullRequestOf(pull)],
+              pull_requests: [contextPull],
             },
           },
         },
@@ -1036,6 +1042,7 @@ describe('When runs time out', function () {
     const [, buildRun] = r0.runs;
 
     await API.reportRun(r0.id, buildRun.id, outputOf(r0, buildRun, 'code', codeResultOf([pull])));
+    await checked(r0.id);
     await deliver(pullRequestEvent(pull, `octocat-${uuid()}`));
 
     const done: Types.Ticket = await getTicket(r0.id);

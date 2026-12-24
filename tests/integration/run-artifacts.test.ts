@@ -623,6 +623,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       report,
     );
 
+    await PipelineUtils.checked(created.id);
     await expectTicket(created.id, {
       ...created,
       station: 'review',

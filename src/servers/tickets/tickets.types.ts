@@ -1,3 +1,4 @@
+import { PullRequestChecks, CHECKS_STATUSES } from '../../integrations/github/github.types';
 import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
 import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
@@ -110,6 +111,16 @@ export const decideGateSchema = z.object({
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
 
+// NOTE: the checks of a pull request as forge last read them; failed is empty unless the status is failed
+export const checksSchema = z
+  .object({
+    status: z.enum(CHECKS_STATUSES),
+    failed: z.array(z.object({ name: z.string(), url: z.string().optional() }).strict()),
+  })
+  .strict();
+
+export type Checks = z.infer<typeof checksSchema>;
+
 // NOTE: a pull request of the ticket's latest succeeded build run, or merged before it, as the ticket shows it
 export const ticketPullRequestSchema = z
   .object({
@@ -118,6 +129,7 @@ export const ticketPullRequestSchema = z
     url: z.string(),
     merged: z.iso.datetime().optional(),
     merge_error: z.string().optional(),
+    checks: checksSchema.optional(),
   })
   .strict();
 
@@ -447,7 +459,7 @@ export interface ContextTicket extends Pick<
 // NOTE: an artifact without its content, which GET /v1/artifacts/:id reads
 export type ContextArtifact = Pick<ArtifactSummary, 'id' | 'type' | 'name'>;
 
-export type ContextPullRequest = Omit<TicketPullRequest, 'merge_error'>;
+export type ContextPullRequest = Omit<TicketPullRequest, 'merge_error' | 'checks'>;
 
 export type TicketState = Pick<Ticket, 'status' | 'station'>;
 
@@ -479,6 +491,8 @@ export interface PipelineTicket extends TicketFields {
   copy: Pipeline;
   // NOTE: left out until a budget gate is approved; the cap is the higher of it and BUDGET_TICKET_CAP_USD
   cost_cap_usd?: number;
+  // NOTE: the build runs in a row that were asked to fix failed checks
+  checks_rounds: number;
 }
 
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
@@ -498,6 +512,8 @@ export interface PipelineState {
   maxAttempts: number;
   // NOTE: the ticket's spend has reached its cap, so a new run waits at a budget gate
   overCap: boolean;
+  // NOTE: whether another build run may fix failed checks: rounds are left, and the ticket's own pipeline words the task
+  canFixChecks: boolean;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -509,6 +525,17 @@ export interface RunEndedInput {
   status: EndedRunStatus;
   failures: number;
   verdicts?: readonly ReviewVerdict[];
+  // NOTE: of a review run only: a pull request to merge has no checks at all
+  unchecked?: boolean;
+}
+
+// NOTE: passed also when there are none: onReviewed is what stops an R0 ticket then
+// closed: a person closed or merged one on GitHub meanwhile, so a person decides
+export type ChecksResult = 'passed' | 'failed' | 'timed_out' | 'closed';
+
+export interface ChecksEndedInput {
+  type: 'checks_ended';
+  result: ChecksResult;
 }
 
 export interface GateDecidedInput {
@@ -521,7 +548,12 @@ export interface GateDecidedInput {
 export type PersonInput = { type: 'created' } | { type: 'cancelled' };
 
 export type PipelineInput =
-  PersonInput | RunEndedInput | GateDecidedInput | { type: 'merged' } | { type: 'merge_failed' };
+  | PersonInput
+  | RunEndedInput
+  | ChecksEndedInput
+  | GateDecidedInput
+  | { type: 'merged' }
+  | { type: 'merge_failed' };
 
 export type PipelineAction =
   | { type: 'request_run'; station: AgentStation }
@@ -544,7 +576,10 @@ export interface BudgetedState {
 }
 
 // NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
-export type MovedState = Omit<PipelineState, 'pipeline' | 'maxAttempts' | 'overCap'>;
+export type MovedState = Omit<
+  PipelineState,
+  'pipeline' | 'maxAttempts' | 'overCap' | 'canFixChecks'
+>;
 
 export interface Transition {
   state: PipelineState;
@@ -585,6 +620,19 @@ export interface LogFields {
   context: RequestContext;
   ticket_id: string;
   ticket_key: string;
+}
+
+// NOTE: a pull request with its checks as GitHub has them now
+export interface CheckedPullRequest {
+  pull: PullRequestRow;
+  checks: PullRequestChecks;
+}
+
+// NOTE: a ticket's build whose checks forge waits for, read outside the ticket's lock; checked is left out when GitHub could not be read
+export interface AwaitedChecks {
+  ticketId: string;
+  runId: string;
+  checked?: CheckedPullRequest[];
 }
 
 export interface DecidedGate {

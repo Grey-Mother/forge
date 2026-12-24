@@ -1,5 +1,11 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import { Common, Headers } from '../../src/helpers/constants';
+import {
+  GitHubCheckContext,
+  GitHubCheckedCommit,
+  GitHubCheckSuite,
+  GitHubCheckRun,
+} from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { PullRequestRef } from './pipeline';
 import { AddressInfo } from 'net';
@@ -37,12 +43,46 @@ export interface FakePullRequest {
   mergedAnyway?: boolean;
   failClose?: boolean;
   failRead?: boolean;
+  // NOTE: what its last commit's checks query answers, one passed check run unless told
+  checks: FakeChecks;
+  sha: string;
+}
+
+export interface FakeChecks {
+  contexts: GitHubCheckContext[];
+  suites?: GitHubCheckSuite[];
+  // NOTE: how many contexts one page holds, all of them unless told
+  pageSize?: number;
+  // NOTE: answered beside the data, as GitHub does for what it could not read
+  errors?: { message: string }[];
+}
+
+export function checkRun(
+  name: string,
+  conclusion: string | null = 'SUCCESS',
+  overrides: Partial<GitHubCheckRun> = {},
+): GitHubCheckRun {
+  const run: GitHubCheckRun = {
+    __typename: 'CheckRun',
+    databaseId: 1,
+    name,
+    status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+    conclusion,
+    detailsUrl: `https://github.com/checks/${name}`,
+    checkSuite: {
+      app: { slug: 'github-actions' },
+      workflowRun: { event: 'push', workflow: { databaseId: 1, name: 'CI' } },
+    },
+    ...overrides,
+  };
+
+  return run;
 }
 
 // NOTE: a JSON body forge sends; only the fields the fake reads are named
 export interface FakeBody {
   state?: FakePullRequest['state'];
-  variables?: { id?: string };
+  variables?: { id?: string; owner?: string; name?: string; number?: number; after?: string };
   [field: string]: unknown;
 }
 
@@ -178,6 +218,8 @@ export class GitHubFake {
       state: 'open',
       author: BOT_LOGIN,
       headRepo: repo,
+      checks: { contexts: [checkRun('test')] },
+      sha: 'a'.repeat(40),
     };
 
     return pull;
@@ -325,7 +367,46 @@ export class GitHubFake {
     };
   }
 
+  // NOTE: the cursor is the index of the first context of the page
+  private getChecks({ owner, name, number, after }: NonNullable<FakeBody['variables']>): Reply {
+    const { checks, sha, failRead, state, merged }: FakePullRequest = this.getPullState(
+      `${owner}/${name}`,
+      Number(number),
+    );
+
+    if (failRead) return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
+
+    const { contexts, suites = [], pageSize = 100, errors }: FakeChecks = checks;
+    const start: number = Number(after ?? 0);
+    const end: number = start + pageSize;
+    const pullState: string = merged ? 'MERGED' : state.toUpperCase();
+    const commit: GitHubCheckedCommit = {
+      oid: sha,
+      checkSuites: { nodes: suites },
+      statusCheckRollup: contexts.length
+        ? {
+            contexts: {
+              pageInfo: { hasNextPage: end < contexts.length, endCursor: String(end) },
+              nodes: contexts.slice(start, end),
+            },
+          }
+        : null,
+    };
+
+    return {
+      status: HttpStatusCodes.OK,
+      body: {
+        data: {
+          repository: { pullRequest: { state: pullState, commits: { nodes: [{ commit }] } } },
+        },
+        ...(errors && { errors }),
+      },
+    };
+  }
+
   private graphql(body?: FakeBody): Reply {
+    if (body?.variables?.number) return this.getChecks(body.variables);
+
     const node: [string, number] | undefined = this.nodes.get(body?.variables?.id ?? '');
 
     if (!node)

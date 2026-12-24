@@ -20,7 +20,9 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Mock, vi } from 'vitest';
 
 // NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
-const env: Record<string, number | undefined> = vi.hoisted(() => ({}));
+const env: Record<string, number | undefined> = vi.hoisted(() => ({
+  CHECKS_MAX_ROUNDS: 2,
+}));
 
 vi.mock('../../src/helpers/env', () => ({ env }));
 vi.mock('../../src/helpers/logger', () => ({
@@ -172,7 +174,7 @@ describe('When moving a ticket through the pipeline', function () {
         name: 'succeeded requests review',
         state: build,
         input: { type: 'run_ended', station: 'build', status: 'succeeded', failures: 0 },
-        expected: requested(build, 'review'),
+        expected: { state: build, actions: [] },
       },
       ...(['incomplete', 'failed'] as const).flatMap((status) => [
         {
@@ -451,6 +453,91 @@ describe('When moving a ticket through the pipeline', function () {
     });
   });
 
+  describe('When the checks of its pull requests end', function () {
+    const atCodeReview = (state: PipelineState): Transition =>
+      waiting({ ...state, station: 'review' }, 'code_review');
+
+    it.each<Row>([
+      ...RISKS.flatMap((risk): Row[] => {
+        const build: PipelineState = at('build', risk);
+        const noRounds: PipelineState = { ...build, canFixChecks: false };
+        const name: string = risk ?? 'no risk';
+
+        return [
+          {
+            name: `passed on ${name} requests review`,
+            state: build,
+            input: { type: 'checks_ended', result: 'passed' },
+            expected: requested(build, 'review'),
+          },
+          {
+            name: `failed on ${name} requests build while rounds are left`,
+            state: build,
+            input: { type: 'checks_ended', result: 'failed' },
+            expected: requested(build, 'build'),
+          },
+          {
+            name: `failed on ${name} opens code_review once none are left`,
+            state: noRounds,
+            input: { type: 'checks_ended', result: 'failed' },
+            expected: atCodeReview(noRounds),
+          },
+          {
+            name: `timed out on ${name} opens code_review`,
+            state: build,
+            input: { type: 'checks_ended', result: 'timed_out' },
+            expected: atCodeReview(build),
+          },
+        ];
+      }),
+      {
+        name: 'at review is refused',
+        state: at('review', 'R1'),
+        input: { type: 'checks_ended', result: 'passed' },
+        expected: undefined,
+      },
+      {
+        name: 'on a waiting ticket is refused',
+        state: at('build', 'R1', 'waiting'),
+        input: { type: 'checks_ended', result: 'passed' },
+        expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+
+    it('should open code_review for an approved R0 review of a pull request without checks', function () {
+      const review: PipelineState = at('review', 'R0');
+
+      expect(
+        transition(review, {
+          type: 'run_ended',
+          station: 'review',
+          status: 'succeeded',
+          failures: 0,
+          verdicts: ['approve'],
+          unchecked: true,
+        }),
+      ).toEqual(waiting(review, 'code_review'));
+    });
+
+    it.each([
+      { name: 'rounds are used up', overrides: { checks_rounds: 2 } },
+      {
+        name: "the ticket's own copy has no failed_checks wording",
+        overrides: {
+          copy: buildPipeline({
+            tasks: { ...buildPipeline().tasks, build: { task: 'Build {key}' } },
+          }),
+        },
+      },
+    ])('should not fix checks when $name', function ({ overrides }) {
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', ...overrides });
+
+      expect(service['toState'](ticket, false).canFixChecks).toBe(false);
+    });
+  });
+
   describe('When reading the state of a ticket', function () {
     it.each([
       { risk: 'R0', pipeline: { planApproval: false, codeReview: false } },
@@ -467,6 +554,7 @@ describe('When moving a ticket through the pipeline', function () {
           pipeline,
           maxAttempts: 2,
           overCap: false,
+          canFixChecks: true,
         };
 
         expect(at('plan', risk)).toEqual(expected);
@@ -480,6 +568,7 @@ describe('When moving a ticket through the pipeline', function () {
         pipeline: { planApproval: true, codeReview: true },
         maxAttempts: 2,
         overCap: false,
+        canFixChecks: true,
       };
 
       expect(at('plan')).toEqual(expected);
@@ -503,6 +592,7 @@ describe('When moving a ticket through the pipeline', function () {
         pipeline: { planApproval: true, codeReview: false },
         maxAttempts: 4,
         overCap: false,
+        canFixChecks: true,
       };
 
       expect(at('build', 'R1', 'in_progress', copy)).toEqual(expected);
@@ -560,8 +650,14 @@ describe('When moving a ticket through the pipeline', function () {
       {
         name: 'a succeeded build waits at a budget gate at review',
         state: over(at('build', 'R1')),
-        input: { type: 'run_ended', station: 'build', status: 'succeeded', failures: 0 },
+        input: { type: 'checks_ended', result: 'passed' },
         expected: heldAt(over(at('build', 'R1')), 'review'),
+      },
+      {
+        name: 'failed checks on R1 wait at a budget gate at build',
+        state: over(at('build', 'R1')),
+        input: { type: 'checks_ended', result: 'failed' },
+        expected: heldAt(over(at('build', 'R1')), 'build'),
       },
       {
         name: 'a retry waits at a budget gate at its station',

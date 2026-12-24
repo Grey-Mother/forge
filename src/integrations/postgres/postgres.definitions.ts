@@ -1,5 +1,6 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
+import { ChecksStatus, FailedCheck } from '../github/github.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
@@ -37,6 +38,8 @@ export const tickets = pgTable(
       .default(sql`-floor(extract(epoch from clock_timestamp()) * 1000)`),
     // NOTE: set when a budget gate is approved; no run starts once the spend reaches it or BUDGET_TICKET_CAP_USD, the higher
     cost_cap_usd: numeric('cost_cap_usd', { ...Database.COST_USD, mode: 'number' }),
+    // NOTE: the build runs in a row that were asked to fix failed checks; 0 again once the ticket changes station
+    checks_rounds: integer('checks_rounds').notNull().default(0),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
@@ -138,6 +141,9 @@ export const pullRequests = pgTable(
     url: text('url').notNull(),
     merged: bigint('merged', { mode: 'number' }),
     merge_error: text('merge_error'),
+    // NOTE: null until a build run reports it after GM-054, and while a new build run replaces what was pending
+    checks_status: text('checks_status').$type<ChecksStatus>(),
+    failed_checks: jsonb('failed_checks').$type<FailedCheck[]>(),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },

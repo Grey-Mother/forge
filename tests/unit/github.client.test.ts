@@ -1,7 +1,12 @@
 import { GitHubClient, toGraphqlUrl, toPem } from '../../src/integrations/github/github.client';
 import { GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
-import { BOT_LOGIN, GitHubFake, FakeRequest } from '../utils/github';
+import { BOT_LOGIN, GitHubFake, FakeRequest, FakeChecks, checkRun } from '../utils/github';
+import {
+  GitHubCheckSuite,
+  PullRequestChecks,
+  GitHubStatusContext,
+} from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { vi } from 'vitest';
 
@@ -178,11 +183,11 @@ describe('GitHubClient', function () {
   });
 
   it('should squash-merge with the title as the commit title', async function () {
-    await new GitHubClient().squashMerge(repo, 7, 'feat: remove the flag');
+    await new GitHubClient().squashMerge(repo, 7, 'feat: remove the flag', 'abc');
 
     expect(github.requestsTo('PUT', repo, 7, '/merge')).toEqual([
       expect.objectContaining({
-        body: { merge_method: 'squash', commit_title: 'feat: remove the flag' },
+        body: { merge_method: 'squash', commit_title: 'feat: remove the flag', sha: 'abc' },
       }),
     ]);
 
@@ -197,7 +202,7 @@ describe('GitHubClient', function () {
       },
     });
 
-    await expect(new GitHubClient().squashMerge(repo, 7, 'feat: x')).rejects.toMatchObject({
+    await expect(new GitHubClient().squashMerge(repo, 7, 'feat: x', 'abc')).rejects.toMatchObject({
       response: {
         status: HttpStatusCodes.METHOD_NOT_ALLOWED,
         data: { message: 'Pull Request is not mergeable' },
@@ -252,5 +257,197 @@ describe('GitHubClient', function () {
     { apiUrl: 'https://github.acme.io/api/v3/', graphqlUrl: 'https://github.acme.io/api/graphql' },
   ])('should derive $graphqlUrl from $apiUrl', function ({ apiUrl, graphqlUrl }) {
     expect(toGraphqlUrl(apiUrl)).toBe(graphqlUrl);
+  });
+
+  describe('When reading the checks of a pull request', function () {
+    const passed: Pick<PullRequestChecks, 'status' | 'failed'> = { status: 'passed', failed: [] };
+    const pending: Pick<PullRequestChecks, 'status' | 'failed'> = { status: 'pending', failed: [] };
+    const lintFailed: Pick<PullRequestChecks, 'status' | 'failed'> = {
+      status: 'failed',
+      failed: [{ name: 'CI / lint', url: 'https://github.com/checks/lint' }],
+    };
+
+    // NOTE: a workflow run still queued, with a job
+    const suite: GitHubCheckSuite = {
+      status: 'QUEUED',
+      conclusion: null,
+      checkRuns: { totalCount: 1 },
+      workflowRun: { url: 'https://github.com/runs/1', workflow: { name: 'CI' } },
+    };
+
+    function status(state: string): GitHubStatusContext {
+      return { __typename: 'StatusContext', context: 'ci/build', state, targetUrl: null };
+    }
+
+    it.each<{
+      name: string;
+      checks: FakeChecks;
+      expected: Pick<PullRequestChecks, 'status' | 'failed'>;
+    }>([
+      {
+        name: 'passed when each succeeded, was neutral or was skipped',
+        checks: {
+          contexts: [
+            checkRun('lint'),
+            checkRun('docs', 'NEUTRAL'),
+            checkRun('e2e', 'SKIPPED'),
+            status('SUCCESS'),
+          ],
+        },
+        expected: passed,
+      },
+      ...['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE'].map((conclusion) => ({
+        name: `failed on ${conclusion}`,
+        checks: { contexts: [checkRun('test'), checkRun('lint', conclusion)] },
+        expected: lintFailed,
+      })),
+      {
+        name: 'failed on a commit status that failed, without a link',
+        checks: { contexts: [status('ERROR')] },
+        expected: { status: 'failed', failed: [{ name: 'ci/build' }] },
+      },
+      {
+        name: 'none without any',
+        checks: { contexts: [] },
+        expected: { status: 'none', failed: [] },
+      },
+      {
+        name: 'none when an App left an empty suite queued',
+        checks: {
+          contexts: [],
+          suites: [{ ...suite, checkRuns: { totalCount: 0 }, workflowRun: null }],
+        },
+        expected: { status: 'none', failed: [] },
+      },
+      {
+        name: 'pending while one still runs, though another failed',
+        checks: { contexts: [checkRun('lint', 'FAILURE'), checkRun('test', null)] },
+        expected: pending,
+      },
+      {
+        name: 'pending on a commit status not reported yet',
+        checks: { contexts: [status('EXPECTED')] },
+        expected: pending,
+      },
+      {
+        name: 'pending while a suite may still add checks, though the listed ones finished',
+        checks: {
+          contexts: [checkRun('lint')],
+          suites: [{ ...suite, status: 'IN_PROGRESS' }],
+        },
+        expected: pending,
+      },
+      {
+        name: 'none when every check was skipped',
+        checks: { contexts: [checkRun('lint', 'SKIPPED')] },
+        expected: { status: 'none', failed: [] },
+      },
+      {
+        name: 'pending while a workflow is queued with no job yet',
+        checks: {
+          contexts: [checkRun('lint')],
+          suites: [{ ...suite, checkRuns: { totalCount: 0 } }],
+        },
+        expected: pending,
+      },
+      {
+        name: 'failed when a workflow ended without a job',
+        checks: {
+          contexts: [checkRun('lint')],
+          suites: [
+            {
+              ...suite,
+              status: 'COMPLETED',
+              conclusion: 'STARTUP_FAILURE',
+              checkRuns: { totalCount: 0 },
+            },
+          ],
+        },
+        expected: { status: 'failed', failed: [{ name: 'CI', url: 'https://github.com/runs/1' }] },
+      },
+      {
+        name: 'failed when only one of two Apps with one check name passed',
+        checks: {
+          contexts: [
+            checkRun('build', 'FAILURE', {
+              checkSuite: { app: { slug: 'one' }, workflowRun: null },
+            }),
+            checkRun('build', 'SUCCESS', {
+              databaseId: 2,
+              checkSuite: { app: { slug: 'two' }, workflowRun: null },
+            }),
+          ],
+        },
+        expected: {
+          status: 'failed',
+          failed: [{ name: 'build', url: 'https://github.com/checks/build' }],
+        },
+      },
+      {
+        name: 'passed when a failed check passed once it ran again, in any order',
+        checks: {
+          contexts: [
+            checkRun('lint', 'SUCCESS', { databaseId: 9 }),
+            checkRun('lint', 'FAILURE', { databaseId: 5 }),
+          ],
+        },
+        expected: passed,
+      },
+      {
+        name: 'pending when a failed check is queued again',
+        checks: {
+          contexts: [
+            checkRun('lint', 'FAILURE', { databaseId: 5 }),
+            checkRun('lint', null, { databaseId: 9 }),
+          ],
+        },
+        expected: pending,
+      },
+      {
+        name: 'failed when it failed for the push and passed for the pull request',
+        checks: {
+          contexts: [
+            checkRun('lint', 'FAILURE', { databaseId: 5 }),
+            checkRun('lint', 'SUCCESS', {
+              databaseId: 9,
+              checkSuite: {
+                app: { slug: 'github-actions' },
+                workflowRun: { event: 'pull_request', workflow: { databaseId: 1, name: 'CI' } },
+              },
+            }),
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'failed when only the last page has the failed one',
+        checks: {
+          contexts: [checkRun('test'), checkRun('docs'), checkRun('lint', 'FAILURE')],
+          pageSize: 1,
+        },
+        expected: lintFailed,
+      },
+    ])('should answer $name', async function ({ checks, expected }) {
+      github.setPull(repo, 7, { checks, sha: 'abc' });
+
+      await expect(new GitHubClient().getChecks(repo, 7)).resolves.toEqual({
+        sha: 'abc',
+        open: true,
+        ...expected,
+      });
+    });
+
+    it('should throw the errors of an answer that has data too', async function () {
+      const checks: FakeChecks = {
+        contexts: [checkRun('lint')],
+        errors: [{ message: 'Resource not accessible by integration' }],
+      };
+
+      github.setPull(repo, 7, { checks });
+
+      await expect(new GitHubClient().getChecks(repo, 7)).rejects.toThrow(
+        'Resource not accessible by integration',
+      );
+    });
   });
 });
