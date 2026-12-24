@@ -1,5 +1,7 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
+import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
@@ -58,6 +60,7 @@ describe('When publishing station.requested', function () {
     {} as GitHubClient,
     buildPipeline(),
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   let requestId: string;
@@ -165,6 +168,7 @@ describe('When getting the instructions of a run', function () {
     {} as GitHubClient,
     loaded,
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
@@ -1032,6 +1036,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       {} as GitHubClient,
       seed,
       {} as BudgetService,
+      new AiCredentialsService({} as AiCredentialsModel),
     );
   });
 
@@ -1221,6 +1226,7 @@ describe('When listing tickets', function () {
     {} as GitHubClient,
     buildPipeline(),
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   let pagination: Pagination;
@@ -1286,6 +1292,7 @@ describe('When deleting a ticket', function () {
     {} as GitHubClient,
     buildPipeline(),
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   let ticket: PipelineTicket;
@@ -1362,6 +1369,7 @@ describe('When attaching an artifact to a ticket', function () {
     {} as GitHubClient,
     buildPipeline(),
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   let ticket: PipelineTicket;
@@ -1477,6 +1485,7 @@ describe('When removing an artifact from a ticket', function () {
     {} as GitHubClient,
     buildPipeline(),
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   let artifactId: string;
@@ -1544,6 +1553,7 @@ describe('When saving the artifacts of a run report', function () {
     {} as GitHubClient,
     buildPipeline(),
     {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
   );
 
   let artifact: Artifact;

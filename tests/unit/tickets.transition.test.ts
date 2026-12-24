@@ -1,3 +1,5 @@
+import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import {
   PipelineTicket,
   PipelineInput,
@@ -35,6 +37,7 @@ const service: TicketsService = new TicketsService(
   {} as GitHubClient,
   buildPipeline(),
   {} as BudgetService,
+  new AiCredentialsService({} as AiCredentialsModel),
 );
 const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>
   service['transition'](state, input);
@@ -513,6 +516,17 @@ describe('When moving a ticket through the pipeline', function () {
     // NOTE: the same state once the ticket's spend has reached its cap
     const over = (state: PipelineState): PipelineState => ({ ...state, overCap: true });
 
+    // NOTE: the same state once the creator's plan pays for the next run of this station
+    const onPlan = (state: PipelineState, station: AgentStation): PipelineState => ({
+      ...state,
+      payers: {
+        plan: { paid_by: 'gateway' },
+        build: { paid_by: 'gateway' },
+        review: { paid_by: 'gateway' },
+        [station]: { paid_by: 'plan' },
+      },
+    });
+
     const raised = (state: PipelineState, station: AgentStation): Transition => ({
       state: { ...state, status: 'in_progress', station },
       actions: [{ type: 'request_run', station }, { type: 'raise_cap' }],
@@ -544,6 +558,18 @@ describe('When moving a ticket through the pipeline', function () {
         state: over(at('plan', 'R2')),
         input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
         expected: waiting(over(at('plan', 'R2')), 'plan_approval'),
+      },
+      {
+        name: "a run on the creator's plan starts, as it spends no budget",
+        state: onPlan(over(at('plan', 'R1')), 'build'),
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
+        expected: requested(onPlan(over(at('plan', 'R1')), 'build'), 'build'),
+      },
+      {
+        name: 'a LiteLLM run waits, whatever pays for the other stations',
+        state: onPlan(over(at('plan', 'R1')), 'review'),
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 },
+        expected: heldAt(onPlan(over(at('plan', 'R1')), 'review'), 'build'),
       },
       {
         name: 'an approved plan waits at a budget gate at build',

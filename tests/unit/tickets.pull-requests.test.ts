@@ -1,3 +1,5 @@
+import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
@@ -67,6 +69,7 @@ describe('TicketsPullRequests', function () {
       new GitHubClient(),
       buildPipeline(),
       {} as BudgetService,
+      new AiCredentialsService({} as AiCredentialsModel),
     );
 
     pullRequests = {

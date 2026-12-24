@@ -184,6 +184,17 @@ class DB {
     return secret;
   }
 
+  // NOTE: writes an encrypted token as it is, over the person's plan or as a new one, which no API can
+  async putAiSecret(userId: string, secret: string): Promise<void> {
+    await this.db
+      .insert(aiCredentials)
+      .values({ user_id: userId, provider: 'claude', secret, created: Date.now() })
+      .onConflictDoUpdate({
+        target: [aiCredentials.user_id, aiCredentials.provider],
+        set: { secret },
+      });
+  }
+
   // NOTE: no API deletes a person, only removes them; their sessions go with them
   async deleteUsers(domain: string): Promise<void> {
     await this.db.delete(users).where(like(users.email, `%@${domain}`));

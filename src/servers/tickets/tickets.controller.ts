@@ -1,3 +1,4 @@
+import { aiProviderSchema, AiProviderInput } from '../ai-credentials/ai-credentials.types';
 import { TicketsService } from './tickets.service';
 import HttpStatusCodes from 'http-status-codes';
 import * as Types from './tickets.types';
@@ -73,6 +74,13 @@ export class TicketsController {
     const filters: Types.RunFilters = Types.runFiltersSchema.parse(ctx.query);
 
     ctx.body = this.ticketsService.listRuns(ctx, filters);
+    ctx.status = HttpStatusCodes.OK;
+  }
+
+  async getRunAiCredential(ctx: Context): Promise<void> {
+    const { provider }: AiProviderInput = aiProviderSchema.parse(ctx.params);
+
+    ctx.body = await this.ticketsService.getRunAiCredential(ctx, provider);
     ctx.status = HttpStatusCodes.OK;
   }
 

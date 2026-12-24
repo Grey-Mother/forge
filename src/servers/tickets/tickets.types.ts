@@ -1,3 +1,5 @@
+import { FallbackReason, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
+import { FALLBACK_REASONS, PAYERS, Payer } from '../ai-credentials/ai-credentials.types';
 import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
 import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
@@ -73,6 +75,9 @@ export const runSummarySchema = z
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
     cost_usd: z.number().optional(),
+    // NOTE: left out of a run requested while AI plans were off
+    paid_by: z.enum(PAYERS).optional(),
+    fallback_reason: z.enum(FALLBACK_REASONS).optional(),
   })
   .strict();
 
@@ -306,6 +311,8 @@ export const stationRequestedSchema = z
     agent_type: z.enum(AGENT_TYPES),
     attempt: z.number().int().min(1),
     repositories: z.array(z.string()),
+    // NOTE: only of a run on an AI plan: what its pod gets the token with
+    run_code: z.string().optional(),
   })
   .strict();
 
@@ -350,6 +357,8 @@ export interface RunReport extends RunUsage {
   status: Exclude<RunStatus, 'requested'>;
   output?: Record<string, unknown>;
   reason?: string;
+  // NOTE: why the AI plan could not pay for the run
+  fallback_reason?: FallbackReason;
   job_name?: string;
   // NOTE: forge's clock: started on the report that starts the run, finished on the one that ends it
   started?: number;
@@ -357,6 +366,13 @@ export interface RunReport extends RunUsage {
 }
 
 export type RunTimes = Pick<RunReport, 'started' | 'finished'>;
+
+// NOTE: a problem of the creator's plan, as a run showed it; before is when that run began to use the token
+export interface PlanProblem {
+  provider: AiProvider;
+  before: number;
+  problem: AiProblem | null;
+}
 
 // NOTE: mirrors ReportedReview in swagger.yaml; parsing fails only when the result does not have it
 export const pullRequestReviewSchema = z.object({
@@ -489,6 +505,14 @@ export interface RiskPipeline {
   codeReview: boolean;
 }
 
+// NOTE: what pays for a run, and why the creator's plan does not when it could have
+export interface StationPayer {
+  paid_by: Payer;
+  fallback_reason?: FallbackReason;
+}
+
+export type StationPayers = Record<AgentStation, StationPayer>;
+
 // NOTE: pipeline and maxAttempts are read from the ticket's own pipeline, for its risk
 export interface PipelineState {
   status: TicketStatus;
@@ -498,6 +522,8 @@ export interface PipelineState {
   maxAttempts: number;
   // NOTE: the ticket's spend has reached its cap, so a new run waits at a budget gate
   overCap: boolean;
+  // NOTE: what would pay for each station's next run; none while AI plans are off
+  payers?: StationPayers;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -523,8 +549,13 @@ export type PersonInput = { type: 'created' } | { type: 'cancelled' };
 export type PipelineInput =
   PersonInput | RunEndedInput | GateDecidedInput | { type: 'merged' } | { type: 'merge_failed' };
 
+export interface RequestRunAction {
+  type: 'request_run';
+  station: AgentStation;
+}
+
 export type PipelineAction =
-  | { type: 'request_run'; station: AgentStation }
+  | RequestRunAction
   | { type: 'open_gate'; kind: GateKind }
   | { type: 'merge' }
   | { type: 'close_pull_requests' }
@@ -544,7 +575,7 @@ export interface BudgetedState {
 }
 
 // NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
-export type MovedState = Omit<PipelineState, 'pipeline' | 'maxAttempts' | 'overCap'>;
+export type MovedState = Omit<PipelineState, 'pipeline' | 'maxAttempts' | 'overCap' | 'payers'>;
 
 export interface Transition {
   state: PipelineState;
@@ -655,8 +686,9 @@ export interface EndedRun {
 
 // NOTE: runs created (requested) or started (running) before these times are overdue
 export interface Cutoffs {
-  // NOTE: undefined while the budget holds requested runs: none of them is overdue
+  // NOTE: undefined while the budget holds requested runs: only those on an AI plan are overdue then
   requested: number | undefined;
+  requestedOnPlan: number;
   running: number;
 }
 

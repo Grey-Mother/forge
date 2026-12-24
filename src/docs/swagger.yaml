@@ -35,7 +35,8 @@ info:
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
     Three callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
-    (`/v1/tickets/{id}/runs/...`) take none. `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
+    (`/v1/tickets/{id}/runs/...`) take none, and its `GET .../ai-credentials/{provider}` takes the
+    run's code (`X-Run-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
     `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
     network policy limits who reaches these, so a proxy for browsers must not pass them on.
@@ -610,6 +611,38 @@ paths:
           $ref: '#/components/responses/RunConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/runs/{run_id}/ai-credentials/{provider}:
+    get:
+      operationId: getRunAiCredential
+      summary: Get the AI plan token a run uses
+      description: >-
+        Called by the agent pod before it reports its run running, for a run whose request came with a
+        `run_code`: the token of the plan of the person who created the ticket. The code opens only its
+        own run, and only while that run is requested; 403 for any other code and once the run started.
+        404 when the person has no token, no longer has access to forge, or their token cannot be read.
+        Any answer but 200 means the run fails.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/AiProvider'
+        - $ref: '#/components/parameters/RunCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunAiCredential'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/RunCodeRefused'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -1543,6 +1576,15 @@ components:
         $ref: '#/components/schemas/AiProvider'
       description: The company whose AI plan it is
 
+    RunCode:
+      in: header
+      name: X-Run-Code
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      description: The `run_code` of the message that requested the run
+
   responses:
     Redirect:
       description: To the sign-in provider, or to `PUBLIC_URL`, as the operation says
@@ -2048,6 +2090,20 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/AiCredentialList'
+
+    RunAiCredential:
+      description: The token of the ticket creator's AI plan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunAiCredential'
+
+    RunCodeRefused:
+      description: The code is not this run's, or the run is no longer requested
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
     AiCredentialsOff:
       description: >-
@@ -3005,6 +3061,10 @@ components:
           minimum: 0
           description: The run's cost in US dollars, from its report's usage; left out when it has none
           example: 1.25
+        paid_by:
+          $ref: '#/components/schemas/Payer'
+        fallback_reason:
+          $ref: '#/components/schemas/FallbackReason'
       additionalProperties: false
 
     Run:
@@ -3086,6 +3146,10 @@ components:
             The `cost` of the `usage` of the report that ended the run, in US dollars; left out when
             it has none
           example: 1.25
+        paid_by:
+          $ref: '#/components/schemas/Payer'
+        fallback_reason:
+          $ref: '#/components/schemas/FallbackReason'
         created:
           type: string
           format: date-time
@@ -3245,6 +3309,12 @@ components:
             What the run used, read as ReportedUsage. Any shape is accepted: a field that does not
             fit ReportedUsage is skipped with a warning, and a usage that is not an object is
             skipped whole, so a run's work is never refused over its cost.
+        fallback_reason:
+          description: >-
+            Why the plan could not pay for a run on it, a FallbackReason, read only from a report that ends
+            the run. An AiProblem shows as the `problem` of the plan, and the next run of the station uses the
+            gateway. Any other value is skipped, so a run's work is never refused over it.
+          example: limit
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -3959,6 +4029,36 @@ components:
           items:
             $ref: '#/components/schemas/AiCredential'
       additionalProperties: false
+
+    RunAiCredential:
+      type: object
+      required:
+        - provider
+        - token
+      properties:
+        provider:
+          $ref: '#/components/schemas/AiProvider'
+        token:
+          type: string
+          example: sk-ant-oat01-...
+      additionalProperties: false
+
+    Payer:
+      type: string
+      enum: [plan, gateway]
+      description: >-
+        What pays for the run: `plan`, the AI plan of the person who created the ticket, or `gateway`,
+        LiteLLM. Set when the run is requested. A run on a plan has no cost. Left out of a run requested
+        while AI plans were off.
+      example: plan
+
+    FallbackReason:
+      type: string
+      enum: [no_token, refused, limit]
+      description: >-
+        Why the plan could not pay for this run, or for the one before it when this one uses the gateway:
+        the person has no token, the provider refused it, or the plan ran out.
+      example: limit
 
     ErrorResponse:
       type: object

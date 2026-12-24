@@ -45,3 +45,9 @@ export type ShownRow = Omit<AiCredentialRow, 'secret'>;
 
 // NOTE: whose token it is, and the token as it is stored
 export type SealedToken = Pick<AiCredentialRow, 'user_id' | 'provider' | 'secret'>;
+
+// NOTE: the only answer that has the token, for the agent pod
+export interface RunAiCredential {
+  provider: AiProvider;
+  token: string;
+}
