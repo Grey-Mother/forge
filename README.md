@@ -34,13 +34,14 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider`: The token of the creator's AI plan, for the agent pod that sends its run's `X-Run-Code`; see [AI plans](#ai-plans)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
+- `GET /v1/organizations`: The GitHub organizations forge has a GitHub App for, ordered by login, with the default one marked; see [GitHub organizations](#github-organizations)
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate
-- `POST /v1/hooks/github`: The GitHub App's webhook, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
+- `POST /v1/hooks/github`: The webhook of every GitHub App forge has, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
 - `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged, without their content; `200` with `{ metadata, data }`
-- `GET /v1/artifacts/:id`: Retrieve an artifact by ID, with its content; `404` when it does not exist
+- `GET /v1/artifacts/:id`: Retrieve an artifact by ID, with its content and the `tickets` that have it (`id`, `key`, `title`, `station` and `status`); `404` when it does not exist
 - `PATCH /v1/artifacts/:id`: Change an artifact's `name` and `content`; `200` with the artifact, `404` when it does not exist
 - `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
 - `GET /v1/auth/login`: Start a sign-in: redirects to the provider
@@ -178,9 +179,10 @@ it takes requests without one. forge-ui's Settings page creates the token and sh
 | Tool                                         | Does                                                                                                                                     |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                          |
+| `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                     |
 | `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
 | `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
-| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent                                                                               |
+| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several                        |
 | `update_ticket`                              | Changes fields, never the status                                                                                                         |
 | `start_ticket`                               | Starts a backlog ticket                                                                                                                  |
 | `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                          |
@@ -220,6 +222,12 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   ticket was sent with repositories and its plan changes one it was not sent with, forge raises it
   to the lowest level whose gates in the ticket's copy include `code_review` (`R1` in the chart's
   pipeline), so a person approves the code before it merges.
+- **Organization:** `organization` is the GitHub organization the ticket belongs to, its login in
+  lower case. A submit may name one of `GET /v1/organizations`, in either case; left out, the
+  ticket gets the default one (`GITHUB_ORG`). It never changes. Every repository of the ticket is
+  that organization's: another owner is a `400` on a submit and on a `PATCH`, and a plan run that
+  names one fails as `invalid plan output`, so the retry rules apply. `GET /v1/tickets?organization=`
+  filters by it. See [GitHub organizations](#github-organizations).
 - **Created by:** `user_id` is the email of the signed-in person who created the ticket, not from
   the body, and never changes. A ticket is not assigned to anyone: agents do the work, and people
   decide its gates (`decided_by`).
@@ -746,8 +754,12 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 
 **The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
-- `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: missing, wrong or
-  malformed is `401`, and so is every request while the secret is unset or empty. Then the body is
+- `X-Hub-Signature-256` is checked first, against the webhook secret of every GitHub App forge
+  has (`GITHUB_WEBHOOK_SECRET`, or each organization's `webhook-secret`): missing, malformed or
+  made by no secret is `401`, and so is every request while no App has a secret. No header of the
+  delivery chooses the secret. A delivery then counts only for the organizations of the App whose
+  secret signed it: a pull request of another organization answers `200`, is logged as a warning
+  and changes nothing, so one organization's secret never moves another's ticket. Then the body is
   validated. The body may be up to 10 MB, as a run report may; a larger one is `413`, from the body
   parser, before the signature is checked. The Ingress's `proxy-body-size` of `10m` (below) refuses
   larger bodies before they reach Forge.
@@ -768,13 +780,45 @@ requests merged by hand on GitHub go unseen. To set it up, see
 **Known gap.** Forge merges each pull request's head as it is at merge time, so a commit pushed after
 the review is merged unreviewed.
 
+## GitHub organizations
+
+Forge works with one GitHub organization or with several, each with its own GitHub App. A ticket
+belongs to exactly one (`organization`, see [Tickets](#tickets)), and everything forge does on
+GitHub for it (reading, merging and closing its pull requests) it does as that organization's App.
+The `station.requested` event and a run's instructions carry the ticket's `organization`, so
+forge-controller starts the agent Job with that organization's App and no other.
+
+- **One organization.** `GITHUB_ORG`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and, for the hook,
+  `GITHUB_WEBHOOK_SECRET` (the chart: the `github-app` Secret). Nothing changes for such an install.
+- **Several.** `GITHUB_APPS_DIR` is a folder with one folder per organization, named by the
+  organization's login in lower case. Each holds its App as files: `app-id` and `private-key.pem`,
+  and optionally `webhook-secret` and `org`, the login as GitHub spells it. The three App settings
+  above are then not read. The chart mounts a Secret per organization there, see
+  [Deploying with Helm](#deploying-with-helm). Two organizations may hold the same App.
+- **The default organization** is `GITHUB_ORG` in both cases: a ticket submitted without an
+  `organization` gets it, for good. It must be one forge has an App for. The chart takes it from
+  `github.defaultOrganization` and does not install several organizations without it.
+
+Forge reads the Apps once at startup and does not start with an organization's folder that has no
+`app-id`, a key that is not one, a folder named by anything but a login, or an `org` file that
+names another organization. It calls GitHub for none of this, so a wrong App ID shows only at the
+first merge, as that pull request's `merge_error`.
+
+**Upgrading.** `0010_tickets_organization` adds the nullable column `tickets.organization`. At
+every start forge gives the tickets without one the default organization, and logs how many. A
+ticket a pod of the previous version saves during the rollout has none until the next start, and
+reads as the default organization meanwhile. So upgrade with the organization the tickets already
+belong to as `GITHUB_ORG`, and add the others in the same or a later rollout. Only SQL can undo a
+wrong one.
+
 ## Artifacts
 
 An artifact is what a run made or uses, with its whole content: a plan's Markdown, a design, a data
 set, or a link, whose content is its link. An agent pod reaches only forge, so forge holds the
 content. The contract lives in `src/docs/swagger.yaml` (`Artifact`, `ArtifactSummary`,
-`CreateArtifact`, `UpdateArtifact`) and is mirrored by the Zod schemas in
-`src/servers/artifacts/artifacts.types.ts`.
+`ArtifactWithTickets`, `ArtifactTicket`, `CreateArtifact`, `UpdateArtifact`) and is mirrored by the
+types in `src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
+`src/servers/tickets/tickets.types.ts`.
 
 - **Headers:** every artifact request needs a non-empty `X-Request-Id`.
 - **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and
@@ -787,6 +831,8 @@ content. The contract lives in `src/docs/swagger.yaml` (`Artifact`, `ArtifactSum
   `artifacts`, the attach answers and a run's `result.artifacts` do not, as content can be large;
   a run's instructions do not either: their `context.ticket.artifacts` lists them, and the
   build task carries the latest plan's content.
+- **Tickets:** only `GET /v1/artifacts/:id` answers `tickets`, the tickets that have the artifact, in
+  the order it was attached to them; `[]` when none has it.
 - **Created by:** `user_id` is the email of the person who created the artifact, or `*` for an agent's.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.
@@ -831,7 +877,9 @@ The chart installs none of its prerequisites:
   without it.
 - **The GitHub App's Secret** `github-app` (keys `app-id`, `org`, `private-key.pem`, and optionally
   `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write. It
-  must be in Forge's namespace; copy it when the agents run in another one.
+  must be in Forge's namespace; copy it when the agents run in another one. For several
+  organizations set `github.organizations` and create one such Secret per organization instead,
+  named `github-app-<organization>`: see [GitHub organizations](#github-organizations).
 - **Sign-in.** An OpenID Connect client (see [Signing in and roles](#signing-in-and-roles)): its ID,
   the address people open forge-ui at and the first admins go into `auth`, and its secret into the
   Secret `forge-auth`, key `client-secret`. The chart refuses to install without the values, and the
@@ -886,6 +934,8 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
 | `aiCredentials.keySecret`                           | no `name`: AI plans are off      | The `name` and `key` of the Secret that holds `AI_CREDENTIALS_KEY`.         |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
+| `github.organizations`                              | `[]`                             | Several organizations: each one's App is the Secret `<appSecret>-<login>`.  |
+| `github.defaultOrganization`                        | none; required with several      | `GITHUB_ORG` when `github.organizations` is set. See the upgrade note.      |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
 | `auth.publicUrl`, `auth.clientId`                   | none, required                   | `PUBLIC_URL` and `OIDC_CLIENT_ID`.                                          |
 | `auth.adminEmails`                                  | none, required                   | `ADMIN_EMAILS`: a list, or one comma-separated string.                      |
@@ -997,6 +1047,8 @@ merged by hand:
      -p '{"stringData":{"webhook-secret":"<the secret>"}}'
    ```
    Without that key Forge still starts, and answers every delivery `401`.
+   With several organizations, do both steps for each organization's App, with the same URL and
+   its own secret in its own Secret, `github-app-<organization>`.
 3. Enable the Ingress. ingress-nginx refuses bodies over 1 MB by default; Forge takes up to 10 MB:
    ```bash
    helm upgrade forge oci://ghcr.io/grey-mother/charts/forge --namespace grey-mother --reset-then-reuse-values \
@@ -1031,42 +1083,43 @@ A missing required setting or an invalid value makes the process print a report 
 at import time. Values come from the environment or from a `.env` file: `./loadEnv.sh local` writes
 the local one (see below); every other install starts from [.env.example](.env.example).
 
-| Setting                         | Required | Default                       | Bounds                                                         | Purpose                                                                                                                                         |
-| ------------------------------- | -------- | ----------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                  | required | none                          | any string                                                     | Postgres connection string.                                                                                                                     |
-| `KAFKA_HOST`                    | required | none                          | any string                                                     | Kafka broker addresses, comma-separated `host:port`.                                                                                            |
-| `GITHUB_APP_ID`                 | required | none                          | any string                                                     | The GitHub App forge merges and closes pull requests with: the one the agents use.                                                              |
-| `GITHUB_ORG`                    | required | none                          | any string                                                     | The organization (or user) the App is installed on.                                                                                             |
-| `GITHUB_APP_PRIVATE_KEY`        | required | none                          | any string                                                     | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. |
-| `PIPELINE_CONFIG_PATH`          | required | none                          | a file path                                                    | The pipeline file, read once at startup (see [Pipeline config](#pipeline-config)). Forge does not start when it is missing or invalid.          |
-| `PUBLIC_URL`                    | required | none                          | an https URL; http on `localhost` or when `CLUSTER` is `local` | The address people open forge-ui at. The sign-in comes back to `<PUBLIC_URL>/api/v1/auth/callback`.                                             |
-| `OIDC_CLIENT_ID`                | required | none                          | any string                                                     | The client of the sign-in provider.                                                                                                             |
-| `OIDC_CLIENT_SECRET`            | required | none                          | any string                                                     | That client's secret.                                                                                                                           |
-| `ADMIN_EMAILS`                  | required | none                          | emails, comma-separated                                        | People who become admins when they sign in (see [Signing in and roles](#signing-in-and-roles)).                                                 |
-| `CLUSTER`                       | optional | `production`                  | any string                                                     | `local` allows plain http for `GITHUB_API_URL`, `OIDC_ISSUER_URL` and `PUBLIC_URL`, and `AUTH_DISABLED`.                                        |
-| `LOG_LEVEL`                     | optional | `info`                        | a pino level: `trace` to `fatal`, `silent`                     | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                   |
-| `APP_NAME`                      | optional | `forge`                       | any string                                                     | Service name in logs.                                                                                                                           |
-| `PORT`                          | optional | `3000`                        | whole number                                                   | HTTP server port.                                                                                                                               |
-| `HTTP_TIMEOUT`                  | optional | `30000`                       | number                                                         | Timeout of outbound HTTP requests (ms).                                                                                                         |
-| `SERVER_KEEP_ALIVE_TIMEOUT`     | optional | `60000`                       | whole number                                                   | Node server keep-alive timeout (ms).                                                                                                            |
-| `SERVER_SHUTDOWN_DELAY`         | optional | `5000`                        | whole number                                                   | How long the server keeps serving after SIGTERM, before it shuts down (ms).                                                                     |
-| `SERVER_SHUTDOWN_TIMEOUT`       | optional | `30000`                       | whole number                                                   | How long the shutdown waits for open requests (ms).                                                                                             |
-| `EXIT_ON_PROCESS_ERROR`         | optional | `false`                       | `true` or `false`                                              | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                          |
-| `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                       | whole number                                                   | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                   |
-| `KAFKA_ACKS`                    | optional | `1`                           | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                    |
-| `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`     | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                         |
-| `TICKET_KEY_PREFIX`             | optional | `GM`                          | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                          |
-| `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often the run timeout sweep runs (ms).                                                                                                      |
-| `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                               |
-| `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                    |
-| `RUN_MERGE_TIMEOUT`             | optional | `300000`                      | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                           |
-| `GITHUB_API_URL`                | optional | `https://api.github.com`      | an https URL; http when `CLUSTER` is `local`                   | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                   |
-| `GITHUB_WEBHOOK_SECRET`         | optional | unset                         | any string                                                     | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401.                                                      |
-| `BUDGET_MONTHLY_USD`            | optional | unset                         | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                        |
-| `BUDGET_TICKET_CAP_USD`         | optional | unset                         | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget) |
-| `AI_CREDENTIALS_KEY`            | optional | unset                         | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of people's AI plans. Unset: AI plans are off, LiteLLM pays for every run. See [AI plans](#ai-plans)                        |
-| `OIDC_ISSUER_URL`               | optional | `https://accounts.google.com` | an https URL; http when `CLUSTER` is `local`                   | The sign-in provider, any with OpenID Connect discovery.                                                                                        |
-| `AUTH_DISABLED`                 | optional | `false`                       | `true` (only when `CLUSTER` is `local`) or `false`             | `true`: no sign-in, every request acts as an admin. The four sign-in settings above are then not needed.                                        |
+| Setting                         | Required | Default                       | Bounds                                                         | Purpose                                                                                                                                                                                             |
+| ------------------------------- | -------- | ----------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                  | required | none                          | any string                                                     | Postgres connection string.                                                                                                                                                                         |
+| `KAFKA_HOST`                    | required | none                          | any string                                                     | Kafka broker addresses, comma-separated `host:port`.                                                                                                                                                |
+| `GITHUB_APP_ID`                 | required | none                          | any string                                                     | The GitHub App forge merges and closes pull requests with: the one the agents use. Not read, and not required, with `GITHUB_APPS_DIR`.                                                              |
+| `GITHUB_ORG`                    | required | none                          | a GitHub login: up to 39 letters, digits and dashes            | The organization (or user) the App is installed on. With `GITHUB_APPS_DIR`, the default one: that of a ticket that names none.                                                                      |
+| `GITHUB_APP_PRIVATE_KEY`        | required | none                          | any string                                                     | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. Not read, and not required, with `GITHUB_APPS_DIR`. |
+| `PIPELINE_CONFIG_PATH`          | required | none                          | a file path                                                    | The pipeline file, read once at startup (see [Pipeline config](#pipeline-config)). Forge does not start when it is missing or invalid.                                                              |
+| `PUBLIC_URL`                    | required | none                          | an https URL; http on `localhost` or when `CLUSTER` is `local` | The address people open forge-ui at. The sign-in comes back to `<PUBLIC_URL>/api/v1/auth/callback`.                                                                                                 |
+| `OIDC_CLIENT_ID`                | required | none                          | any string                                                     | The client of the sign-in provider.                                                                                                                                                                 |
+| `OIDC_CLIENT_SECRET`            | required | none                          | any string                                                     | That client's secret.                                                                                                                                                                               |
+| `ADMIN_EMAILS`                  | required | none                          | emails, comma-separated                                        | People who become admins when they sign in (see [Signing in and roles](#signing-in-and-roles)).                                                                                                     |
+| `CLUSTER`                       | optional | `production`                  | any string                                                     | `local` allows plain http for `GITHUB_API_URL`, `OIDC_ISSUER_URL` and `PUBLIC_URL`, and `AUTH_DISABLED`.                                                                                            |
+| `LOG_LEVEL`                     | optional | `info`                        | a pino level: `trace` to `fatal`, `silent`                     | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                                                                       |
+| `APP_NAME`                      | optional | `forge`                       | any string                                                     | Service name in logs.                                                                                                                                                                               |
+| `PORT`                          | optional | `3000`                        | whole number                                                   | HTTP server port.                                                                                                                                                                                   |
+| `HTTP_TIMEOUT`                  | optional | `30000`                       | number                                                         | Timeout of outbound HTTP requests (ms).                                                                                                                                                             |
+| `SERVER_KEEP_ALIVE_TIMEOUT`     | optional | `60000`                       | whole number                                                   | Node server keep-alive timeout (ms).                                                                                                                                                                |
+| `SERVER_SHUTDOWN_DELAY`         | optional | `5000`                        | whole number                                                   | How long the server keeps serving after SIGTERM, before it shuts down (ms).                                                                                                                         |
+| `SERVER_SHUTDOWN_TIMEOUT`       | optional | `30000`                       | whole number                                                   | How long the shutdown waits for open requests (ms).                                                                                                                                                 |
+| `EXIT_ON_PROCESS_ERROR`         | optional | `false`                       | `true` or `false`                                              | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                                                                              |
+| `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                       | whole number                                                   | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                                                                       |
+| `KAFKA_ACKS`                    | optional | `1`                           | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                                                                        |
+| `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`     | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                                                                             |
+| `TICKET_KEY_PREFIX`             | optional | `GM`                          | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                                                                              |
+| `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often the run timeout sweep runs (ms).                                                                                                                                                          |
+| `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                                                                                   |
+| `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                                                                        |
+| `RUN_MERGE_TIMEOUT`             | optional | `300000`                      | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                                                                               |
+| `GITHUB_API_URL`                | optional | `https://api.github.com`      | an https URL; http when `CLUSTER` is `local`                   | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                                                                       |
+| `GITHUB_WEBHOOK_SECRET`         | optional | unset                         | any string                                                     | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401. Not read with `GITHUB_APPS_DIR`.                                                                         |
+| `GITHUB_APPS_DIR`               | optional | unset                         | a folder path                                                  | Several organizations: a folder per organization with its App's files. See [GitHub organizations](#github-organizations).                                                                           |
+| `BUDGET_MONTHLY_USD`            | optional | unset                         | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                                                                            |
+| `BUDGET_TICKET_CAP_USD`         | optional | unset                         | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget)                                                     |
+| `AI_CREDENTIALS_KEY`            | optional | unset                         | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of people's AI plans. Unset: AI plans are off, LiteLLM pays for every run. See [AI plans](#ai-plans)                                                                            |
+| `OIDC_ISSUER_URL`               | optional | `https://accounts.google.com` | an https URL; http when `CLUSTER` is `local`                   | The sign-in provider, any with OpenID Connect discovery.                                                                                                                                            |
+| `AUTH_DISABLED`                 | optional | `false`                       | `true` (only when `CLUSTER` is `local`) or `false`             | `true`: no sign-in, every request acts as an admin. The four sign-in settings above are then not needed.                                                                                            |
 
 Notes:
 
@@ -1275,17 +1328,17 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                                                                                                                                                                            | Notes                                                                                                                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                                                                                                                                                               | `key` is unique. No foreign keys to projects yet. `pipeline` (jsonb) is the resolved pipeline the ticket was created under.                                                                             |
-| `runs`             | One row per run (attempt of a station), its id the `run_id`: its `station`, `status`, `output`, `reason`, job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Unique on (`ticket_id`, `station`, `attempt`), and on `ticket_id` for open runs. Indexed on `finished`. |
-| `gates`            | One row per human decision point on a ticket                                                                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                        |
-| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                             |
-| `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                    |
-| `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.               |
-| `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                             |
-| `artifacts`        | One row per artifact                                                                                                                                                                             | `url` is unique.                                                                                                                                                                                        |
-| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                   |
+| Table              | Holds                                                                                                                                                                                            | Notes                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                                                                                                                                                               | `key` is unique. No foreign keys to projects yet. `organization` is a GitHub login in lower case (a CHECK), null only until forge's next start fills it. `pipeline` (jsonb) is the resolved pipeline the ticket was created under. |
+| `runs`             | One row per run (attempt of a station), its id the `run_id`: its `station`, `status`, `output`, `reason`, job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Unique on (`ticket_id`, `station`, `attempt`), and on `ticket_id` for open runs. Indexed on `finished`.                            |
+| `gates`            | One row per human decision point on a ticket                                                                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                                                   |
+| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                                                        |
+| `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                               |
+| `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                          |
+| `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                        |
+| `artifacts`        | One row per artifact                                                                                                                                                                             | `url` is unique.                                                                                                                                                                                                                   |
+| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                              |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -1408,6 +1461,7 @@ src/
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
+    github/              # The GitHub App of each organization (github.apps.ts) and the client that calls GitHub as one (github.client.ts)
     kafka/               # Kafka producer
     oidc/                # OpenID Connect client for sign-in
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), allow (role checks), ticket-by-id, paginate
@@ -1415,6 +1469,7 @@ src/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById, run instructions and reports): routes, controller, service, model, types
     pipeline/            # /v1/pipeline, and loading pipeline.yaml at boot: routes, controller, service, types
+    organizations/       # /v1/organizations, the GitHub organizations forge has an App for: routes, controller, types
     auth/                # /v1/auth (sign in, sign out): routes, controller, service, model, types
     tokens/              # /v1/users/me/tokens (personal tokens): routes, controller, service, model, types
     mcp/                 # /mcp, the MCP server: routes, tools (mcp.server.ts), client of forge's own API, types

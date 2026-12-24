@@ -6,6 +6,7 @@ import {
   Budgets,
   Tickets,
   Common,
+  GitHub,
   Kafka,
   Auth,
 } from './constants';
@@ -167,6 +168,30 @@ function forSignIn<T>(unused: T): { default?: T } {
   return spec;
 }
 
+// NOTE: an organization's login, which also names its Secret in Kubernetes and its folder in GITHUB_APPS_DIR
+const login = makeValidator<string>((input: string): string => {
+  if (!GitHub.LOGIN.test(input))
+    throw new Error(
+      `Expected a GitHub login of up to 39 letters, digits and dashes, got "${input}"`,
+    );
+
+  return input;
+});
+
+// NOTE: only a path counts: unset or empty keeps the one App of GITHUB_APP_ID
+function hasAppsDir(): boolean {
+  const isSet: boolean = isSent(process.env.GITHUB_APPS_DIR ?? Common.EMPTY_STRING);
+
+  return isSet;
+}
+
+// NOTE: required, unless GITHUB_APPS_DIR holds every organization's App and nothing reads it
+function forOneApp(): { default?: string } {
+  const spec: { default?: string } = hasAppsDir() ? { default: Common.EMPTY_STRING } : {};
+
+  return spec;
+}
+
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
 const env = cleanEnv(process.env, {
   CLUSTER: str({ default: EnvDefaults.CLUSTER }),
@@ -193,12 +218,15 @@ const env = cleanEnv(process.env, {
   RUN_RUNNING_TIMEOUT: timerDelay('RUN_RUNNING_TIMEOUT'),
   // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
   RUN_MERGE_TIMEOUT: timerDelay('RUN_MERGE_TIMEOUT'),
-  GITHUB_APP_ID: str(),
-  GITHUB_ORG: str(),
-  GITHUB_APP_PRIVATE_KEY: str(),
+  GITHUB_APP_ID: str(forOneApp()),
+  // NOTE: the organization of a ticket that names none; with the one App of GITHUB_APP_ID, the only one
+  GITHUB_ORG: login(),
+  GITHUB_APP_PRIVATE_KEY: str(forOneApp()),
   GITHUB_API_URL: secureUrl({ default: EnvDefaults.GITHUB_API_URL }),
   // NOTE: optional, so an upgrade without the webhook-secret key starts; unset, the hook answers 401
   GITHUB_WEBHOOK_SECRET: str({ default: undefined }),
+  // NOTE: optional: a folder per organization, named by its login, with its own App's files; then the three App settings above are not read
+  GITHUB_APPS_DIR: str({ default: undefined }),
   // NOTE: optional: unset, a month's spend has no limit
   BUDGET_MONTHLY_USD: usd({ default: undefined }),
   // NOTE: optional: unset, a ticket's spend has no limit

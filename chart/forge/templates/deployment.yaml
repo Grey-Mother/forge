@@ -71,10 +71,21 @@ spec:
               mountPath: {{ include "forge.pipelinePath" . }}
               subPath: pipeline.yaml
               readOnly: true
+            {{- /* One folder per organization, named by its login, with its App's Secret as files. */}}
+            {{- range $organization := include "forge.githubOrganizations" . | fromJsonArray }}
+            - name: github-app-{{ $organization }}
+              mountPath: {{ include "forge.githubAppsDir" $ }}/{{ $organization }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: pipeline
           configMap:
             name: {{ include "forge.pipelineConfigMap" . }}
+        {{- range $organization := include "forge.githubOrganizations" . | fromJsonArray }}
+        - name: github-app-{{ $organization }}
+          secret:
+            secretName: {{ include "forge.githubAppSecret" (dict "root" $ "organization" $organization) }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

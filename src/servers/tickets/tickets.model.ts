@@ -12,13 +12,13 @@ import {
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, lt, ne, or } from 'drizzle-orm';
+import { arrayContains, isNotNull, notExists, inArray, isNull, desc, lte } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
-import { arrayContains, isNotNull, notExists, inArray, desc, lte } from 'drizzle-orm';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
+import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
-import { toArtifactSummary, isEmpty } from '../../helpers/utils';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Database, Runs } from '../../helpers/constants';
@@ -393,7 +393,7 @@ export class TicketsModel {
 
   private toWhere(filters: Types.TicketFilters): SQL | undefined {
     const { key, status, station, risk, tag }: Types.TicketFilters = filters;
-    const { user_id, project_id }: Types.TicketFilters = filters;
+    const { user_id, project_id, organization }: Types.TicketFilters = filters;
     const conditions: SQL[] = [];
 
     if (key !== undefined) conditions.push(eq(tickets.key, key));
@@ -403,10 +403,23 @@ export class TicketsModel {
     if (tag !== undefined) conditions.push(arrayContains(tickets.tags, [tag]));
     if (user_id !== undefined) conditions.push(eq(tickets.user_id, user_id));
     if (project_id !== undefined) conditions.push(eq(tickets.project_id, project_id));
+    if (organization !== undefined)
+      conditions.push(eq(tickets.organization, toLogin(organization)));
 
     const where: SQL | undefined = and(...conditions);
 
     return where;
+  }
+
+  // NOTE: the tickets saved before they had an organization, or by an older pod since, get the default one; returns how many
+  async fillOrganization(organization: string): Promise<number> {
+    const filled: Types.FilledTicket[] = await this.db
+      .update(tickets)
+      .set({ organization })
+      .where(isNull(tickets.organization))
+      .returning({ id: tickets.id });
+
+    return filled.length;
   }
 
   // NOTE: its runs stay, with ticket_id null (see finishRuns)
@@ -1167,6 +1180,7 @@ export class TicketsModel {
       pipeline_id: _id,
       // NOTE: the budget's own, never on the API's ticket
       cost_cap_usd: _cap,
+      organization,
       risk_reason,
       project_id,
       risk_level,
@@ -1181,6 +1195,8 @@ export class TicketsModel {
 
     const fields: Types.TicketFields = Types.ticketFieldsSchema.parse({
       ...rest,
+      // NOTE: a row an older pod wrote has none until forge's next start fills it
+      organization: organization ?? toLogin(env.GITHUB_ORG),
       ...(openGate && { gate: openGate }),
       pipeline,
       ...(risk_level && {

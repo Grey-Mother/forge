@@ -1,5 +1,6 @@
 import { AiCredentialsService } from './servers/ai-credentials/ai-credentials.service';
 import { aiCredentialsRouter } from './servers/ai-credentials/ai-credentials.routes';
+import { organizationsRouter } from './servers/organizations/organizations.routes';
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
@@ -10,6 +11,7 @@ import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
 import { BudgetService } from './servers/budget/budget.service';
 import { TokensService } from './servers/tokens/tokens.service';
+import { GitHubApps } from './integrations/github/github.apps';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
@@ -74,6 +76,7 @@ async function createApplication(
   authService: AuthService,
   tokensService: TokensService,
   aiCredentialsService: AiCredentialsService,
+  github: GitHubApps,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
@@ -84,7 +87,7 @@ async function createApplication(
   useCommon(app);
 
   app.use(healthRouter());
-  app.use(hooksRouter(ticketsService));
+  app.use(hooksRouter(ticketsService, github));
   app.use(agentRouter(ticketsModel, ticketsService));
   // NOTE: the runner controller reads it and has no session
   app.use(budgetRouter(budgetService));
@@ -100,6 +103,7 @@ async function createApplication(
   app.use(gatesRouter(ticketsModel, ticketsService));
   app.use(artifactsRouter(artifactsModel));
   app.use(pipelineRouter(pipelineService));
+  app.use(organizationsRouter(github));
   app.use(mcpRouter(skills));
 
   return app;

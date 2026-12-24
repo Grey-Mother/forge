@@ -1,6 +1,6 @@
 {
-  "id": "c80d1dd8-1dbf-4300-854c-b60742362909",
-  "prevId": "314040ce-f77d-40ad-80c3-1623ce09c8ca",
+  "id": "50f5a921-3eaf-429c-b16f-bcb1c80ebc96",
+  "prevId": "d44f849d-98ee-40a8-b8e4-dfac16c590fd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -630,12 +630,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "token_given": {
-          "name": "token_given",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -950,6 +944,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "organization": {
+          "name": "organization",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "repositories": {
           "name": "repositories",
           "type": "text[]",
@@ -1053,6 +1053,10 @@
         "tickets_cost_cap_usd_check": {
           "name": "tickets_cost_cap_usd_check",
           "value": "\"tickets\".\"cost_cap_usd\" >= 0"
+        },
+        "tickets_organization_lower_check": {
+          "name": "tickets_organization_lower_check",
+          "value": "\"tickets\".\"organization\" = lower(\"tickets\".\"organization\")"
         }
       },
       "isRLSEnabled": false

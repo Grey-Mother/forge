@@ -117,6 +117,7 @@ describe('MCP server', function () {
       'get_run',
       'get_ticket',
       'list_artifacts',
+      'list_organizations',
       'list_tickets',
       'show_board',
       'show_ticket',
@@ -274,7 +275,12 @@ describe('MCP server', function () {
     });
 
     expect(JSON.parse(updated.text)).toMatchObject({ title: 'New', description, dod });
-    expect(JSON.parse(content)).toMatchObject({ content: '# Notes', user_id: user.email });
+    expect(JSON.parse(content)).toMatchObject({
+      content: '# Notes',
+      user_id: user.email,
+      tickets: [{ id: ticket.id, key }],
+    });
+
     expect(note).toBe(Mcp.ARTIFACT_NOTE);
     expect(JSON.parse(run.text)).toMatchObject({ id: run_id, status: 'requested' });
     expect(JSON.parse(found.text)).toMatchObject({
@@ -286,6 +292,27 @@ describe('MCP server', function () {
     expect(JSON.parse(list.text).data).toEqual([
       expect.not.objectContaining({ description: expect.anything() }),
     ]);
+  });
+
+  it('should list the organizations a ticket can belong to, and the default one', async function () {
+    const { headers }: SignedIn = await forge.signInWith('viewer');
+    const { token }: CreatedToken = await forge.createToken(headers, 'read');
+    const { text }: ToolAnswer = await call(token, 'list_organizations', {});
+
+    expect(JSON.parse(text)).toEqual({
+      data: [{ login: 'grey-mother', name: 'Grey-Mother', default: true }],
+    });
+  });
+
+  it('should say, where a ticket is created, that its organization stays for good', async function () {
+    const { headers }: SignedIn = await forge.signInWith('viewer');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    const { tools }: any = resultOf(await send('tools/list', {}, bearer(token)));
+    const create: any = tools.find(({ name }: { name: string }) => name === 'create_ticket');
+    const { organization }: any = create.inputSchema.properties;
+
+    expect(organization.description).toContain('list_organizations');
+    expect(organization.description).toContain('gets the default one for good');
   });
 
   it("should pass on forge's reason when it refuses", async function () {

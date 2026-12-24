@@ -13,7 +13,8 @@ import { TokensService } from '../../src/servers/tokens/tokens.service';
 import { TokensModel } from '../../src/servers/tokens/tokens.model';
 import { UsersModel } from '../../src/servers/users/users.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { GitHubClient } from '../../src/integrations/github/github.client';
+import { GitHubApps } from '../../src/integrations/github/github.apps';
+import { buildGitHubApps, ORGANIZATION } from './builders';
 import { Postgres } from '../../src/integrations/postgres/postgres.types';
 import { OidcClient } from '../../src/integrations/oidc/oidc.client';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -36,6 +37,8 @@ export async function signInSettings(
     OIDC_CLIENT_SECRET: 'secret',
     ADMIN_EMAILS: [forge.admin.email],
     AUTH_DISABLED: false,
+    // NOTE: the organization a ticket saved without one reads as
+    GITHUB_ORG: ORGANIZATION,
   };
 
   return settings;
@@ -66,6 +69,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
     new AiCredentialsModel(db),
   );
+  const github: GitHubApps = buildGitHubApps();
 
   await pipelineService.load('chart/forge/pipeline.yaml');
 
@@ -73,7 +77,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     ticketsModel,
     artifactsModel,
     producer as unknown as KafkaProducer,
-    {} as GitHubClient,
+    github,
     pipeline,
     budgetService,
     aiCredentialsService,
@@ -91,6 +95,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     authService,
     new TokensService(new TokensModel(db)),
     aiCredentialsService,
+    github,
   );
 
   const services: SignInServices = { app, producer, ticketsService };

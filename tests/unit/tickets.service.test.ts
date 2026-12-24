@@ -15,7 +15,7 @@ import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
-import { GitHubClient } from '../../src/integrations/github/github.client';
+import { buildGitHubApps } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { BudgetService } from '../../src/servers/budget/budget.service';
@@ -50,6 +50,7 @@ describe('When publishing station.requested', function () {
     agent_type: 'code',
     attempt: 2,
     repositories: ['ludeo/forge'],
+    organization: 'ludeo',
   };
   const send = vi.fn();
   const producer = { send } as unknown as KafkaProducer;
@@ -57,7 +58,7 @@ describe('When publishing station.requested', function () {
     {} as TicketsModel,
     {} as ArtifactsModel,
     producer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
@@ -165,7 +166,7 @@ describe('When getting the instructions of a run', function () {
     model as unknown as TicketsModel,
     artifactsModel as unknown as ArtifactsModel,
     {} as KafkaProducer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     loaded,
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
@@ -266,6 +267,7 @@ describe('When getting the instructions of a run', function () {
         ticket: {
           id: ticket.id,
           key: 'GM-042',
+          organization: 'grey-mother',
           type: 'chore',
           tags: [],
           repositories: ['Grey-Mother/forge'],
@@ -308,6 +310,7 @@ describe('When getting the instructions of a run', function () {
       ticket: {
         id: ticket.id,
         key: 'GM-042',
+        organization: 'grey-mother',
         type: 'chore',
         priority: 'high',
         risk: { level: 'R1', reason: 'Small' },
@@ -612,6 +615,7 @@ describe('When getting the instructions of a run', function () {
         ticket: {
           id: ticket.id,
           key: 'GM-042',
+          organization: 'grey-mother',
           type: 'chore',
           tags: [],
           repositories: ['Grey-Mother/forge'],
@@ -660,6 +664,7 @@ describe('When getting the instructions of a run', function () {
         ticket: {
           id: ticket.id,
           key: 'GM-042',
+          organization: 'grey-mother',
           type: 'chore',
           tags: [],
           repositories: ['Grey-Mother/forge'],
@@ -1033,7 +1038,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       model as unknown as TicketsModel,
       artifactsModel as unknown as ArtifactsModel,
       {} as KafkaProducer,
-      {} as GitHubClient,
+      buildGitHubApps(),
       seed,
       {} as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
@@ -1071,6 +1076,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
         ticket: {
           id: ticket.id,
           key: 'GM-042',
+          organization: 'grey-mother',
           type: 'chore',
           tags: [],
           repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
@@ -1223,7 +1229,7 @@ describe('When listing tickets', function () {
     ticketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
@@ -1289,7 +1295,7 @@ describe('When deleting a ticket', function () {
     ticketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
@@ -1366,7 +1372,7 @@ describe('When attaching an artifact to a ticket', function () {
     ticketsModel,
     artifactsModel,
     {} as KafkaProducer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
@@ -1482,7 +1488,7 @@ describe('When removing an artifact from a ticket', function () {
     ticketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
@@ -1550,7 +1556,7 @@ describe('When saving the artifacts of a run report', function () {
     {} as TicketsModel,
     {} as ArtifactsModel,
     {} as KafkaProducer,
-    {} as GitHubClient,
+    buildGitHubApps(),
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),

@@ -14,6 +14,7 @@ import {
   artifacts,
   tickets,
 } from '../../integrations/postgres/postgres.definitions';
+import { artifactTicketSchema, ArtifactTicketRow, ArtifactTicket } from '../tickets/tickets.types';
 import { artifactSummaryColumns } from '../../integrations/postgres/postgres.definitions';
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { inArray, desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
@@ -87,6 +88,29 @@ export class ArtifactsModel {
     const artifact: Artifact | undefined = await this.findOne(where);
 
     return artifact;
+  }
+
+  // NOTE: the tickets that have the artifact in the order it was attached to them; ties are ordered by ticket id
+  async listTickets(artifactId: string): Promise<ArtifactTicket[]> {
+    const on: SQL = eq(tickets.id, ticketArtifacts.ticket_id);
+    const where: SQL = eq(ticketArtifacts.artifact_id, artifactId);
+
+    const rows: ArtifactTicketRow[] = await this.db
+      .select({
+        id: tickets.id,
+        key: tickets.key,
+        title: tickets.title,
+        station: tickets.station,
+        status: tickets.status,
+      })
+      .from(ticketArtifacts)
+      .innerJoin(tickets, on)
+      .where(where)
+      .orderBy(ticketArtifacts.created, ticketArtifacts.ticket_id);
+
+    const listed: ArtifactTicket[] = rows.map((row) => artifactTicketSchema.parse(row));
+
+    return listed;
   }
 
   // NOTE: the artifacts of these ids that exist, without their content

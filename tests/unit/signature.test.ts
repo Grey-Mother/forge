@@ -1,16 +1,11 @@
+import { WebhookSecret } from '../../src/integrations/github/github.types';
+import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { GitHub, Headers } from '../../src/helpers/constants';
 import { UnauthorizedError } from '../../src/helpers/errors';
 import { signature } from '../../src/middlewares/signature';
 import { sign } from '../utils/hooks';
 import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
-
-const env: Record<string, string | undefined> = vi.hoisted(() => ({
-  GITHUB_WEBHOOK_SECRET: undefined,
-}));
-
-// NOTE: the running app always has a secret, so a missing one is only reachable here
-vi.mock('../../src/helpers/env', () => ({ env }));
 
 describe('signature', function () {
   const secret: string = 'a-webhook-secret';
@@ -20,26 +15,46 @@ describe('signature', function () {
     'The signature is missing or does not match',
   );
 
-  async function run(sent?: string): Promise<void> {
+  // NOTE: the webhook secrets of forge's Apps, as GitHubApps answers them
+  let secrets: WebhookSecret[];
+
+  async function run(sent?: string): Promise<Context> {
     const headers: Record<string, string> = sent ? { [Headers.X_HUB_SIGNATURE_256]: sent } : {};
+    const github: GitHubApps = { webhookSecrets: () => secrets } as unknown as GitHubApps;
     const ctx: Context = {
       get: (name: string): string => headers[name] ?? '',
       request: { rawBody: body },
+      state: {},
     } as unknown as Context;
 
-    await signature(ctx, next);
+    await signature(github)(ctx, next);
+
+    return ctx;
   }
 
   beforeEach(function () {
     vi.resetAllMocks();
 
-    env.GITHUB_WEBHOOK_SECRET = secret;
+    secrets = [{ secret, organizations: ['grey-mother'] }];
   });
 
-  it('should let through a body signed with the secret', async function () {
-    await run(sign(body, secret));
+  it('should let through a body signed with the secret, for the organizations of its App', async function () {
+    const ctx: Context = await run(sign(body, secret));
 
     expect(next).toHaveBeenCalledOnce();
+    expect(ctx.state.signedFor).toEqual(['grey-mother']);
+  });
+
+  it("should let through a body signed with another App's secret, for that App's organizations only", async function () {
+    secrets = [
+      { secret, organizations: ['grey-mother'] },
+      { secret: 'the-second-secret', organizations: ['acme', 'acme-labs'] },
+    ];
+
+    const ctx: Context = await run(sign(body, 'the-second-secret'));
+
+    expect(next).toHaveBeenCalledOnce();
+    expect(ctx.state.signedFor).toEqual(['acme', 'acme-labs']);
   });
 
   it.each([
@@ -56,13 +71,10 @@ describe('signature', function () {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { name: 'unset', value: undefined },
-    { name: 'empty', value: '' },
-  ])('should reject every request with 401 while the secret is $name', async function ({ value }) {
-    env.GITHUB_WEBHOOK_SECRET = value;
+  it('should reject every request with 401 while no App has a secret', async function () {
+    secrets = [];
 
-    // NOTE: signed with an empty key, which would match if the empty secret were used
+    // NOTE: signed with an empty key, which would match if an empty secret were used
     await expect(run(sign(body, ''))).rejects.toEqual(rejected);
 
     expect(next).not.toHaveBeenCalled();

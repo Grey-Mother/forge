@@ -6,7 +6,7 @@ import { RunResource, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { buildPipeline, buildAiToken } from '../utils/builders';
+import { buildPipeline, buildAiToken, ORGANIZATION } from '../utils/builders';
 import { Budget } from '../../src/servers/budget/budget.types';
 import type * as Constants from '../../src/helpers/constants';
 import { SignInForge, SignedIn } from '../utils/sign-in';
@@ -205,6 +205,7 @@ describe('Runs on an AI plan', function () {
         agent_type: 'plan',
         attempt: 1,
         repositories: ['Grey-Mother/forge'],
+        organization: ORGANIZATION,
         run_code: expect.stringMatching(/^[0-9a-f]{64}$/),
       });
     });
