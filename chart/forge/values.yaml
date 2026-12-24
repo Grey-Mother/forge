@@ -124,8 +124,9 @@ github:
   # GitHub for it as that organization's App. Forge reads the Secrets at startup: restart the
   # pods after you change one.
   organizations: []
-  # The organization of a ticket that names none, and of the tickets saved before an upgrade to
-  # several organizations. Default: the first of organizations.
+  # Required with several organizations. The organization of a ticket that names none. On an upgrade
+  # it must be the one your tickets already belong to: Forge writes it on every ticket that has none,
+  # and only SQL can undo that. With one organization the default is that one.
   defaultOrganization: ''
   # https://api.github.com, or https://<host>/api/v3 for GitHub Enterprise.
   apiUrl: https://api.github.com

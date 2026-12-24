@@ -23,7 +23,7 @@ const organization = z
   .string()
   .optional()
   .describe(
-    "The GitHub organization, by its login. Needed only when forge works with several: say which one when the user's request does not.",
+    'The GitHub organization the ticket belongs to: a login from list_organizations. Left out, the ticket gets the default one for good: it cannot be changed later. When there are several and the user did not say which, ask.',
   );
 
 const fields = {
@@ -52,11 +52,16 @@ export const listTicketsInput = z.object({
   risk: z.enum(RISK_LEVELS).optional(),
   tag: z.string().optional(),
   user_id: z.string().optional().describe('The email of who created the ticket'),
-  organization,
+  organization: z
+    .string()
+    .optional()
+    .describe('Only tickets of this GitHub organization: a login from list_organizations'),
   sort: z.enum(['-created', 'created', '-modified', 'modified', 'rank']).optional(),
   page: z.number().int().min(1).optional(),
   limit: z.number().int().min(1).max(Common.MAX_PAGE_SIZE).default(Mcp.LIST_LIMIT),
 });
+
+export const noInput = z.object({});
 
 export const ticketInput = z.object({ ticket });
 

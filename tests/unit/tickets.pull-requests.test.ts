@@ -62,7 +62,13 @@ describe('TicketsPullRequests', function () {
       model as unknown as TicketsModel,
       {} as ArtifactsModel,
       {} as KafkaProducer,
-      new GitHubApps([{ name: 'Grey-Mother', appId: '1234', privateKey }], 'grey-mother'),
+      new GitHubApps(
+        [
+          { name: 'Grey-Mother', appId: '1234', privateKey },
+          { name: 'second-org', appId: '5678', privateKey },
+        ],
+        'grey-mother',
+      ),
       buildPipeline(),
       {} as BudgetService,
     );
@@ -268,6 +274,68 @@ describe('TicketsPullRequests', function () {
       // NOTE: setMerged clears merge_error with merged
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(failed.id);
     });
+  });
+
+  // NOTE: each organization's App is installed on that organization alone, and has a bot of its own
+  describe('When forge works with several organizations', function () {
+    // NOTE: the ids of the Apps that made the requests so far, each once
+    function appsUsed(): string[] {
+      const ids: string[] = github.requests.map((request) => github.appOf(request));
+      const used: string[] = [...new Set(ids)];
+
+      return used;
+    }
+
+    const organizations: { organization: string; app: string }[] = [
+      { organization: 'grey-mother', app: '1234' },
+      { organization: 'second-org', app: '5678' },
+    ];
+
+    it.each(organizations)(
+      'should read, mark ready and merge a pull request of $organization as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+        github.setPull(pull.repository, pull.number, { draft: true });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+        expect(github.getPullState(pull.repository, pull.number).merged).toBe(true);
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
+
+    it.each(organizations)(
+      'should read again a pull request of $organization whose merge failed as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+        github.setPull(pull.repository, pull.number, {
+          failMerge: { status: 405, message: 'Base branch was modified' },
+        });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.requestsTo('GET', pull.repository, pull.number)).toHaveLength(2);
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
+
+    it.each(organizations)(
+      'should close a pull request of $organization as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+
+        await pullRequests.close(log, ticketId);
+
+        expect(github.getPullState(pull.repository, pull.number).state).toBe('closed');
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
   });
 
   describe('When closing', function () {

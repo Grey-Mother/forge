@@ -207,6 +207,19 @@ export class GitHubFake {
     return matching;
   }
 
+  // NOTE: the id of the App a request came from: its JWT's, or that of the App its installation token was minted for
+  appOf({ authorization = '' }: FakeRequest): string {
+    const minted: string | undefined = authorization.match(MINTED_TOKEN)?.[1];
+    const mints: FakeRequest[] = this.requests.filter(({ path }) =>
+      path.endsWith('/access_tokens'),
+    );
+    const signed: string = (minted && mints[Number(minted) - 1].authorization) || authorization;
+    const [, payload]: string[] = signed.replace('Bearer ', '').split('.');
+    const { iss }: { iss: string } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+
+    return iss;
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body: FakeBody | undefined = await readBody(req);
     const url: URL = new URL(req.url ?? '/', 'http://github');

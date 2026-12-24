@@ -146,6 +146,7 @@ it takes requests without one. forge-ui's Settings page creates the token and sh
 | Tool                                         | Does                                                                                                                                     |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                          |
+| `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                     |
 | `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
 | `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
 | `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several                        |
@@ -757,7 +758,8 @@ forge-controller starts the agent Job with that organization's App and no other.
   above are then not read. The chart mounts a Secret per organization there, see
   [Deploying with Helm](#deploying-with-helm). Two organizations may hold the same App.
 - **The default organization** is `GITHUB_ORG` in both cases: a ticket submitted without an
-  `organization` gets it. It must be one forge has an App for.
+  `organization` gets it, for good. It must be one forge has an App for. The chart takes it from
+  `github.defaultOrganization` and does not install several organizations without it.
 
 Forge reads the Apps once at startup and does not start with an organization's folder that has no
 `app-id`, a key that is not one, a folder named by anything but a login, or an `org` file that
@@ -768,7 +770,8 @@ first merge, as that pull request's `merge_error`.
 every start forge gives the tickets without one the default organization, and logs how many. A
 ticket a pod of the previous version saves during the rollout has none until the next start, and
 reads as the default organization meanwhile. So upgrade with the organization the tickets already
-belong to as `GITHUB_ORG`, and add the others in the same or a later rollout.
+belong to as `GITHUB_ORG`, and add the others in the same or a later rollout. Only SQL can undo a
+wrong one.
 
 ## Artifacts
 
@@ -890,7 +893,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
 | `github.appSecret`                                  | `github-app`                     | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.organizations`                              | `[]`                             | Several organizations: each one's App is the Secret `<appSecret>-<login>`.  |
-| `github.defaultOrganization`                        | the first of the list            | `GITHUB_ORG` when `github.organizations` is set.                            |
+| `github.defaultOrganization`                        | none; required with several      | `GITHUB_ORG` when `github.organizations` is set. See the upgrade note.      |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
 | `auth.publicUrl`, `auth.clientId`                   | none, required                   | `PUBLIC_URL` and `OIDC_CLIENT_ID`.                                          |
 | `auth.adminEmails`                                  | none, required                   | `ADMIN_EMAILS`: a list, or one comma-separated string.                      |

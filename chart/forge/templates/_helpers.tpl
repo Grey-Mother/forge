@@ -103,10 +103,15 @@ A login is in lower case here, as it names the organization's Secret and its fol
 {{- end }}
 
 {{/*
-The organization of a ticket that names none: github.defaultOrganization, or the first of the list.
+The organization of a ticket that names none: github.defaultOrganization, or the only one listed.
+With several it has no default: Forge also writes it on every ticket saved before it had
+organizations, which only SQL can undo, so the order of a list must never decide it.
 */}}
 {{- define "forge.githubDefaultOrganization" -}}
 {{- $organizations := include "forge.githubOrganizations" . | fromJsonArray }}
+{{- if and (gt (len $organizations) 1) (not .Values.github.defaultOrganization) }}
+{{- fail (printf "github.defaultOrganization is required with several github.organizations: the one of a ticket that names none. On an upgrade, name the one your tickets already belong to: Forge writes it on every ticket that has none. One of: %s" (join ", " $organizations)) }}
+{{- end }}
 {{- $default := .Values.github.defaultOrganization | default (first $organizations) }}
 {{- if not (has $default $organizations) }}
 {{- fail (printf "github.defaultOrganization '%s' is not one of github.organizations" $default) }}

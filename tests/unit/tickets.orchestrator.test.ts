@@ -1787,6 +1787,57 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it('should not take a build pull request of another organization, though a ticket saved before it had one lists its repository', async function () {
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        runs: [run],
+        repositories: ['Grey-Mother/forge', 'second-org/web'],
+      });
+      const outside: ReportedPullRequest = { ...reportedPull, repository: 'second-org/web' };
+
+      reads(ticket);
+
+      await report(ticket, run, {
+        status: 'succeeded',
+        result: { pull_requests: [reportedPull, outside] },
+      });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid code output' }),
+        expect.any(Number),
+      );
+      expect(model.upsertPullRequests).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ problem: "a pull request outside the ticket's repositories" }),
+        'A succeeded build run reported pull requests it cannot take',
+      );
+    });
+
+    it("should close, after a cancel, only the late pull requests of the ticket's own organization", async function () {
+      const run: Run = buildRun({ station: 'build', status: 'failed' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        status: 'cancelled',
+        station: 'build',
+        runs: [run],
+        repositories: ['Grey-Mother/forge', 'second-org/web'],
+      });
+      const outside: ReportedPullRequest = { ...reportedPull, repository: 'second-org/web' };
+      const closed = vi.fn<(log: object, pull: ReportedPullRequest) => Promise<void>>();
+
+      reads(ticket);
+      model.getRunOutcome.mockResolvedValue({ output: null, reason: 'cancelled' });
+      orchestrator['closeOwned'] = closed;
+
+      await report(ticket, run, {
+        status: 'succeeded',
+        result: { pull_requests: [reportedPull, outside] },
+      });
+
+      expect(closed.mock.calls.map(([, pull]) => pull)).toEqual([reportedPull]);
+    });
+
     it('should record a build run as failed when another live ticket holds its pull request', async function () {
       const run: Run = buildRun({ station: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });

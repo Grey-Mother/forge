@@ -1641,11 +1641,12 @@ export class TicketsService {
     return undefined;
   }
 
-  // NOTE: lower-cased, as GitHub compares repos
-  private repositoriesOf(ticket: Types.PipelineTicket): Set<string> {
-    const repositories: Set<string> = new Set(ticket.repositories.map((r) => r.toLowerCase()));
+  // NOTE: lower-cased, as GitHub compares repos; only its organization's, as a ticket saved before it had one may list another's
+  private repositoriesOf({ organization, repositories }: Types.PipelineTicket): Set<string> {
+    const own: string[] = repositories.filter((repo) => ownerOf(repo) === organization);
+    const names: Set<string> = new Set(own.map((repo) => repo.toLowerCase()));
 
-    return repositories;
+    return names;
   }
 
   // NOTE: optional: a missing risk is ignored and never fails the run
