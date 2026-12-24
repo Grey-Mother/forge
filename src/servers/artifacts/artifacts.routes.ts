@@ -22,7 +22,7 @@ export function artifactsRouter(artifactsModel: ArtifactsModel): Middleware {
     artifactsController.listArtifacts(ctx),
   );
 
-  router.get('/:id', validate, artifactById, (ctx: Context): Promise<void> =>
+  router.get('/:id', validate, artifactById, (ctx: Context): void =>
     artifactsController.getArtifactById(ctx),
   );
 

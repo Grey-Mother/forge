@@ -92,12 +92,17 @@ export class ArtifactsModel {
 
   // NOTE: the tickets that have the artifact in the order it was attached to them; ties are ordered by ticket id
   async listTickets(artifactId: string): Promise<ArtifactTicket[]> {
-    const { id, key, title, station, status } = tickets;
-    const on: SQL = eq(id, ticketArtifacts.ticket_id);
+    const on: SQL = eq(tickets.id, ticketArtifacts.ticket_id);
     const where: SQL = eq(ticketArtifacts.artifact_id, artifactId);
 
     const rows: ArtifactTicketRow[] = await this.db
-      .select({ id, key, title, station, status })
+      .select({
+        id: tickets.id,
+        key: tickets.key,
+        title: tickets.title,
+        station: tickets.station,
+        status: tickets.status,
+      })
       .from(ticketArtifacts)
       .innerJoin(tickets, on)
       .where(where)

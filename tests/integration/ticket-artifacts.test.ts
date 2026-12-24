@@ -1,6 +1,6 @@
+import { CreateTicketInput, ArtifactTicket, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildArtifactSummary, buildArtifactInput, buildTicketInput } from '../utils/builders';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { CreateTicketInput, ArtifactTicket, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
@@ -520,30 +520,28 @@ describe('When reading a ticket that has artifacts', function () {
 });
 
 describe('When reading an artifact that tickets have', function () {
-  it('should return the tickets in the order it was attached to them, not created', async function () {
-    const headers: Record<string, string> = {
-      [Headers.X_REQUEST_ID]: uuid(),
-      [Headers.X_USER_ID]: uuid(),
-    };
+  let artifactInput: CreateArtifactInput;
+  let secondInput: CreateTicketInput;
+  let headers: Record<string, string>;
+  let firstInput: CreateTicketInput;
+  let artifact: Artifact;
+  let second: Ticket;
+  let first: Ticket;
 
-    const { data: first }: AxiosResponse<Ticket> = await API.createTicket(
-      buildTicketInput(),
-      headers,
-    );
-
-    const { data: second }: AxiosResponse<Ticket> = await API.createTicket(
-      buildTicketInput(),
-      headers,
-    );
-
-    const { data: artifact }: AxiosResponse<Artifact> = await API.createArtifact(
-      buildArtifactInput(),
-      headers,
-    );
+  beforeEach(async function () {
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
+    firstInput = buildTicketInput();
+    secondInput = buildTicketInput();
+    artifactInput = buildArtifactInput();
+    ({ data: first } = await API.createTicket(firstInput, headers));
+    ({ data: second } = await API.createTicket(secondInput, headers));
+    ({ data: artifact } = await API.createArtifact(artifactInput, headers));
 
     await API.attachArtifact(second.id, { id: artifact.id }, headers);
     await API.attachArtifact(first.id, { id: artifact.id }, headers);
+  });
 
+  it('should return the tickets in the order it was attached to them, not created', async function () {
     const tickets: ArtifactTicket[] = [second, first].map(
       ({ id, key, title, station, status }) => ({ id, key, title, station, status }),
     );
