@@ -107,6 +107,10 @@ export class TicketsService {
 
     if (!token) throw new NotFoundError(`The ticket's creator has no ${provider} plan to use`);
 
+    const isMarked: boolean = await this.ticketsModel.markTokenGiven(runId);
+
+    if (!isMarked) throw this.notRequested(runId);
+
     logger.info({ context: ctx.context, provider }, 'Gave a run the token of its AI plan');
 
     return { provider, token };
@@ -122,7 +126,13 @@ export class TicketsService {
 
     this.checkOpen(ticket);
 
-    if (!this.isRequested(run)) throw new ForbiddenError(`Run '${runId}' is no longer requested`);
+    if (!this.isRequested(run)) throw this.notRequested(runId);
+  }
+
+  private notRequested(runId: string): ForbiddenError {
+    const error: ForbiddenError = new ForbiddenError(`Run '${runId}' is no longer requested`);
+
+    return error;
   }
 
   // NOTE: what a run reads besides its task, read when asked; every run gets every field that has data
@@ -1268,7 +1278,7 @@ export class TicketsService {
   ): Types.StationPayer {
     if (!this.isCovered(ticket.copy, station)) return { paid_by: 'gateway' };
 
-    const problem: AiProblem | undefined = this.findPlanProblem(ticket.runs, station);
+    const problem: FallbackReason | undefined = this.findPlanProblem(ticket.runs, station);
 
     if (problem) return { paid_by: 'gateway', fallback_reason: problem };
 
@@ -1288,12 +1298,18 @@ export class TicketsService {
   }
 
   // NOTE: the run after one the plan could not pay for uses LiteLLM
-  private findPlanProblem(runs: Types.Run[], station: Types.AgentStation): AiProblem | undefined {
+  private findPlanProblem(
+    runs: Types.Run[],
+    station: Types.AgentStation,
+  ): FallbackReason | undefined {
     const [latest]: Types.Run[] = runs
       .filter((run) => run.station === station)
       .toSorted((a, b) => b.attempt - a.attempt);
 
     if (!latest || this.isSucceeded(latest)) return undefined;
+
+    // NOTE: a LiteLLM run's no_token is no problem of the plan: the person may have saved a token since
+    if (this.isUnpaid(latest)) return latest.fallback_reason;
 
     const problem: AiProblem | undefined = this.toProblem(latest.fallback_reason);
 
@@ -2950,6 +2966,9 @@ export class TicketsService {
 
     if (!this.isPaidByPlan(run)) return paid;
 
+    // NOTE: an older controller or agent ignores the run code and spends on LiteLLM
+    if (reported.cost_usd && !run.token_given) return { ...paid, paid_by: 'gateway' };
+
     const { cost_usd: _cost, ...free }: Types.RunReport = reported;
 
     return free;
@@ -3150,12 +3169,13 @@ export class TicketsService {
 
   // NOTE: a field the report did not send stays undefined, which the model leaves out of the update
   private toLateFields(reported: Types.RunReport): Types.LateFields {
-    const { job_name, model, input_tokens, output_tokens }: Types.RunReport = reported;
+    const { job_name, paid_by, model, input_tokens, output_tokens }: Types.RunReport = reported;
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunReport =
       reported;
 
     const fields: Types.LateFields = {
       job_name,
+      paid_by,
       model,
       input_tokens,
       output_tokens,

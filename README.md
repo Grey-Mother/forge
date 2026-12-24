@@ -152,8 +152,8 @@ Settings. The runs of the tickets they create then use that plan instead of Lite
   answer but the agent pod's, and in no log. Removing the person deletes it.
 - **Who pays** is chosen when a run is requested and shown as its `paid_by`. It is `plan` when the
   station's model is one a Claude plan covers (`claude-*`), the ticket's creator still
-  has access and a token forge can read, and the station's last run did not just fail with the plan
-  refused or at its limit. Otherwise it is `gateway` (LiteLLM), with a `fallback_reason` when a plan
+  has access and a token forge can read, and the station's last run did not just fail because the plan
+  could not pay. Otherwise it is `gateway` (LiteLLM), with a `fallback_reason` when a plan
   could have paid: `no_token`, `refused` or `limit`. Runs requested while plans are off have neither.
 - **The run code.** The `station.requested` message of a `plan` run has a `run_code`, an HMAC of the
   run's ID. The pod sends it as `X-Run-Code` to `GET .../runs/:run_id/ai-credentials/:provider` and
@@ -163,7 +163,8 @@ Settings. The runs of the tickets they create then use that plan instead of Lite
   `refused` or `limit`. Forge requests the station again on LiteLLM, which does not count as one of its
   `max_attempts`. After `refused` or `limit` the plan shows the `problem` and `last_failed` in Settings
   until a run on it succeeds or a new token is saved. A token saved after the run started is not blamed.
-- **Cost.** A run on a plan stores its tokens but no cost, so no budget counts it.
+- **Cost.** A run on a plan stores its tokens but no cost, so no budget counts it. A run that reports a
+  cost although its pod never took the token used LiteLLM: it becomes `gateway`, and its cost counts.
 - **Turning it on.** Deploy the forge-controller and agent versions that know `run_code` first, then
   set the key: `openssl rand -hex 32` in a Secret, named in `aiCredentials.keySecret`. Forge cannot
   read tokens saved under another key: their runs use LiteLLM until each person saves theirs again.

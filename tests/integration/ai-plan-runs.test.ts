@@ -635,6 +635,17 @@ describe('Runs on an AI plan', function () {
       expect(last).toBe('failed');
     });
 
+    it('should retry on LiteLLM a run that got no token, also when forge can still read one', async function () {
+      await report(run, { status: 'failed', fallback_reason: 'no_token' });
+
+      const { runs }: Ticket = await readTicket();
+
+      expect(latestOf(ticket)).not.toHaveProperty('run_code');
+      expect(runs[1]).toEqual(
+        requestedRun({ attempt: 2, paid_by: 'gateway', fallback_reason: 'no_token' }),
+      );
+    });
+
     it('should not blame the plan for a token its pod did not find', async function () {
       const before: AiCredential = await readPlan();
 
@@ -720,6 +731,8 @@ describe('Runs on an AI plan', function () {
     it("should not count the cost a plan's run reports", async function () {
       signIn.BUDGET_MONTHLY_USD = 0;
 
+      await askToken(run);
+
       const before: number = await readSpend();
       const reported: RunResource = await report(run, {
         status: 'succeeded',
@@ -734,6 +747,21 @@ describe('Runs on an AI plan', function () {
       );
 
       expect({ after, cost_usd }).toEqual({ after: before, cost_usd: 0 });
+    });
+
+    it('should count the cost of a run whose pod never took the token, as LiteLLM paid', async function () {
+      signIn.BUDGET_MONTHLY_USD = 0;
+
+      const before: number = await readSpend();
+      const reported: RunResource = await report(run, { status: 'succeeded', usage: { cost: 7 } });
+      const after: number = await readSpend();
+      const { cost_usd }: Ticket = await readTicket();
+
+      expect(reported).toEqual(
+        endedRun(run, { paid_by: 'gateway', usage: { cost: 7 }, cost_usd: 7 }),
+      );
+
+      expect({ spent: after - before, cost_usd }).toEqual({ spent: 7, cost_usd: 7 });
     });
 
     it('should retry on the plan a run that failed for another reason', async function () {
@@ -768,12 +796,29 @@ describe('Runs on an AI plan', function () {
     });
 
     it("should not store the cost of a plan's report that comes after a cancel", async function () {
+      await askToken(run);
       await updateTicket(ticket, { status: 'cancelled' }, person);
 
       const late: RunResource = await report(run, { status: 'succeeded', usage: { cost: 4 } });
 
       expect(late).toEqual(
         endedRun(run, { status: 'failed', error: 'cancelled', paid_by: 'plan' }),
+      );
+    });
+
+    it('should store the cost of a late report whose pod never took the token', async function () {
+      await updateTicket(ticket, { status: 'cancelled' }, person);
+
+      const late: RunResource = await report(run, { status: 'succeeded', usage: { cost: 4 } });
+
+      expect(late).toEqual(
+        endedRun(run, {
+          status: 'failed',
+          error: 'cancelled',
+          paid_by: 'gateway',
+          usage: { cost: 4 },
+          cost_usd: 4,
+        }),
       );
     });
   });

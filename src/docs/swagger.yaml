@@ -3312,8 +3312,8 @@ components:
         fallback_reason:
           description: >-
             Why the plan could not pay for a run on it, a FallbackReason, read only from a report that ends
-            the run. An AiProblem shows as the `problem` of the plan, and the next run of the station uses the
-            gateway. Any other value is skipped, so a run's work is never refused over it.
+            the run. The next run of the station uses the gateway, and an AiProblem shows as the `problem` of the
+            plan. Any other value is skipped, so a run's work is never refused over it.
           example: limit
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
@@ -4048,8 +4048,8 @@ components:
       enum: [plan, gateway]
       description: >-
         What pays for the run: `plan`, the AI plan of the person who created the ticket, or `gateway`,
-        LiteLLM. Set when the run is requested. A run on a plan has no cost. Left out of a run requested
-        while AI plans were off.
+        LiteLLM. Set when the run is requested. A run on a plan has no cost: one that reports a cost although
+        its pod never took the token becomes `gateway`. Left out of a run requested while AI plans were off.
       example: plan
 
     FallbackReason:

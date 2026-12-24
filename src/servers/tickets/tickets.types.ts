@@ -268,7 +268,7 @@ export interface UpdatedTicket {
 }
 
 // NOTE: what an ignored report can still fill in on its run (TicketsModel.fillRun)
-export type LateFields = Pick<RunReport, 'job_name'> & RunUsage;
+export type LateFields = Pick<RunReport, 'job_name' | 'paid_by'> & RunUsage;
 
 // NOTE: a stored run with its output and reason, as toResource reads them
 export interface StoredRun {
@@ -359,6 +359,8 @@ export interface RunReport extends RunUsage {
   reason?: string;
   // NOTE: why the AI plan could not pay for the run
   fallback_reason?: FallbackReason;
+  // NOTE: set by forge when LiteLLM paid for a run meant for the plan
+  paid_by?: Payer;
   job_name?: string;
   // NOTE: forge's clock: started on the report that starts the run, finished on the one that ends it
   started?: number;
@@ -484,6 +486,7 @@ export interface Run extends RunSummary {
   usage?: RunUsageRecord;
   started?: number;
   finished?: number;
+  token_given?: number;
   created: number;
   modified: number;
 }

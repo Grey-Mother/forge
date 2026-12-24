@@ -27,6 +27,7 @@ import { Pipeline } from '../pipeline/pipeline.types';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
+import { QueryResult } from 'pg';
 
 // NOTE: the one status that makes a gate the ticket's open one, in SQL and in code alike
 const OPEN: GateRow['status'] = 'open';
@@ -245,6 +246,19 @@ export class TicketsModel {
       .where(where);
 
     return sealed;
+  }
+
+  // NOTE: false once the run is no longer requested; a pod that asks again keeps the first time
+  async markTokenGiven(runId: string): Promise<boolean> {
+    const where: SQL | undefined = and(eq(runs.id, runId), eq(runs.status, 'requested'));
+    const { rowCount }: QueryResult = await this.db
+      .update(runs)
+      .set({ token_given: this.keepFirst(runs.token_given, Date.now()) })
+      .where(where);
+
+    const isMarked: boolean = Boolean(rowCount);
+
+    return isMarked;
   }
 
   // NOTE: null clears it; a token saved after the run began to use one is neither blamed nor cleared
@@ -590,7 +604,7 @@ export class TicketsModel {
 
   // NOTE: an ignored report fills only empty fields and never the times, so its cost's month stays
   async fillRun(runId: string, fields: Types.LateFields): Promise<Types.Run> {
-    const { job_name, model, input_tokens, output_tokens }: Types.LateFields = fields;
+    const { job_name, paid_by, model, input_tokens, output_tokens }: Types.LateFields = fields;
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.LateFields =
       fields;
     const values: PgUpdateSetSource<typeof runs> = {
@@ -602,6 +616,7 @@ export class TicketsModel {
       cache_read_tokens: this.keepFirst(runs.cache_read_tokens, cache_read_tokens),
       cache_write_tokens: this.keepFirst(runs.cache_write_tokens, cache_write_tokens),
       cost_usd: this.keepFirst(runs.cost_usd, cost_usd),
+      ...(paid_by && { paid_by }),
     };
 
     const [row]: Types.RunColumns[] = await this.db
@@ -983,7 +998,7 @@ export class TicketsModel {
   }
 
   private toRun(row: Types.RunColumns): Types.Run {
-    const { job_name, started, finished, created, modified }: Types.RunColumns = row;
+    const { job_name, started, finished, token_given, created, modified }: Types.RunColumns = row;
     const summary: Types.RunSummary = this.toRunSummary(row);
     const usage: Types.RunUsageRecord = this.toUsage(row);
     const usageFields: string[] = Object.keys(usage);
@@ -994,6 +1009,7 @@ export class TicketsModel {
       ...(hasUsage && { usage }),
       ...(started !== null && { started }),
       ...(finished !== null && { finished }),
+      ...(token_given !== null && { token_given }),
       created,
       modified,
     };
