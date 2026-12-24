@@ -55,7 +55,9 @@ export class AiCredentialsService {
       );
 
     const sealed: SealedToken = this.seal(userId, provider, token);
-    const saved: AiCredential = await this.aiCredentialsModel.save(sealed);
+    const saved: AiCredential | undefined = await this.aiCredentialsModel.save(sealed);
+
+    if (!saved) throw new ForbiddenError('You no longer have access to forge');
 
     logger.info({ context: ctx.context, provider }, 'Saved the token of an AI plan');
 

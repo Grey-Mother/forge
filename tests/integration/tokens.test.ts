@@ -242,4 +242,25 @@ describe('Personal tokens', function () {
     expect(answerOf(removed)).toEqual(invalid);
     expect(answerOf(back)).toEqual(invalid);
   });
+
+  it('should not save a token for a person whose removal commits meanwhile', async function () {
+    const { user, headers }: SignedIn = await forge.signInWith('member');
+    const commit: () => Promise<void> = await DB.startRemoval(user.id);
+    const saving: Promise<AxiosResponse> = forge.client.post(
+      'v1/users/me/tokens',
+      { name: 'my laptop' },
+      { headers },
+    );
+
+    // NOTE: long enough for the save to reach the lock
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await commit();
+
+    const saved: AxiosResponse = await saving;
+
+    expect(answerOf(saved)).toEqual({
+      status: HttpStatusCodes.FORBIDDEN,
+      body: { description: 'You no longer have access to forge' },
+    });
+  });
 });

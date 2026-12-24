@@ -152,6 +152,21 @@ class DB {
     return unlock;
   }
 
+  // NOTE: a removal that has not committed yet, which no API call can time; answers what commits it
+  async startRemoval(userId: string): Promise<() => Promise<void>> {
+    const client: PoolClient = await this.pool.connect();
+
+    await client.query('BEGIN');
+    await client.query("UPDATE users SET status = 'disabled' WHERE id = $1", [userId]);
+
+    const commit: () => Promise<void> = async (): Promise<void> => {
+      await client.query('COMMIT');
+      client.release();
+    };
+
+    return commit;
+  }
+
   // NOTE: a session lasts a day and no API shortens it
   async expireSessions(userId: string): Promise<void> {
     const expires: number = Date.now() - 1;

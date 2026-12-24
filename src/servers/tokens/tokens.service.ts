@@ -27,7 +27,10 @@ export class TokensService {
     if (input.access === 'approve' && !can(person, 'gates:decide'))
       throw new ForbiddenError(`Your role, ${person.role}, cannot approve, so its tokens cannot`);
 
-    const created: CreatedToken = await this.tokensModel.create(person.id, input);
+    const created: CreatedToken | undefined = await this.tokensModel.create(person.id, input);
+
+    if (!created) throw new ForbiddenError('You no longer have access to forge');
+
     const { id: token_id, access }: CreatedToken = created;
 
     logger.info({ context: ctx.context, token_id, access }, 'Created a personal token');

@@ -348,4 +348,32 @@ describe('AI plans', function () {
     expect(removed).not.toHaveProperty('ai_credentials');
     expect(listed).toEqual(listOf([]));
   });
+
+  it('should keep the plan and the session of a person set to the status they have', async function () {
+    const { user, headers }: SignedIn = await forge.signInWith('member');
+    const { data: plan }: AxiosResponse<AiCredential> = await forge.saveAiPlan(headers);
+
+    await forge.updateUser(user.id, { status: 'active' });
+
+    const listed: Answer = await list(headers);
+
+    expect(listed).toEqual(listOf([plan]));
+  });
+
+  it('should not save a plan for a person whose removal commits meanwhile', async function () {
+    const { user, headers }: SignedIn = await forge.signInWith('member');
+    const commit: () => Promise<void> = await DB.startRemoval(user.id);
+    const saving: Promise<AxiosResponse> = forge.saveAiPlan(headers);
+
+    // NOTE: long enough for the save to reach the lock
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await commit();
+
+    const saved: AxiosResponse = await saving;
+
+    expect(answerOf(saved)).toEqual({
+      status: HttpStatusCodes.FORBIDDEN,
+      body: { description: 'You no longer have access to forge' },
+    });
+  });
 });
