@@ -2,10 +2,10 @@ import { closeClients, register, Client } from './helpers/graceful-shutdown';
 import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
-import { GitHubClient } from './integrations/github/github.client';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { BudgetService } from './servers/budget/budget.service';
 import { TokensService } from './servers/tokens/tokens.service';
+import { GitHubApps } from './integrations/github/github.apps';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { OidcClient } from './integrations/oidc/oidc.client';
 import { Pipeline } from './servers/pipeline/pipeline.types';
@@ -32,6 +32,7 @@ interface Wired {
   usersModel: UsersModel;
   authService: AuthService;
   tokensService: TokensService;
+  github: GitHubApps;
 }
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
@@ -44,7 +45,10 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 
   const wired: Wired = wire(pg, producer, pipeline);
   const { ticketsModel, artifactsModel, ticketsService, budgetService }: Wired = wired;
-  const { usersModel, authService, tokensService }: Wired = wired;
+  const { usersModel, authService, tokensService, github }: Wired = wired;
+
+  await fillOrganization(ticketsModel, github);
+
   const app: Koa = await createApplication(
     ticketsModel,
     ticketsService,
@@ -54,6 +58,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     usersModel,
     authService,
     tokensService,
+    github,
   );
 
   const server: Server = serve(app.callback());
@@ -76,7 +81,8 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
 function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired {
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
-  const github: GitHubClient = new GitHubClient();
+  // NOTE: read here, so an organization's missing or unreadable App stops forge at its start
+  const github: GitHubApps = GitHubApps.load();
   const budgetModel: BudgetModel = new BudgetModel(pg);
   const budgetService: BudgetService = new BudgetService(budgetModel);
   const ticketsService: TicketsService = new TicketsService(
@@ -103,9 +109,19 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     usersModel,
     authService,
     tokensService,
+    github,
   };
 
   return wired;
+}
+
+// NOTE: at every start, as a pod of the version before can still save a ticket without one during a rollout
+async function fillOrganization(ticketsModel: TicketsModel, github: GitHubApps): Promise<void> {
+  const organization: string = github.defaultOrganization;
+  const filled: number = await ticketsModel.fillOrganization(organization);
+
+  if (filled)
+    logger.info({ organization, filled }, 'Gave tickets without an organization the default one');
 }
 
 function serve(callback: Callback): Server {

@@ -33,7 +33,7 @@ import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { GitHubClient } from '../../src/integrations/github/github.client';
+import { buildGitHubApps, ORGANIZATION } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -160,7 +160,7 @@ describe('TicketsOrchestrator', function () {
       ticketsModel,
       {} as ArtifactsModel,
       {} as KafkaProducer,
-      {} as GitHubClient,
+      buildGitHubApps(),
       loaded,
       budget as unknown as BudgetService,
     );
@@ -227,7 +227,11 @@ describe('TicketsOrchestrator', function () {
       const ticket: Ticket = await orchestrator.create(requestFor(), input);
 
       expect(ticket).toEqual(started);
-      expect(model.create).toHaveBeenCalledWith(input, userId, loaded);
+      expect(model.create).toHaveBeenCalledWith(
+        { ...input, organization: ORGANIZATION },
+        userId,
+        loaded,
+      );
       expect(model.createRun).toHaveBeenCalledWith(saved.id, saved.key, 'plan', 1);
       expect(model.updateState).toHaveBeenCalledWith(
         saved.id,
@@ -243,7 +247,49 @@ describe('TicketsOrchestrator', function () {
         agent_type: 'plan',
         attempt: 1,
         repositories: started.repositories,
+        organization: started.organization,
       });
+    });
+
+    it('should save the ticket under the organization it names, in lower case', async function () {
+      model.create.mockResolvedValue(buildPipelineTicket({ status: 'ready', station: 'intake' }));
+
+      await orchestrator.create(requestFor(), { ...input, organization: 'Grey-Mother' });
+
+      expect(model.create).toHaveBeenCalledExactlyOnceWith(
+        { ...input, organization: ORGANIZATION },
+        userId,
+        loaded,
+      );
+    });
+
+    it('should refuse with 400 an organization forge has no GitHub App for, and save nothing', async function () {
+      const creating: Promise<Ticket> = orchestrator.create(requestFor(), {
+        ...input,
+        repositories: [],
+        organization: 'acme',
+      });
+
+      await expect(creating).rejects.toEqual(
+        new BadRequestError("'acme' is not an organization forge is connected to: grey-mother"),
+      );
+
+      expect(model.create).not.toHaveBeenCalled();
+    });
+
+    it("should refuse with 400 a repository of another organization than the ticket's, and save nothing", async function () {
+      const creating: Promise<Ticket> = orchestrator.create(requestFor(), {
+        ...input,
+        repositories: ['Grey-Mother/forge', 'acme/billing', 'Acme/web'],
+      });
+
+      await expect(creating).rejects.toEqual(
+        new BadRequestError(
+          "The ticket belongs to the organization 'grey-mother', so it cannot take a repository of another: acme/billing, Acme/web",
+        ),
+      );
+
+      expect(model.create).not.toHaveBeenCalled();
     });
 
     it('should save the ticket as anonymous when the request names no user', async function () {
@@ -253,7 +299,11 @@ describe('TicketsOrchestrator', function () {
 
       await orchestrator.create(ctx, input);
 
-      expect(model.create).toHaveBeenCalledExactlyOnceWith(input, 'anonymous', loaded);
+      expect(model.create).toHaveBeenCalledExactlyOnceWith(
+        { ...input, organization: ORGANIZATION },
+        'anonymous',
+        loaded,
+      );
     });
 
     it.each([
@@ -353,7 +403,11 @@ describe('TicketsOrchestrator', function () {
         artifacts: [],
         cost_usd: 0,
       });
-      expect(model.create).toHaveBeenCalledExactlyOnceWith(input, userId, loaded);
+      expect(model.create).toHaveBeenCalledExactlyOnceWith(
+        { ...input, organization: ORGANIZATION },
+        userId,
+        loaded,
+      );
       expect(model.createRun).not.toHaveBeenCalled();
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
@@ -448,6 +502,30 @@ describe('TicketsOrchestrator', function () {
       expect(model.getByIdForUpdate).toHaveBeenCalledExactlyOnceWith(ticket.id, false);
       expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
       expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it("should refuse with 400 a repository of another organization than the ticket's, and save nothing", async function () {
+      const ticket: PipelineTicket = locks();
+      const updating: Promise<Ticket> = update(ticket, {
+        repositories: ['grey-mother/agent', 'acme/billing'],
+      });
+
+      await expect(updating).rejects.toEqual(
+        new BadRequestError(
+          "The ticket belongs to the organization 'grey-mother', so it cannot take a repository of another: acme/billing",
+        ),
+      );
+
+      expect(model.update).not.toHaveBeenCalled();
+    });
+
+    it("should take repositories of the ticket's organization in any letters", async function () {
+      const ticket: PipelineTicket = locks();
+      const input: UpdateTicketInput = { repositories: ['GREY-MOTHER/agent'] };
+
+      await update(ticket, input);
+
+      expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
     });
 
     const kept: RiskChange[] = [
@@ -1709,6 +1787,57 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it('should not take a build pull request of another organization, though a ticket saved before it had one lists its repository', async function () {
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        station: 'build',
+        runs: [run],
+        repositories: ['Grey-Mother/forge', 'second-org/web'],
+      });
+      const outside: ReportedPullRequest = { ...reportedPull, repository: 'second-org/web' };
+
+      reads(ticket);
+
+      await report(ticket, run, {
+        status: 'succeeded',
+        result: { pull_requests: [reportedPull, outside] },
+      });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid code output' }),
+        expect.any(Number),
+      );
+      expect(model.upsertPullRequests).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ problem: "a pull request outside the ticket's repositories" }),
+        'A succeeded build run reported pull requests it cannot take',
+      );
+    });
+
+    it("should close, after a cancel, only the late pull requests of the ticket's own organization", async function () {
+      const run: Run = buildRun({ station: 'build', status: 'failed' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        status: 'cancelled',
+        station: 'build',
+        runs: [run],
+        repositories: ['Grey-Mother/forge', 'second-org/web'],
+      });
+      const outside: ReportedPullRequest = { ...reportedPull, repository: 'second-org/web' };
+      const closed = vi.fn<(log: object, pull: ReportedPullRequest) => Promise<void>>();
+
+      reads(ticket);
+      model.getRunOutcome.mockResolvedValue({ output: null, reason: 'cancelled' });
+      orchestrator['closeOwned'] = closed;
+
+      await report(ticket, run, {
+        status: 'succeeded',
+        result: { pull_requests: [reportedPull, outside] },
+      });
+
+      expect(closed.mock.calls.map(([, pull]) => pull)).toEqual([reportedPull]);
+    });
+
     it('should record a build run as failed when another live ticket holds its pull request', async function () {
       const run: Run = buildRun({ station: 'build', status: 'running' });
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', runs: [run] });
@@ -2399,6 +2528,28 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateRepositories).toHaveBeenCalledExactlyOnceWith(ticket.id, repositories);
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
       expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should fail a succeeded plan run that names a repository of another organization than the ticket's, and keep the ticket's own", async function () {
+      const run: Run = buildRun({ station: 'plan', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
+      const outside: string[] = ['Grey-Mother/forge', 'acme/billing'];
+
+      reads(ticket);
+
+      await report(ticket, run, { result: { repositories: outside }, status: 'succeeded' });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid plan output' }),
+        expect.any(Number),
+      );
+      expect(model.updateRepositories).not.toHaveBeenCalled();
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ organization: 'grey-mother', outside: ['acme/billing'] }),
+        "A succeeded plan run named repositories outside the ticket's organization",
+      );
     });
 
     it.each([

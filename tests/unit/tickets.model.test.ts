@@ -1,3 +1,4 @@
+import { TicketColumns, TicketFields } from '../../src/servers/tickets/tickets.types';
 import { RunColumns, RunSummary, Run } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
@@ -8,7 +9,56 @@ import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 
 // NOTE: env.ts hard-exits when a var is missing (no .env in CI)
-vi.mock('../../src/helpers/env', () => ({ env: { TICKET_KEY_PREFIX: 'GM' } }));
+vi.mock('../../src/helpers/env', () => ({
+  env: { TICKET_KEY_PREFIX: 'GM', GITHUB_ORG: 'Grey-Mother' },
+}));
+
+describe('When the model maps a row to a ticket', function () {
+  const model: TicketsModel = new TicketsModel({} as Postgres);
+
+  function toFields(organization: string | null): TicketFields {
+    const now: number = Date.now();
+    const row: TicketColumns = {
+      id: randomUUID(),
+      key: 'GM-123',
+      title: 'Remove the legacy checkout flag',
+      description: 'The flag has been fully rolled out since March.',
+      type: 'chore',
+      status: 'ready',
+      origin: 'api',
+      risk_level: null,
+      risk_reason: null,
+      organization,
+      repositories: [],
+      tags: [],
+      priority: null,
+      dod: [],
+      project_id: null,
+      pipeline_id: randomUUID(),
+      user_id: 'maya@example.com',
+      station: 'intake',
+      auto_approve: false,
+      rank: -now,
+      cost_cap_usd: null,
+      created: now,
+      modified: now,
+      pipeline_config: 'a'.repeat(64),
+      pipeline_version: 1,
+    };
+
+    const fields: TicketFields = model['toFields']({ ticket: row, gate: null });
+
+    return fields;
+  }
+
+  it('should answer the organization the row holds', function () {
+    expect(toFields('second-org').organization).toBe('second-org');
+  });
+
+  it('should answer GITHUB_ORG, in lower case, for a row an older pod saved without one', function () {
+    expect(toFields(null).organization).toBe('grey-mother');
+  });
+});
 
 describe('When the model maps a run to its summary', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);

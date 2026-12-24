@@ -10,6 +10,8 @@ const server = { on: vi.fn(), listen: vi.fn() };
 const orchestrator = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
 const pipelineService = { load: vi.fn() };
 const budgetService = { getBudget: vi.fn(), isHeld: vi.fn() };
+const github = { defaultOrganization: 'grey-mother' };
+const ticketsModel = { fillOrganization: vi.fn() };
 
 // function, not an arrow: index.ts calls it with `new`.
 vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
@@ -19,14 +21,20 @@ vi.mock('../../src/integrations/kafka/kafka.producer', () => ({
 }));
 vi.mock('../../src/integrations/postgres', () => ({ Pg }));
 vi.mock('../../src/servers/artifacts/artifacts.model', () => ({ ArtifactsModel: vi.fn() }));
-vi.mock('../../src/servers/tickets/tickets.model', () => ({ TicketsModel: vi.fn() }));
+vi.mock('../../src/servers/tickets/tickets.model', () => ({
+  TicketsModel: vi.fn(function () {
+    return ticketsModel;
+  }),
+}));
 vi.mock('../../src/servers/budget/budget.model', () => ({ BudgetModel: vi.fn() }));
 vi.mock('../../src/servers/budget/budget.service', () => ({
   BudgetService: vi.fn(function () {
     return budgetService;
   }),
 }));
-vi.mock('../../src/integrations/github/github.client', () => ({ GitHubClient: vi.fn() }));
+vi.mock('../../src/integrations/github/github.apps', () => ({
+  GitHubApps: { load: vi.fn(() => github) },
+}));
 vi.mock('../../src/servers/tickets/tickets.service', () => ({
   TicketsService: vi.fn(function () {
     return orchestrator;
@@ -61,6 +69,8 @@ async function boot(): Promise<void> {
 describe('When booting the server', function () {
   beforeEach(function () {
     vi.clearAllMocks();
+
+    ticketsModel.fillOrganization.mockResolvedValue(0);
   });
 
   it('should register the producer and the sweep for shutdown once it is connected', async function () {
@@ -80,11 +90,26 @@ describe('When booting the server', function () {
       expect.anything(),
       expect.anything(),
       expect.anything(),
+      github,
     );
     expect(register).toHaveBeenCalledWith(
       expect.objectContaining({ clients: [Pg, producer, orchestrator] }),
     );
     expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('should give the tickets without an organization the default one, before it serves', async function () {
+    ticketsModel.fillOrganization.mockResolvedValue(3);
+
+    await boot();
+
+    await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
+
+    expect(ticketsModel.fillOrganization).toHaveBeenCalledExactlyOnceWith('grey-mother');
+    expect(logger.info).toHaveBeenCalledWith(
+      { organization: 'grey-mother', filled: 3 },
+      'Gave tickets without an organization the default one',
+    );
   });
 
   it('should close the clients and exit with code 1 when the producer cannot connect', async function () {

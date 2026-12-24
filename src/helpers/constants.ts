@@ -71,6 +71,8 @@ export const Common = {
   NUL: '\u0000',
   // NOTE: the longest delay setTimeout and setInterval keep
   MAX_TIMER_DELAY: 2_147_483_647,
+  // NOTE: the code of the error a read of a missing file throws
+  ENOENT: 'ENOENT',
 };
 
 // NOTE: pino's levels; pino throws at startup on any other LOG_LEVEL
@@ -313,6 +315,7 @@ export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
   INVALID_CODE_OUTPUT: 'invalid code output',
+  INVALID_PLAN_OUTPUT: 'invalid plan output',
   CANCELLED: 'cancelled',
 } as const;
 
@@ -520,6 +523,18 @@ export const GitHub = {
   HOOK_ACTION: 'closed',
   // NOTE: webhook_deliveries.provider of GitHub's deliveries
   PROVIDER: 'github',
+  // NOTE: an organization's login: letters, digits and dashes, as GitHub gives them and a Kubernetes name takes them
+  LOGIN: /^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/,
+  // NOTE: the files of an organization's folder under GITHUB_APPS_DIR, the keys of its github-app Secret
+  APP_FILES: {
+    APP_ID: 'app-id',
+    ORG: 'org',
+    PRIVATE_KEY: 'private-key.pem',
+    WEBHOOK_SECRET: 'webhook-secret',
+  },
+  FILE_ENCODING: 'utf8',
+  // NOTE: joins the organizations forge is connected to, in what it tells a person
+  ORGANIZATION_SEPARATOR: ', ',
   // NOTE: decided_by of a code_review a GitHub merge closed: this prefix and login, or PROVIDER
   DECIDED_BY_PREFIX: 'github:',
   MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {

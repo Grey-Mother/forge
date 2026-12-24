@@ -148,6 +148,22 @@ jobs:
             fi
           done
           exit $missing
+      # Forge writes the default organization on every ticket that has none, so a list's order must not pick it.
+      - name: Takes several GitHub organizations only with a default one
+        run: |
+          render() {
+            helm template forge chart/forge -f chart/forge/ci/ci-values.yaml "$@"
+          }
+          if ! render --set 'github.organizations={acme-labs,acme}' 2>&1 > /dev/null | grep -q 'github.defaultOrganization is required'; then
+            echo "::error::Several organizations without github.defaultOrganization must fail the install, and say why."
+            exit 1
+          fi
+          if ! render --set 'global.github.organizations={acme-labs,acme}' 2>&1 > /dev/null | grep -q 'github.defaultOrganization is required'; then
+            echo "::error::The same must hold for global.github.organizations."
+            exit 1
+          fi
+          render --set 'github.organizations={acme-labs,acme}' --set github.defaultOrganization=acme | grep -q '{ name: GITHUB_ORG, value: "acme" }'
+          render --set 'github.organizations={acme}' | grep -q '{ name: GITHUB_ORG, value: "acme" }'
       - name: Exposes only the GitHub hook, and only when enabled
         run: |
           helm template forge chart/forge -f chart/forge/ci/ci-values.yaml > rendered.yaml

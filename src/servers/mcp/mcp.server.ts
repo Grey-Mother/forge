@@ -56,6 +56,7 @@ export function createMcpServer(caller: Caller, skills: SkillCatalog): McpServer
   registerCard(server);
   registerDrawings(server, forge);
   registerReads(server, forge);
+  registerOrganizations(server, forge);
   registerRuns(server, forge);
   registerPlan(server, forge);
   registerArtifacts(server, forge);
@@ -101,6 +102,19 @@ function registerReads(server: McpServer, forge: ForgeClient): void {
 
         return found;
       }),
+  );
+}
+
+function registerOrganizations(server: McpServer, forge: ForgeClient): void {
+  server.registerTool(
+    'list_organizations',
+    {
+      description:
+        'List the GitHub organizations forge works with, and which is the default. A ticket belongs to one of them, set when it is created and never changed: look here before create_ticket.',
+      inputSchema: Inputs.noInput,
+      annotations: READS,
+    },
+    () => answer(forge, () => forge.request('GET', '/v1/organizations')),
   );
 }
 
@@ -343,7 +357,7 @@ function registerWrites(server: McpServer, forge: ForgeClient): void {
     'create_ticket',
     {
       description:
-        'Save a new ticket to the backlog. No agent works on it until it is started, with start_ticket or in the UI.',
+        'Save a new ticket to the backlog. No agent works on it until it is started, with start_ticket or in the UI. Its GitHub organization cannot be changed later: see list_organizations.',
       inputSchema: Inputs.createTicketInput,
       annotations: WRITES,
     },
