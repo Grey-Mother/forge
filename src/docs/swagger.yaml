@@ -47,6 +47,11 @@ info:
     With `AUTH_DISABLED=true`, for local development only, there is no sign-in: every request acts
     as an admin, named by `X-User-Id`, or `anonymous` without it.
 
+    Forge works with one GitHub organization or several, each with its own GitHub App
+    (`GET /v1/organizations`). A ticket belongs to exactly one, set when it is created and never
+    changed: every repository of the ticket is that organization's, and its agents get only that
+    organization's App.
+
     A field with no value is left out of a response, never sent as `null`.
 servers:
   - url: http://localhost:3000
@@ -132,6 +137,12 @@ paths:
             format: uuid
           example: 7f0c1c1e-2a55-4f0b-9a35-1d2f6f0f4a10
         - in: query
+          name: organization
+          description: Only tickets of this GitHub organization, by its login in either case
+          schema:
+            $ref: '#/components/schemas/OrganizationLogin'
+          example: grey-mother
+        - in: query
           name: sort
           description: >-
             Order by `created` or `modified`, where a leading `-` means newest first, or by `rank`,
@@ -165,6 +176,7 @@ paths:
                     risk:
                       level: R1
                       reason: Copy change only
+                    organization: grey-mother
                     repositories: [Grey-Mother/forge]
                     tags: [cleanup]
                     priority: medium
@@ -201,6 +213,8 @@ paths:
         nothing published, until `PATCH /v1/tickets/{id}` with `status` in_progress starts it. A
         `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH. A `risk`
         whose tickets open no gate needs an approver, else 403; so does leaving it out, when R3 opens none.
+        An `organization` forge has no GitHub App for is 400, and so is a repository of another
+        organization than the ticket's.
       tags:
         - Tickets
       parameters:
@@ -638,6 +652,29 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /v1/organizations:
+    get:
+      operationId: listOrganizations
+      summary: List the GitHub organizations
+      description: >-
+        The GitHub organizations Forge has a GitHub App for, ordered by login. A ticket belongs to
+        one of them. Read only: they change through Forge's settings and a rollout. Nothing of an
+        App's own settings is answered.
+      tags:
+        - Organizations
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrganizationList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /v1/budget:
     get:
       operationId: getBudget
@@ -754,9 +791,12 @@ paths:
         (`closed` with `merged` true) changes anything; every other event answers 200 and is
         ignored. The body must be `application/json` (else 415), at most 10 MB; a larger one is 413.
 
-        `X-Hub-Signature-256` is checked first, against `GITHUB_WEBHOOK_SECRET`: a missing, wrong or
-        malformed signature is 401, and so is every request while the secret is not set. Then the
-        body is validated. `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id.
+        `X-Hub-Signature-256` is checked first, against the webhook secret of every GitHub App
+        Forge has: a missing or malformed signature, or one no secret made, is 401, and so is every
+        request while no App has a secret. Then the body is validated. `X-Request-Id` is not needed:
+        `X-GitHub-Delivery` is the request id. A delivery counts only for the organizations of the
+        App whose secret signed it: a pull request of another organization answers 200 and is
+        ignored.
 
         A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
         request of no run, or of a done or cancelled ticket, is ignored. Once every pull request of the
@@ -878,7 +918,9 @@ paths:
     get:
       operationId: getArtifactById
       summary: Get an artifact by ID
-      description: The artifact with its `content`.
+      description: >-
+        The artifact with its `content` and the `tickets` that have it, in the order it was attached
+        to them; an empty list when none has it.
       tags:
         - Artifacts
       parameters:
@@ -887,7 +929,7 @@ paths:
         - $ref: '#/components/parameters/ArtifactId'
       responses:
         '200':
-          $ref: '#/components/responses/Artifact'
+          $ref: '#/components/responses/ArtifactWithTickets'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1673,6 +1715,7 @@ components:
                   ticket:
                     id: 5d1c7a2e-3f4b-4e8a-9c6d-2b7e1f0a8c93
                     key: GM-042
+                    organization: grey-mother
                     type: chore
                     tags: [cleanup]
                     repositories: []
@@ -1730,6 +1773,7 @@ components:
                   ticket:
                     id: 5d1c7a2e-3f4b-4e8a-9c6d-2b7e1f0a8c93
                     key: GM-042
+                    organization: grey-mother
                     type: chore
                     priority: medium
                     risk:
@@ -1951,6 +1995,13 @@ components:
           schema:
             $ref: '#/components/schemas/Artifact'
 
+    ArtifactWithTickets:
+      description: Retrieved artifact, with the tickets that have it
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ArtifactWithTickets'
+
     CreatedArtifact:
       description: Created artifact
       content:
@@ -2011,6 +2062,21 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    OrganizationList:
+      description: The GitHub organizations Forge has a GitHub App for
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OrganizationList'
+          example:
+            data:
+              - login: grey-mother
+                name: Grey-Mother
+                default: true
+              - login: grey-mother-labs
+                name: grey-mother-labs
+                default: false
 
     Budget:
       description: The month's spend and the limits that are set
@@ -2148,10 +2214,18 @@ components:
           $ref: '#/components/schemas/TicketOrigin'
         risk:
           $ref: '#/components/schemas/RiskInput'
+        organization:
+          allOf:
+            - $ref: '#/components/schemas/OrganizationLogin'
+          description: >-
+            The GitHub organization the ticket belongs to, by its login in either case: one of
+            `GET /v1/organizations`. Left out, the ticket gets the default one. It cannot be changed
+            later.
         repositories:
           type: array
           description: >-
-            Optional. A succeeded plan run puts those its plan changes in their place.
+            Optional, and only of the ticket's organization. A succeeded plan run puts those its
+            plan changes in their place.
           items:
             type: string
             description: owner/name on GitHub; a name of . or .. is refused
@@ -2307,6 +2381,7 @@ components:
         - type
         - status
         - origin
+        - organization
         - repositories
         - tags
         - dod
@@ -2350,11 +2425,18 @@ components:
           description: >-
             Absent until assessed, which counts as R3. An agent run may raise it, never lower it; a
             person lowers it with a reason (`PATCH /v1/tickets/{id}`).
+        organization:
+          type: string
+          description: >-
+            The GitHub organization the ticket belongs to: its login in lower case. Set when the
+            ticket is created and never changed. It owns every repository of the ticket, and its
+            GitHub App is the one the ticket's agents and merges use.
+          example: grey-mother
         repositories:
           type: array
           description: >-
-            The repositories the build run may open pull requests in. A succeeded plan run that
-            names any to change replaces them.
+            The repositories the build run may open pull requests in, all of the ticket's
+            organization. A succeeded plan run that names any to change replaces them.
           items:
             type: string
           example: [Grey-Mother/forge]
@@ -2666,6 +2748,81 @@ components:
           example: '2026-12-08T10:15:00.000Z'
       additionalProperties: false
 
+    ArtifactWithTickets:
+      type: object
+      description: What a run made or uses, such as a plan, a design, a data set or a link, with its content and the tickets that have it
+      required:
+        - id
+        - type
+        - name
+        - content
+        - user_id
+        - created
+        - modified
+        - tickets
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        content:
+          type: string
+          minLength: 1
+          maxLength: 1048576
+          description: The whole artifact, e.g. a plan's Markdown; a `link`'s content is its link. At most 1 MB.
+          example: "# Plan\n\nRemove the checkout flag."
+        user_id:
+          type: string
+          description: The user who created the artifact
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        tickets:
+          type: array
+          description: The tickets that have the artifact, in the order it was attached to them
+          items:
+            $ref: '#/components/schemas/ArtifactTicket'
+      additionalProperties: false
+
+    ArtifactTicket:
+      type: object
+      description: A ticket that has the artifact
+      required:
+        - id
+        - key
+        - title
+        - station
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+        key:
+          type: string
+          example: GM-042
+        title:
+          type: string
+          example: Remove the legacy checkout flag
+        station:
+          $ref: '#/components/schemas/Station'
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+      additionalProperties: false
+
     ArtifactSummary:
       type: object
       description: An artifact without its content, which can be large, as the list and a ticket show it
@@ -2974,6 +3131,48 @@ components:
       type: string
       enum: [intake, plan, build, review, deploy]
       example: plan
+
+    OrganizationLogin:
+      type: string
+      description: >-
+        A GitHub organization's login: letters, digits and dashes, starting and ending with a
+        letter or digit, at most 39 characters
+      pattern: '^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'
+      example: grey-mother
+
+    Organization:
+      type: object
+      description: A GitHub organization Forge has a GitHub App for
+      required:
+        - login
+        - name
+        - default
+      properties:
+        login:
+          type: string
+          description: Its login in lower case, as a ticket's `organization` holds it
+          example: grey-mother
+        name:
+          type: string
+          description: Its login as GitHub spells it
+          example: Grey-Mother
+        default:
+          type: boolean
+          description: True for the one a ticket gets when it names none (`GITHUB_ORG`)
+          example: true
+      additionalProperties: false
+
+    OrganizationList:
+      type: object
+      description: The organizations, ordered by login; not paged, as there are a handful
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Organization'
+      additionalProperties: false
 
     RunSummary:
       type: object
@@ -3436,7 +3635,7 @@ components:
           description: >-
             The ticket as it is now, cut down to what a run reads; `priority`, `risk`,
             `pull_requests` and `artifacts` are left out when it has none
-          required: [id, key, type, tags, repositories]
+          required: [id, key, organization, type, tags, repositories]
           properties:
             id:
               type: string
@@ -3444,6 +3643,12 @@ components:
             key:
               type: string
               example: GM-042
+            organization:
+              type: string
+              description: >-
+                The ticket's GitHub organization: its login in lower case. The run works only in
+                its repositories
+              example: grey-mother
             type:
               $ref: '#/components/schemas/TicketType'
             priority:

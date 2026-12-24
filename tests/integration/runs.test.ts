@@ -128,6 +128,7 @@ function event(
     agent_type: Types.STATION_AGENT_TYPES[station],
     attempt: run.attempt,
     repositories: ticket.repositories,
+    organization: ticket.organization,
   };
 }
 
@@ -567,6 +568,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
             ticket: {
               id: ticket.id,
               key: ticket.key,
+              organization: ticket.organization,
               type: ticket.type,
               risk: ticket.risk,
               tags: [],
@@ -832,6 +834,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
         ticket: {
           id: ticket.id,
           key: ticket.key,
+          organization: ticket.organization,
           type: ticket.type,
           risk: ticket.risk,
           tags: [],
@@ -877,6 +880,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
             ticket: {
               id: ticket.id,
               key: ticket.key,
+              organization: ticket.organization,
               type: ticket.type,
               risk: ticket.risk,
               tags: [],
@@ -938,6 +942,7 @@ describe('GET /v1/tickets/:id/runs/:run_id/instructions', function () {
             ticket: {
               id: ticket.id,
               key: ticket.key,
+              organization: ticket.organization,
               type: ticket.type,
               risk: ticket.risk,
               tags: [],

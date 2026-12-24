@@ -216,6 +216,7 @@ describe('PATCH /v1/tickets/:id', function () {
             agent_type,
             attempt: 1,
             repositories,
+            organization: ticket.organization,
           },
         ]);
       },
@@ -270,6 +271,7 @@ describe('PATCH /v1/tickets/:id', function () {
           agent_type: 'plan',
           attempt: 1,
           repositories: ticket.repositories,
+          organization: ticket.organization,
         },
       ]);
     });
@@ -603,6 +605,27 @@ describe('PATCH /v1/tickets/:id', function () {
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
         body: { description: 'Lowering the risk from R2 to R1 needs a reason' },
+      });
+      expect(stored).toEqual(ticket);
+    });
+
+    it("should refuse a repository of another organization than the ticket's with 400, and save nothing", async function () {
+      const ticket: Types.Ticket = await Pipeline.createBacklogTicket('R2');
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        ticket.id,
+        { repositories: ['grey-mother/agent', 'acme/billing'] },
+        headers,
+      );
+
+      const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: {
+          description:
+            "The ticket belongs to the organization 'grey-mother', so it cannot take a repository of another: acme/billing",
+        },
       });
       expect(stored).toEqual(ticket);
     });

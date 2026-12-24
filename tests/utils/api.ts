@@ -89,6 +89,10 @@ class API {
     return this.client.get('v1/pipeline', { headers });
   }
 
+  async listOrganizations(headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get('v1/organizations', { headers });
+  }
+
   async getBudget(headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get('v1/budget', { headers });
   }

@@ -1,11 +1,12 @@
+import { ArtifactWithTickets, Artifact } from '../servers/artifacts/artifacts.types';
 import { ArtifactsModel } from '../servers/artifacts/artifacts.model';
-import { Artifact } from '../servers/artifacts/artifacts.types';
+import { ArtifactTicket } from '../servers/tickets/tickets.types';
 import { NotFoundError } from '../helpers/errors';
 import { Middleware, Context, Next } from 'koa';
 
 declare module 'koa' {
   interface DefaultState {
-    artifact: Artifact;
+    artifact: ArtifactWithTickets;
   }
 }
 
@@ -16,9 +17,11 @@ export default function artifactById(artifactsModel: ArtifactsModel): Middleware
 
     if (!artifact) throw new NotFoundError(`Artifact '${artifactId}' does not exist`);
 
+    const tickets: ArtifactTicket[] = await artifactsModel.listTickets(artifactId);
+
     // NOTE: on the request context, so every log of the request has the artifact
     ctx.context.artifact_id = artifactId;
-    ctx.state.artifact = artifact;
+    ctx.state.artifact = { ...artifact, tickets };
 
     await next();
   };

@@ -479,7 +479,10 @@ describe('Signing in and roles', function () {
       };
 
       expect(answerOf(created)).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
-      expect(answerOf(read)).toEqual({ status: HttpStatusCodes.OK, body: created.data });
+      expect(answerOf(read)).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...created.data, tickets: [] },
+      });
       expect(answerOf(edited)).toEqual(signedOut);
       expect(answerOf(list)).toEqual(signedOut);
     });

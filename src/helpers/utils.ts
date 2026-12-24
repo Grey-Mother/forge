@@ -10,10 +10,10 @@ import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeli
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
+import { Pipelines, Prompts, Common, GitHub, Names } from './constants';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
-import { Pipelines, Prompts, Common, Names } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
 
@@ -114,6 +114,21 @@ export function isSent(header: string): boolean {
   const isPresent: boolean = header !== Common.EMPTY_STRING;
 
   return isPresent;
+}
+
+// NOTE: lower case, as GitHub compares logins and as a ticket's `organization` holds one
+export function toLogin(name: string): string {
+  const login: string = name.toLowerCase();
+
+  return login;
+}
+
+// NOTE: the owner of an owner/name repository, in lower case
+export function ownerOf(repository: string): string {
+  const separator: number = repository.indexOf(GitHub.REPO_SEPARATOR);
+  const owner: string = toLogin(repository.slice(0, separator));
+
+  return owner;
 }
 
 export function isHttps(protocol: string): boolean {

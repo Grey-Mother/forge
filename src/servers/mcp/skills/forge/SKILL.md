@@ -34,6 +34,10 @@ After you change a ticket, call `show_ticket` and show where it is now.
 
 Write a definition of done as separate items, each one checkable as pass or fail.
 
+A ticket belongs to one GitHub organization, and that cannot be changed later. Before `create_ticket`,
+call `list_organizations`. With several, name the organization in the draft; ask when the user did not
+say which. A ticket that names none gets the default one for good.
+
 ## Gates
 
 A gate is a person's decision. You carry it out; you never make it.

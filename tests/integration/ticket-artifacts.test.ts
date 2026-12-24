@@ -1,6 +1,6 @@
+import { CreateTicketInput, ArtifactTicket, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildArtifactSummary, buildArtifactInput, buildTicketInput } from '../utils/builders';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
@@ -366,7 +366,7 @@ describe('DELETE /v1/tickets/:id/artifacts/:artifact_id', function () {
 
       expect({ status: getStatus, body: getBody }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { ...artifact, content: artifactInput.content },
+        body: { ...artifact, content: artifactInput.content, tickets: [] },
       });
     });
 
@@ -519,6 +519,45 @@ describe('When reading a ticket that has artifacts', function () {
   });
 });
 
+describe('When reading an artifact that tickets have', function () {
+  let artifactInput: CreateArtifactInput;
+  let secondInput: CreateTicketInput;
+  let headers: Record<string, string>;
+  let firstInput: CreateTicketInput;
+  let artifact: Artifact;
+  let second: Ticket;
+  let first: Ticket;
+
+  beforeEach(async function () {
+    headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
+    firstInput = buildTicketInput();
+    secondInput = buildTicketInput();
+    artifactInput = buildArtifactInput();
+    ({ data: first } = await API.createTicket(firstInput, headers));
+    ({ data: second } = await API.createTicket(secondInput, headers));
+    ({ data: artifact } = await API.createArtifact(artifactInput, headers));
+
+    await API.attachArtifact(second.id, { id: artifact.id }, headers);
+    await API.attachArtifact(first.id, { id: artifact.id }, headers);
+  });
+
+  it('should return the tickets in the order it was attached to them, not created', async function () {
+    const tickets: ArtifactTicket[] = [second, first].map(
+      ({ id, key, title, station, status }) => ({ id, key, title, station, status }),
+    );
+
+    const { status, data: body }: AxiosResponse<any> = await API.getArtifactById(
+      artifact.id,
+      headers,
+    );
+
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.OK,
+      body: { ...artifact, tickets },
+    });
+  });
+});
+
 describe('When deleting an artifact that tickets have, or a ticket that has artifacts', function () {
   let artifactInput: CreateArtifactInput;
   let headers: Record<string, string>;
@@ -596,7 +635,7 @@ describe('When deleting an artifact that tickets have, or a ticket that has arti
 
     expect({ status: getStatus, body: getBody }).toEqual({
       status: HttpStatusCodes.OK,
-      body: { ...artifact, content: artifactInput.content },
+      body: { ...artifact, content: artifactInput.content, tickets: [] },
     });
 
     expect({ status, body }).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });

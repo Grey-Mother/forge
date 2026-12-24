@@ -12,6 +12,7 @@ const valid: Ticket = {
   type: 'chore',
   status: 'ready',
   origin: 'ui',
+  organization: 'grey-mother',
   repositories: [],
   tags: [],
   dod: [],
@@ -119,6 +120,7 @@ describe('stationRequestedSchema', function () {
     agent_type: 'code',
     attempt: 1,
     repositories: ['Grey-Mother/forge', 'owner/repo.js'],
+    organization: 'grey-mother',
   };
 
   it('should accept a valid event', function () {

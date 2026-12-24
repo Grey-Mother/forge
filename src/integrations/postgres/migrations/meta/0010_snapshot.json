@@ -1,80 +1,9 @@
 {
-  "id": "314040ce-f77d-40ad-80c3-1623ce09c8ca",
+  "id": "d44f849d-98ee-40a8-b8e4-dfac16c590fd",
   "prevId": "9322370c-dc6f-4046-97fd-8b8eb47e4472",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "public.ai_credentials": {
-      "name": "ai_credentials",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "secret": {
-          "name": "secret",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created": {
-          "name": "created",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "problem": {
-          "name": "problem",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_failed": {
-          "name": "last_failed",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "ai_credentials_user_id_users_id_fk": {
-          "name": "ai_credentials_user_id_users_id_fk",
-          "tableFrom": "ai_credentials",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "ai_credentials_user_id_provider_pk": {
-          "name": "ai_credentials_user_id_provider_pk",
-          "columns": [
-            "user_id",
-            "provider"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.api_tokens": {
       "name": "api_tokens",
       "schema": "",
@@ -618,18 +547,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "paid_by": {
-          "name": "paid_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fallback_reason": {
-          "name": "fallback_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -944,6 +861,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "organization": {
+          "name": "organization",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "repositories": {
           "name": "repositories",
           "type": "text[]",
@@ -1047,6 +970,10 @@
         "tickets_cost_cap_usd_check": {
           "name": "tickets_cost_cap_usd_check",
           "value": "\"tickets\".\"cost_cap_usd\" >= 0"
+        },
+        "tickets_organization_lower_check": {
+          "name": "tickets_organization_lower_check",
+          "value": "\"tickets\".\"organization\" = lower(\"tickets\".\"organization\")"
         }
       },
       "isRLSEnabled": false
