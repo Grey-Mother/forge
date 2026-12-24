@@ -274,7 +274,12 @@ describe('MCP server', function () {
     });
 
     expect(JSON.parse(updated.text)).toMatchObject({ title: 'New', description, dod });
-    expect(JSON.parse(content)).toMatchObject({ content: '# Notes', user_id: user.email });
+    expect(JSON.parse(content)).toMatchObject({
+      content: '# Notes',
+      user_id: user.email,
+      tickets: [{ id: ticket.id, key }],
+    });
+
     expect(note).toBe(Mcp.ARTIFACT_NOTE);
     expect(JSON.parse(run.text)).toMatchObject({ id: run_id, status: 'requested' });
     expect(JSON.parse(found.text)).toMatchObject({

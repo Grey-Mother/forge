@@ -495,7 +495,7 @@ describe('GET /v1/artifacts/:id', function () {
   });
 
   describe('2xx', function () {
-    it('should return the created artifact with its content', async function () {
+    it('should return the created artifact with its content and no tickets', async function () {
       const input: CreateArtifactInput = {
         type: 'design',
         name: 'Design',
@@ -504,7 +504,10 @@ describe('GET /v1/artifacts/:id', function () {
       const { data: artifact } = await API.createArtifact(input, headers);
       const { status, data: body } = await API.getArtifactById(artifact.id, headers);
 
-      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: artifact });
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...artifact, tickets: [] },
+      });
     });
   });
 
@@ -569,7 +572,7 @@ describe('PATCH /v1/artifacts/:id', function () {
         });
 
         expect(Date.parse(body.modified)).toBeGreaterThanOrEqual(Date.parse(artifact.modified));
-        expect(read).toEqual(body);
+        expect(read).toEqual({ ...body, tickets: [] });
       },
     );
   });
@@ -605,7 +608,7 @@ describe('PATCH /v1/artifacts/:id', function () {
         body: { description },
       });
 
-      expect(read).toEqual(artifact);
+      expect(read).toEqual({ ...artifact, tickets: [] });
     });
 
     it('should reject a non-uuid id with 400', async function () {

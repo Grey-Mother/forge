@@ -878,7 +878,9 @@ paths:
     get:
       operationId: getArtifactById
       summary: Get an artifact by ID
-      description: The artifact with its `content`.
+      description: >-
+        The artifact with its `content` and the `tickets` that have it, in the order it was attached
+        to them; an empty list when none has it.
       tags:
         - Artifacts
       parameters:
@@ -887,7 +889,7 @@ paths:
         - $ref: '#/components/parameters/ArtifactId'
       responses:
         '200':
-          $ref: '#/components/responses/Artifact'
+          $ref: '#/components/responses/ArtifactWithTickets'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1822,6 +1824,13 @@ components:
           schema:
             $ref: '#/components/schemas/Artifact'
 
+    ArtifactWithTickets:
+      description: Retrieved artifact, with the tickets that have it
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ArtifactWithTickets'
+
     CreatedArtifact:
       description: Created artifact
       content:
@@ -2513,6 +2522,81 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+      additionalProperties: false
+
+    ArtifactWithTickets:
+      type: object
+      description: What a run made or uses, such as a plan, a design, a data set or a link, with its content and the tickets that have it
+      required:
+        - id
+        - type
+        - name
+        - content
+        - user_id
+        - created
+        - modified
+        - tickets
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        content:
+          type: string
+          minLength: 1
+          maxLength: 1048576
+          description: The whole artifact, e.g. a plan's Markdown; a `link`'s content is its link. At most 1 MB.
+          example: "# Plan\n\nRemove the checkout flag."
+        user_id:
+          type: string
+          description: The user who created the artifact
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        tickets:
+          type: array
+          description: The tickets that have the artifact, in the order it was attached to them
+          items:
+            $ref: '#/components/schemas/ArtifactTicket'
+      additionalProperties: false
+
+    ArtifactTicket:
+      type: object
+      description: A ticket that has the artifact
+      required:
+        - id
+        - key
+        - title
+        - station
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+        key:
+          type: string
+          example: GM-042
+        title:
+          type: string
+          example: Remove the legacy checkout flag
+        station:
+          $ref: '#/components/schemas/Station'
+        status:
+          $ref: '#/components/schemas/TicketStatus'
       additionalProperties: false
 
     ArtifactSummary:
