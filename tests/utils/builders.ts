@@ -5,8 +5,28 @@ import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
+import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { randomBytes, randomUUID } from 'crypto';
+
+// NOTE: the organization of the tickets the builders make, and the only one buildGitHubApps is connected to
+export const ORGANIZATION: string = 'grey-mother';
+
+// NOTE: forge's GitHub Apps for a test that calls GitHub for nothing: one organization, the default
+export function buildGitHubApps(): GitHubApps {
+  const apps: Pick<
+    GitHubApps,
+    'defaultOrganization' | 'has' | 'describe' | 'list' | 'webhookSecrets'
+  > = {
+    defaultOrganization: ORGANIZATION,
+    has: (organization: string): boolean => organization.toLowerCase() === ORGANIZATION,
+    describe: (): string => ORGANIZATION,
+    list: () => [{ login: ORGANIZATION, name: 'Grey-Mother', default: true }],
+    webhookSecrets: () => [],
+  };
+
+  return apps as GitHubApps;
+}
 
 // NOTE: a pipeline's config as forge computes it: the hex sha256 of its file
 export function buildPipelineConfig(): string {
@@ -95,7 +115,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
 
 // NOTE: the context forge sends for this ticket alone: its fields, pull requests and artifacts without content
 export function buildRunContext(ticket: Types.Ticket): Types.RunContext {
-  const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+  const { id, key, type, priority, risk, tags, repositories, organization }: Types.Ticket = ticket;
   const pullRequests: Types.TicketPullRequest[] = ticket.pull_requests.map(
     ({ merge_error: _mergeError, checks: _checks, ...shown }) => shown,
   );
@@ -112,6 +132,7 @@ export function buildRunContext(ticket: Types.Ticket): Types.RunContext {
     ticket: {
       id,
       key,
+      organization,
       type,
       ...(priority && { priority }),
       ...(risk && { risk }),
@@ -175,6 +196,7 @@ export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket
     type: 'chore',
     status: 'in_progress',
     origin: 'api',
+    organization: ORGANIZATION,
     repositories: ['Grey-Mother/forge'],
     tags: [],
     dod: ['The flag is removed from the code and the config'],

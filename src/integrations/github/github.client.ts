@@ -1,24 +1,26 @@
 import { GitHubPullRequest, GraphqlResponse, Installation, AccessToken } from './github.types';
 import { GitHubCheckedCommit, GitHubCheckContext, GitHubCheckedPull } from './github.types';
+import { GitHubAppSettings, InstallationToken, GitHubApp } from './github.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Headers, Common, GitHub } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
 import { PullRequestChecks, ChecksData } from './github.types';
-import { InstallationToken, GitHubApp } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
 import { toChecks } from './github.checks';
 import { env } from '../../helpers/env';
 
-// NOTE: calls GitHub as the App's GITHUB_ORG installation, token cached; REST and GraphQL
+// NOTE: calls GitHub as one organization's App installation, token cached; REST and GraphQL
 export class GitHubClient {
   private readonly http: AxiosInstance;
   private readonly key: KeyObject;
   private readonly graphqlUrl: string;
+  private readonly organization: string;
+  private readonly appId: string;
   private token?: InstallationToken;
   private botLogin?: string;
 
-  constructor() {
+  constructor({ name, appId, privateKey }: GitHubAppSettings) {
     this.http = axios.create({
       baseURL: env.GITHUB_API_URL,
       timeout: env.HTTP_TIMEOUT,
@@ -31,10 +33,13 @@ export class GitHubClient {
     // NOTE: a token GitHub refuses (the App was reinstalled, the token revoked) is not used again
     this.http.interceptors.response.use(undefined, (err: unknown) => this.forgetRefused(err));
 
-    const pem: string = toPem(env.GITHUB_APP_PRIVATE_KEY);
+    const pem: string = toPem(privateKey);
 
+    // NOTE: throws on a key that is not one, so a bad Secret stops forge at its start
     this.key = createPrivateKey(pem);
     this.graphqlUrl = toGraphqlUrl(env.GITHUB_API_URL);
+    this.organization = name;
+    this.appId = appId;
   }
 
   async getPullRequest(repo: string, number: number): Promise<GitHubPullRequest> {
@@ -205,10 +210,10 @@ export class GitHubClient {
     return token;
   }
 
-  // NOTE: GITHUB_ORG is an organization, or a personal account when the org lookup is 404
+  // NOTE: the owner is an organization, or a personal account when the org lookup is 404
   private async getInstallationId(headers: Record<string, string>): Promise<number> {
-    const orgPath: string = `${GitHub.ORGS_PATH}${env.GITHUB_ORG}${GitHub.INSTALLATION_PATH}`;
-    const userPath: string = `${GitHub.USERS_PATH}${env.GITHUB_ORG}${GitHub.INSTALLATION_PATH}`;
+    const orgPath: string = `${GitHub.ORGS_PATH}${this.organization}${GitHub.INSTALLATION_PATH}`;
+    const userPath: string = `${GitHub.USERS_PATH}${this.organization}${GitHub.INSTALLATION_PATH}`;
 
     try {
       const { data: org }: AxiosResponse<Installation> = await this.http.get<Installation>(
@@ -237,7 +242,7 @@ export class GitHubClient {
     const payload: string = toBase64Url({
       iat: now - GitHub.JWT_BACKDATE_S,
       exp: now + GitHub.JWT_TTL_S,
-      iss: env.GITHUB_APP_ID,
+      iss: this.appId,
     });
 
     const signed: string = `${header}.${payload}`;

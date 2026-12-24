@@ -1,5 +1,5 @@
 import { GitHubClient, toGraphqlUrl, toPem } from '../../src/integrations/github/github.client';
-import { GitHubPullRequest } from '../../src/integrations/github/github.types';
+import { GitHubAppSettings, GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
 import {
   BOT_LOGIN,
@@ -20,11 +20,11 @@ import { vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
   GITHUB_API_URL: '',
-  GITHUB_APP_ID: '1234',
-  GITHUB_ORG: 'grey-mother',
-  GITHUB_APP_PRIVATE_KEY: '',
   HTTP_TIMEOUT: 5_000,
 }));
+
+// NOTE: one organization's App; the key is made in beforeAll
+const app: GitHubAppSettings = { name: 'grey-mother', appId: '1234', privateKey: '' };
 
 // NOTE: env.ts hard-exits when a var is missing (no .env in CI)
 vi.mock('../../src/helpers/env', () => ({ env }));
@@ -72,7 +72,7 @@ describe('GitHubClient', function () {
     pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     publicKey = key;
     // NOTE: as loadEnv.sh writes it: one line, with \n for its newlines
-    env.GITHUB_APP_PRIVATE_KEY = pem.replaceAll('\n', '\\n');
+    app.privateKey = pem.replaceAll('\n', '\\n');
     baseUrl = await github.start();
   });
 
@@ -94,7 +94,7 @@ describe('GitHubClient', function () {
 
     github.setPull(repo, 7, { title: 'feat: remove the flag', draft: true });
 
-    const pull: GitHubPullRequest = await new GitHubClient().getPullRequest(repo, 7);
+    const pull: GitHubPullRequest = await new GitHubClient(app).getPullRequest(repo, 7);
 
     expect(pull).toMatchObject({ number: 7, title: 'feat: remove the flag', draft: true });
     expect(github.requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
@@ -117,7 +117,7 @@ describe('GitHubClient', function () {
   it('should find the installation of a personal account when the org lookup is 404', async function () {
     github.isOrg = false;
 
-    await new GitHubClient().getPullRequest(repo, 7);
+    await new GitHubClient(app).getPullRequest(repo, 7);
 
     expect(github.requests.map(({ method, path }) => `${method} ${path}`)).toEqual([
       'GET /orgs/grey-mother/installation',
@@ -128,7 +128,7 @@ describe('GitHubClient', function () {
   });
 
   it('should reuse the installation token, and get a new one shortly before it expires', async function () {
-    const client: GitHubClient = new GitHubClient();
+    const client: GitHubClient = new GitHubClient(app);
     const start: number = Date.now();
 
     vi.useFakeTimers({ now: start, toFake: ['Date'] });
@@ -151,7 +151,7 @@ describe('GitHubClient', function () {
   });
 
   it('should drop a token GitHub refuses, and get a new one for the next call', async function () {
-    const client: GitHubClient = new GitHubClient();
+    const client: GitHubClient = new GitHubClient(app);
 
     await client.getPullRequest(repo, 7);
     github.revokeTokens();
@@ -175,7 +175,7 @@ describe('GitHubClient', function () {
   });
 
   it("should read the App's bot login once, with the App JWT, and keep it", async function () {
-    const client: GitHubClient = new GitHubClient();
+    const client: GitHubClient = new GitHubClient(app);
 
     const logins: string[] = [await client.getBotLogin(), await client.getBotLogin()];
 
@@ -185,13 +185,13 @@ describe('GitHubClient', function () {
   });
 
   it('should encode the owner and name of a repo in the API path', async function () {
-    await new GitHubClient().getPullRequest('grey-mother/forge?x=1#..', 7);
+    await new GitHubClient(app).getPullRequest('grey-mother/forge?x=1#..', 7);
 
     expect(github.requests.at(-1)?.path).toBe('/repos/grey-mother/forge%3Fx%3D1%23../pulls/7');
   });
 
   it('should squash-merge with the title as the commit title', async function () {
-    await new GitHubClient().squashMerge(repo, 7, 'feat: remove the flag', 'abc');
+    await new GitHubClient(app).squashMerge(repo, 7, 'feat: remove the flag', 'abc');
 
     expect(github.requestsTo('PUT', repo, 7, '/merge')).toEqual([
       expect.objectContaining({
@@ -210,7 +210,9 @@ describe('GitHubClient', function () {
       },
     });
 
-    await expect(new GitHubClient().squashMerge(repo, 7, 'feat: x', 'abc')).rejects.toMatchObject({
+    await expect(
+      new GitHubClient(app).squashMerge(repo, 7, 'feat: x', 'abc'),
+    ).rejects.toMatchObject({
       response: {
         status: HttpStatusCodes.METHOD_NOT_ALLOWED,
         data: { message: 'Pull Request is not mergeable' },
@@ -219,7 +221,7 @@ describe('GitHubClient', function () {
   });
 
   it('should close a pull request', async function () {
-    await new GitHubClient().closePullRequest(repo, 7);
+    await new GitHubClient(app).closePullRequest(repo, 7);
 
     expect(github.requestsTo('PATCH', repo, 7)).toEqual([
       expect.objectContaining({ body: { state: 'closed' } }),
@@ -235,7 +237,7 @@ describe('GitHubClient', function () {
       env.GITHUB_API_URL = `${baseUrl}${apiPath}`;
       github.setPull(repo, 7, { draft: true });
 
-      const client: GitHubClient = new GitHubClient();
+      const client: GitHubClient = new GitHubClient(app);
       const { node_id }: GitHubPullRequest = await client.getPullRequest(repo, 7);
 
       await client.markReadyForReview(node_id);
@@ -253,7 +255,7 @@ describe('GitHubClient', function () {
   );
 
   it('should throw the errors of a GraphQL answer', async function () {
-    await expect(new GitHubClient().markReadyForReview('PR_unknown')).rejects.toEqual(
+    await expect(new GitHubClient(app).markReadyForReview('PR_unknown')).rejects.toEqual(
       new Error('Could not resolve to a node'),
     );
   });
@@ -511,7 +513,7 @@ describe('GitHubClient', function () {
     ])('should answer $name', async function ({ checks, expected }) {
       github.setPull(repo, 7, { checks, sha: 'abc' });
 
-      await expect(new GitHubClient().getChecks(repo, 7)).resolves.toEqual({
+      await expect(new GitHubClient(app).getChecks(repo, 7)).resolves.toEqual({
         sha: 'abc',
         state: 'OPEN',
         draft: false,
@@ -522,12 +524,12 @@ describe('GitHubClient', function () {
     it('should throw when the commit has more check suites than one page', async function () {
       github.setPull(repo, 7, { checks: { contexts: [checkRun('lint')], suiteCount: 101 } });
 
-      await expect(new GitHubClient().getChecks(repo, 7)).rejects.toThrow('more check suites');
+      await expect(new GitHubClient(app).getChecks(repo, 7)).rejects.toThrow('more check suites');
     });
 
     // NOTE: the fake answers whatever is asked, so only this holds the query to what toChecks needs
     it('should ask for every page of the last commit', async function () {
-      await new GitHubClient().getChecks(repo, 7);
+      await new GitHubClient(app).getChecks(repo, 7);
 
       const query: unknown = github.requests.at(-1)?.body?.query;
 
@@ -546,7 +548,7 @@ describe('GitHubClient', function () {
 
       github.setPull(repo, 7, { checks });
 
-      await expect(new GitHubClient().getChecks(repo, 7)).rejects.toThrow(
+      await expect(new GitHubClient(app).getChecks(repo, 7)).rejects.toThrow(
         'Resource not accessible by integration',
       );
     });

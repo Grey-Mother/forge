@@ -12,7 +12,7 @@ import {
 import { Pipeline, PipelineRisk } from '../../src/servers/pipeline/pipeline.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { GitHubClient } from '../../src/integrations/github/github.client';
+import { buildGitHubApps } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
@@ -34,7 +34,7 @@ const service: TicketsService = new TicketsService(
   {} as TicketsModel,
   {} as ArtifactsModel,
   {} as KafkaProducer,
-  {} as GitHubClient,
+  buildGitHubApps(),
   buildPipeline(),
   {} as BudgetService,
 );

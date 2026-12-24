@@ -1,7 +1,7 @@
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { GitHubClient } from '../../src/integrations/github/github.client';
+import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -13,9 +13,6 @@ import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
   GITHUB_API_URL: '',
-  GITHUB_APP_ID: '1234',
-  GITHUB_ORG: 'grey-mother',
-  GITHUB_APP_PRIVATE_KEY: '',
   HTTP_TIMEOUT: 5_000,
 }));
 
@@ -41,6 +38,7 @@ describe('TicketsPullRequests', function () {
     close: (log: object, ticketId: string) => Promise<void>;
   };
   let ticketId: string;
+  let privateKey: string;
 
   // NOTE: the ticket's pull requests, as the model lists them
   function lists(...pulls: PullRequestRow[]): void {
@@ -48,11 +46,11 @@ describe('TicketsPullRequests', function () {
   }
 
   beforeAll(async function () {
-    const { privateKey }: Record<'privateKey', KeyObject> = generateKeyPairSync('rsa', {
+    const { privateKey: key }: Record<'privateKey', KeyObject> = generateKeyPairSync('rsa', {
       modulusLength: 2048,
     });
 
-    env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    privateKey = key.export({ type: 'pkcs8', format: 'pem' }).toString();
     env.GITHUB_API_URL = await github.start();
   });
 
@@ -65,7 +63,13 @@ describe('TicketsPullRequests', function () {
       model as unknown as TicketsModel,
       {} as ArtifactsModel,
       {} as KafkaProducer,
-      new GitHubClient(),
+      new GitHubApps(
+        [
+          { name: 'Grey-Mother', appId: '1234', privateKey },
+          { name: 'second-org', appId: '5678', privateKey },
+        ],
+        'grey-mother',
+      ),
       buildPipeline(),
       {} as BudgetService,
     );
@@ -388,6 +392,86 @@ describe('TicketsPullRequests', function () {
 
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(red.id);
     });
+  });
+
+  // NOTE: each organization's App is installed on that organization alone, and has a bot of its own
+  describe('When forge works with several organizations', function () {
+    // NOTE: the ids of the Apps that made the requests so far, each once
+    function appsUsed(): string[] {
+      const ids: string[] = github.requests.map((request) => github.appOf(request));
+      const used: string[] = [...new Set(ids)];
+
+      return used;
+    }
+
+    const organizations: { organization: string; app: string }[] = [
+      { organization: 'grey-mother', app: '1234' },
+      { organization: 'second-org', app: '5678' },
+    ];
+
+    it.each(organizations)(
+      'should read the checks of a pull request of $organization and merge it as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+        expect(github.getPullState(pull.repository, pull.number).merged).toBe(true);
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
+
+    it.each(organizations)(
+      'should mark a draft of $organization ready as its own App alone, and not merge it yet',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+        github.setPull(pull.repository, pull.number, { draft: true });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
+          draft: false,
+          merged: false,
+        });
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
+
+    it.each(organizations)(
+      'should read again a pull request of $organization whose merge failed as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+        github.setPull(pull.repository, pull.number, {
+          failMerge: { status: 405, message: 'Base branch was modified' },
+        });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        // NOTE: for its checks, for the merge, and again after the merge failed
+        expect(github.requestsTo('GET', pull.repository, pull.number)).toHaveLength(3);
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
+
+    it.each(organizations)(
+      'should close a pull request of $organization as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+
+        await pullRequests.close(log, ticketId);
+
+        expect(github.getPullState(pull.repository, pull.number).state).toBe('closed');
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
   });
 
   describe('When closing', function () {

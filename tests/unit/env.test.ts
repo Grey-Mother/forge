@@ -42,6 +42,7 @@ describe('When loading the environment', function () {
     CHECKS_GRACE: undefined,
     GITHUB_API_URL: undefined,
     GITHUB_WEBHOOK_SECRET: undefined,
+    GITHUB_APPS_DIR: undefined,
     BUDGET_MONTHLY_USD: undefined,
     BUDGET_TICKET_CAP_USD: undefined,
     OIDC_ISSUER_URL: undefined,
@@ -103,6 +104,7 @@ describe('When loading the environment', function () {
     CHECKS_GRACE: 120_000,
     GITHUB_API_URL: 'https://api.github.com',
     GITHUB_WEBHOOK_SECRET: undefined,
+    GITHUB_APPS_DIR: undefined,
     BUDGET_MONTHLY_USD: undefined,
     BUDGET_TICKET_CAP_USD: undefined,
     ADMIN_EMAILS: ['maya@example.com'],
@@ -242,6 +244,44 @@ describe('When loading the environment', function () {
     });
   });
 
+  it("should load without the one App of GITHUB_APP_ID when GITHUB_APPS_DIR holds every organization's", async function () {
+    const overrides: Record<string, string | undefined> = {
+      GITHUB_APPS_DIR: '/etc/forge/github',
+      GITHUB_APP_ID: undefined,
+      GITHUB_APP_PRIVATE_KEY: undefined,
+    };
+
+    await expect(loadEnv(overrides)).resolves.toMatchObject({
+      GITHUB_APPS_DIR: '/etc/forge/github',
+      GITHUB_ORG: 'forge-local',
+      GITHUB_APP_ID: '',
+      GITHUB_APP_PRIVATE_KEY: '',
+    });
+  });
+
+  it('should still need GITHUB_ORG, the default organization, with GITHUB_APPS_DIR', async function () {
+    const report: string = missingReport('GITHUB_ORG');
+    const loading: Promise<Record<string, unknown>> = loadEnv(
+      { GITHUB_APPS_DIR: '/etc/forge/github', GITHUB_ORG: undefined },
+      required,
+    );
+
+    await expect(loading).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(report);
+  });
+
+  it('should need the one App again while GITHUB_APPS_DIR is empty', async function () {
+    const loading: Promise<Record<string, unknown>> = loadEnv(
+      { GITHUB_APPS_DIR: '', GITHUB_APP_ID: undefined },
+      required,
+    );
+
+    await expect(loading).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(missingReport('GITHUB_APP_ID'));
+  });
+
   it.each([
     { name: 'unset', secret: undefined },
     { name: 'empty', secret: '' },
@@ -353,6 +393,10 @@ describe('When loading the environment', function () {
     },
     { name: 'more than 10 CHECKS_MAX_ROUNDS', overrides: { CHECKS_MAX_ROUNDS: '11' } },
     { name: 'an empty DATABASE_URL', overrides: { DATABASE_URL: '' } },
+    { name: 'a GITHUB_ORG with a slash', overrides: { GITHUB_ORG: 'grey-mother/forge' } },
+    { name: 'a GITHUB_ORG with an underscore', overrides: { GITHUB_ORG: 'grey_mother' } },
+    { name: 'a GITHUB_ORG that ends with a dash', overrides: { GITHUB_ORG: 'grey-' } },
+    { name: 'a GITHUB_ORG over 39 characters', overrides: { GITHUB_ORG: 'a'.repeat(40) } },
     { name: 'a GITHUB_API_URL that is not a URL', overrides: { GITHUB_API_URL: 'api.github' } },
     {
       name: 'an http GITHUB_API_URL outside local',

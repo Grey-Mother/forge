@@ -1,5 +1,5 @@
 {
-  "id": "842e4658-482f-4a8e-88a6-53b83dd8aa22",
+  "id": "d44f849d-98ee-40a8-b8e4-dfac16c590fd",
   "prevId": "9322370c-dc6f-4046-97fd-8b8eb47e4472",
   "version": "7",
   "dialect": "postgresql",
@@ -344,18 +344,6 @@
         "merge_error": {
           "name": "merge_error",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checks_status": {
-          "name": "checks_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "failed_checks": {
-          "name": "failed_checks",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -873,6 +861,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "organization": {
+          "name": "organization",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "repositories": {
           "name": "repositories",
           "type": "text[]",
@@ -946,13 +940,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "checks_rounds": {
-          "name": "checks_rounds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -983,6 +970,10 @@
         "tickets_cost_cap_usd_check": {
           "name": "tickets_cost_cap_usd_check",
           "value": "\"tickets\".\"cost_cap_usd\" >= 0"
+        },
+        "tickets_organization_lower_check": {
+          "name": "tickets_organization_lower_check",
+          "value": "\"tickets\".\"organization\" = lower(\"tickets\".\"organization\")"
         }
       },
       "isRLSEnabled": false

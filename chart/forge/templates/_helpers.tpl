@@ -82,6 +82,54 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- end }}
 
 {{/*
+The GitHub organizations Forge has a GitHub App for, as a JSON list: the chart's own value, or the
+umbrella chart's global one. Empty means the one organization of the github.appSecret Secret.
+A login is in lower case here, as it names the organization's Secret and its folder in the pod.
+*/}}
+{{- define "forge.githubOrganizations" -}}
+{{- $organizations := .Values.github.organizations | default (dig "github" "organizations" list (.Values.global | default dict)) | default list }}
+{{- if not (kindIs "slice" $organizations) }}
+{{- fail "github.organizations must be a list of GitHub organization logins" }}
+{{- end }}
+{{- range $organizations }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$" (toString .)) }}
+{{- fail (printf "github.organizations: '%v' is not a GitHub login in lower case (letters, digits and dashes, at most 39 characters)" .) }}
+{{- end }}
+{{- end }}
+{{- if ne (len $organizations) (len (uniq $organizations)) }}
+{{- fail "github.organizations lists an organization twice" }}
+{{- end }}
+{{- toJson $organizations }}
+{{- end }}
+
+{{/*
+The organization of a ticket that names none: github.defaultOrganization, or the only one listed.
+With several it has no default: Forge also writes it on every ticket saved before it had
+organizations, which only SQL can undo, so the order of a list must never decide it.
+*/}}
+{{- define "forge.githubDefaultOrganization" -}}
+{{- $organizations := include "forge.githubOrganizations" . | fromJsonArray }}
+{{- if and (gt (len $organizations) 1) (not .Values.github.defaultOrganization) }}
+{{- fail (printf "github.defaultOrganization is required with several github.organizations: the one of a ticket that names none. On an upgrade, name the one your tickets already belong to: Forge writes it on every ticket that has none. One of: %s" (join ", " $organizations)) }}
+{{- end }}
+{{- $default := .Values.github.defaultOrganization | default (first $organizations) }}
+{{- if not (has $default $organizations) }}
+{{- fail (printf "github.defaultOrganization '%s' is not one of github.organizations" $default) }}
+{{- end }}
+{{- $default }}
+{{- end }}
+
+{{/* Where the pod finds each organization's GitHub App: one folder per organization. */}}
+{{- define "forge.githubAppsDir" -}}
+/etc/forge/github
+{{- end }}
+
+{{/* The Secret of one organization's GitHub App: github.appSecret, a dash and the organization. */}}
+{{- define "forge.githubAppSecret" -}}
+{{- printf "%s-%s" .root.Values.github.appSecret .organization }}
+{{- end }}
+
+{{/*
 The Kafka brokers as the comma-separated list Forge reads: the chart's own value, or the
 umbrella chart's global one. Each may be a list or an already comma-separated string.
 */}}
@@ -146,6 +194,13 @@ not the code's defaults, are what runs.
 - { name: BUDGET_TICKET_CAP_USD, value: {{ if kindIs "invalid" $budget.ticketCapUsd }}""{{ else }}{{ $budget.ticketCapUsd | quote }}{{ end }} }
 - { name: GITHUB_API_URL, value: {{ required "github.apiUrl is required" .Values.github.apiUrl | quote }} }
 {{- $appSecret := required "github.appSecret is required: the Secret of the GitHub App" .Values.github.appSecret }}
+{{- $organizations := include "forge.githubOrganizations" . | fromJsonArray }}
+{{- if $organizations }}
+{{- /* Each organization's App is a folder of files (see deployment.yaml), so the one App's settings are not read. */}}
+- { name: GITHUB_APPS_DIR, value: {{ include "forge.githubAppsDir" . | quote }} }
+- { name: GITHUB_ORG, value: {{ include "forge.githubDefaultOrganization" . | quote }} }
+{{- else }}
+- { name: GITHUB_APPS_DIR, value: "" }
 - name: GITHUB_APP_ID
   valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: app-id } }
 - name: GITHUB_ORG
@@ -155,6 +210,7 @@ not the code's defaults, are what runs.
 {{- /* Optional, so an upgrade without the key still starts; the hook then answers 401. */}}
 - name: GITHUB_WEBHOOK_SECRET
   valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: webhook-secret, optional: true } }
+{{- end }}
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
 {{- $auth := .Values.auth }}
 {{- /* A list, or an already comma-separated string. */}}

@@ -131,3 +131,29 @@ export interface ChecksData {
 export interface GitHubError {
   message?: string;
 }
+
+// NOTE: a GitHub App as forge holds it for one organization; two organizations may share one App
+export interface GitHubAppSettings {
+  // NOTE: the organization's login as GitHub spells it; its lower case names it in forge
+  name: string;
+  appId: string;
+  // NOTE: a PEM, as toPem reads it
+  privateKey: string;
+  // NOTE: left out when the App has none: no delivery of this organization is taken
+  webhookSecret?: string;
+}
+
+// NOTE: an organization forge is connected to, as GET /v1/organizations answers it
+export interface Organization {
+  // NOTE: lower case: what a ticket's `organization` holds
+  login: string;
+  name: string;
+  // NOTE: true for the one a ticket gets when it names none
+  default: boolean;
+}
+
+// NOTE: a webhook secret and the organizations whose App signs with it
+export interface WebhookSecret {
+  secret: string;
+  organizations: string[];
+}

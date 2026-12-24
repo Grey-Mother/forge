@@ -1,4 +1,5 @@
 import { ArtifactRow } from '../../integrations/postgres/postgres.types';
+import { ArtifactTicket } from '../tickets/tickets.types';
 import { z } from 'zod';
 
 export const ARTIFACT_TYPES = ['plan', 'design', 'data', 'link'] as const;
@@ -17,6 +18,11 @@ export const artifactSchema = z
   .strict();
 
 export type Artifact = z.infer<typeof artifactSchema>;
+
+// NOTE: an artifact with the tickets that have it, as GET /v1/artifacts/:id returns it
+export interface ArtifactWithTickets extends Artifact {
+  tickets: ArtifactTicket[];
+}
 
 // NOTE: an artifact without its content, which can be large, as the list and a ticket show it
 export const artifactSummarySchema = artifactSchema.omit({ content: true });
