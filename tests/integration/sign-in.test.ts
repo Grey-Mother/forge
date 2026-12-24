@@ -94,6 +94,8 @@ describe('Signing in and roles', function () {
     'GET /v1/auth/callback',
     'DELETE /v1/auth/session',
     'GET /v1/tickets/:id/runs/:run_id/instructions',
+    // NOTE: it asks for the run's code instead of a session
+    'GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
     'PATCH /v1/tickets/:id/runs/:run_id',
     'GET /v1/budget',
   ];

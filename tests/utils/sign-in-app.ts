@@ -20,8 +20,8 @@ import { OidcClient } from '../../src/integrations/oidc/oidc.client';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { createApplication } from '../../src/app';
 import { SignInForge } from './sign-in';
+import { Mocked, vi } from 'vitest';
 import { OidcFake } from './oidc';
-import { vi } from 'vitest';
 import { Pool } from 'pg';
 import Koa from 'koa';
 
@@ -44,15 +44,31 @@ export async function signInSettings(
   return settings;
 }
 
-// NOTE: forge on the real database, with nothing sent to Kafka or GitHub
+// NOTE: the app, with what a test needs next to its API: the messages forge would send, and the sweep
+export interface SignInServices {
+  app: Koa;
+  producer: Mocked<Pick<KafkaProducer, 'send'>>;
+  ticketsService: TicketsService;
+}
+
 export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Koa> {
+  const { app }: SignInServices = await buildSignInServices(pool, pipeline);
+
+  return app;
+}
+
+// NOTE: forge on the real database, with nothing sent to Kafka or GitHub
+export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promise<SignInServices> {
   const db: Postgres = drizzle(pool);
   const usersModel: UsersModel = new UsersModel(db);
   const ticketsModel: TicketsModel = new TicketsModel(db);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
-  const producer = { publish: vi.fn(), send: vi.fn() } as unknown as KafkaProducer;
+  const producer: SignInServices['producer'] = { send: vi.fn() };
   const budgetService: BudgetService = new BudgetService(new BudgetModel(db));
   const pipelineService: PipelineService = new PipelineService();
+  const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
+    new AiCredentialsModel(db),
+  );
   const github: GitHubApps = buildGitHubApps();
 
   await pipelineService.load('chart/forge/pipeline.yaml');
@@ -60,10 +76,11 @@ export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Ko
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
-    producer,
+    producer as unknown as KafkaProducer,
     github,
     pipeline,
     budgetService,
+    aiCredentialsService,
   );
 
   const authService: AuthService = new AuthService(new AuthModel(db), usersModel, new OidcClient());
@@ -77,9 +94,11 @@ export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Ko
     usersModel,
     authService,
     new TokensService(new TokensModel(db)),
-    new AiCredentialsService(new AiCredentialsModel(db)),
+    aiCredentialsService,
     github,
   );
 
-  return app;
+  const services: SignInServices = { app, producer, ticketsService };
+
+  return services;
 }

@@ -83,6 +83,8 @@ export const runs = pgTable(
     // NOTE: null for a run requested while AI plans were off
     paid_by: text('paid_by').$type<Payer>(),
     fallback_reason: text('fallback_reason').$type<FallbackReason>(),
+    // NOTE: when the run's pod first got the token of the plan; null while none did
+    token_given: bigint('token_given', { mode: 'number' }),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },

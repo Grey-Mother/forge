@@ -31,6 +31,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model`, when the pipeline sets one; `context`, what the run reads besides its task (the ticket with its pull requests and its artifacts without their content); `task`, what to do in this run, from the pipeline's task wording and the ticket; and `system_prompt`, who the agent is, from the ticket's pipeline (agent pod)
 - `GET /v1/tickets/:id/runs`: List a ticket's runs, the oldest first, or one station's with `?station=build`; `200` with `{ data }`, not paged
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
+- `GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider`: The token of the creator's AI plan, for the agent pod that sends its run's `X-Run-Code`; see [AI plans](#ai-plans)
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/organizations`: The GitHub organizations forge has a GitHub App for, ordered by login, with the default one marked; see [GitHub organizations](#github-organizations)
@@ -132,7 +133,8 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 - **Without a session:** the agent pods' run routes (`GET .../instructions` and `PATCH` of a run), and
   `GET /v1/tickets/:id`, `POST /v1/artifacts` and `GET /v1/artifacts/:id` with `X-User-Id: *`, which
   forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Also
-  `GET /v1/budget`, which the runner controller reads. Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
+  `GET /v1/budget`, which the runner controller reads, and the token of a run's AI plan, which also takes the run's own
+  code (see [AI plans](#ai-plans)). Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
   [NetworkPolicy](#networkpolicy) on.
 - **Setting up Google:** in the Google Cloud console of your Workspace, set the OAuth consent screen
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
@@ -144,12 +146,29 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 ## AI plans
 
 A person can save the token of their own Claude plan (`claude setup-token` prints it) in forge-ui's
-Settings. No run uses it yet. Without `AI_CREDENTIALS_KEY` the feature is off: saving answers `409`.
+Settings. The runs of the tickets they create then use that plan instead of LiteLLM. Without
+`AI_CREDENTIALS_KEY` the feature is off: saving answers `409`, and LiteLLM pays for every run.
 
 - **The token** is stored encrypted (AES-256-GCM, bound to its person and provider) and is in no
-  answer and no log. Removing the person deletes it.
-- **Turning it on.** Set the key: `openssl rand -hex 32` in a Secret, named in
-  `aiCredentials.keySecret`. Tokens saved under another key cannot be read.
+  answer but the agent pod's, and in no log. Removing the person deletes it.
+- **Who pays** is chosen when a run is requested and shown as its `paid_by`. It is `plan` when the
+  station's model is one a Claude plan covers (`claude-*`), the ticket's creator still
+  has access and a token forge can read, and the station's last run did not just fail because the plan
+  could not pay. Otherwise it is `gateway` (LiteLLM), with a `fallback_reason` when a plan
+  could have paid: `no_token`, `refused` or `limit`. Runs requested while plans are off have neither.
+- **The run code.** The `station.requested` message of a `plan` run has a `run_code`, an HMAC of the
+  run's ID. The pod sends it as `X-Run-Code` to `GET .../runs/:run_id/ai-credentials/:provider` and
+  gets the token, until its run reports `running`. Whoever can read the topic can do the same, so
+  limit who reads it, and turn the [NetworkPolicy](#networkpolicy) on.
+- **When the plan cannot pay**, the run fails and its report says why in `fallback_reason`: `no_token`,
+  `refused` or `limit`. Forge requests the station again on LiteLLM, which does not count as one of its
+  `max_attempts`. After `refused` or `limit` the plan shows the `problem` and `last_failed` in Settings
+  until a run on it succeeds or a new token is saved. A token saved after the run started is not blamed.
+- **Cost.** A run on a plan stores its tokens but no cost, so no budget counts it. A run that reports a
+  cost although its pod never took the token used LiteLLM: it becomes `gateway`, and its cost counts.
+- **Turning it on.** Deploy the forge-controller and agent versions that know `run_code` first, then
+  set the key: `openssl rand -hex 32` in a Secret, named in `aiCredentials.keySecret`. Forge cannot
+  read tokens saved under another key: their runs use LiteLLM until each person saves theirs again.
 
 ## MCP server
 
@@ -256,7 +275,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   cap (see [Budget](#budget)). At most one gate of a kind is open per ticket (a partial unique index).
 - **Runs:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `station`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
-  and `cost_usd` once its report sent a `usage.cost` (left out otherwise, never `null`).
+  `cost_usd` once its report sent a `usage.cost`, and `paid_by` and `fallback_reason` (see
+  [AI plans](#ai-plans)). A field without a value is left out, never `null`.
 - **Cost:** `cost_usd` on the ticket (get and list) is the sum of its runs' `cost_usd` in US dollars,
   `0` when none has one. The list reads it in the page's query, not once per ticket.
 - **List:** filters (`status`, `station`, `risk`, `tag`, `user_id`, `project_id`) take one value each
@@ -363,7 +383,7 @@ nothing.
 
 **Runs.** Forge saves every run (a `runs` row, `requested`) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
-plan, build and review stations). The pod only reports on that run:
+plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) pays. The pod only reports on that run:
 
 - `GET .../runs/:run_id/instructions` answers `{ model, context, task, system_prompt }`, in that order. `system_prompt` is
   who the agent is, from the ticket's pipeline alone; `task` is what to do in this run, from the
@@ -420,7 +440,7 @@ plan, build and review stations). The pod only reports on that run:
   `result.artifacts` item is the attached artifact's `id`, `type` and `name`, never its content),
   `summary` (its output document's, the agent's
   final message), `job_name`, `usage` (the usage fields forge stored, under the report's names),
-  `cost_usd`, and `created`, `started`, `finished` and `modified`. A field without a value is left
+  `cost_usd`, `paid_by`, `fallback_reason`, and `created`, `started`, `finished` and `modified`. A field without a value is left
   out, never `null`. A report that changes nothing answers the run as it is stored.
 - **Usage:** a report that ends the run may carry the agent's `usage`: `model`, `input_tokens`,
   `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens` and `cost` (US
@@ -431,7 +451,7 @@ plan, build and review stations). The pod only reports on that run:
   object is skipped whole, so a bad cost never keeps a run from ending. Unlike the `0003_runs`
   backfill, which drops a past run's whole usage when its cost is bad, a report skips only the
   field. `usage` on a `running` report is a `400` and the run stays open. A failed or incomplete
-  run's cost counts too.
+  run's cost counts too. The cost of a run an [AI plan](#ai-plans) paid for is not stored.
   A report that comes after the run ended (for example after the sweep timed it out) or repeats its
   status changes nothing else, but fills in each usage field the run has none of, so a late cost
   still counts. A report after the ticket was deleted is a `404`, so its cost is not recorded.
@@ -470,7 +490,7 @@ listed, so several replicas can sweep at once. One sweep fails at most 100 runs;
 rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
 between runs. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
 cannot hold a request or the sweep for minutes. While the month's budget is used up the sweep does
-not fail runs still `requested`, and running runs time out as before (see [Budget](#budget)). The
+not fail LiteLLM runs still `requested`; those on an AI plan and running runs time out as before (see [Budget](#budget)). The
 bounds below are checked at startup.
 
 Every TicketsService transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
@@ -652,6 +672,9 @@ run, and waits while `allowed` is false.
   `spent_usd` has reached it, so with no limits it is always true. `remaining_usd` is
   `monthly_usd - spent_usd`, never below 0. A limit of `0` allows nothing. `BUDGET_TICKET_CAP_USD`
   holds one ticket's runs at a `budget` gate (below), not the month's.
+- **AI plans.** A run its creator's [AI plan](#ai-plans) pays for spends no budget: it adds nothing to
+  `spent_usd`, starts on a ticket at its cap, and is not held in a month over its limit. A retry
+  on LiteLLM counts as any other run.
 - **Soft limit.** A run's cost is known only once it ends, so runs already going can take the month
   past its limit. This is accepted.
 - **The ticket cap.** With `BUDGET_TICKET_CAP_USD` set, a move that would start a run (the next
@@ -679,7 +702,8 @@ run, and waits while `allowed` is false.
 - **The sweep holds requested runs.** While `allowed` is false the controller holds their
   `station.requested` messages on purpose, so the timeout sweep does not fail runs still
   `requested`: failing them would strand their tickets and later start Jobs for ended runs.
-  `running` runs still time out. Once the month has room again, a requested run's timeout counts
+  `running` runs still time out, and so do requested runs on an AI plan, which the controller does
+  not hold. Once the month has room again, a requested run's timeout counts
   from then: with `BUDGET_MONTHLY_USD` set, requested runs are not timed out until
   `RUN_REQUESTED_TIMEOUT` has passed since the later of the month's start and the pod's start. Room
   comes back at the month's rollover or when the limit is raised, which is a rollout, so this needs no
@@ -976,7 +1000,7 @@ Inside the cluster, any pod can reach forge's port by default. `networkPolicy.en
 NetworkPolicy that lets in only:
 
 - the agent pods (`networkPolicy.agents`; by default, pods labelled `app.kubernetes.io/name: agent`
-  in the release's namespace),
+  in the release's namespace), which read their run and the token of its [AI plan](#ai-plans),
 - forge-controller (`networkPolicy.controller`; by default, pods labelled
   `app.kubernetes.io/name: forge-controller` in the release's namespace), which reads the budget, and
   a ticket before it starts a Job,
