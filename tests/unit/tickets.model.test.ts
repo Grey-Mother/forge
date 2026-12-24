@@ -40,6 +40,7 @@ describe('When the model maps a row to a ticket', function () {
       auto_approve: false,
       rank: -now,
       cost_cap_usd: null,
+      checks_rounds: 0,
       created: now,
       modified: now,
       pipeline_config: 'a'.repeat(64),

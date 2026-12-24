@@ -19,7 +19,7 @@ import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { buildArtifact, buildArtifactInput } from '../utils/builders';
-import { Gate } from '../../src/servers/tickets/tickets.types';
+import { Gate, Checks, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
 import { logger } from '../../src/helpers/logger';
@@ -383,6 +383,32 @@ describe('When getting the instructions of a run', function () {
 
     expect(instructions.task).toBe('Promote GM-042.');
     expect(model.listGates).not.toHaveBeenCalled();
+  });
+
+  it('should give only a build run the failed checks of the unmerged pull requests, last', async function () {
+    const failed: Checks = {
+      status: 'failed',
+      failed: [{ name: 'CI / lint', url: 'https://github.com/checks/lint' }, { name: 'ci/test' }],
+    };
+    const url: string = 'https://github.com/grey-mother/forge/pull/7';
+    const pull_requests: TicketPullRequest[] = [
+      { repository: 'grey-mother/forge', number: 7, url, checks: failed },
+      { repository: 'grey-mother/forge', number: 8, url, checks: { status: 'passed', failed: [] } },
+      { repository: 'grey-mother/forge', number: 9, url, checks: failed, merged: ticket.created },
+    ];
+    const build: RunInstructions = await instructionsOf(buildRun({ station: 'build' }), {
+      pull_requests,
+    });
+    const review: RunInstructions = await instructionsOf(buildRun({ station: 'review' }), {
+      pull_requests,
+    });
+
+    expect(build.task).toBe(
+      'Build GM-042\n\nRed:\n' +
+        '- grey-mother/forge#7: CI / lint (https://github.com/checks/lint)\n' +
+        '- grey-mother/forge#7: ci/test',
+    );
+    expect(review.task).toBe('Review GM-042');
   });
 
   it('should add nothing after the task of a station whose entry has no changes', async function () {

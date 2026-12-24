@@ -16,6 +16,7 @@ import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'driz
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
+import { ChecksStatus } from '../../integrations/github/github.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
@@ -107,6 +108,7 @@ export class TicketsModel {
       ...this.toFields({ ticket: row, gate: null }),
       runs: [],
       copy: pipeline,
+      checks_rounds: row.checks_rounds,
     };
 
     return ticket;
@@ -176,7 +178,7 @@ export class TicketsModel {
 
     const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
     // NOTE: read apart, as row keeps it: toFields takes the whole row and drops it
-    const { cost_cap_usd }: Types.LockedTicketColumns = locked;
+    const { cost_cap_usd, checks_rounds }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = this.openGateIn(await this.listGateRows(ticketId));
@@ -184,6 +186,7 @@ export class TicketsModel {
       ...this.toFields({ ticket: row, gate }),
       runs,
       copy,
+      checks_rounds,
       ...(cost_cap_usd !== null && { cost_cap_usd }),
     };
 
@@ -648,8 +651,11 @@ export class TicketsModel {
   ): Promise<PullRequestRow[]> {
     const taken: PullRequestRow[] = await this.listHeldElsewhere(ticketId, reported);
     const now: number = Date.now();
+    // NOTE: pending from here, as the build may have pushed: what forge read before is of an older commit
+    const checks_status: ChecksStatus = 'pending';
     const rows: NewPullRequestRow[] = reported.map(({ repository, number, url }) => ({
       id: randomUUID(),
+      checks_status,
       ticket_id: ticketId,
       run_id: runId,
       repository: repository.toLowerCase(),
@@ -670,6 +676,8 @@ export class TicketsModel {
           run_id: runId,
           url: sql`excluded.url`,
           merge_error: null,
+          checks_status,
+          failed_checks: null,
           modified: now,
         },
       });
@@ -791,6 +799,35 @@ export class TicketsModel {
       .where(eq(pullRequests.id, pullRequestId));
   }
 
+  // NOTE: with why a merge was refused over them; without one it clears the last, which was of older checks
+  async setChecks(
+    pullRequestId: string,
+    { status, failed }: Types.Checks,
+    mergeError: string | null = null,
+  ): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({
+        checks_status: status,
+        failed_checks: failed,
+        merge_error: mergeError,
+        modified: Date.now(),
+      })
+      .where(eq(pullRequests.id, pullRequestId));
+  }
+
+  // NOTE: once a new build run is requested nothing waits for the old commit's checks; failed ones stay, as the run fixes them
+  async clearPendingChecks(ticketId: string): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({ checks_status: null })
+      .where(and(eq(pullRequests.ticket_id, ticketId), eq(pullRequests.checks_status, 'pending')));
+  }
+
+  async setChecksRounds(ticketId: string, rounds: number): Promise<void> {
+    await this.db.update(tickets).set({ checks_rounds: rounds }).where(eq(tickets.id, ticketId));
+  }
+
   // NOTE: answers false for a delivery already saved, so a redelivery changes nothing
   async saveDelivery(provider: string, deliveryId: string): Promise<boolean> {
     const saved: Types.SavedDelivery[] = await this.db
@@ -906,6 +943,20 @@ export class TicketsModel {
 
   // NOTE: TicketsService.isMergePending defines merge-pending too; change both together
   async listMergePending(modifiedBefore: number): Promise<string[]> {
+    const ids: string[] = await this.listIdle('review', modifiedBefore);
+
+    return ids;
+  }
+
+  // NOTE: TicketsService.isChecksPending defines it too; change both together
+  async listChecksPending(modifiedBefore: number): Promise<string[]> {
+    const ids: string[] = await this.listIdle('build', modifiedBefore);
+
+    return ids;
+  }
+
+  // NOTE: in progress at the station with no open run: forge itself has the next step
+  private async listIdle(station: Types.AgentStation, modifiedBefore: number): Promise<string[]> {
     const openRun: SQLWrapper = this.db
       .select({ id: runs.id })
       .from(runs)
@@ -919,7 +970,7 @@ export class TicketsModel {
       .where(
         and(
           eq(tickets.status, 'in_progress'),
-          eq(tickets.station, 'review'),
+          eq(tickets.station, station),
           lt(tickets.modified, modifiedBefore),
           notExists(openRun),
         ),
@@ -1083,6 +1134,8 @@ export class TicketsModel {
     url,
     merged,
     merge_error,
+    checks_status,
+    failed_checks,
   }: PullRequestRow): Types.TicketPullRequest {
     const pull: Types.TicketPullRequest = Types.ticketPullRequestSchema.parse({
       repository,
@@ -1090,6 +1143,7 @@ export class TicketsModel {
       url,
       ...(merged && { merged: new Date(merged).toISOString() }),
       ...(merge_error && { merge_error }),
+      ...(checks_status && { checks: { status: checks_status, failed: failed_checks ?? [] } }),
     });
 
     return pull;
@@ -1102,6 +1156,7 @@ export class TicketsModel {
       pipeline_id: _id,
       // NOTE: the budget's own, never on the API's ticket
       cost_cap_usd: _cap,
+      checks_rounds: _rounds,
       organization,
       risk_reason,
       project_id,

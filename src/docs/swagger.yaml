@@ -568,7 +568,7 @@ paths:
         cut to 2,000 characters; a succeeded run has no reason. U+0000 is dropped from the document and
         the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is 413.
         503 when the ticket stays locked or the database is too slow; the report can be sent again.
-        A review that approves an R0 ticket makes forge merge before it answers, so the response
+        A review that approves an R0 ticket whose pull requests all have checks makes forge merge before it answers, so the response
         waits for GitHub; a report sent again after a timeout changes nothing.
 
         A report that ends the run can carry `result.artifacts`, up to 20 references `{ "id" }` to
@@ -743,7 +743,7 @@ paths:
           requested, its `task` carries the decision, through `{comments}`, and the build agent pushes its fixes to the same
           pull requests; it does not count as a failure. Review runs again after it. When it approves, a
           new `code_review` gate opens if the ticket's pipeline has one for its risk; without one (R0)
-          forge merges.
+          forge merges, unless a pull request has no checks.
         - `budget` approved: the run it held is requested, and the ticket's cap becomes its spend
           plus `BUDGET_TICKET_CAP_USD`. rejected: the ticket is cancelled and forge closes its
           unmerged pull requests the App opened; 409 once one of them is merged. changes_requested
@@ -1738,6 +1738,7 @@ components:
               build:
                 task: "Implement ticket {key}. Follow its plan, when it has one.\n\n# {title}\n{description}\n\n## Plan\n{plan}\n\n## Repositories\n{repositories}"
                 changes: "## Changes requested at code review\n{comments}\n\nPush your fixes to the ticket's existing pull requests. Open no new pull request."
+                failed_checks: "## Failed checks\n{failed_checks}\n\nRead each log with `gh run view --log-failed`. Fix the cause and push to the existing pull requests."
               review:
                 task: "Review the pull requests of ticket {key} against it.\n\n# {title}\n{description}"
                 changes: "## This review follows a fix round. The fix was asked to make these changes\n{comments}"
@@ -2379,8 +2380,42 @@ components:
           example: '2026-12-08T10:15:00.000Z'
         merge_error:
           type: string
-          description: GitHub's answer to the last failed merge; left out when there is none
+          description: >-
+            Why the last merge failed: GitHub's answer, or the checks that did not pass; left out
+            when there is none
           example: 'Pull Request is not mergeable'
+        checks:
+          $ref: '#/components/schemas/Checks'
+
+    Checks:
+      type: object
+      description: >-
+        The pull request's checks (CI) as Forge last read them; left out until it has. `pending` from
+        the end of the build until they finish, `none` when it has no checks
+      required:
+        - status
+        - failed
+      properties:
+        status:
+          type: string
+          enum: [pending, passed, failed, none]
+          example: failed
+        failed:
+          type: array
+          description: The checks that failed; empty unless `status` is `failed`
+          items:
+            type: object
+            required:
+              - name
+            properties:
+              name:
+                type: string
+                description: The workflow and the job, or the name of a check no workflow ran
+                example: CI / lint
+              url:
+                type: string
+                description: Where its log is; left out when the check has no link
+                example: https://github.com/Grey-Mother/forge/actions/runs/1/job/2
 
     GateKind:
       type: string
@@ -3735,6 +3770,13 @@ components:
             What follows `task` once a person decided the station's gate changes_requested. It also
             takes `{comments}`: every such decision, oldest first
           example: "## Changes people asked for on earlier plans\n{comments}"
+        failed_checks:
+          type: string
+          description: >-
+            What a build run gets after `task` and `changes` while a pull request of the ticket has
+            failed checks. It takes only `{failed_checks}`: one line per check, with its link.
+            Without it, failed checks wait for a person
+          example: "## Failed checks\n{failed_checks}"
       additionalProperties: false
 
     PipelineAgent:

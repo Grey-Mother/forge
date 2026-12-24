@@ -8,7 +8,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
-import { BOT_LOGIN, FakeRequest, GitHubFake } from '../utils/github';
+import { BOT_LOGIN, FakeRequest, GitHubFake, FakePullRequest, checkRun } from '../utils/github';
 import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -24,10 +24,11 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('TicketsPullRequests', function () {
   const github: GitHubFake = new GitHubFake();
-  const model: Record<'listPullRequests' | 'setMerged' | 'setMergeError', Mock> = {
+  const model: Record<'listPullRequests' | 'setMerged' | 'setMergeError' | 'setChecks', Mock> = {
     listPullRequests: vi.fn(),
     setMerged: vi.fn(),
     setMergeError: vi.fn(),
+    setChecks: vi.fn(),
   };
 
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
@@ -103,7 +104,11 @@ describe('TicketsPullRequests', function () {
       expect(model.listPullRequests).toHaveBeenCalledWith(ticketId);
       expect(github.requestsTo('PUT', 'grey-mother/forge', 7, '/merge')).toEqual([
         expect.objectContaining({
-          body: { merge_method: 'squash', commit_title: 'feat: remove the flag' },
+          body: {
+            merge_method: 'squash',
+            commit_title: 'feat: remove the flag',
+            sha: 'a'.repeat(40),
+          },
         }),
       ]);
 
@@ -125,18 +130,26 @@ describe('TicketsPullRequests', function () {
       expect(github.requests).toEqual([]);
     });
 
-    it('should mark a draft ready for review, then merge it', async function () {
+    it('should mark a draft ready and not merge it, as its checks start only then', async function () {
       const pull: PullRequestRow = buildPullRequest();
 
       lists(pull);
       github.setPull(pull.repository, pull.number, { draft: true });
 
-      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
 
-      expect(github.requests.slice(-2).map(({ method, path }) => `${method} ${path}`)).toEqual([
-        'POST /graphql',
-        `PUT /repos/${pull.repository}/pulls/${pull.number}/merge`,
-      ]);
+      expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
+        draft: false,
+        merged: false,
+      });
+
+      expect(model.setChecks).toHaveBeenCalledExactlyOnceWith(
+        pull.id,
+        expect.objectContaining({ status: 'passed' }),
+        expect.stringContaining('it was a draft'),
+      );
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
       expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
         draft: false,
@@ -223,11 +236,6 @@ describe('TicketsPullRequests', function () {
       },
       { name: 'from a fork', remote: { headRepo: 'octocat/forge' }, error: 'from a fork' },
       { name: 'whose head repo was deleted', remote: { headRepo: null }, error: 'from a fork' },
-      {
-        name: 'closed',
-        remote: { state: 'closed' as const },
-        error: 'closed without being merged',
-      },
     ])(
       'should refuse to merge a pull request $name and keep why',
       async function ({ remote, error }) {
@@ -276,6 +284,116 @@ describe('TicketsPullRequests', function () {
     });
   });
 
+  describe('When merging pull requests whose checks did not pass', function () {
+    const green: PullRequestRow = buildPullRequest({ repository: 'grey-mother/agent', number: 3 });
+    const red: PullRequestRow = buildPullRequest({ repository: 'grey-mother/forge', number: 7 });
+
+    it.each<{ name: string; state: Partial<FakePullRequest>; status: string; error: string }>([
+      {
+        name: 'failed',
+        state: {
+          checks: { contexts: [checkRun('lint', 'FAILURE'), checkRun('test', 'FAILURE')] },
+        },
+        status: 'failed',
+        error: 'failed checks: CI / lint, CI / test',
+      },
+      {
+        name: 'have not finished',
+        state: { checks: { contexts: [checkRun('lint', null)] } },
+        status: 'pending',
+        error: 'its checks have not finished',
+      },
+    ])('should merge none when the checks of one $name', async function ({ state, status, error }) {
+      lists(green, red);
+      github.setPull(red.repository, red.number, state);
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        red.id,
+        expect.objectContaining({ status }),
+        error,
+      );
+    });
+
+    it.each([
+      { name: 'passed', checks_status: 'passed' as const },
+      { name: 'were never read', checks_status: null },
+    ])(
+      'should merge none when one has no checks now though they $name: a commit may have been pushed since',
+      async function ({ checks_status }) {
+        lists(green, { ...red, checks_status });
+        github.setPull(red.repository, red.number, { checks: { contexts: [] } });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+        expect(model.setChecks).toHaveBeenLastCalledWith(
+          red.id,
+          expect.objectContaining({ status: 'none' }),
+          'it has no checks',
+        );
+      },
+    );
+
+    it('should merge one that had no checks before either', async function () {
+      lists({ ...red, checks_status: 'none' });
+      github.setPull(red.repository, red.number, { checks: { contexts: [] } });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+    });
+
+    it('should merge none when a person closed one', async function () {
+      lists(green, red);
+      github.setPull(red.repository, red.number, { state: 'closed' });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        red.id,
+        expect.objectContaining({ state: 'CLOSED' }),
+        'closed without being merged',
+      );
+    });
+
+    it('should record one a person merged though another is red', async function () {
+      lists(green, red);
+      github.setPull(green.repository, green.number, { merged: true, state: 'closed' });
+      github.setPull(red.repository, red.number, {
+        checks: { contexts: [checkRun('lint', 'FAILURE')] },
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(green.id);
+    });
+
+    it('should merge none when the checks of one cannot be read, and keep why', async function () {
+      lists(green, red);
+      github.setPull(red.repository, red.number, { failRead: true });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setMergeError).toHaveBeenCalledExactlyOnceWith(red.id, 'Server Error');
+    });
+
+    it('should record one a person merged on GitHub though its checks failed', async function () {
+      lists(red);
+      github.setPull(red.repository, red.number, {
+        merged: true,
+        checks: { contexts: [checkRun('lint', 'FAILURE')] },
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+      expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(red.id);
+    });
+  });
+
   // NOTE: each organization's App is installed on that organization alone, and has a bot of its own
   describe('When forge works with several organizations', function () {
     // NOTE: the ids of the Apps that made the requests so far, each once
@@ -292,16 +410,33 @@ describe('TicketsPullRequests', function () {
     ];
 
     it.each(organizations)(
-      'should read, mark ready and merge a pull request of $organization as its own App alone',
+      'should read the checks of a pull request of $organization and merge it as its own App alone',
+      async function ({ organization, app }) {
+        const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
+
+        lists(pull);
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+        expect(github.getPullState(pull.repository, pull.number).merged).toBe(true);
+        expect(appsUsed()).toEqual([app]);
+      },
+    );
+
+    it.each(organizations)(
+      'should mark a draft of $organization ready as its own App alone, and not merge it yet',
       async function ({ organization, app }) {
         const pull: PullRequestRow = buildPullRequest({ repository: `${organization}/forge` });
 
         lists(pull);
         github.setPull(pull.repository, pull.number, { draft: true });
 
-        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
 
-        expect(github.getPullState(pull.repository, pull.number).merged).toBe(true);
+        expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
+          draft: false,
+          merged: false,
+        });
         expect(appsUsed()).toEqual([app]);
       },
     );
@@ -318,7 +453,8 @@ describe('TicketsPullRequests', function () {
 
         await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
 
-        expect(github.requestsTo('GET', pull.repository, pull.number)).toHaveLength(2);
+        // NOTE: for its checks, for the merge, and again after the merge failed
+        expect(github.requestsTo('GET', pull.repository, pull.number)).toHaveLength(3);
         expect(appsUsed()).toEqual([app]);
       },
     );

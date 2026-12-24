@@ -99,18 +99,27 @@ export const EnvDefaults = {
   RUN_REQUESTED_TIMEOUT: 900_000,
   RUN_RUNNING_TIMEOUT: 3_600_000,
   RUN_MERGE_TIMEOUT: 300_000,
+  CHECKS_MAX_ROUNDS: 2,
+  CHECKS_TIMEOUT: 3_600_000,
+  CHECKS_GRACE: 120_000,
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
   AUTH_DISABLED: false,
 };
 
-// NOTE: the lowest value of each run setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY
+// NOTE: the lowest value of each run and checks setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, or CHECKS_ROUNDS_LIMIT for rounds
 export const EnvBounds = {
   RUN_SWEEP_INTERVAL: 1_000,
   RUN_REQUESTED_TIMEOUT: 60_000,
   RUN_RUNNING_TIMEOUT: 3_300_000,
   RUN_MERGE_TIMEOUT: 60_000,
+  CHECKS_MAX_ROUNDS: 0,
+  CHECKS_TIMEOUT: 60_000,
+  CHECKS_GRACE: 0,
 };
+
+// NOTE: each round is a build run that costs money
+export const CHECKS_ROUNDS_LIMIT: number = 10;
 
 export const Logs = {
   // NOTE: where koa-pino-logger writes these headers
@@ -333,6 +342,13 @@ export const MergeRefusals = {
   CLOSED: 'closed without being merged',
   FORK: 'from a fork',
   NOT_THE_APP: 'not opened by the forge App',
+  CHECKS_PENDING: 'its checks have not finished',
+  DRAFT: 'it was a draft: its checks run again now that it is ready for review',
+  // NOTE: followed by the names of the checks
+  CHECKS_FAILED: 'failed checks: ',
+  // NOTE: one that had checks, or was never read, may only not have started them yet
+  CHECKS_MISSING: 'it has no checks',
+  CHECK_SEPARATOR: ', ',
 } as const;
 
 export const Runs = {
@@ -422,6 +438,8 @@ export const Pipelines = {
   PLAN_PLACEHOLDER: '{plan}',
   // NOTE: of a task's changes only
   CHANGES_PLACEHOLDERS: ['comments'],
+  // NOTE: of a task's failed_checks only
+  FAILED_CHECKS_PLACEHOLDERS: ['failed_checks'],
 } as const;
 
 // NOTE: the tags and separators of the blocks forge puts in a station brief; every sentence is the pipeline file's
@@ -539,5 +557,47 @@ export const GitHub = {
   DECIDED_BY_PREFIX: 'github:',
   MARK_READY_FOR_REVIEW: `mutation ($id: ID!) {
     markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId }
+  }`,
+  CHECK_COMPLETED: 'COMPLETED',
+  // NOTE: the conclusions of a check run, and the state of a commit status, that count as passed
+  PASSED_CHECKS: new Set<string>(['SUCCESS', 'NEUTRAL', 'SKIPPED']),
+  SKIPPED: 'SKIPPED',
+  CANCELLED: 'CANCELLED',
+  PULL_OPEN: 'OPEN',
+  PULL_CLOSED: 'CLOSED',
+  PULL_MERGED: 'MERGED',
+  // NOTE: what is kept of the failed checks: they go to the database, every list answer and the agent's task
+  MAX_FAILED_CHECKS: 50,
+  MAX_CHECK_NAME: 200,
+  // NOTE: the states of a commit status still to be decided
+  PENDING_STATUSES: new Set<string>(['PENDING', 'EXPECTED']),
+  NO_DATA: 'GitHub answered no data',
+  TOO_MANY_SUITES: 'GitHub has more check suites for the commit than forge reads',
+  NO_COMMIT: 'GitHub answered no commit for the pull request',
+  // NOTE: 100 suites is one per App and workflow run of the commit; with more the read fails
+  CHECKS_QUERY: `query ($owner: String!, $name: String!, $number: Int!, $after: String) {
+    repository(owner: $owner, name: $name) {
+      pullRequest(number: $number) {
+        state isDraft
+        commits(last: 1) { nodes { commit {
+          oid
+          checkSuites(first: 100) { totalCount nodes {
+            status conclusion checkRuns(first: 1) { totalCount }
+            workflowRun { databaseId event url workflow { databaseId name } }
+          } }
+          statusCheckRollup { contexts(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on CheckRun {
+                databaseId name status conclusion detailsUrl
+                checkSuite { app { slug } workflowRun { databaseId event url workflow { databaseId name } } }
+              }
+              ... on StatusContext { context state targetUrl }
+            }
+          } }
+        } } }
+      }
+    }
   }`,
 } as const;

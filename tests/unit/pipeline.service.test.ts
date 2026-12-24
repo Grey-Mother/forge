@@ -773,6 +773,17 @@ describe('When loading the pipeline file', function () {
         problem: "tasks.build.task: placeholder '{plan_url}' is not one forge fills here",
       },
       {
+        name: 'failed_checks with a placeholder of the task',
+        file: (valid) => ({
+          ...valid,
+          tasks: {
+            ...valid.tasks,
+            build: { task: 'Build.', failed_checks: '{key} {failed_checks}' },
+          },
+        }),
+        problem: "tasks.build.failed_checks: placeholder '{key}' is not one forge fills here",
+      },
+      {
         name: 'changes with a placeholder forge does not fill',
         file: (valid) => ({
           ...valid,

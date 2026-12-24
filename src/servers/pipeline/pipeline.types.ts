@@ -58,8 +58,15 @@ const briefsSchema = z
   })
   .strict();
 
-// NOTE: what a run of a station is asked to do; changes follows it once a person asked for changes at the station's gate
-const taskSchema = z.object({ task: z.string(), changes: z.string().optional() }).strict();
+// NOTE: what a run of a station is asked to do; changes follows it once a person asked for changes at the station's gate,
+// and failed_checks while a pull request of the ticket has failed checks, on a build run only
+const taskSchema = z
+  .object({
+    task: z.string(),
+    changes: z.string().optional(),
+    failed_checks: z.string().optional(),
+  })
+  .strict();
 
 const defaultsSchema = z
   .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
