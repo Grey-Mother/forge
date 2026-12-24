@@ -1,7 +1,7 @@
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { GitHubClient } from '../../src/integrations/github/github.client';
+import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -13,9 +13,6 @@ import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
   GITHUB_API_URL: '',
-  GITHUB_APP_ID: '1234',
-  GITHUB_ORG: 'grey-mother',
-  GITHUB_APP_PRIVATE_KEY: '',
   HTTP_TIMEOUT: 5_000,
 }));
 
@@ -40,6 +37,7 @@ describe('TicketsPullRequests', function () {
     close: (log: object, ticketId: string) => Promise<void>;
   };
   let ticketId: string;
+  let privateKey: string;
 
   // NOTE: the ticket's pull requests, as the model lists them
   function lists(...pulls: PullRequestRow[]): void {
@@ -47,11 +45,11 @@ describe('TicketsPullRequests', function () {
   }
 
   beforeAll(async function () {
-    const { privateKey }: Record<'privateKey', KeyObject> = generateKeyPairSync('rsa', {
+    const { privateKey: key }: Record<'privateKey', KeyObject> = generateKeyPairSync('rsa', {
       modulusLength: 2048,
     });
 
-    env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    privateKey = key.export({ type: 'pkcs8', format: 'pem' }).toString();
     env.GITHUB_API_URL = await github.start();
   });
 
@@ -64,7 +62,7 @@ describe('TicketsPullRequests', function () {
       model as unknown as TicketsModel,
       {} as ArtifactsModel,
       {} as KafkaProducer,
-      new GitHubClient(),
+      new GitHubApps([{ name: 'Grey-Mother', appId: '1234', privateKey }], 'grey-mother'),
       buildPipeline(),
       {} as BudgetService,
     );

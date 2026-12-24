@@ -71,6 +71,13 @@
       "when": 1798031844980,
       "tag": "0009_single_runs_table",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798109717087,
+      "tag": "0010_tickets_organization",
+      "breakpoints": true
     }
   ]
 }

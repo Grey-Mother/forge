@@ -68,6 +68,8 @@ describe('POST /v1/tickets', function () {
         key: expect.stringMatching(KEY_PATTERN),
         type: 'triage',
         status: 'in_progress',
+        // NOTE: the default organization, GITHUB_ORG, as the request names none
+        organization: 'grey-mother',
         tags: [],
         pipeline: {
           id: expect.stringMatching(UUID_PATTERN),
@@ -105,9 +107,22 @@ describe('POST /v1/tickets', function () {
         agent_type: 'plan',
         attempt: 1,
         repositories: ticketInput.repositories,
+        organization: 'grey-mother',
       };
 
       expect(events).toEqual([expectedEvent]);
+    });
+
+    it('should save a ticket under the organization it names, in lower case, and read it back', async function () {
+      const input: CreateTicketInput = { ...ticketInput, organization: 'GREY-Mother' };
+      const { status, data: body } = await API.createTicket(input, headers);
+      const { data: read } = await API.getTicketById(body.id, headers);
+
+      expect({ status, organization: body.organization, read: read.organization }).toEqual({
+        status: HttpStatusCodes.CREATED,
+        organization: 'grey-mother',
+        read: 'grey-mother',
+      });
     });
 
     it.each([{ level: 'R0' }, { level: 'R3' }] as const)(
@@ -175,6 +190,7 @@ describe('POST /v1/tickets', function () {
           key: expect.stringMatching(KEY_PATTERN),
           type: 'triage',
           status: 'ready',
+          organization: 'grey-mother',
           tags: [],
           pipeline: {
             id: expect.stringMatching(UUID_PATTERN),
@@ -344,6 +360,23 @@ describe('POST /v1/tickets', function () {
           '["body/status should be equal to one of the allowed values [ready,in_progress]"]',
       },
       {
+        name: 'an organization that is not a GitHub login',
+        change: { organization: 'grey_mother/forge' },
+        description:
+          '["body/organization should match pattern \\"^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$\\""]',
+      },
+      {
+        name: 'an organization forge has no GitHub App for',
+        change: { organization: 'acme', repositories: [] },
+        description: "'acme' is not an organization forge is connected to: grey-mother",
+      },
+      {
+        name: "a repository of another organization than the ticket's",
+        change: { repositories: ['Grey-Mother/forge', 'acme/billing'] },
+        description:
+          "The ticket belongs to the organization 'grey-mother', so it cannot take a repository of another: acme/billing",
+      },
+      {
         name: 'a read-only field',
         change: { pipeline: { id: uuid() } },
         description: `["body should NOT have additional properties 'pipeline'"]`,
@@ -489,6 +522,12 @@ describe('GET /v1/tickets', function () {
       { name: 'a tag no ticket has', params: () => ({ tag: uuid() }), expected: [] },
       { name: 'project_id', params: () => ({ project_id: projectId }), expected: [1, 3] },
       { name: 'another project_id', params: () => ({ project_id: uuid() }), expected: [] },
+      {
+        name: 'organization, in any letters',
+        params: () => ({ organization: 'Grey-MOTHER' }),
+        expected: [0, 1, 2, 3, 4],
+      },
+      { name: 'another organization', params: () => ({ organization: 'acme' }), expected: [] },
       { name: 'risk and tag', params: () => ({ risk: 'R1', tag }), expected: [1] },
       { name: 'tag and project_id', params: () => ({ tag, project_id: projectId }), expected: [1] },
     ])('should filter by $name', async function ({ params, expected }) {

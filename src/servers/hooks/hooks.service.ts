@@ -3,6 +3,7 @@ import { MergedPullRequest } from '../tickets/tickets.types';
 import { TicketsService } from '../tickets/tickets.service';
 import { RequestContext } from '../../middlewares/context';
 import { Headers, GitHub } from '../../helpers/constants';
+import { ownerOf } from '../../helpers/utils';
 import { logger } from '../../helpers/logger';
 import { ZodSafeParseResult } from 'zod';
 import { Context } from 'koa';
@@ -49,7 +50,24 @@ export class HooksService {
 
     const merged: MergedPullRequest = this.toMerged(ctx, parsed.data);
 
+    if (!this.isSignedFor(ctx, merged)) {
+      logger.warn(
+        { context, repo: merged.repository, number: merged.number },
+        "Ignored a merged pull request of an organization the delivery's App is not for",
+      );
+
+      return;
+    }
+
     await this.ticketsService.mergedOnGitHub(context, merged);
+  }
+
+  // NOTE: one organization's webhook secret must never move a ticket of another
+  private isSignedFor(ctx: Context, { repository }: MergedPullRequest): boolean {
+    const organizations: string[] = ctx.state.signedFor ?? [];
+    const signed: boolean = organizations.includes(ownerOf(repository));
+
+    return signed;
   }
 
   private isPullRequestEvent(event: string): boolean {

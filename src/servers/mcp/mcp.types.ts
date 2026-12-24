@@ -19,6 +19,13 @@ const risk = z
     'How risky the change is, R1 lowest to R3 highest. Lowering it needs a reason. R0, which has no gates, is set in the UI.',
   );
 
+const organization = z
+  .string()
+  .optional()
+  .describe(
+    "The GitHub organization, by its login. Needed only when forge works with several: say which one when the user's request does not.",
+  );
+
 const fields = {
   title: z.string().describe('Up to 300 characters'),
   description: z.string().describe('Markdown: what to change and why'),
@@ -45,6 +52,7 @@ export const listTicketsInput = z.object({
   risk: z.enum(RISK_LEVELS).optional(),
   tag: z.string().optional(),
   user_id: z.string().optional().describe('The email of who created the ticket'),
+  organization,
   sort: z.enum(['-created', 'created', '-modified', 'modified', 'rank']).optional(),
   page: z.number().int().min(1).optional(),
   limit: z.number().int().min(1).max(Common.MAX_PAGE_SIZE).default(Mcp.LIST_LIMIT),
@@ -61,7 +69,8 @@ export const artifactInput = z.object({
   artifact_id: z.uuid().describe("The ID of one of the ticket's `artifacts`, from get_ticket"),
 });
 
-export const createTicketInput = z.object(fields);
+// NOTE: only a new ticket takes an organization: it never changes afterwards
+export const createTicketInput = z.object({ ...fields, organization });
 
 export const updateTicketInput = z.object(fields).partial().extend({ ticket });
 

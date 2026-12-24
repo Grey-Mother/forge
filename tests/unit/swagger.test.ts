@@ -69,7 +69,7 @@ describe('The swagger contract of the run routes', function () {
     const pullRequests: string = schema.slice(schema.indexOf('\n            pull_requests:\n'));
     const artifacts: string = schema.slice(schema.indexOf('\n            artifacts:\n'));
 
-    expect(schema).toContain('required: [id, key, type, tags, repositories]');
+    expect(schema).toContain('required: [id, key, organization, type, tags, repositories]');
     expect(schema).toContain(
       "            risk:\n              $ref: '#/components/schemas/Risk'\n",
     );

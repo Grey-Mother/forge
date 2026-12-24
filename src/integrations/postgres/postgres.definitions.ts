@@ -20,6 +20,8 @@ export const tickets = pgTable(
     origin: text('origin').notNull(),
     risk_level: text('risk_level'),
     risk_reason: text('risk_reason'),
+    // NOTE: a GitHub login in lower case; null only on a row an older pod wrote, which reads as GITHUB_ORG and is filled at the next start
+    organization: text('organization'),
     repositories: text('repositories').array().notNull(),
     tags: text('tags').array().notNull(),
     priority: text('priority'),
@@ -43,6 +45,11 @@ export const tickets = pgTable(
   (table) => [
     // NOTE: the database refuses a negative cap, whatever writes it
     check('tickets_cost_cap_usd_check', sql`${table.cost_cap_usd} >= 0`),
+    // NOTE: the list filters by it in lower case, so the database refuses any other, whatever writes it
+    check(
+      'tickets_organization_lower_check',
+      sql`${table.organization} = lower(${table.organization})`,
+    ),
   ],
 );
 

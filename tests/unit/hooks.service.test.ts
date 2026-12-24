@@ -26,10 +26,22 @@ describe('HooksService', function () {
     const ctx: Context = {
       context,
       request: { body },
+      // NOTE: as the signature middleware sets it: the organizations of the App that signed the delivery
+      state: { signedFor: ['grey-mother'] },
       get: (name: string): string => headers[name] ?? '',
     } as unknown as Context;
 
     return ctx;
+  }
+
+  function mergedPullRequest(repository: string): Record<string, unknown> {
+    const body: Record<string, unknown> = {
+      action: 'closed',
+      pull_request: { number: 7, merged: true, merged_by: { login: 'maya' } },
+      repository: { full_name: repository },
+    };
+
+    return body;
   }
 
   beforeEach(function () {
@@ -54,6 +66,29 @@ describe('HooksService', function () {
         issues: [expect.objectContaining({ path: ['pull_request', 'merged'] })],
       },
       'Ignored an unreadable pull_request event',
+    );
+  });
+
+  it("should record a merged pull request of an organization of the delivery's App, in any letters", async function () {
+    const ctx: Context = deliveryOf(GitHub.HOOK_EVENT, mergedPullRequest('Grey-Mother/forge'));
+
+    await service.receiveGitHub(ctx);
+
+    expect(orchestrator.mergedOnGitHub).toHaveBeenCalledExactlyOnceWith(context, {
+      delivery_id: ctx.get(Headers.X_GITHUB_DELIVERY),
+      repository: 'Grey-Mother/forge',
+      number: 7,
+      merged_by: 'maya',
+    });
+  });
+
+  it("should warn, and merge nothing, for a pull request of an organization the delivery's App is not for", async function () {
+    await service.receiveGitHub(deliveryOf(GitHub.HOOK_EVENT, mergedPullRequest('acme/forge')));
+
+    expect(orchestrator.mergedOnGitHub).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      { context, repo: 'acme/forge', number: 7 },
+      "Ignored a merged pull request of an organization the delivery's App is not for",
     );
   });
 

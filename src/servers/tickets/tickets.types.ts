@@ -141,6 +141,8 @@ export const ticketSchema = z
     status: z.enum(TICKET_STATUSES),
     origin: z.enum(TICKET_ORIGINS),
     risk: riskSchema.optional(),
+    // NOTE: the GitHub organization the ticket belongs to: its login in lower case, the owner of every repository
+    organization: z.string(),
     repositories: z.array(z.string()),
     tags: z.array(z.string()),
     priority: z.enum(TICKET_PRIORITIES).optional(),
@@ -193,6 +195,7 @@ export const ticketFiltersSchema = z.object({
   tag: z.string().optional(),
   user_id: z.string().optional(),
   project_id: z.string().optional(),
+  organization: z.string().optional(),
 });
 
 export type TicketFilters = z.infer<typeof ticketFiltersSchema>;
@@ -219,6 +222,7 @@ export const createTicketSchema = ticketSchema
     type: true,
     origin: true,
     risk: true,
+    organization: true,
     repositories: true,
     tags: true,
     priority: true,
@@ -306,6 +310,8 @@ export const stationRequestedSchema = z
     agent_type: z.enum(AGENT_TYPES),
     attempt: z.number().int().min(1),
     repositories: z.array(z.string()),
+    // NOTE: picks the organization's own GitHub App, docs and MCP servers in the agent's Job
+    organization: z.string(),
   })
   .strict();
 
@@ -438,7 +444,7 @@ export interface RunContext {
 // NOTE: the ticket cut down to what a run reads; pull_requests and artifacts are left out until it has one
 export interface ContextTicket extends Pick<
   Ticket,
-  'id' | 'key' | 'type' | 'priority' | 'risk' | 'tags' | 'repositories'
+  'id' | 'key' | 'organization' | 'type' | 'priority' | 'risk' | 'tags' | 'repositories'
 > {
   pull_requests?: ContextPullRequest[];
   artifacts?: ContextArtifact[];
@@ -700,5 +706,10 @@ export interface JoinedPullRequest {
 
 // NOTE: the id of a webhook delivery an insert saved
 export interface SavedDelivery {
+  id: string;
+}
+
+// NOTE: the id of a ticket fillOrganization gave its organization
+export interface FilledTicket {
   id: string;
 }

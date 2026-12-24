@@ -1,3 +1,4 @@
+import { GitHubApps } from '../../integrations/github/github.apps';
 import { TicketsService } from '../tickets/tickets.service';
 import { signature } from '../../middlewares/signature';
 import { json } from '../../middlewares/github-body';
@@ -21,13 +22,14 @@ async function context(ctx: Context, next: Next): Promise<void> {
   await next();
 }
 
-export function hooksRouter(ticketsService: TicketsService): Middleware {
+export function hooksRouter(ticketsService: TicketsService, github: GitHubApps): Middleware {
   const router: Router = new Router({ prefix: '/v1/hooks' });
   const hooksService: HooksService = new HooksService(ticketsService);
   const hooksController: HooksController = new HooksController(hooksService);
+  const signed: Middleware = signature(github);
 
   // NOTE: signature, then JSON, then validate: unsigned junk is 401, not 400
-  router.post('/github', context, signature, json, validate, (ctx: Context): Promise<void> =>
+  router.post('/github', context, signed, json, validate, (ctx: Context): Promise<void> =>
     hooksController.receiveGitHub(ctx),
   );
 

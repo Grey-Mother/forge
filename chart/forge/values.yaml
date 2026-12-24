@@ -15,6 +15,9 @@
 global:
   kafka:
     brokers: []
+  github:
+    # See github.organizations below.
+    organizations: []
 
 image:
   repository: ghcr.io/grey-mother/forge/tags
@@ -110,7 +113,20 @@ github:
   # Secret, in the release's namespace, of the App: the agent chart's github-app, with keys
   # app-id, org and private-key.pem, and webhook-secret, the App's webhook secret. webhook-secret
   # is optional; without it Forge answers every webhook delivery 401.
+  # With organizations below it is the prefix of each organization's own Secret instead.
   appSecret: github-app
+  # More than one GitHub organization, each with its own GitHub App: their logins in lower case,
+  # here or in global.github.organizations. Empty: the one organization of the Secret above.
+  # Each organization's App is then the Secret <appSecret>-<organization>, such as
+  # github-app-acme, with the same keys: app-id and private-key.pem, and optionally
+  # webhook-secret and org (the login as GitHub spells it). Create them before you install; the
+  # pods do not start without one of them. A ticket belongs to one organization, and Forge calls
+  # GitHub for it as that organization's App. Forge reads the Secrets at startup: restart the
+  # pods after you change one.
+  organizations: []
+  # The organization of a ticket that names none, and of the tickets saved before an upgrade to
+  # several organizations. Default: the first of organizations.
+  defaultOrganization: ''
   # https://api.github.com, or https://<host>/api/v3 for GitHub Enterprise.
   apiUrl: https://api.github.com
 

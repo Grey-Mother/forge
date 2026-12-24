@@ -8,12 +8,14 @@ import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
 import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
+import { GitHubApps } from '../../integrations/github/github.apps';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { BudgetService } from '../budget/budget.service';
 import { Pagination } from '../../middlewares/paginate';
+import { ownerOf, toLogin } from '../../helpers/utils';
 import { ForbiddenError } from '../../helpers/errors';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
@@ -46,7 +48,8 @@ export class TicketsService {
     private readonly ticketsModel: TicketsModel,
     private readonly artifactsModel: ArtifactsModel,
     private readonly producer: KafkaProducer,
-    private readonly github: GitHubClient,
+    // NOTE: the GitHub App of each organization; a call goes out as the App of the repository's owner
+    private readonly github: GitHubApps,
     // NOTE: the loaded pipeline, stamped on every new ticket
     private readonly pipeline: Pipeline,
     private readonly budgetService: BudgetService,
@@ -94,7 +97,8 @@ export class TicketsService {
 
   // NOTE: the ticket cut down to what a run reads; an artifact goes without its content to keep the instructions small
   private toContextTicket(ticket: Types.Ticket): Types.ContextTicket {
-    const { id, key, type, priority, risk, tags, repositories }: Types.Ticket = ticket;
+    const { id, key, type, priority, risk, tags, repositories, organization }: Types.Ticket =
+      ticket;
     const pullRequests: Types.ContextPullRequest[] = ticket.pull_requests.map(
       ({ repository, number, url, merged }) => ({
         repository,
@@ -115,6 +119,7 @@ export class TicketsService {
     const contextTicket: Types.ContextTicket = {
       id,
       key,
+      organization,
       type,
       ...(priority && { priority }),
       ...(risk && { risk }),
@@ -1374,8 +1379,12 @@ export class TicketsService {
 
         return checked;
       }
+      case 'plan': {
+        const checked: Types.CheckedReport = this.checkPlan(ticket, report, log);
+
+        return checked;
+      }
       case 'intake':
-      case 'plan':
       case 'deploy':
         return { report };
       default: {
@@ -1384,6 +1393,64 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: a plan may name only repositories of the ticket's organization: its App is the only one the next runs get
+  private checkPlan(
+    ticket: Types.PipelineTicket,
+    report: Types.RunReport,
+    log: object,
+  ): Types.CheckedReport {
+    const parsed: ZodSafeParseResult<Types.RepositoriesOutput> =
+      Types.repositoriesOutputSchema.safeParse(report.output);
+
+    const repositories: string[] = parsed.success ? parsed.data.result.repositories : [];
+    const outside: string[] = this.listOutside(ticket.organization, repositories);
+
+    if (isEmpty(outside)) return { report };
+
+    logger.warn(
+      { ...log, organization: ticket.organization, outside },
+      "A succeeded plan run named repositories outside the ticket's organization",
+    );
+
+    const failed: Types.CheckedReport = {
+      report: this.toFailed(report, Constants.RunReasons.INVALID_PLAN_OUTPUT),
+    };
+
+    return failed;
+  }
+
+  // NOTE: the repositories another owner has; owners compare in lower case, as GitHub's do
+  private listOutside(organization: string, repositories: string[] = []): string[] {
+    const outside: string[] = repositories.filter((repo) => ownerOf(repo) !== organization);
+
+    return outside;
+  }
+
+  // NOTE: a ticket's repositories are all its organization's: one run gets the token of one App
+  private checkRepositories(organization: string, repositories?: string[]): void {
+    const outside: string[] = this.listOutside(organization, repositories);
+
+    if (isEmpty(outside)) return;
+
+    const names: string = outside.join(Constants.ADDED_REPOSITORY_SEPARATOR);
+
+    throw new BadRequestError(
+      `The ticket belongs to the organization '${organization}', so it cannot take a repository of another: ${names}`,
+    );
+  }
+
+  // NOTE: the organization a new ticket names, or the default one; only one forge has a GitHub App for
+  private toOrganization({ organization }: Types.CreateTicketInput): string {
+    const login: string = toLogin(organization ?? this.github.defaultOrganization);
+
+    if (!this.github.has(login))
+      throw new BadRequestError(
+        `'${organization}' is not an organization forge is connected to: ${this.github.describe()}`,
+      );
+
+    return login;
   }
 
   // NOTE: R0 merges with no person, so a plan may not take it past the repositories it was sent with
@@ -1691,15 +1758,16 @@ export class TicketsService {
 
   // NOTE: read first: one already merged on GitHub is only recorded, and REST cannot merge a draft
   private async squashMerge({ repository, number }: PullRequestRow): Promise<void> {
-    const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
+    const github: GitHubClient = this.github.of(repository);
+    const remote: GitHubPullRequest = await github.getPullRequest(repository, number);
 
     if (remote.merged) return;
 
     await this.checkMergeable(remote);
 
-    if (remote.draft) await this.github.markReadyForReview(remote.node_id);
+    if (remote.draft) await github.markReadyForReview(remote.node_id);
 
-    await this.github.squashMerge(repository, number, remote.title);
+    await github.squashMerge(repository, number, remote.title);
   }
 
   // NOTE: an agent may report any number in the ticket's repositories; forge merges only its own
@@ -1709,8 +1777,9 @@ export class TicketsService {
     if (refusal) throw new Error(refusal);
   }
 
+  // NOTE: by the App of the repository's own organization: each has its own bot
   private async findPullRefusal(remote: GitHubPullRequest): Promise<string | undefined> {
-    const botLogin: string = await this.github.getBotLogin();
+    const botLogin: string = await this.github.of(remote.base.repo.full_name).getBotLogin();
     const refusal: string | undefined = this.findRefusal(remote, botLogin);
 
     return refusal;
@@ -1741,7 +1810,9 @@ export class TicketsService {
     { repository, number }: PullRequestRow,
   ): Promise<boolean> {
     try {
-      const { merged }: GitHubPullRequest = await this.github.getPullRequest(repository, number);
+      const { merged }: GitHubPullRequest = await this.github
+        .of(repository)
+        .getPullRequest(repository, number);
 
       return merged;
     } catch (err) {
@@ -1763,7 +1834,7 @@ export class TicketsService {
     level: 'warn' | 'error' = 'warn',
   ): Promise<void> {
     try {
-      await this.github.closePullRequest(repository, number);
+      await this.github.of(repository).closePullRequest(repository, number);
     } catch (err) {
       const error: string = toGitHubError(err);
 
@@ -1850,6 +1921,7 @@ export class TicketsService {
           agent_type: Types.STATION_AGENT_TYPES[run.station],
           attempt: run.attempt,
           repositories: ticket.repositories,
+          organization: ticket.organization,
         });
       } catch {
         // NOTE: logged by publishStationRequested; the sweep fails the requested run and it retries
@@ -2279,8 +2351,13 @@ export class TicketsService {
 
     this.requireApprover(ctx, this.pipeline, 'set the risk to', risk);
 
+    const organization: string = this.toOrganization(input);
+    const fields: Types.CreateTicketInput = { ...input, organization };
+
+    this.checkRepositories(organization, input.repositories);
+
     const applied: Types.Applied = await this.ticketsModel.transaction(async (model) => {
-      const created: Types.PipelineTicket = await model.create(input, userId, this.pipeline);
+      const created: Types.PipelineTicket = await model.create(fields, userId, this.pipeline);
 
       if (this.isReady(status)) {
         const saved: Types.Applied = this.toBacklog(context, created);
@@ -2434,6 +2511,7 @@ export class TicketsService {
     }
 
     this.checkRisk(ticket, edit.risk);
+    this.checkRepositories(ticket.organization, edit.repositories);
   }
 
   private checkUngated(
@@ -2879,7 +2957,10 @@ export class TicketsService {
     { repository, number }: Types.PullRequestKey,
   ): Promise<string | undefined> {
     try {
-      const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
+      const remote: GitHubPullRequest = await this.github
+        .of(repository)
+        .getPullRequest(repository, number);
+
       const refusal: string | undefined = await this.findPullRefusal(remote);
 
       return refusal;
