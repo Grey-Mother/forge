@@ -3,6 +3,7 @@ import { aiCredentials } from '../../integrations/postgres/postgres.definitions'
 import { AiCredential, ShownRow } from './ai-credentials.types';
 import { inArray, asc, and, SQL, eq } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
+import { lockActive } from '../users/users.model';
 import { QueryResult } from 'pg';
 
 // NOTE: every column but the token, which only the run that uses it reads
@@ -17,18 +18,28 @@ const shownColumns: Omit<(typeof aiCredentials)['_']['columns'], 'secret'> = {
 export class AiCredentialsModel {
   constructor(private readonly db: Postgres) {}
 
-  // NOTE: one statement, so a new token never shows the problem of the one it replaces
-  async save({ user_id, provider, secret }: SealedToken): Promise<AiCredential> {
+  // NOTE: one insert, so a new token never shows the problem of the one it replaces; undefined once the person is removed
+  async save({ user_id, provider, secret }: SealedToken): Promise<AiCredential | undefined> {
     const created: number = Date.now();
 
-    const [row]: ShownRow[] = await this.db
-      .insert(aiCredentials)
-      .values({ user_id, provider, secret, created })
-      .onConflictDoUpdate({
-        target: [aiCredentials.user_id, aiCredentials.provider],
-        set: { secret, created, problem: null, last_failed: null },
-      })
-      .returning(shownColumns);
+    const row: ShownRow | undefined = await this.db.transaction(async (tx) => {
+      const isActive: boolean = await lockActive(tx, user_id);
+
+      if (!isActive) return undefined;
+
+      const [inserted]: ShownRow[] = await tx
+        .insert(aiCredentials)
+        .values({ user_id, provider, secret, created })
+        .onConflictDoUpdate({
+          target: [aiCredentials.user_id, aiCredentials.provider],
+          set: { secret, created, problem: null, last_failed: null },
+        })
+        .returning(shownColumns);
+
+      return inserted;
+    });
+
+    if (!row) return undefined;
 
     const saved: AiCredential = this.toAiCredential(row);
 

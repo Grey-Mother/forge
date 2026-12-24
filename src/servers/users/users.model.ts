@@ -8,6 +8,20 @@ import { Pagination } from '../../middlewares/paginate';
 import { Postgres } from '../../integrations/postgres';
 import { randomUUID } from 'crypto';
 
+// NOTE: holds the row until the transaction ends, so nobody is removed between this check and what it allows
+export async function lockActive(tx: Postgres, userId: string): Promise<boolean> {
+  const where: SQL | undefined = and(eq(users.id, userId), eq(users.status, 'active'));
+  const locked: Pick<UserRow, 'id'>[] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(where)
+    .for('share');
+
+  const isActive: boolean = locked.length > 0;
+
+  return isActive;
+}
+
 export class UsersModel {
   constructor(private readonly db: Postgres) {}
 
@@ -64,17 +78,20 @@ export class UsersModel {
     return { data, total };
   }
 
-  // NOTE: removing and restoring both end the sessions, tokens and AI plans, so one saved next to the removal does not come back
+  // NOTE: removing and restoring both end the sessions, tokens and AI plans; a status the person already has ends nothing
   async update(userId: string, input: UpdateUserInput): Promise<User | undefined> {
     const { role, status }: UpdateUserInput = input;
     const where: SQL = eq(users.id, userId);
-    const isTheirs: SQL = eq(sessions.user_id, userId);
-    const isTheirToken: SQL = eq(apiTokens.user_id, userId);
-    const isTheirPlan: SQL = eq(aiCredentials.user_id, userId);
     const restored: SQL = this.toRestoredStatus();
     const modified: number = Date.now();
 
     const row: UserRow | undefined = await this.db.transaction(async (tx) => {
+      const [previous]: Pick<UserRow, 'status'>[] = await tx
+        .select({ status: users.status })
+        .from(users)
+        .where(where)
+        .for('update');
+
       const [updated]: UserRow[] = await tx
         .update(users)
         .set({
@@ -86,10 +103,8 @@ export class UsersModel {
         .where(where)
         .returning();
 
-      if (status) {
-        await tx.delete(sessions).where(isTheirs);
-        await tx.delete(apiTokens).where(isTheirToken);
-        await tx.delete(aiCredentials).where(isTheirPlan);
+      if (this.isDisabled(previous?.status) || this.isDisabled(status)) {
+        await this.endAccess(tx, userId);
       }
 
       return updated;
@@ -159,6 +174,16 @@ export class UsersModel {
         set: { role: 'admin', status: 'active' },
         setWhere,
       });
+  }
+
+  private async endAccess(tx: Postgres, userId: string): Promise<void> {
+    const isTheirs: SQL = eq(sessions.user_id, userId);
+    const isTheirToken: SQL = eq(apiTokens.user_id, userId);
+    const isTheirPlan: SQL = eq(aiCredentials.user_id, userId);
+
+    await tx.delete(sessions).where(isTheirs);
+    await tx.delete(apiTokens).where(isTheirToken);
+    await tx.delete(aiCredentials).where(isTheirPlan);
   }
 
   private async findOne(where?: SQL): Promise<User | undefined> {
