@@ -1,3 +1,4 @@
+import { aiCredentialSchema } from '../ai-credentials/ai-credentials.types';
 import { UserRow } from '../../integrations/postgres/postgres.types';
 import { z } from 'zod';
 
@@ -39,6 +40,8 @@ export const userSchema = z
     invited_by: z.string().optional(),
     created: z.string(),
     modified: z.string(),
+    // NOTE: only in the list of people, and only for admins
+    ai_credentials: z.array(aiCredentialSchema).optional(),
   })
   .strict();
 

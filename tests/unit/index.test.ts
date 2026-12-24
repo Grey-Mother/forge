@@ -90,6 +90,7 @@ describe('When booting the server', function () {
       expect.anything(),
       expect.anything(),
       expect.anything(),
+      expect.anything(),
       github,
     );
     expect(register).toHaveBeenCalledWith(

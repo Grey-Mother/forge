@@ -1,11 +1,12 @@
+import { AiCredential } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { TokenAccess, CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { Role, User } from '../../src/servers/users/users.types';
+import { buildArtifactInput, buildAiToken } from './builders';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
-import { buildArtifactInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { FakePerson, OidcFake } from './oidc';
 import { createServer, Server } from 'http';
@@ -175,6 +176,19 @@ export class SignInForge {
     expect(status).toBe(HttpStatusCodes.CREATED);
 
     return data;
+  }
+
+  async saveAiPlan(
+    headers: Record<string, string>,
+    token: string = buildAiToken(),
+  ): Promise<AxiosResponse<AiCredential>> {
+    const response: AxiosResponse<AiCredential> = await this.client.put(
+      'v1/users/me/ai-credentials/claude',
+      { token },
+      { headers },
+    );
+
+    return response;
   }
 
   async createArtifact(): Promise<Artifact> {

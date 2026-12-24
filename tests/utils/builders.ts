@@ -298,6 +298,13 @@ export function buildArtifactInput(): CreateArtifactInput {
   return input;
 }
 
+// NOTE: made up, in the format of what `claude setup-token` prints
+export function buildAiToken(): string {
+  const token: string = `sk-ant-oat01-${randomUUID()}`;
+
+  return token;
+}
+
 export function buildTicketInput(): Types.CreateTicketInput {
   const input: Types.CreateTicketInput = {
     title: 'Remove the legacy checkout flag',

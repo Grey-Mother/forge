@@ -65,6 +65,11 @@ describe('When logging an inbound request', function () {
     { name: 'a GitHub hook delivery', path: '/v1/hooks/github', route: '/v1/hooks/github' },
     { name: 'an invite', path: '/v1/users', route: '/v1/users' },
     { name: 'a request refused before its route is known', path: '/v1/users', route: undefined },
+    {
+      name: 'a saved AI plan token',
+      path: '/v1/users/me/ai-credentials/claude',
+      route: '/v1/users/me/ai-credentials/:provider',
+    },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',

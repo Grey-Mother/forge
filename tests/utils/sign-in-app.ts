@@ -1,3 +1,5 @@
+import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { AuthService } from '../../src/servers/auth/auth.service';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { BudgetService } from '../../src/servers/budget/budget.service';
@@ -75,6 +77,7 @@ export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Ko
     usersModel,
     authService,
     new TokensService(new TokensModel(db)),
+    new AiCredentialsService(new AiCredentialsModel(db)),
     github,
   );
 

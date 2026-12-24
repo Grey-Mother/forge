@@ -108,6 +108,16 @@ budget:
   # gate; approving the gate allows one more cap's worth.
   ticketCapUsd: null
 
+# Lets people add their own Claude plan, which then pays for the runs of the tickets they create.
+aiCredentials:
+  # Secret, in the release's namespace, with AI_CREDENTIALS_KEY: 64 hex characters, as
+  # `openssl rand -hex 32` prints. It encrypts the saved tokens; with another key, everyone has to
+  # add their plan again. Without a name nobody can add one, and LiteLLM pays for every run. Turn
+  # networkPolicy on first: the agent pods read a token from a route with no login.
+  keySecret:
+    name: ''
+    key: ai-credentials-key
+
 # The GitHub App Forge merges and closes pull requests with: the one the agents already use.
 github:
   # Secret, in the release's namespace, of the App: the agent chart's github-app, with keys

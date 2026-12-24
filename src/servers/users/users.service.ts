@@ -5,9 +5,11 @@ import {
   NotFoundError,
 } from '../../helpers/errors';
 import { ROLE_PERMISSIONS, CreateUserInput, UpdateUserInput, UpdateMeInput } from './users.types';
+import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { isUniqueViolation } from '../../integrations/postgres/postgres.errors';
+import { isDisplayName, isEmpty, isSent, can } from '../../helpers/utils';
+import { AiCredential } from '../ai-credentials/ai-credentials.types';
 import { UserList, UserPage, Actor, User, Me } from './users.types';
-import { isDisplayName, isSent } from '../../helpers/utils';
 import { Pagination } from '../../middlewares/paginate';
 import { logger } from '../../helpers/logger';
 import { UsersModel } from './users.model';
@@ -15,7 +17,10 @@ import { env } from '../../helpers/env';
 import { Context } from 'koa';
 
 export class UsersService {
-  constructor(private readonly usersModel: UsersModel) {}
+  constructor(
+    private readonly usersModel: UsersModel,
+    private readonly aiCredentialsService: AiCredentialsService,
+  ) {}
 
   getMe(ctx: Context): Me {
     const me: Me = this.toMe(ctx.state.user);
@@ -47,7 +52,9 @@ export class UsersService {
     const pagination: Pagination = ctx.state.pagination;
     const { page, limit }: Pagination = pagination;
     const { data, total }: UserPage = await this.usersModel.list(pagination);
-    const list: UserList = { metadata: { limit, page, total }, data };
+    const isAdmin: boolean = can(ctx.state.user, 'users:manage');
+    const people: User[] = isAdmin ? await this.withAiCredentials(data) : data;
+    const list: UserList = { metadata: { limit, page, total }, data: people };
 
     return list;
   }
@@ -83,6 +90,19 @@ export class UsersService {
     );
 
     return user;
+  }
+
+  private async withAiCredentials(people: User[]): Promise<User[]> {
+    const userIds: string[] = people.map(({ id }) => id);
+    const credentials: AiCredential[] = await this.aiCredentialsService.listOf(userIds);
+    const users: User[] = people.map((user) => {
+      const theirs: AiCredential[] = credentials.filter(({ user_id }) => user_id === user.id);
+      const withTheirs: User = { ...user, ...(!isEmpty(theirs) && { ai_credentials: theirs }) };
+
+      return withTheirs;
+    });
+
+    return users;
   }
 
   private toMe({ id, email, name, nickname, role }: Actor): Me {
