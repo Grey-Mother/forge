@@ -122,7 +122,12 @@ describe('TicketsOrchestrator', function () {
   };
 
   const pullRequests = { merge: vi.fn(), close: vi.fn() };
-  const github = { getChecks: vi.fn() };
+  const github = {
+    getChecks: vi.fn(),
+    getPullRequest: vi.fn(),
+    getBotLogin: vi.fn(),
+    markReadyForReview: vi.fn(),
+  };
   // NOTE: whether the budget holds requested runs; not held unless a test says so
   const budget = { isHeld: vi.fn() };
   // NOTE: the pipeline forge loaded, which a new ticket is stamped with
@@ -3178,15 +3183,34 @@ describe('TicketsOrchestrator', function () {
 
   describe('When sweeping tickets that wait for their checks', function () {
     const NOW: number = 10_000_000;
-    const passed: PullRequestChecks = { sha: 'abc', state: 'OPEN', status: 'passed', failed: [] };
+    const passed: PullRequestChecks = {
+      sha: 'abc',
+      state: 'OPEN',
+      draft: false,
+      status: 'passed',
+      failed: [],
+    };
     const failed: PullRequestChecks = {
       sha: 'abc',
       state: 'OPEN',
+      draft: false,
       status: 'failed',
       failed: [{ name: 'CI / lint', url: 'https://github.com/checks/lint' }],
     };
-    const pending: PullRequestChecks = { sha: 'abc', state: 'OPEN', status: 'pending', failed: [] };
-    const none: PullRequestChecks = { sha: 'abc', state: 'OPEN', status: 'none', failed: [] };
+    const pending: PullRequestChecks = {
+      sha: 'abc',
+      state: 'OPEN',
+      draft: false,
+      status: 'pending',
+      failed: [],
+    };
+    const none: PullRequestChecks = {
+      sha: 'abc',
+      state: 'OPEN',
+      draft: false,
+      status: 'none',
+      failed: [],
+    };
     const forge: PullRequestRow = buildPullRequest({ number: 7 });
     const agent: PullRequestRow = buildPullRequest({ number: 3 });
 
@@ -3239,6 +3263,64 @@ describe('TicketsOrchestrator', function () {
       ]);
       expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'review', 1);
       expect(publishStationRequested).toHaveBeenCalledTimes(1);
+    });
+
+    describe('and one is still a draft', function () {
+      const remote = {
+        number: 7,
+        node_id: 'PR_7',
+        state: 'open',
+        draft: true,
+        merged: false,
+        user: { login: 'forge[bot]' },
+        head: { repo: { full_name: 'grey-mother/forge' } },
+        base: { repo: { full_name: 'grey-mother/forge' } },
+      };
+
+      beforeEach(function () {
+        github.getBotLogin.mockResolvedValue('forge[bot]');
+        github.getChecks
+          .mockResolvedValue(passed)
+          .mockResolvedValueOnce({ ...passed, draft: true });
+      });
+
+      it('should mark it ready, and read the checks only at the next sweep', async function () {
+        const ticket: PipelineTicket = waits();
+
+        github.getPullRequest.mockResolvedValue(remote);
+
+        await orchestrator.sweepChecks();
+
+        expect(github.markReadyForReview).toHaveBeenCalledExactlyOnceWith('PR_7');
+        expect(model.setChecks).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+
+        await orchestrator.sweepChecks();
+
+        expect(github.markReadyForReview).toHaveBeenCalledOnce();
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'review', 1);
+      });
+
+      it("should leave a person's draft as it is", async function () {
+        waits();
+        github.getPullRequest.mockResolvedValue({ ...remote, user: { login: 'octocat' } });
+
+        await orchestrator.sweepChecks();
+
+        expect(github.markReadyForReview).not.toHaveBeenCalled();
+        expect(model.setChecks).toHaveBeenCalledTimes(2);
+      });
+
+      it('should keep waiting when it cannot be marked ready', async function () {
+        waits();
+        github.getPullRequest.mockResolvedValue(remote);
+        github.markReadyForReview.mockRejectedValue(new Error('Server Error'));
+
+        await orchestrator.sweepChecks();
+
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(model.updateState).not.toHaveBeenCalled();
+      });
     });
 
     it('should request a fix run and count its round when one failed', async function () {

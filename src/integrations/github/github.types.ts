@@ -53,6 +53,7 @@ export type PullState = 'OPEN' | 'CLOSED' | 'MERGED';
 export interface PullRequestChecks {
   sha: string;
   state: PullState;
+  draft: boolean;
   status: ChecksStatus;
   failed: FailedCheck[];
 }
@@ -100,6 +101,7 @@ export interface GitHubCheckSuite {
 // NOTE: a page of a pull request's checks
 export interface GitHubCheckedPull {
   state: PullState;
+  isDraft: boolean;
   commit: GitHubCheckedCommit;
 }
 
@@ -119,6 +121,7 @@ export interface ChecksData {
   repository: {
     pullRequest: {
       state: PullState;
+      isDraft: boolean;
       commits: { nodes: { commit: GitHubCheckedCommit }[] };
     } | null;
   } | null;

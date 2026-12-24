@@ -340,6 +340,7 @@ export const MergeRefusals = {
   FORK: 'from a fork',
   NOT_THE_APP: 'not opened by the forge App',
   CHECKS_PENDING: 'its checks have not finished',
+  DRAFT: 'it was a draft: its checks run again now that it is ready for review',
   // NOTE: followed by the names of the checks
   CHECKS_FAILED: 'failed checks: ',
   // NOTE: one that had checks, or was never read, may only not have started them yet
@@ -562,7 +563,7 @@ export const GitHub = {
   CHECKS_QUERY: `query ($owner: String!, $name: String!, $number: Int!, $after: String) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {
-        state
+        state isDraft
         commits(last: 1) { nodes { commit {
           oid
           checkSuites(first: 100) { totalCount nodes {

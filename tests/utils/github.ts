@@ -47,6 +47,8 @@ export interface FakePullRequest {
   failRead?: boolean;
   // NOTE: what its last commit's checks query answers, one passed check run unless told
   checks: FakeChecks;
+  // NOTE: what replaces them once a draft is marked ready, for a repo that skips checks on drafts
+  readyChecks?: FakeChecks;
   sha: string;
 }
 
@@ -385,10 +387,14 @@ export class GitHubFake {
 
   // NOTE: the cursor is the index of the first context of the page
   private getChecks({ owner, name, number, after }: NonNullable<FakeBody['variables']>): Reply {
-    const { checks, sha, failRead, state, merged }: FakePullRequest = this.getPullState(
-      `${owner}/${name}`,
-      Number(number),
-    );
+    const {
+      checks,
+      sha,
+      failRead,
+      state,
+      merged,
+      draft: isDraft,
+    }: FakePullRequest = this.getPullState(`${owner}/${name}`, Number(number));
 
     if (failRead) return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
 
@@ -414,7 +420,9 @@ export class GitHubFake {
       status: HttpStatusCodes.OK,
       body: {
         data: {
-          repository: { pullRequest: { state: pullState, commits: { nodes: [{ commit }] } } },
+          repository: {
+            pullRequest: { state: pullState, isDraft, commits: { nodes: [{ commit }] } },
+          },
         },
         ...(errors && { errors }),
       },
@@ -432,7 +440,9 @@ export class GitHubFake {
         body: { errors: [{ message: 'Could not resolve to a node' }] },
       };
 
-    this.setPull(node[0], node[1], { draft: false });
+    const { readyChecks }: FakePullRequest = this.getPullState(node[0], node[1]);
+
+    this.setPull(node[0], node[1], { draft: false, ...(readyChecks && { checks: readyChecks }) });
 
     return {
       status: HttpStatusCodes.OK,

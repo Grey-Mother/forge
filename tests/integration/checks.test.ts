@@ -93,6 +93,20 @@ describe('Waiting for the checks of a build', function () {
     expect(githubFake.mergesOf(pull)).toEqual([expect.objectContaining({ sha: 'a'.repeat(40) })]);
   });
 
+  it('should mark a draft ready before it trusts its checks, as a repo may skip some on drafts', async function () {
+    githubFake.setPull(pull.repository, pull.number, {
+      draft: true,
+      checks: { contexts: [checkRun('title'), checkRun('lint', 'SKIPPED')] },
+      readyChecks: { contexts: [checkRun('title'), checkRun('lint', 'FAILURE')] },
+    });
+
+    const fixing: Ticket = await succeed(await atBuild(), 'code', codeResultOf([pull]));
+
+    expect(githubFake.getPullState(pull.repository, pull.number).draft).toBe(false);
+    expect(stationsOf(fixing)).toEqual(['plan', 'build', 'build']);
+    expect(fixing.pull_requests[0].checks).toEqual(lint);
+  });
+
   it('should open code_review on R0 after two fix runs that left it red', async function () {
     red();
 

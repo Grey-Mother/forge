@@ -36,7 +36,7 @@ function toStatus(
 
   if (!isEmpty(failed)) return 'failed';
 
-  // NOTE: all skipped is as good as none: a repo may skip its checks on a draft, which the agent opens
+  // NOTE: all skipped is as good as none: nothing looked at the commit
   const status: ChecksStatus = latest.every(isSkipped) ? 'none' : 'passed';
 
   return status;

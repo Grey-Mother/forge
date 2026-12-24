@@ -126,18 +126,26 @@ describe('TicketsPullRequests', function () {
       expect(github.requests).toEqual([]);
     });
 
-    it('should mark a draft ready for review, then merge it', async function () {
+    it('should mark a draft ready and not merge it, as its checks start only then', async function () {
       const pull: PullRequestRow = buildPullRequest();
 
       lists(pull);
       github.setPull(pull.repository, pull.number, { draft: true });
 
-      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
 
-      expect(github.requests.slice(-2).map(({ method, path }) => `${method} ${path}`)).toEqual([
-        'POST /graphql',
-        `PUT /repos/${pull.repository}/pulls/${pull.number}/merge`,
-      ]);
+      expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
+        draft: false,
+        merged: false,
+      });
+
+      expect(model.setChecks).toHaveBeenCalledExactlyOnceWith(
+        pull.id,
+        expect.objectContaining({ status: 'passed' }),
+        expect.stringContaining('it was a draft'),
+      );
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
       expect(github.getPullState(pull.repository, pull.number)).toMatchObject({
         draft: false,

@@ -58,7 +58,8 @@ export class GitHubClient {
 
   // NOTE: every page of the last commit's checks; sha is the first page's, so a merge with it fails once a commit is pushed
   async getChecks(repo: string, number: number): Promise<PullRequestChecks> {
-    const { state, commit: first }: GitHubCheckedPull = await this.getCheckedPull(repo, number);
+    const pull: GitHubCheckedPull = await this.getCheckedPull(repo, number);
+    const { state, isDraft: draft, commit: first }: GitHubCheckedPull = pull;
     const pages: GitHubCheckedCommit[] = [first];
     let after: string | undefined = nextCursorOf(first);
 
@@ -78,7 +79,12 @@ export class GitHubClient {
 
     if (totalCount > suites.length) throw new Error(GitHub.TOO_MANY_SUITES);
 
-    const checks: PullRequestChecks = { sha: first.oid, state, ...toChecks(contexts, suites) };
+    const checks: PullRequestChecks = {
+      sha: first.oid,
+      state,
+      draft,
+      ...toChecks(contexts, suites),
+    };
 
     return checks;
   }
@@ -101,7 +107,7 @@ export class GitHubClient {
 
     if (!pull || !commit) throw new Error(GitHub.NO_COMMIT);
 
-    const checked: GitHubCheckedPull = { state: pull.state, commit };
+    const checked: GitHubCheckedPull = { state: pull.state, isDraft: pull.isDraft, commit };
 
     return checked;
   }

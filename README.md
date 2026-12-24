@@ -687,6 +687,9 @@ A build run that succeeds does not request the review yet: the ticket stays `in_
 `build`, with no open run, until the checks (CI) of its pull requests finish. Every check counts,
 required or not, and forge does not look at what one does: a pull request is green or it is not.
 
+- **Ready first.** The agent opens drafts, and a repo may skip checks on a draft. So the first sweep
+  marks the drafts the App opened ready for review, which may notify reviewers, and the next one
+  reads the checks.
 - **Reading them.** Each sweep reads the last commit's check runs and commit statuses from GitHub,
   from `CHECKS_GRACE` ms after the build ended. When a check ran more than once, its latest run
   counts, unless that one was skipped. A run cancelled for a newer one of its workflow does not count.
@@ -705,8 +708,8 @@ required or not, and forge does not look at what one does: a pull request is gre
   request without checks.
 - **Closed on GitHub meanwhile, or merged there without the hook:** a `code_review` gate, `R0` too.
 - **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
-  cannot be read, was closed, or has no checks where it had some before, none is merged and its
-  `merge_error` says why. A commit pushed after that read
+  cannot be read, was closed, is a draft again (forge marks it ready), or has no checks where it had
+  some before, none is merged and its `merge_error` says why. A commit pushed after that read
   makes GitHub refuse the merge. Forge cannot override a red check: a person merges on GitHub.
 - **On the ticket.** Each of `pull_requests` has `checks`: a `status` (`pending`, `passed`, `failed`
   or `none`) and the `failed` ones, each with a `name` and a `url`.
@@ -718,8 +721,8 @@ and each build waits `CHECKS_TIMEOUT` for a person: add them before upgrading.
 
 **Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
 forge reads their checks (see [Waiting for checks](#waiting-for-checks)), then squash-merges each of
-its pull requests that is not merged yet, after the commit: a draft is
-marked ready first, and the PR title is the commit title. One already merged is only recorded. When
+its pull requests that is not merged yet, after the commit. The PR title is the commit title. One
+already merged is only recorded. When
 every one is merged, the ticket is done at `deploy`. When one fails (branch protection, a required
 check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
 `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to cancel the ticket,

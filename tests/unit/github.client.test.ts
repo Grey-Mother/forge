@@ -514,6 +514,7 @@ describe('GitHubClient', function () {
       await expect(new GitHubClient().getChecks(repo, 7)).resolves.toEqual({
         sha: 'abc',
         state: 'OPEN',
+        draft: false,
         ...expected,
       });
     });
@@ -531,6 +532,7 @@ describe('GitHubClient', function () {
       const query: unknown = github.requests.at(-1)?.body?.query;
 
       expect(query).toContain('commits(last: 1)');
+      expect(query).toContain('isDraft');
       expect(query).toContain('contexts(first: 100, after: $after)');
       expect(query).toContain('checkSuites(first: 100)');
       expect(query).toContain('name status conclusion detailsUrl');

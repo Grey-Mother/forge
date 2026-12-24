@@ -1807,7 +1807,9 @@ export class TicketsService {
 
     if (!checks) return undefined;
 
-    const refusal: string | undefined = this.findChecksRefusal(pull, checks);
+    const refusal: string | undefined = checks.draft
+      ? Constants.MergeRefusals.DRAFT
+      : this.findChecksRefusal(pull, checks);
 
     if (!refusal) {
       await this.ticketsModel.setChecks(id, checks);
@@ -1827,12 +1829,17 @@ export class TicketsService {
   // NOTE: undefined when GitHub cannot be read, with its error saved: nothing is merged on a guess
   private async readForMerge(
     log: object,
-    { id, repository, number }: PullRequestRow,
+    pull: PullRequestRow,
   ): Promise<PullRequestChecks | undefined> {
+    const { id, repository, number }: PullRequestRow = pull;
+
     try {
       const checks: PullRequestChecks = await this.github.getChecks(repository, number);
+      // NOTE: a person made it a draft again, or it never waited for its checks
+      const draft: boolean = await this.markReady(pull, checks);
+      const read: PullRequestChecks = { ...checks, draft };
 
-      return checks;
+      return read;
     } catch (err) {
       const error: string = toGitHubError(err);
 
@@ -1911,15 +1918,13 @@ export class TicketsService {
     return true;
   }
 
-  // NOTE: read first: one already merged on GitHub is only recorded, and REST cannot merge a draft
+  // NOTE: read first: one already merged on GitHub is only recorded
   private async squashMerge({ repository, number }: PullRequestRow, sha: string): Promise<void> {
     const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
 
     if (remote.merged) return;
 
     await this.checkMergeable(remote);
-
-    if (remote.draft) await this.github.markReadyForReview(remote.node_id);
 
     await this.github.squashMerge(repository, number, remote.title, sha);
   }
@@ -2280,17 +2285,22 @@ export class TicketsService {
     return last;
   }
 
-  // NOTE: undefined when GitHub cannot be read, which is never taken for a pull request without checks
+  // NOTE: undefined when GitHub cannot be read, which is never taken for a pull request without checks, and when one
+  // was a draft until now
   private async readChecks(
     context: RequestContext,
     ticketId: string,
   ): Promise<Types.CheckedPullRequest[] | undefined> {
     const pulls: PullRequestRow[] = await this.listUnmerged(ticketId);
     const checked: Types.CheckedPullRequest[] = [];
+    let isReady: boolean = true;
 
     try {
       for (const pull of pulls) {
         const checks: PullRequestChecks = await this.github.getChecks(pull.repository, pull.number);
+        const wasDraft: boolean = await this.markReady(pull, checks);
+
+        if (wasDraft) isReady = false;
 
         checked.push({ pull, checks });
       }
@@ -2302,7 +2312,27 @@ export class TicketsService {
       return undefined;
     }
 
-    return checked;
+    // NOTE: what a draft skipped starts only now, so the next sweep reads the checks
+    const read: Types.CheckedPullRequest[] | undefined = isReady ? checked : undefined;
+
+    return read;
+  }
+
+  // NOTE: true for a draft of forge's own that is ready for review from now on: a repo may skip checks on a draft
+  private async markReady(
+    { repository, number }: PullRequestRow,
+    { draft }: PullRequestChecks,
+  ): Promise<boolean> {
+    if (!draft) return false;
+
+    const remote: GitHubPullRequest = await this.github.getPullRequest(repository, number);
+    const refusal: string | undefined = await this.findPullRefusal(remote);
+
+    if (refusal) return false;
+
+    if (remote.draft) await this.github.markReadyForReview(remote.node_id);
+
+    return true;
   }
 
   // NOTE: SKIP LOCKED, so a report or a person never waits on the sweep; the next one takes the ticket
