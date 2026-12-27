@@ -1,1 +1,0 @@
-ALTER TABLE "tickets" ALTER COLUMN "rank" SET DEFAULT -floor(extract(epoch from clock_timestamp()) * 1000);

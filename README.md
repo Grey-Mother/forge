@@ -456,13 +456,12 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   from 0 to 999,999.999999, the token counts integers from 0 to 2^53 - 1, `model` 1-200
   characters; other fields are allowed and only kept in the output. A field that does not fit is
   skipped with a warning (`Skipped usage fields that do not fit`), and a `usage` that is not an
-  object is skipped whole, so a bad cost never keeps a run from ending. Unlike the `0003_runs`
-  backfill, which drops a past run's whole usage when its cost is bad, a report skips only the
-  field. `usage` on a `running` report is a `400` and the run stays open. A failed or incomplete
-  run's cost counts too. The cost of a run an [AI plan](#ai-plans) paid for is not stored.
-  A report that comes after the run ended (for example after the sweep timed it out) or repeats its
-  status changes nothing else, but fills in each usage field the run has none of, so a late cost
-  still counts. A report after the ticket was deleted is a `404`, so its cost is not recorded.
+  object is skipped whole, so a bad cost never keeps a run from ending. `usage` on a `running`
+  report is a `400` and the run stays open. A failed or incomplete run's cost counts too. The cost
+  of a run an [AI plan](#ai-plans) paid for is not stored. A report that comes after the run ended
+  (for example after the sweep timed it out) or repeats its status changes nothing else, but fills
+  in each usage field the run has none of, so a late cost still counts. A report after the ticket
+  was deleted is a `404`, so its cost is not recorded.
 - **Job name and times:** any report may send `job_name` (the agent's Job, up to 253 characters);
   the first one is kept, also from a report that changes nothing else, and the run answers it.
   Forge's own clock, read once the ticket is locked, sets the run's `started` when its `running` report is recorded and `finished`
@@ -849,7 +848,7 @@ Forge reads the Apps once at startup and does not start with an organization's f
 names another organization. It calls GitHub for none of this, so a wrong App ID shows only at the
 first merge, as that pull request's `merge_error`.
 
-**Upgrading.** `0010_tickets_organization` adds the nullable column `tickets.organization`. At
+**Upgrading.** Forge 1.6.0 added the nullable column `tickets.organization`. At
 every start forge gives the tickets without one the default organization, and logs how many. A
 ticket a pod of the previous version saves during the rollout has none until the next start, and
 reads as the default organization meanwhile. So upgrade with the organization the tickets already
@@ -882,8 +881,6 @@ types in `src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.
 - No Kafka event.
-- **Migration:** `0004_artifacts_content` keeps each artifact saved before it, with its old `url` as
-  its `content`, and drops `url` and its unique index.
 
 ### Artifacts on a ticket
 
@@ -1009,8 +1006,7 @@ How the chart runs Forge:
 
 - **Migrations.** A Job runs `node dist/integrations/postgres/migrate.js` from the new image before
   Helm installs or upgrades anything else, so the pods of the previous version still serve
-  meanwhile. A migration must therefore work with the previous version's code (`0009_single_runs_table`
-  does not: see [its upgrade steps](#database-and-migrations)). When the Job fails,
+  meanwhile. A migration must therefore work with the previous version's code. When the Job fails,
   the install or upgrade stops and the Job stays: `kubectl logs job/<release>-migrate` says why.
   `helm rollback` does not undo a migration. The Job gets only `DATABASE_URL` and `LOG_LEVEL`
   (and `migrations.extraEnv`): not the Kafka settings, not the GitHub App's key, not `extraEnv`.
@@ -1388,7 +1384,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                               |
 | `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                          |
 | `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                        |
-| `artifacts`        | One row per artifact                                                                                                                                                                             | `url` is unique.                                                                                                                                                                                                                   |
+| `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                    |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                              |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
@@ -1398,21 +1394,6 @@ Deleting a ticket is a hard delete of its row, under its lock; `gates.ticket_id`
 request and link rows go in the same statement. Its `runs` rows stay, so the month's spend never drops:
 an open run ends `failed` and every run loses its `output` and `reason` first, then `runs.ticket_id` is
 `ON DELETE SET NULL` and `runs.ticket_key` keeps its key. A deleted ticket's key number is not reused.
-
-`0009_single_runs_table` moves what `stations` held into `runs`, repairs the `runs` rows the rollout of
-`0003_runs` left stale or missing, and drops `stations`. The previous version's code cannot work without
-that table: from the migration until the new pods are ready, its ticket and run requests answer `500`
-and save nothing, and `helm rollback` to it does not work. An agent retries its report for about half a
-minute, so a run that ends in a longer gap loses its output and cost. To upgrade a forge past it:
-
-1. Release a forge-ui that reads `runs` first. The API sends no `stations` next to it.
-2. Pick a quiet moment, and scale forge-controller to 0, so no new agent starts. Requests wait in Kafka
-   meanwhile, but forge fails a run that waits longer than `RUN_REQUESTED_TIMEOUT` (15 minutes).
-3. Wait until no agent Job is active and `SELECT count(*) FROM stations WHERE status = 'running'` is `0`.
-4. Scale forge to 0, then back up the database.
-5. Upgrade, and check that forge and forge-controller are back at their replicas.
-6. If the new pods don't become ready, fix forward, or restore the backup before going back to the
-   previous version.
 
 Enum-like columns (`type`, `status`, `origin`, `priority`, `risk_level`, station names, gate `kind`
 and `status`) are `text`; the allowed values are enforced by the OpenAPI contract.
@@ -1443,14 +1424,19 @@ How migrations run:
   Job, see [Deploying with Helm](#deploying-with-helm).
 - Applied migrations are tracked in `drizzle.__drizzle_migrations`, so each one runs once.
 
-### Starting over from a fresh `0000_init`
+### The squashed `0000_init`
 
-Forge is not in production yet, so its migrations are one `0000_init` that creates the whole schema.
-A database made by an earlier `0000_init` must be emptied before the new one runs: dropping the
-tables is not enough, because the `tickets_key_seq` sequence stays (the new `0000_init` would fail
-at `CREATE SEQUENCE`) and so does `drizzle.__drizzle_migrations` (drizzle would skip `0000_init` as
-already applied). As the database's owner or a superuser, with `<app_user>` the user in
-`DATABASE_URL`:
+`0000_init` creates the whole schema. It replaces the migrations `0000` to `0013` of forge 1.7.0, and
+keeps the journal timestamp (`when`) of `0013`, which is all drizzle compares. So:
+
+- **A new database** gets the schema from `0000_init`.
+- **A database on forge 1.7.0** skips it and keeps its data. Nothing to do.
+- **An older database** fails at `CREATE SEQUENCE`, and nothing changes. Upgrade it to forge 1.7.0
+  first (that version's README has the steps for `0009_single_runs_table`), or empty it.
+
+To empty a database, dropping the tables is not enough: the `tickets_key_seq` sequence and
+`drizzle.__drizzle_migrations` stay. As the database's owner or a superuser, with `<app_user>` the user
+in `DATABASE_URL`:
 
 ```sql
 DROP SCHEMA public CASCADE;
@@ -1458,14 +1444,10 @@ CREATE SCHEMA public AUTHORIZATION <app_user>;
 DROP SCHEMA IF EXISTS drizzle CASCADE;
 ```
 
-`AUTHORIZATION` gives the app user the new `public` schema, so it can create the tables in it again;
-the database-level right to create the `drizzle` schema is untouched. If you run these as the app
-user itself, `CREATE SCHEMA public;` makes it the owner already. Then run the migrations (the Helm
-Job, or `pnpm migrate` locally). Locally, `docker exec postgres psql -U postgres -d forge -c '…'`
-runs them on the devstack's `forge` database.
+Then run the migrations (the Helm Job, or `pnpm migrate` locally). Locally,
+`docker exec postgres psql -U postgres -d forge -c '…'` runs them on the devstack's `forge` database.
 
-The "never edit a deployed migration" rule applies from this `0000_init` on; the next migration is
-`0001_...`.
+The next migration is `0001_...`.
 
 ## OpenAPI validation
 

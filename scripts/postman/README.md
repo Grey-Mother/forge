@@ -19,7 +19,7 @@ pnpm devstack
 pnpm start
 ```
 
-`./loadEnv.sh local` also sets `PIPELINE_CONFIG_PATH` to `chart/forge/pipeline.yaml`: forge does not start without it. The migrations now start from one fresh `0000_init`, so a local database made by an earlier forge must be dropped first (for example `docker exec postgres psql -U postgres -c 'DROP DATABASE forge'` and `CREATE DATABASE forge`, then `pnpm devstack` again).
+`./loadEnv.sh local` also sets `PIPELINE_CONFIG_PATH` to `chart/forge/pipeline.yaml`: forge does not start without it. A local database older than forge 1.7.0 must be dropped first (for example `docker exec postgres psql -U postgres -c 'DROP DATABASE forge'` and `CREATE DATABASE forge`, then `pnpm devstack` again).
 
 Run it with no forge controller listening on Kafka, or a real pod reports the runs too.
 
