@@ -456,11 +456,12 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   from 0 to 999,999.999999, the token counts integers from 0 to 2^53 - 1, `model` 1-200
   characters; other fields are allowed and only kept in the output. A field that does not fit is
   skipped with a warning (`Skipped usage fields that do not fit`), and a `usage` that is not an
-  object is skipped whole, so a bad cost never keeps a run from ending. `usage` on a `running` report is a `400` and the run stays open. A failed or incomplete
-  run's cost counts too. The cost of a run an [AI plan](#ai-plans) paid for is not stored.
-  A report that comes after the run ended (for example after the sweep timed it out) or repeats its
-  status changes nothing else, but fills in each usage field the run has none of, so a late cost
-  still counts. A report after the ticket was deleted is a `404`, so its cost is not recorded.
+  object is skipped whole, so a bad cost never keeps a run from ending. `usage` on a `running`
+  report is a `400` and the run stays open. A failed or incomplete run's cost counts too. The cost
+  of a run an [AI plan](#ai-plans) paid for is not stored. A report that comes after the run ended
+  (for example after the sweep timed it out) or repeats its status changes nothing else, but fills
+  in each usage field the run has none of, so a late cost still counts. A report after the ticket
+  was deleted is a `404`, so its cost is not recorded.
 - **Job name and times:** any report may send `job_name` (the agent's Job, up to 253 characters);
   the first one is kept, also from a report that changes nothing else, and the run answers it.
   Forge's own clock, read once the ticket is locked, sets the run's `started` when its `running` report is recorded and `finished`
@@ -1383,7 +1384,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                               |
 | `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                          |
 | `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                        |
-| `artifacts`        | One row per artifact                                                                                                                                                                             | `url` is unique.                                                                                                                                                                                                                   |
+| `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                    |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                              |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
