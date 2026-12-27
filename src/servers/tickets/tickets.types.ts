@@ -667,12 +667,11 @@ export interface MergedDelivery extends MergedPullRequest {
 }
 
 // NOTE: an unmerged pull request with its reviews, as GitHub was just read
-export interface ReviewedPullRequest {
+export interface ReviewedPullRequest extends PullRequestReviews {
   pull: PullRequestRow;
-  reviewed: PullRequestReviews;
 }
 
-// NOTE: what the reviews on GitHub decide a code_review gate as, and who by (github:<login>)
+// NOTE: what a gate is decided as, and who by: a user's id, or github:<login>
 export interface ReviewDecision {
   input: DecideGateInput;
   decidedBy: string;
@@ -695,6 +694,11 @@ export interface LogFields {
 export interface CheckedPullRequest {
   pull: PullRequestRow;
   checks: PullRequestChecks;
+}
+
+// NOTE: withdrawn when it was approved on GitHub and no longer is
+export interface ChecksForMerge extends PullRequestChecks {
+  withdrawn: boolean;
 }
 
 // NOTE: a ticket's build whose checks forge waits for, read outside the ticket's lock; checked is left out when GitHub could not be read

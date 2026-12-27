@@ -8,10 +8,12 @@ import {
   codeResultOf,
   createTicket,
   openGateOf,
+  inReview,
   getTicket,
   atBuild,
   stateOf,
   succeed,
+  headers,
 } from '../utils/pipeline';
 import { OpenGate, RunSummary, Ticket } from '../../src/servers/tickets/tickets.types';
 import githubFake, { FakePullRequest } from '../utils/github';
@@ -275,6 +277,41 @@ describe('Merging a ticket', function () {
         },
       ],
     ]);
+  });
+});
+
+describe('Merging again a ticket approved on GitHub', function () {
+  it('should hold it to the approved commit after a crash, until a person decides in forge', async function () {
+    const pull: PullRequestRef = newPullRequest();
+    const reviewing: Ticket = await inReview([pull]);
+    const reviewRun: RunSummary = reviewing.runs[reviewing.runs.length - 1];
+    const mergeTimeout: number = Number(process.env.RUN_MERGE_TIMEOUT);
+
+    // NOTE: through the database: no API leaves a ticket merge-pending, as a crash before merging
+    await DB.setApproved(pull, 'b'.repeat(40));
+    await DB.succeedRun(reviewRun.id);
+    await DB.backdateTicket(reviewing.id, mergeTimeout + 1_000);
+
+    const refused: Ticket = await vi.waitFor(
+      async () => {
+        const read: Ticket = await getTicket(reviewing.id);
+
+        expect(stateOf(read)).toMatchObject({ status: 'waiting', gate: { kind: 'code_review' } });
+
+        return read;
+      },
+      { timeout: 10_000, interval: 250 },
+    );
+
+    expect(refused.pull_requests[0].merge_error).toBe(
+      'commits were pushed after it was approved on GitHub',
+    );
+    expect(githubFake.mergesOf(pull)).toEqual([]);
+
+    await API.decideGate(openGateOf(refused).id, { status: 'approved' }, headers());
+
+    expect(stateOf(await getTicket(refused.id))).toEqual({ status: 'done', station: 'deploy' });
+    expect(await DB.getPullRequest(pull)).toMatchObject({ approved_sha: null });
   });
 });
 

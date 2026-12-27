@@ -7,6 +7,7 @@ export interface GitHubPullRequest {
   merged: boolean;
   // NOTE: null while it is not merged, and when GitHub names no one
   merged_by: { login: string } | null;
+  merged_at: string | null;
   state: 'open' | 'closed';
   user: { login: string } | null;
   // NOTE: head.repo is null once the repo the pull request came from is deleted
@@ -137,20 +138,20 @@ export interface GitHubReview {
   author: { __typename: string; login: string } | null;
   commit: { oid: string } | null;
   // NOTE: line is null for a comment on a whole file, or on a line no longer in the diff
-  comments: { nodes: { path: string; line: number | null; body: string }[] };
+  comments: { totalCount: number; nodes: { path: string; line: number | null; body: string }[] };
+}
+
+export interface GitHubReviewedPull {
+  state: PullState;
+  headRefOid: string;
+  latestOpinionatedReviews: { nodes: GitHubReview[] } | null;
 }
 
 export interface ReviewsData {
-  repository: {
-    pullRequest: {
-      state: PullState;
-      headRefOid: string;
-      latestOpinionatedReviews: { nodes: GitHubReview[] } | null;
-    } | null;
-  } | null;
+  repository: { pullRequest: GitHubReviewedPull | null } | null;
 }
 
-// NOTE: a person's approval or request for changes; submitted in ms
+// NOTE: a person's approval or request for changes; submitted in ms, by forge's clock
 export interface PullRequestReview {
   state: 'APPROVED' | 'CHANGES_REQUESTED';
   login: string;

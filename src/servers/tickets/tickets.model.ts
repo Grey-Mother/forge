@@ -14,8 +14,8 @@ import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/p
 import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, ne, or } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
+import { TicketArtifactRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
-import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
@@ -689,6 +689,17 @@ export class TicketsModel {
   }
 
   // NOTE: read apart from the run, so a locked ticket never loads the output documents of all its runs
+  async getRunCreated(runId: string): Promise<number | undefined> {
+    const [row]: Pick<RunRow, 'created'>[] = await this.db
+      .select({ created: runs.created })
+      .from(runs)
+      .where(eq(runs.id, runId));
+
+    const created: number | undefined = row?.created;
+
+    return created;
+  }
+
   async getRunOutcome(runId: string): Promise<Types.RunOutcome> {
     const [outcome]: Types.RunOutcome[] = await this.db
       .select({ output: runs.output, reason: runs.reason })

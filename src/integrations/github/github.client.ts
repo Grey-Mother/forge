@@ -1,10 +1,11 @@
 import { GitHubPullRequest, GraphqlResponse, Installation, AccessToken } from './github.types';
 import { GitHubCheckedCommit, GitHubCheckContext, GitHubCheckedPull } from './github.types';
 import { GitHubAppSettings, InstallationToken, GitHubApp } from './github.types';
+import { GitHubReviewedPull, GitHubReview, ReviewsData } from './github.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
+import { PullRequestReviews, PullRequestReview } from './github.types';
 import { Headers, Common, GitHub } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
-import { PullRequestReviews, ReviewsData } from './github.types';
 import { PullRequestChecks, ChecksData } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
@@ -21,6 +22,8 @@ export class GitHubClient {
   private readonly appId: string;
   private token?: InstallationToken;
   private botLogin?: string;
+  // NOTE: how far forge's clock is ahead of GitHub's (ms), as of the last GraphQL answer
+  private clockAhead: number = 0;
 
   constructor({ name, appId, privateKey }: GitHubAppSettings) {
     this.http = axios.create({
@@ -105,16 +108,14 @@ export class GitHubClient {
       number,
     });
 
-    const pull = repository?.pullRequest;
+    const pull: GitHubReviewedPull | null | undefined = repository?.pullRequest;
 
     if (!pull) throw new Error(GitHub.NO_DATA);
 
-    const { state, headRefOid: sha, latestOpinionatedReviews: latest } = pull;
-    const reviews: PullRequestReviews = {
-      sha,
-      state,
-      reviews: toReviews(latest?.nodes ?? [], sha),
-    };
+    const { state, headRefOid: sha, latestOpinionatedReviews: latest }: GitHubReviewedPull = pull;
+    const nodes: GitHubReview[] = latest?.nodes ?? [];
+    const decided: PullRequestReview[] = toReviews(nodes, sha, this.clockAhead);
+    const reviews: PullRequestReviews = { sha, state, reviews: decided };
 
     return reviews;
   }
@@ -145,9 +146,10 @@ export class GitHubClient {
   // NOTE: an answer with errors throws even when it has data: half of the checks must not pass for all of them
   private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const headers: Record<string, string> = await this.authorize();
-    const { data: answer }: AxiosResponse<GraphqlResponse<T>> = await this.http.post<
-      GraphqlResponse<T>
-    >(this.graphqlUrl, { query, variables }, { headers });
+    const { data: answer, headers: answered }: AxiosResponse<GraphqlResponse<T>> =
+      await this.http.post<GraphqlResponse<T>>(this.graphqlUrl, { query, variables }, { headers });
+
+    this.clockAhead = toClockAhead(answered.date);
 
     const { data, errors = [] }: GraphqlResponse<T> = answer;
 
@@ -327,6 +329,13 @@ export function toGraphqlUrl(apiUrl: string): string {
     : `${base}${GitHub.GRAPHQL_PATH}`;
 
   return url;
+}
+
+// NOTE: 0 without a date, which GitHub always sends
+function toClockAhead(date?: string): number {
+  const ahead: number = date ? Date.now() - Date.parse(date) : 0;
+
+  return ahead;
 }
 
 function nextCursorOf({ statusCheckRollup }: GitHubCheckedCommit): string | undefined {

@@ -30,6 +30,7 @@ import {
   buildGate,
   buildRun,
 } from '../utils/builders';
+import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
@@ -43,7 +44,6 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { OverdueRun } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
-import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { PullRequestChecks } from '../../src/integrations/github/github.types';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
@@ -108,6 +108,7 @@ describe('TicketsOrchestrator', function () {
     raiseCostCap: vi.fn(),
     listChecksPending: vi.fn(),
     listMergeable: vi.fn(),
+    getRunCreated: vi.fn(),
     listOpenCodeReviews: vi.fn(),
     setApproved: vi.fn(),
     clearApproved: vi.fn(),
@@ -213,6 +214,8 @@ describe('TicketsOrchestrator', function () {
     model.listMergePending.mockResolvedValue([]);
     model.listChecksPending.mockResolvedValue([]);
     model.listMergeable.mockResolvedValue([]);
+    model.getRunCreated.mockResolvedValue(1);
+    github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
     model.upsertPullRequests.mockResolvedValue([]);
     model.listHeldByLiveTickets.mockResolvedValue([]);
@@ -3608,16 +3611,39 @@ describe('TicketsOrchestrator', function () {
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
     });
 
-    it('should finish the ticket, with no gate, when all of them were merged meanwhile', async function () {
+    it('should leave one merged by hand meanwhile to the next sweep, with no gate', async function () {
       waits();
 
-      github.getChecks.mockResolvedValue({ ...failed, state: 'MERGED' });
+      github.getChecks.mockResolvedValueOnce({ ...failed, state: 'MERGED' });
+      github.getPullRequest.mockResolvedValueOnce({
+        merged: true,
+        merged_at: new Date().toISOString(),
+        merged_by: { login: 'octocat' },
+        user: { login: 'forge[bot]' },
+      });
 
       await orchestrator.sweepChecks();
 
-      expect(model.setMerged.mock.calls).toEqual([[forge.id], [agent.id]]);
       expect(model.createGate).not.toHaveBeenCalled();
-      expect(movedTo()).toMatchObject({ status: 'done', station: 'deploy' });
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it('should open code_review when one had merged before the build was requested', async function () {
+      const { id }: PipelineTicket = waits();
+
+      github.getChecks
+        .mockResolvedValueOnce({ ...failed, state: 'MERGED' })
+        .mockResolvedValueOnce(passed);
+      github.getPullRequest.mockResolvedValueOnce({
+        merged: true,
+        merged_at: new Date(0).toISOString(),
+        merged_by: { login: 'octocat' },
+        user: { login: 'forge[bot]' },
+      });
+
+      await orchestrator.sweepChecks();
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(id, 'code_review');
     });
 
     it('should wait for all of them, though one failed already', async function () {
@@ -3682,7 +3708,13 @@ describe('TicketsOrchestrator', function () {
   });
 
   describe('When sweeping for pull requests merged by hand', function () {
-    const remote = { merged: true, merged_by: { login: 'octocat' } };
+    const remote = {
+      merged: true,
+      merged_at: new Date().toISOString(),
+      merged_by: { login: 'octocat' },
+      user: { login: 'forge[bot]' },
+    };
+
     const gate: OpenGate = {
       id: randomUUID(),
       kind: 'code_review',
@@ -3737,6 +3769,21 @@ describe('TicketsOrchestrator', function () {
       );
       // NOTE: a delivery is the hook's; the sweep has none
       expect(model.saveDelivery).not.toHaveBeenCalled();
+    });
+
+    it.each<{ name: string; change: object }>([
+      {
+        name: 'merged before the build was requested',
+        change: { merged_at: '1970-01-01T00:00:00Z' },
+      },
+      { name: 'was not opened by the App', change: { user: { login: 'octocat' } } },
+    ])('should not finish the ticket by one that $name', async function ({ change }) {
+      github.getPullRequest.mockResolvedValue({ ...remote, ...change });
+
+      await orchestrator.sweepMerged();
+
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
     });
 
     it('should record one that merged and keep the ticket waiting for the other', async function () {
@@ -3808,6 +3855,14 @@ describe('TicketsOrchestrator', function () {
       comment: 'Rename it',
     };
 
+    const checks: PullRequestChecks = {
+      sha: 'abc',
+      state: 'OPEN',
+      draft: false,
+      status: 'passed',
+      failed: [],
+    };
+
     let ticket: PipelineTicket;
     let gate: Gate;
     let forge: PullRequestRow;
@@ -3833,6 +3888,7 @@ describe('TicketsOrchestrator', function () {
       agent = buildPullRequest({ ticket_id: ticket.id, number: 3 });
 
       model.listOpenCodeReviews.mockResolvedValue([gate]);
+      github.getChecks.mockResolvedValue(checks);
       model.getByIdForUpdate.mockResolvedValue(ticket);
       model.listPullRequests.mockResolvedValue([forge, agent]);
       model.decideGate.mockResolvedValue(gate);
@@ -3888,14 +3944,46 @@ describe('TicketsOrchestrator', function () {
 
       await orchestrator.sweepReviews();
 
-      expect(model.decideGate.mock.calls[0][1].comment).toHaveLength(10_000);
+      const { comment }: DecideGateInput = model.decideGate.mock.calls[0][1];
+
+      expect(comment).toHaveLength(10_000);
+      expect(comment).toMatch(/\n\(cut here: read the rest of the reviews on GitHub\)$/);
+    });
+
+    it('should drop a NUL from the comments, which Postgres refuses', async function () {
+      github.getReviews.mockResolvedValue(reviewed([{ ...request, comment: 'a\u0000b' }]));
+
+      await orchestrator.sweepReviews();
+
+      expect(model.decideGate.mock.calls[0][1].comment).not.toContain('\u0000');
+    });
+
+    it('should keep an approval until the checks finish, then merge', async function () {
+      github.getReviews.mockResolvedValue(reviewed([approval]));
+      github.getChecks.mockResolvedValueOnce({ ...checks, status: 'pending' });
+
+      await orchestrator.sweepReviews();
+
+      changesNothing();
+
+      await orchestrator.sweepReviews();
+
+      expect(pullRequests.merge).toHaveBeenCalledOnce();
+    });
+
+    it('should count an approval of the second the gate opened in, as GitHub cuts the rest', async function () {
+      github.getReviews.mockResolvedValue(reviewed([{ ...approval, submitted: OPENED - 999 }]));
+
+      await orchestrator.sweepReviews();
+
+      expect(pullRequests.merge).toHaveBeenCalledOnce();
     });
 
     it.each<{ name: string; second: PullRequestReviews }>([
       { name: 'is not reviewed', second: reviewed([]) },
       {
         name: 'was approved before the gate opened',
-        second: reviewed([{ ...approval, submitted: OPENED - 1 }]),
+        second: reviewed([{ ...approval, submitted: OPENED - 2_000 }]),
       },
       {
         name: 'got a commit after its approval',
@@ -3903,7 +3991,7 @@ describe('TicketsOrchestrator', function () {
       },
       {
         name: 'has a request for changes to the same commit from before the gate opened',
-        second: reviewed([approval, { ...request, submitted: OPENED - 1 }]),
+        second: reviewed([approval, { ...request, submitted: OPENED - 2_000 }]),
       },
       { name: 'is closed', second: reviewed([approval], 'CLOSED') },
     ])('should keep waiting when one $name', async function ({ second }) {
@@ -3915,7 +4003,7 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should approve past a request for changes to an older commit, which a fix run answered', async function () {
-      const answered: PullRequestReview = { ...request, submitted: OPENED - 1, current: false };
+      const answered: PullRequestReview = { ...request, submitted: OPENED - 2_000, current: false };
 
       github.getReviews.mockResolvedValue(reviewed([answered, approval]));
 

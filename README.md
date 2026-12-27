@@ -323,7 +323,8 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | `budget` rejected                                 | Cancel, and close the run's unmerged pull requests                                            |
 | Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs                           |
 
-Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
+Gate decisions come from `PATCH /v1/gates/:id` or, for `code_review`, from reviews on GitHub. Merges come
+from forge itself, or are made by hand on GitHub, where forge's sweep or the hook sees them
 (see [Merging](#merging-and-the-github-hook)).
 
 The same pipeline as a flow. Each box is the ticket's station and status. A miss is a run that ended
@@ -801,11 +802,20 @@ GitHub during the fix round still finishes the ticket. A rejected `code_review` 
 and closes its unmerged pull requests the App opened (best effort: a failure is logged).
 
 **Merged by hand.** Every `RUN_SWEEP_INTERVAL` ms forge asks GitHub about each unmerged pull request
-of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and no public address.
-Once every pull request of the ticket is merged, the ticket is done at `deploy`, and an open
-`code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever merged.
-It takes one GitHub request per pull request a sweep, and another for one at a `code_review` gate, from the App's hourly limit (5,000 or more,
-shared with the agents). With many tickets open at once, raise `RUN_SWEEP_INTERVAL`.
+of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and
+no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`,
+and an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever
+merged.
+
+Only a pull request that the App opened, and that merged after its build run was requested, counts, as
+an agent may report any number. One that had merged before, or that a person opened, does not finish
+the ticket: at `build` it opens a `code_review` gate, and approving that finishes it. The hook does not
+check who opened a pull request.
+
+**What it costs.** Each forge replica asks for itself. In an hour at the default 60 seconds, one
+replica makes 60 REST requests for each unmerged pull request, so 3 replicas reach the App's limit
+(5,000 or more an hour, shared with the agents) at about 28 of them. The reviews and the checks are read over GraphQL,
+which has a limit of its own. With many tickets open at once, raise `RUN_SWEEP_INTERVAL`.
 
 **Reviewed on GitHub.** The same sweep reads the reviews of the pull requests of each ticket that
 waits at a `code_review` gate, so a person can decide there instead of in forge. Only people who can
@@ -813,17 +823,24 @@ push to the repository count, never an App. **They need no account in forge:** w
 repository can approve a ticket's merge into it, whatever their role in forge. Per pull request, each
 person's latest approval or request for changes counts, if they sent it after the gate opened:
 
-- **Every pull request approved:** the gate closes as `approved` and forge merges. The approval must
-  be of the last commit, and forge merges only that commit: when another is pushed before the merge,
-  the ticket waits at a new gate. A request for changes to that same commit, even one from before the
-  gate opened, holds the approval back until that person approves or it is dismissed.
+- **Every pull request approved:** once their checks have finished, the gate closes as `approved` and
+  forge merges. The approval must be of the last commit, and forge merges only that commit: when
+  another is pushed before the merge, the ticket waits at a new gate. A request for changes to that
+  same commit, even one from before the gate opened, holds the approval back until that person
+  approves or it is dismissed. Forge reads the reviews again right before it merges, so one sent
+  meanwhile, or an approval taken back, stops the merge and opens a new gate.
 - **Changes requested on one of them:** the gate closes as `changes_requested`, with the review's text
-  and its comments on files (up to 10,000 characters in all) as the comment, and a fix run starts.
-  It does not wait for other reviewers.
+  and its comments on files as the comment, and a fix run starts. It does not wait for other
+  reviewers. The comment holds up to 50 file comments a review and 10,000 characters in all, and says
+  so when some are left out.
 - After a merge that failed, the new gate needs a new review, or a decision in forge.
 
 The gate is decided by `github:<login>`. The other gates have no pull request to review: they are
 decided in forge. The hook does not report reviews, so they take up to a sweep.
+
+**When you upgrade** to the first version that reads reviews, approvals already on GitHub take effect
+at once: a ticket that waits at a `code_review` gate is merged if its pull requests were approved
+after that gate opened.
 
 **The hook** is optional: it reports a merge by hand at once, instead of at the next sweep.
 `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
@@ -847,7 +864,8 @@ decided in forge. The hook does not report reviews, so they take up to a sweep.
 - Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
   own: redeliver from the App's **Advanced > Recent deliveries** page.
 
-Without a public hook forge works the same; it only sees a merge by hand up to a sweep later. To set
+Without a public hook forge sees a merge by hand up to a sweep later, and otherwise works the same but
+for a pull request a person opened (see **Merged by hand**). To set
 the hook up, see
 [The GitHub App and its webhook](#the-github-app-and-its-webhook).
 
@@ -1182,7 +1200,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `KAFKA_ACKS`                    | optional | `1`                           | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                                                                        |
 | `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`     | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                                                                             |
 | `TICKET_KEY_PREFIX`             | optional | `GM`                          | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                                                                              |
-| `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often the run timeout sweep runs (ms).                                                                                                                                                          |
+| `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often forge fails runs that timed out, and reads merges, reviews and checks from GitHub (ms).                                                                                                   |
 | `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                                                                                   |
 | `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                                                                        |
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                      | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                                                                               |

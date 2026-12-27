@@ -10,7 +10,9 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPipeline, buildPullRequest } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
-import { BOT_LOGIN, FakeRequest, GitHubFake, FakePullRequest, checkRun } from '../utils/github';
+import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
+import { GitHubReview } from '../../src/integrations/github/github.types';
+import { checkRun, review } from '../utils/github';
 import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -346,6 +348,7 @@ describe('TicketsPullRequests', function () {
         { ...green, approved_sha: 'a'.repeat(40) },
         { ...red, checks_status: 'passed', approved_sha: 'b'.repeat(40) },
       );
+      github.setPull(green.repository, green.number, { reviews: [review('APPROVED')] });
       github.setPull(red.repository, red.number, { checks: { contexts: [checkRun('lint')] } });
 
       await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
@@ -356,6 +359,33 @@ describe('TicketsPullRequests', function () {
         expect.objectContaining({ status: 'passed' }),
         'commits were pushed after it was approved on GitHub',
       );
+    });
+
+    it.each<{ name: string; reviews: GitHubReview[] }>([
+      {
+        name: 'a person has asked for changes to since',
+        reviews: [review('APPROVED'), review('CHANGES_REQUESTED')],
+      },
+      { name: 'whose approval was dismissed', reviews: [review('DISMISSED')] },
+    ])('should not merge one approved on GitHub $name', async function ({ reviews }) {
+      lists({ ...green, approved_sha: 'a'.repeat(40) });
+      github.setPull(green.repository, green.number, { reviews });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        green.id,
+        expect.objectContaining({ status: 'passed' }),
+        'its approval on GitHub no longer stands',
+      );
+    });
+
+    it('should merge one whose approval on GitHub still stands', async function () {
+      lists({ ...green, approved_sha: 'a'.repeat(40) });
+      github.setPull(green.repository, green.number, { reviews: [review('APPROVED')] });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
     });
 
     it('should merge one that had no checks before either', async function () {

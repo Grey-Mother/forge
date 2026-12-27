@@ -14,6 +14,7 @@ import {
   GitHubCheckRun,
   GitHubCheckSuite,
   PullRequestChecks,
+  PullRequestReviews,
   GitHubStatusContext,
 } from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
@@ -288,6 +289,7 @@ describe('GitHubClient', function () {
             ...old,
             body: 'Two things ',
             comments: {
+              totalCount: 52,
               nodes: [
                 { path: 'src/app.ts', line: 7, body: 'Rename this' },
                 { path: 'README.md', line: null, body: 'Update it' },
@@ -308,19 +310,35 @@ describe('GitHubClient', function () {
           {
             state: 'APPROVED',
             login: 'octocat',
-            submitted: Date.parse(submittedAt),
+            submitted: expect.closeTo(Date.parse(submittedAt), -4),
             current: true,
             comment: '',
           },
           {
             state: 'CHANGES_REQUESTED',
             login: 'octocat',
-            submitted: Date.parse(submittedAt),
+            submitted: expect.closeTo(Date.parse(submittedAt), -4),
             current: false,
-            comment: 'Two things\nsrc/app.ts:7: Rename this\nREADME.md: Update it',
+            comment:
+              'Two things\nsrc/app.ts:7: Rename this\nREADME.md: Update it\n50 more comments on files: read them on GitHub',
           },
         ],
       });
+    });
+
+    it("should answer when a review was sent by forge's clock, though GitHub's is behind", async function () {
+      const minute: number = 60_000;
+      const sent: number = Date.now();
+
+      github.clockBehind = minute;
+      github.setPull('Grey-Mother/forge', 87, {
+        reviews: [review('APPROVED', { submittedAt: new Date(sent - minute).toISOString() })],
+      });
+
+      const { reviews }: PullRequestReviews = await client.getReviews('Grey-Mother/forge', 87);
+
+      // NOTE: the Date header has whole seconds
+      expect(Math.abs(reviews[0].submitted - sent)).toBeLessThan(2_000);
     });
 
     it('should ask GitHub only for the reviews of people who can push', async function () {

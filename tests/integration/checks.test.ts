@@ -6,6 +6,7 @@ import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import githubFake, { checkRun, review } from '../utils/github';
 import API from '../utils/api';
+import DB from '../utils/db';
 import { vi } from 'vitest';
 
 beforeAll(async function () {
@@ -22,6 +23,8 @@ describe('Waiting for the checks of a build', function () {
     status: 'failed',
     failed: [{ name: 'CI / lint', url: 'https://github.com/checks/lint' }],
   };
+
+  const WAIT = { timeout: 10_000, interval: 200 } as const;
 
   let pull: PullRequestRef;
 
@@ -41,16 +44,13 @@ describe('Waiting for the checks of a build', function () {
 
   // NOTE: the ticket once a sweep saw its pull requests merged
   async function finished(id: string): Promise<Ticket> {
-    const done: Ticket = await vi.waitFor(
-      async () => {
-        const read: Ticket = await getTicket(id);
+    const done: Ticket = await vi.waitFor(async () => {
+      const read: Ticket = await getTicket(id);
 
-        expect(stateOf(read)).toEqual({ status: 'done', station: 'deploy' });
+      expect(stateOf(read)).toEqual({ status: 'done', station: 'deploy' });
 
-        return read;
-      },
-      { timeout: 10_000, interval: 200 },
-    );
+      return read;
+    }, WAIT);
 
     return done;
   }
@@ -186,12 +186,25 @@ describe('Waiting for the checks of a build', function () {
       status: 'succeeded',
       result: codeResultOf([pull]),
     });
+
     githubFake.setPull(pull.repository, pull.number, { merged: true, state: 'closed' });
 
     const done: Ticket = await finished(ticket.id);
 
     expect(stationsOf(done)).toEqual(['plan', 'build']);
     expect(githubFake.mergesOf(pull)).toEqual([]);
+  });
+
+  it('should open code_review for a pull request that merged before its build, with no hook', async function () {
+    githubFake.setPull(pull.repository, pull.number, {
+      merged: true,
+      mergedAt: '2020-01-01T00:00:00Z',
+      state: 'closed',
+    });
+
+    const waiting: Ticket = await succeed(await atBuild(), 'code', codeResultOf([pull]));
+
+    expect(stateOf(waiting)).toMatchObject({ status: 'waiting', gate: { kind: 'code_review' } });
   });
 
   it('should finish a ticket at code_review once both pull requests are merged by hand, with no hook', async function () {
@@ -201,14 +214,11 @@ describe('Waiting for the checks of a build', function () {
 
     githubFake.setPull(pull.repository, pull.number, merged);
 
-    await vi.waitFor(
-      async () => {
-        const { pull_requests }: Ticket = await getTicket(waiting.id);
+    await vi.waitFor(async () => {
+      const { pull_requests }: Ticket = await getTicket(waiting.id);
 
-        expect(pull_requests.filter((shown) => shown.merged)).toHaveLength(1);
-      },
-      { timeout: 10_000, interval: 200 },
-    );
+      expect(pull_requests.filter((shown) => shown.merged)).toHaveLength(1);
+    }, WAIT);
     expect(stateOf(await getTicket(waiting.id))).toMatchObject({ status: 'waiting' });
 
     githubFake.setPull(other.repository, other.number, merged);
@@ -242,22 +252,22 @@ describe('Waiting for the checks of a build', function () {
 
   it('should give the fix run what a review on GitHub asked for', async function () {
     const waiting: Ticket = await atCodeReview([pull]);
-    const comments = { nodes: [{ path: 'src/app.ts', line: 7, body: 'Rename this' }] };
+    const comments = {
+      totalCount: 1,
+      nodes: [{ path: 'src/app.ts', line: 7, body: 'Rename this' }],
+    };
 
     githubFake.setPull(pull.repository, pull.number, {
       reviews: [review('CHANGES_REQUESTED', { body: 'Not yet', comments })],
     });
 
-    const fixing: Ticket = await vi.waitFor(
-      async () => {
-        const read: Ticket = await getTicket(waiting.id);
+    const fixing: Ticket = await vi.waitFor(async () => {
+      const read: Ticket = await getTicket(waiting.id);
 
-        expect(stationsOf(read)).toEqual(['plan', 'build', 'review', 'build']);
+      expect(stationsOf(read)).toEqual(['plan', 'build', 'review', 'build']);
 
-        return read;
-      },
-      { timeout: 10_000, interval: 200 },
-    );
+      return read;
+    }, WAIT);
     const { data: instructions }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
       fixing.id,
       fixing.runs[3].id,
@@ -268,29 +278,67 @@ describe('Waiting for the checks of a build', function () {
     expect(githubFake.mergesOf(pull)).toEqual([]);
   });
 
+  it('should wait for the checks before it takes an approval on GitHub', async function () {
+    const waiting: Ticket = await atCodeReview([pull]);
+
+    githubFake.setPull(pull.repository, pull.number, {
+      reviews: [review('APPROVED')],
+      checks: { contexts: [checkRun('lint', null)] },
+    });
+
+    // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read the approval
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+    expect(openGateOf(await getTicket(waiting.id)).id).toBe(openGateOf(waiting).id);
+
+    green();
+    await finished(waiting.id);
+
+    expect(githubFake.mergesOf(pull)).toHaveLength(1);
+  });
+
   it('should merge once per approval: a merge that fails waits for a new review', async function () {
     const waiting: Ticket = await atCodeReview([pull]);
+    const release: () => void = githubFake.holdMerges();
 
     githubFake.setPull(pull.repository, pull.number, {
       reviews: [review('APPROVED')],
       failMerge: { status: 405, message: 'A second approval is required' },
     });
 
-    const again: Ticket = await vi.waitFor(
-      async () => {
-        const read: Ticket = await getTicket(waiting.id);
+    // NOTE: so the new gate opens over two seconds after the approval, as close as forge tells GitHub's times apart
+    await vi.waitFor(() => expect(githubFake.mergesOf(pull)).toHaveLength(1), WAIT);
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    release();
 
-        expect(openGateOf(read).id).not.toBe(openGateOf(waiting).id);
+    const again: Ticket = await vi.waitFor(async () => {
+      const read: Ticket = await getTicket(waiting.id);
 
-        return read;
-      },
-      { timeout: 10_000, interval: 200 },
-    );
+      expect(openGateOf(read).id).not.toBe(openGateOf(waiting).id);
+
+      return read;
+    }, WAIT);
 
     // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read the old approval again
     await new Promise((resolve) => setTimeout(resolve, 2_500));
 
     expect(openGateOf(await getTicket(waiting.id)).id).toBe(openGateOf(again).id);
     expect(githubFake.mergesOf(pull)).toHaveLength(1);
+    // NOTE: through the database: no API shows the approved commit
+    expect(await DB.getPullRequest(pull)).toMatchObject({ approved_sha: 'a'.repeat(40) });
+
+    githubFake.setPull(pull.repository, pull.number, { reviews: [review('CHANGES_REQUESTED')] });
+
+    const fixing: Ticket = await vi.waitFor(async () => {
+      const read: Ticket = await getTicket(waiting.id);
+
+      expect(stationsOf(read)).toEqual(['plan', 'build', 'review', 'build']);
+
+      return read;
+    }, WAIT);
+
+    await succeed(fixing, 'code', codeResultOf([pull]));
+
+    expect(await DB.getPullRequest(pull)).toMatchObject({ approved_sha: null });
   });
 });

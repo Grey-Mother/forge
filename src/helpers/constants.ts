@@ -378,6 +378,7 @@ export const MergeRefusals = {
   CHECKS_MISSING: 'it has no checks',
   CHECK_SEPARATOR: ', ',
   APPROVED_OTHER_COMMIT: 'commits were pushed after it was approved on GitHub',
+  APPROVAL_WITHDRAWN: 'its approval on GitHub no longer stands',
 } as const;
 
 export const Runs = {
@@ -609,6 +610,11 @@ export const GitHub = {
   PERSON: 'User',
   // NOTE: a gate's comment made of reviews: at most what PATCH /v1/gates/:id takes
   MAX_REVIEW_COMMENT: 10_000,
+  REVIEW_CUT: '\n(cut here: read the rest of the reviews on GitHub)',
+  // NOTE: follows how many comments on files a review has beyond those read
+  MORE_COMMENTS: ' more comments on files: read them on GitHub',
+  // NOTE: GitHub's times have whole seconds (ms)
+  TIME_STEP: 1_000,
   NO_REVIEW_COMMENT: '(changes requested without a comment)',
   // NOTE: the latest review of each person who can push to the repository
   REVIEWS_QUERY: `query ($owner: String!, $name: String!, $number: Int!) {
@@ -619,7 +625,7 @@ export const GitHub = {
           state submittedAt body
           author { __typename login }
           commit { oid }
-          comments(first: 50) { nodes { path line body } }
+          comments(first: 50) { totalCount nodes { path line body } }
         } }
       }
     }
