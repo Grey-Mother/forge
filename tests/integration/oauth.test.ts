@@ -244,8 +244,7 @@ describe('Signing in to /mcp from an AI client', function () {
 
     it('should keep the sign-in in a cookie the consent API gets too', async function () {
       const { headers }: SignedIn = await forge.signInWith('member');
-      const { path }: { path: string } = claude.toAuthorize();
-      const response: AxiosResponse = await forge.client.get(path, { headers });
+      const response: AxiosResponse = await claude.visit(headers);
       const cookie: string | undefined = response.headers['set-cookie']?.find((set) =>
         set.startsWith('__Host-_interaction='),
       );
@@ -286,12 +285,7 @@ describe('Signing in to /mcp from an AI client', function () {
       const { headers }: SignedIn = await forge.signInWith('admin');
       const question: Question = await claude.open(headers, { scope });
       const { data }: AxiosResponse = await claude.ask(question);
-      const answer: AxiosResponse = await claude.answer(question, {
-        decision: 'allow',
-        access: 'read',
-      });
-
-      const { code }: Answered = await claude.finish(question, answer);
+      const { code }: Answered = await claude.allow(question, 'read');
       const { data: tokens }: AxiosResponse = await claude.swap(code, question.verifier);
       const me: AxiosResponse = await forge.getMe(bearer(tokens.access_token));
 
@@ -350,12 +344,7 @@ describe('Signing in to /mcp from an AI client', function () {
       claude.publish({ application_type: 'web', redirect_uris: [claude.redirectUri] });
 
       const first: Question = await claude.open(headers);
-      const answer: AxiosResponse = await claude.answer(first, {
-        decision: 'allow',
-        access: 'write',
-      });
-
-      const { code }: Answered = await claude.finish(first, answer);
+      const { code }: Answered = await claude.allow(first);
       const again: Question = await claude.open(first.headers);
       const asked: AxiosResponse = await claude.ask(again);
 
@@ -493,8 +482,7 @@ describe('Signing in to /mcp from an AI client', function () {
       { name: 'a client that has no document', change: { client_id: 'nobody' } },
     ])('should stop at a page of forge for $name', async function ({ change }) {
       const { headers }: SignedIn = await forge.signInWith('member');
-      const { path }: { path: string } = claude.toAuthorize(change);
-      const response: AxiosResponse = await forge.client.get(path, { headers });
+      const response: AxiosResponse = await claude.visit(headers, change);
 
       expect(response.headers.location).toBe(`${forge.publicUrl}/connect/failed`);
     });
@@ -512,8 +500,7 @@ describe('Signing in to /mcp from an AI client', function () {
       },
     ])('should refuse $name', async function ({ change, error }) {
       const { headers }: SignedIn = await forge.signInWith('member');
-      const { path }: { path: string } = claude.toAuthorize(change);
-      const response: AxiosResponse = await forge.client.get(path, { headers });
+      const response: AxiosResponse = await claude.visit(headers, change);
       const { origin, searchParams }: URL = new URL(response.headers.location);
 
       expect(origin).toBe('http://localhost:53123');
@@ -533,8 +520,7 @@ describe('Signing in to /mcp from an AI client', function () {
 
       unknown.publish();
 
-      const { path }: { path: string } = unknown.toAuthorize(change);
-      const response: AxiosResponse = await forge.client.get(path, { headers });
+      const response: AxiosResponse = await unknown.visit(headers, change);
 
       expect(response.headers.location).toBe(`${forge.publicUrl}/connect/failed`);
     });
@@ -633,11 +619,9 @@ describe('Signing in to /mcp from an AI client', function () {
       );
 
       const { headers }: SignedIn = await forge.signInWith('member');
-      const { path }: { path: string } = claude.toAuthorize({
+      const response: AxiosResponse = await claude.visit(headers, {
         client_id: `https://localhost:${port}/client.json`,
       });
-
-      const response: AxiosResponse = await forge.client.get(path, { headers });
 
       await new Promise((resolve) => inside.close(resolve));
 
@@ -815,12 +799,7 @@ describe('Signing in to /mcp from an AI client', function () {
       const first: SignedIn = await forge.signInWith('member');
       const second: SignedIn = await forge.signInWith('member');
       const question: Question = await claude.open(first.headers);
-      const answer: AxiosResponse = await claude.answer(question, {
-        decision: 'allow',
-        access: 'write',
-      });
-
-      await claude.finish(question, answer);
+      await claude.allow(question);
 
       const left: string = question.headers.cookie.replace(first.headers.cookie, '');
       const { access_token }: AppTokens = await claude.connect({
@@ -951,12 +930,7 @@ describe('Signing in to /mcp from an AI client', function () {
       const log: MockInstance = vi.spyOn(logger, 'info');
       const { headers }: SignedIn = await forge.signInWith('member');
       const question: Question = await claude.open(headers);
-      const answer: AxiosResponse = await claude.answer(question, {
-        decision: 'allow',
-        access: 'write',
-      });
-
-      const { code }: Answered = await claude.finish(question, answer);
+      const { code }: Answered = await claude.allow(question);
       const { data }: AxiosResponse<AppTokens> = await claude.swap(code, question.verifier);
       const [{ id }]: Token[] = await listTokens(headers);
       const again: AxiosResponse = await claude.swap(code, question.verifier);

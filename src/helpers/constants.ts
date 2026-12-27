@@ -253,8 +253,8 @@ export const Oauth = {
     RefreshToken: 2_592_000,
     Grant: 7_776_000,
   },
+  UNUSED_KINDS: ['Session', 'Client'],
   KINDS: {
-    SESSION: 'Session',
     CONNECTION: 'Grant',
     ACCESS: 'AccessToken',
     RENEWAL: 'RefreshToken',

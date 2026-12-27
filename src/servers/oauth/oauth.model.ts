@@ -26,7 +26,9 @@ export class OauthModel {
     const expires: number = created + ttl * Auth.MS_PER_SECOND;
     const connectionId: string | undefined = this.isConnection(kind) ? id : data.grantId;
 
-    await this.deleteExpired(created);
+    // NOTE: once in every sign-in and renewal is enough
+    if (this.isAccess(kind)) await this.deleteExpired(created);
+
     await this.db
       .insert(oauthRecords)
       .values({
@@ -234,6 +236,12 @@ export class OauthModel {
     const isGrant: boolean = kind === CONNECTION;
 
     return isGrant;
+  }
+
+  private isAccess(kind: string): boolean {
+    const isAccessToken: boolean = kind === ACCESS;
+
+    return isAccessToken;
   }
 
   private isInGrace({ kind, consumed }: OauthRow): boolean {

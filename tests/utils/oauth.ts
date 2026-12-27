@@ -87,6 +87,16 @@ export class OauthApp {
     return { path: `oauth/authorize?${query}`, verifier };
   }
 
+  async visit(
+    headers: Record<string, string>,
+    overrides: Record<string, string> = {},
+  ): Promise<AxiosResponse> {
+    const { path }: { path: string } = this.toAuthorize(overrides);
+    const response: AxiosResponse = await this.client.get(path, { headers });
+
+    return response;
+  }
+
   async open(
     headers: Record<string, string>,
     overrides: Record<string, string> = {},
@@ -130,6 +140,13 @@ export class OauthApp {
     return { code, ...(error && { error }) };
   }
 
+  async allow(question: Question, access: string = 'write'): Promise<Answered> {
+    const answer: AxiosResponse = await this.answer(question, { decision: 'allow', access });
+    const answered: Answered = await this.finish(question, answer);
+
+    return answered;
+  }
+
   async post(path: string, body: Record<string, string>): Promise<AxiosResponse> {
     const form: URLSearchParams = new URLSearchParams({ client_id: this.clientId, ...body });
     const response: AxiosResponse = await this.client.post(path, form);
@@ -163,8 +180,7 @@ export class OauthApp {
   // NOTE: the whole sign-in, from the client's first request to its tokens
   async connect(headers: Record<string, string>, access: string = 'write'): Promise<AppTokens> {
     const question: Question = await this.open(headers);
-    const answer: AxiosResponse = await this.answer(question, { decision: 'allow', access });
-    const { code }: Answered = await this.finish(question, answer);
+    const { code }: Answered = await this.allow(question, access);
     const { data }: AxiosResponse<AppTokens> = await this.swap(code, question.verifier);
 
     return data;

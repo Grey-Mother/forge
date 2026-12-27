@@ -1,4 +1,5 @@
 import {
+  isUnreachable,
   toFailedUrl,
   isKnownHost,
   toRefusal,
@@ -107,9 +108,7 @@ export class OauthService {
       ? await this.allow(ctx, params, access)
       : { error: Oauth.ACCESS_DENIED };
 
-    const url: string = await this.provider.interactionResult(ctx.req, ctx.res, result, {
-      mergeWithLastSubmission: false,
-    });
+    const url: string = await this.provider.interactionResult(ctx.req, ctx.res, result);
 
     return { url };
   }
@@ -226,7 +225,7 @@ export class OauthService {
 
       return client;
     } catch (err: unknown) {
-      if (!this.isUnreachable(err)) throw err;
+      if (!(err instanceof errors.InvalidClient) || !isUnreachable(err)) throw err;
 
       const details: object = { context: ctx.context, client_id: clientId, ...toRefusal(err) };
 
@@ -234,13 +233,6 @@ export class OauthService {
 
       throw new ConflictError('The website of this app does not answer: try again in a minute');
     }
-  }
-
-  private isUnreachable(err: unknown): err is errors.InvalidClient {
-    const isDown: boolean =
-      err instanceof errors.InvalidClient && err.error_description === Oauth.UNREACHABLE;
-
-    return isDown;
   }
 
   // NOTE: up to what the client asked for and the person's role

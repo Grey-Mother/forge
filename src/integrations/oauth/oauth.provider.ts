@@ -46,7 +46,7 @@ export function createOauthProvider(oauthModel: OauthModel, usersModel: UsersMod
   provider.use(async (ctx, next) => {
     await next();
 
-    if (isUnreachable(ctx)) {
+    if (isUnreachable(ctx.body)) {
       ctx.status = HttpStatusCodes.SERVICE_UNAVAILABLE;
       ctx.body = { ...Object(ctx.body), error: Oauth.TEMPORARILY_UNAVAILABLE };
     }
@@ -66,10 +66,10 @@ function isActive(user?: User): boolean {
 }
 
 // NOTE: the library calls this invalid_client, at which a client forgets its connection and asks the person again
-function isUnreachable({ body }: Pick<KoaContextWithOIDC, 'body'>): boolean {
-  if (!isObject(body) || !('error_description' in body)) return false;
+export function isUnreachable(refusal: unknown): boolean {
+  if (!isObject(refusal) || !('error_description' in refusal)) return false;
 
-  const isDown: boolean = body.error_description === Oauth.UNREACHABLE;
+  const isDown: boolean = refusal.error_description === Oauth.UNREACHABLE;
 
   return isDown;
 }
@@ -188,7 +188,6 @@ function toFeatures(oauthModel: OauthModel): Configuration['features'] {
       },
     },
     resourceIndicators: {
-      enabled: true,
       defaultResource: () => toMcpUrl(),
       getResourceServerInfo: (_ctx, resource) => toResourceServer(resource),
     },
@@ -222,11 +221,11 @@ function isSignedIn(ctx?: KoaContextWithOIDC): boolean {
 
 function toAdapter(oauthModel: OauthModel): AdapterFactory {
   const factory: AdapterFactory = (kind: string): Adapter => ({
-    upsert: (id, payload, ttl = 0) => oauthModel.save(kind, id, payload, ttl),
-    // NOTE: its session would remember the last person of this browser, and only forge's says who they are now
-    find: async (id) => (isSession(kind) ? undefined : oauthModel.find(kind, id)),
+    upsert: async (id, payload, ttl = 0) =>
+      isUnused(kind) ? undefined : oauthModel.save(kind, id, payload, ttl),
+    find: async (id) => (isUnused(kind) ? undefined : oauthModel.find(kind, id)),
     consume: (id) => oauthModel.consume(kind, id),
-    destroy: (id) => oauthModel.delete(kind, id),
+    destroy: async (id) => (isUnused(kind) ? undefined : oauthModel.delete(kind, id)),
     revokeByGrantId: (id) => oauthModel.deleteOfConnection(kind, id),
     // NOTE: asked only for the library's own sessions and for devices, which forge does not use
     findByUid: async () => undefined,
@@ -236,10 +235,11 @@ function toAdapter(oauthModel: OauthModel): AdapterFactory {
   return factory;
 }
 
-function isSession(kind: string): boolean {
-  const isLibrarySession: boolean = kind === Oauth.KINDS.SESSION;
+// NOTE: only forge's session says who a person is now, and an app is known by its document, never by a record
+function isUnused(kind: string): boolean {
+  const isNeverStored: boolean = Oauth.UNUSED_KINDS.includes(kind);
 
-  return isLibrarySession;
+  return isNeverStored;
 }
 
 // NOTE: the library's dispatcher refuses addresses inside our network; without one it only warns and calls them

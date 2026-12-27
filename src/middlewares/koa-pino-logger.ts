@@ -29,7 +29,6 @@ function toLog(ctx: Context, start: Date): Record<string, unknown> {
   const url: string = _matchedRoute || path;
   const isPrivate: boolean = isOauth(path);
   const logQuery: boolean = !isCallback(_matchedRoute) && !isPrivate;
-  const { location, ...headers }: Context['response']['headers'] = response.headers;
   const elapsed: string = `${Date.now() - start.getTime()}ms`;
   const isUnlogged: boolean = Common.UNLOGGED_BODY_ROUTES.some((route) => route === _matchedRoute);
   // NOTE: a request refused before its route is known, such as a 401, may be one of those
@@ -45,7 +44,7 @@ function toLog(ctx: Context, start: Date): Record<string, unknown> {
     },
     response: {
       status_code: response.status,
-      headers: { ...headers, ...(location && !isPrivate && { location }) },
+      headers: { ...response.headers, ...(isPrivate && { location: undefined }) },
       ...(logBodies && { body: response.body }),
     },
     timestamp: new Date().toISOString(),
