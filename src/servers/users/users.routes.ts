@@ -1,3 +1,4 @@
+import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { paginate } from '../../middlewares/paginate';
 import { UsersController } from './users.controller';
 import { validate } from '../../middlewares/swagger';
@@ -7,9 +8,12 @@ import { UsersModel } from './users.model';
 import { Middleware, Context } from 'koa';
 import Router from '@koa/router';
 
-export function usersRouter(usersModel: UsersModel): Middleware {
+export function usersRouter(
+  usersModel: UsersModel,
+  aiCredentialsService: AiCredentialsService,
+): Middleware {
   const router: Router = new Router({ prefix: '/v1/users' });
-  const usersService: UsersService = new UsersService(usersModel);
+  const usersService: UsersService = new UsersService(usersModel, aiCredentialsService);
   const usersController: UsersController = new UsersController(usersService);
 
   router.get('/', validate, paginate, (ctx: Context): Promise<void> =>

@@ -51,6 +51,8 @@ export const Common = {
     // NOTE: the answer to a new token is the token itself
     '/v1/users/me/tokens',
     '/v1/users/me/tokens/:id',
+    // NOTE: the token of a person's AI plan
+    '/v1/users/me/ai-credentials/:provider',
     // NOTE: whole tickets and artifacts; the API requests behind a call are logged as any other
     '/mcp',
   ],
@@ -190,6 +192,22 @@ export const Tokens = {
   // NOTE: how long an expired one stays listed, to explain a client that stopped working
   KEEP_EXPIRED_MS: 2_592_000_000,
 };
+
+export const AiCredentials = {
+  // NOTE: AI_CREDENTIALS_KEY: 32 bytes in hex
+  KEY: /^[0-9a-f]{64}$/i,
+  // NOTE: what `claude setup-token` prints
+  TOKENS: { claude: /^sk-ant-oat01-[A-Za-z0-9_-]+$/ },
+  CIPHER: 'aes-256-gcm',
+  DIGEST: 'sha256',
+  KEY_BYTES: 32,
+  IV_BYTES: 12,
+  TAG_BYTES: 16,
+  KEY_ENCODING: 'hex',
+  SECRET_ENCODING: 'base64',
+  SECRET_PURPOSE: 'forge ai credentials',
+  SEPARATOR: ':',
+} as const;
 
 // NOTE: how forge says how long something took
 export const Time = {

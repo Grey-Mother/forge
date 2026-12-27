@@ -42,6 +42,7 @@ describe('When loading the environment', function () {
     GITHUB_APPS_DIR: undefined,
     BUDGET_MONTHLY_USD: undefined,
     BUDGET_TICKET_CAP_USD: undefined,
+    AI_CREDENTIALS_KEY: undefined,
     OIDC_ISSUER_URL: undefined,
     AUTH_DISABLED: undefined,
   };
@@ -98,6 +99,7 @@ describe('When loading the environment', function () {
     GITHUB_APPS_DIR: undefined,
     BUDGET_MONTHLY_USD: undefined,
     BUDGET_TICKET_CAP_USD: undefined,
+    AI_CREDENTIALS_KEY: undefined,
     ADMIN_EMAILS: ['maya@example.com'],
     OIDC_ISSUER_URL: 'https://accounts.google.com',
     AUTH_DISABLED: false,
@@ -281,6 +283,38 @@ describe('When loading the environment', function () {
       GITHUB_WEBHOOK_SECRET: undefined,
     });
   });
+
+  it.each([
+    { name: 'unset', key: undefined, expected: undefined },
+    { name: 'empty', key: '', expected: undefined },
+    { name: '64 hex characters', key: 'a1'.repeat(32), expected: 'a1'.repeat(32) },
+  ])('should load with the AI credentials key $name', async function ({ key, expected }) {
+    await expect(loadEnv({ AI_CREDENTIALS_KEY: key })).resolves.toMatchObject({
+      AI_CREDENTIALS_KEY: expected,
+    });
+  });
+
+  it.each([
+    { name: 'too short', key: 'a1'.repeat(31) },
+    { name: 'too long', key: 'a1'.repeat(33) },
+    { name: 'not hex', key: 'z1'.repeat(32) },
+  ])(
+    'should exit on an AI credentials key that is $name, without printing it',
+    async function ({ key }) {
+      const report: string = invalidReport(
+        'AI_CREDENTIALS_KEY',
+        'Expected 64 hex characters, as `openssl rand -hex 32` prints',
+      );
+
+      await expect(loadEnv({ AI_CREDENTIALS_KEY: key })).rejects.toBe(exitError);
+
+      const printed: string = vi.mocked(console.error).mock.calls.flat().join();
+
+      expect(console.error).toHaveBeenCalledWith(report);
+      expect(printed).not.toContain(key);
+      expect(process.exit).toHaveBeenCalledWith(1);
+    },
+  );
 
   it.each([
     {

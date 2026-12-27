@@ -208,6 +208,16 @@ not the code's defaults, are what runs.
 - name: GITHUB_WEBHOOK_SECRET
   valueFrom: { secretKeyRef: { name: {{ $appSecret }}, key: webhook-secret, optional: true } }
 {{- end }}
+{{- $aiKey := (.Values.aiCredentials | default dict).keySecret | default dict }}
+{{- if $aiKey.name }}
+- name: AI_CREDENTIALS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ $aiKey.name }}
+      key: {{ required "aiCredentials.keySecret.key is required with a name" $aiKey.key }}
+{{- else }}
+- { name: AI_CREDENTIALS_KEY, value: "" }
+{{- end }}
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
 {{- $auth := .Values.auth }}
 {{- /* A list, or an already comma-separated string. */}}

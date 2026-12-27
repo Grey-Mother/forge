@@ -2,6 +2,7 @@ import { tickets, webhookDeliveries } from '../../src/integrations/postgres/post
 import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
+import { aiCredentials } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { runs } from '../../src/integrations/postgres/postgres.definitions';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
@@ -151,6 +152,21 @@ class DB {
     return unlock;
   }
 
+  // NOTE: a removal that has not committed yet, which no API call can time; answers what commits it
+  async startRemoval(userId: string): Promise<() => Promise<void>> {
+    const client: PoolClient = await this.pool.connect();
+
+    await client.query('BEGIN');
+    await client.query("UPDATE users SET status = 'disabled' WHERE id = $1", [userId]);
+
+    const commit: () => Promise<void> = async (): Promise<void> => {
+      await client.query('COMMIT');
+      client.release();
+    };
+
+    return commit;
+  }
+
   // NOTE: a session lasts a day and no API shortens it
   async expireSessions(userId: string): Promise<void> {
     const expires: number = Date.now() - 1;
@@ -171,6 +187,16 @@ class DB {
     const ids: string[] = rows.map(({ id }) => id);
 
     return ids;
+  }
+
+  // NOTE: the encrypted token of a person's AI plan, which no API shows
+  async getAiSecret(userId: string): Promise<string> {
+    const [{ secret }]: { secret: string }[] = await this.db
+      .select({ secret: aiCredentials.secret })
+      .from(aiCredentials)
+      .where(eq(aiCredentials.user_id, userId));
+
+    return secret;
   }
 
   // NOTE: no API deletes a person, only removes them; their sessions go with them
