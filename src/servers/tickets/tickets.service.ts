@@ -44,6 +44,7 @@ export class TicketsService {
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
   private sweepingGitHub?: Promise<void>;
+  private readonly posting: Set<Promise<void>> = new Set();
   private closing: boolean = false;
   // NOTE: why a state cannot take an input, as the 409 tells a person
   private readonly refusals: Record<Types.PipelineInput['type'], string> = {
@@ -2530,8 +2531,21 @@ export class TicketsService {
       await this.closePullRequests(context, ticket);
 
     for (const run of requested) {
-      if (this.isDeploy(run.station)) await this.post(context, ticket, run);
+      if (this.isDeploy(run.station)) this.startPosting(context, ticket, run);
     }
+  }
+
+  // NOTE: not awaited, so whoever approved the merge does not wait for Slack; close() waits for it
+  private startPosting(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.RequestedRun,
+  ): void {
+    const posting: Promise<void> = this.post(context, ticket, run).finally(() => {
+      this.posting.delete(posting);
+    });
+
+    this.posting.add(posting);
   }
 
   // NOTE: a post that fails ends its run as failed; one forge cannot save is left to the sweep
@@ -3968,6 +3982,9 @@ export class TicketsService {
     clearInterval(this.sweepTimer);
 
     await Promise.all([this.sweeping, this.sweepingGitHub]);
+
+    // NOTE: a loop, as a post that fails starts its second one
+    while (this.posting.size) await Promise.all(this.posting);
 
     logger.info('Stopped the run timeout sweep');
   }

@@ -3211,6 +3211,7 @@ describe('TicketsOrchestrator', function () {
       post.mockResolvedValue(message);
 
       await orchestrator.mergedOnGitHub(context, delivery);
+      await orchestrator.close();
 
       expect(post).toHaveBeenCalledOnce();
       expect(model.updateRun).toHaveBeenCalledWith(
@@ -3234,6 +3235,7 @@ describe('TicketsOrchestrator', function () {
       post.mockRejectedValue(new Error('Slack refused it: not_in_channel'));
 
       await orchestrator.mergedOnGitHub(context, delivery);
+      await orchestrator.close();
 
       expect(post).toHaveBeenCalledTimes(2);
       expect(model.updateRun).toHaveBeenLastCalledWith(
@@ -3247,6 +3249,23 @@ describe('TicketsOrchestrator', function () {
       );
       expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
       expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it('should not wait for Slack, but finish the post before it closes', async function () {
+      const slack: PromiseWithResolvers<typeof message> = Promise.withResolvers();
+
+      post.mockReturnValue(slack.promise);
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+
+      expect(ticket).toMatchObject({ status: 'in_progress', station: 'deploy' });
+
+      const closing: Promise<void> = orchestrator.close();
+
+      slack.resolve(message);
+      await closing;
+
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
     });
   });
 
