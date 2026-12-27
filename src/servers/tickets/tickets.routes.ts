@@ -33,6 +33,13 @@ export function agentRouter(
     (ctx: Context): Promise<void> => ticketsController.getRunInstructions(ctx),
   );
 
+  router.get(
+    '/:id/runs/:run_id/ai-credentials/:provider',
+    context,
+    validate,
+    (ctx: Context): Promise<void> => ticketsController.getRunAiCredential(ctx),
+  );
+
   router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
     ticketsController.reportRun(ctx),
   );

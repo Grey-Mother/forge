@@ -35,7 +35,8 @@ info:
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
     Three callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
-    (`/v1/tickets/{id}/runs/...`) take none. `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
+    (`/v1/tickets/{id}/runs/...`) take none, and its `GET .../ai-credentials/{provider}` takes the
+    run's code (`X-Run-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
     `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
     network policy limits who reaches these, so a proxy for browsers must not pass them on.
@@ -624,6 +625,38 @@ paths:
           $ref: '#/components/responses/RunConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/runs/{run_id}/ai-credentials/{provider}:
+    get:
+      operationId: getRunAiCredential
+      summary: Get the AI plan token a run uses
+      description: >-
+        Called by the agent pod before it reports its run running, for a run whose request came with a
+        `run_code`: the token of the plan of the person who created the ticket. The code opens only its
+        own run, and only while that run is requested; 403 for any other code and once the run started.
+        404 when the person has no token, no longer has access to forge, or their token cannot be read.
+        Any answer but 200 means the run fails.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/AiProvider'
+        - $ref: '#/components/parameters/RunCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunAiCredential'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/RunCodeRefused'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -1228,11 +1261,99 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /v1/users/me/ai-credentials:
+    get:
+      operationId: listMyAiCredentials
+      summary: List your AI plans
+      description: >-
+        One per AI provider whose token you gave forge, never with the token itself. The runs of the
+        tickets you create use them. 403 when asked with a personal token, 409 when forge takes no
+        AI plans.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/AiCredentialList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/AiCredentialsOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/me/ai-credentials/{provider}:
+    put:
+      operationId: saveMyAiCredential
+      summary: Save or replace the token of one of your AI plans
+      description: >-
+        Forge stores the token encrypted, and no answer has it. Saving a new one clears the last
+        problem. 400 when it does not look like a token of this provider, 403 when asked with a
+        personal token, 409 when forge takes no AI plans.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/AiProvider'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAiCredential'
+      responses:
+        '200':
+          $ref: '#/components/responses/AiCredential'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/AiCredentialsOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      operationId: deleteMyAiCredential
+      summary: Remove the token of one of your AI plans
+      description: >-
+        A run that already has the token keeps it until it ends. 403 when asked with a personal
+        token, 404 when you have none for this provider, 409 with `AUTH_DISABLED=true`.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/AiProvider'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /v1/users:
     get:
       operationId: listUsers
       summary: List people
-      description: Everyone who was invited, removed people included, by email.
+      description: >-
+        Everyone who was invited, removed people included, by email. Admins also see who has an AI plan.
       tags:
         - Users
       parameters:
@@ -1338,6 +1459,39 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/AccessFixed'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/users/{id}/ai-credentials/{provider}:
+    delete:
+      operationId: deleteAiCredential
+      summary: Remove the token of a person's AI plan
+      description: >-
+        Admins only. A run that already has the token keeps it until it ends. 404 when the person
+        has none for this provider.
+      tags:
+        - AI credentials
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The person's ID
+        - $ref: '#/components/parameters/AiProvider'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1455,6 +1609,23 @@ components:
         minimum: 1
         maximum: 50
         default: 25
+
+    AiProvider:
+      in: path
+      name: provider
+      required: true
+      schema:
+        $ref: '#/components/schemas/AiProvider'
+      description: The company whose AI plan it is
+
+    RunCode:
+      in: header
+      name: X-Run-Code
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      description: The `run_code` of the message that requested the run
 
   responses:
     Redirect:
@@ -1972,6 +2143,42 @@ components:
                 monthly_usd: 500
                 remaining_usd: 0
                 ticket_cap_usd: 25
+
+    AiCredential:
+      description: The AI plan, without its token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AiCredential'
+
+    AiCredentialList:
+      description: AI plans, without their tokens
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AiCredentialList'
+
+    RunAiCredential:
+      description: The token of the ticket creator's AI plan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunAiCredential'
+
+    RunCodeRefused:
+      description: The code is not this run's, or the run is no longer requested
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    AiCredentialsOff:
+      description: >-
+        Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set, or `AUTH_DISABLED` is `true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
     HealthResponse:
@@ -2807,6 +3014,11 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T10:15:00.000Z'
+        ai_credentials:
+          type: array
+          description: Only for admins, and left out for a person without a token. The AI plans, without their tokens.
+          items:
+            $ref: '#/components/schemas/AiCredential'
       additionalProperties: false
 
     Me:
@@ -3083,6 +3295,10 @@ components:
           minimum: 0
           description: The run's cost in US dollars, from its report's usage; left out when it has none
           example: 1.25
+        paid_by:
+          $ref: '#/components/schemas/Payer'
+        fallback_reason:
+          $ref: '#/components/schemas/FallbackReason'
       additionalProperties: false
 
     Run:
@@ -3164,6 +3380,10 @@ components:
             The `cost` of the `usage` of the report that ended the run, in US dollars; left out when
             it has none
           example: 1.25
+        paid_by:
+          $ref: '#/components/schemas/Payer'
+        fallback_reason:
+          $ref: '#/components/schemas/FallbackReason'
         created:
           type: string
           format: date-time
@@ -3323,6 +3543,12 @@ components:
             What the run used, read as ReportedUsage. Any shape is accepted: a field that does not
             fit ReportedUsage is skipped with a warning, and a usage that is not an object is
             skipped whole, so a run's work is never refused over its cost.
+        fallback_reason:
+          description: >-
+            Why the plan could not pay for a run on it, a FallbackReason, read only from a report that ends
+            the run. The next run of the station uses the gateway, and an AiProblem shows as the `problem` of the
+            plan. Any other value is skipped, so a run's work is never refused over it.
+          example: limit
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
       example:
@@ -3984,6 +4210,102 @@ components:
             at a budget gate. Left out when it is not set
           example: 25
       additionalProperties: false
+
+    AiProvider:
+      type: string
+      enum: [claude]
+      example: claude
+
+    AiProblem:
+      type: string
+      enum: [refused, limit]
+      description: '`refused`: the provider did not take the token. `limit`: the plan ran out for now.'
+      example: limit
+
+    SaveAiCredential:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          description: For `claude`, what `claude setup-token` prints
+          minLength: 1
+          maxLength: 1000
+          example: sk-ant-oat01-...
+      additionalProperties: false
+
+    AiCredential:
+      type: object
+      required:
+        - user_id
+        - provider
+        - created
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          description: The ID of the person whose plan it is
+          example: 5d0c7c1e-2f5b-4a39-8f0e-6a0b8c1d9e42
+        provider:
+          $ref: '#/components/schemas/AiProvider'
+        problem:
+          $ref: '#/components/schemas/AiProblem'
+        last_failed:
+          type: string
+          format: date-time
+          description: When a run last had the `problem`. Both are left out once a run on the plan succeeds.
+          example: '2026-12-23T08:00:00.000Z'
+        created:
+          type: string
+          format: date-time
+          description: When this token was saved
+          example: '2026-12-22T10:15:00.000Z'
+      additionalProperties: false
+
+    AiCredentialList:
+      type: object
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          $ref: '#/components/schemas/Pagination'
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiCredential'
+      additionalProperties: false
+
+    RunAiCredential:
+      type: object
+      required:
+        - provider
+        - token
+      properties:
+        provider:
+          $ref: '#/components/schemas/AiProvider'
+        token:
+          type: string
+          example: sk-ant-oat01-...
+      additionalProperties: false
+
+    Payer:
+      type: string
+      enum: [plan, gateway]
+      description: >-
+        What pays for the run: `plan`, the AI plan of the person who created the ticket, or `gateway`,
+        LiteLLM. Set when the run is requested. A run on a plan has no cost: one that reports a cost although
+        its pod never took the token becomes `gateway`. Left out of a run requested while AI plans were off.
+      example: plan
+
+    FallbackReason:
+      type: string
+      enum: [no_token, refused, limit]
+      description: >-
+        Why the plan could not pay for this run, or for the one before it when this one uses the gateway:
+        the person has no token, the provider refused it, or the plan ran out.
+      example: limit
 
     ErrorResponse:
       type: object

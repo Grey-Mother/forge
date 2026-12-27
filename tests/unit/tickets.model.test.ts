@@ -87,6 +87,9 @@ describe('When the model maps a run to its summary', function () {
       cache_read_tokens: null,
       cache_write_tokens: null,
       cost_usd: null,
+      paid_by: null,
+      fallback_reason: null,
+      token_given: null,
       started: null,
       finished: null,
       created: now,
@@ -137,6 +140,9 @@ describe('When the model maps a row to a run', function () {
       cache_read_tokens: null,
       cache_write_tokens: null,
       cost_usd: null,
+      paid_by: null,
+      fallback_reason: null,
+      token_given: null,
       started: null,
       finished: null,
       created: NOW,
@@ -188,6 +194,7 @@ describe('When the model maps a row to a run', function () {
 describe('When the model lists overdue runs', function () {
   const REQUESTED_BEFORE: number = 1_000;
   const RUNNING_BEFORE: number = 2_000;
+  const PLAN_BEFORE: number = 3_000;
   // NOTE: the calls listOverdueRuns makes on the database, each answering the chain
   interface Chain {
     select: () => Chain;
@@ -229,7 +236,11 @@ describe('When the model lists overdue runs', function () {
   });
 
   it('should look for requested runs created before their cutoff and running runs moved before theirs', async function () {
-    await model.listOverdueRuns(REQUESTED_BEFORE, RUNNING_BEFORE);
+    await model.listOverdueRuns({
+      requested: REQUESTED_BEFORE,
+      requestedOnPlan: PLAN_BEFORE,
+      running: RUNNING_BEFORE,
+    });
 
     const params: unknown[] = paramsOf(where);
 
@@ -239,13 +250,19 @@ describe('When the model lists overdue runs', function () {
   });
 
   // NOTE: so held runs never fill SWEEP_LIMIT
-  it('should leave requested runs out of the query while they are held', async function () {
-    await model.listOverdueRuns(undefined, RUNNING_BEFORE);
+  it('should look only for requested runs on an AI plan while the others are held', async function () {
+    await model.listOverdueRuns({
+      requested: undefined,
+      requestedOnPlan: PLAN_BEFORE,
+      running: RUNNING_BEFORE,
+    });
 
     const params: unknown[] = paramsOf(where);
 
-    expect(params).toEqual(expect.arrayContaining(['running', RUNNING_BEFORE]));
-    expect(params).not.toContain('requested');
+    expect(params).toEqual(
+      expect.arrayContaining(['requested', 'plan', PLAN_BEFORE, 'running', RUNNING_BEFORE]),
+    );
+    expect(params.filter((param) => param === 'requested')).toHaveLength(1);
   });
 });
 

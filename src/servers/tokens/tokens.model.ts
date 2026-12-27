@@ -4,6 +4,7 @@ import { TokenRow } from '../../integrations/postgres/postgres.types';
 import { isNull, desc, and, SQL, eq, gt, lt, or } from 'drizzle-orm';
 import { createSecret, hashSecret } from '../../helpers/secrets';
 import { Postgres } from '../../integrations/postgres';
+import { lockActive } from '../users/users.model';
 import { Tokens } from '../../helpers/constants';
 import { randomUUID } from 'crypto';
 import { QueryResult } from 'pg';
@@ -11,25 +12,36 @@ import { QueryResult } from 'pg';
 export class TokensModel {
   constructor(private readonly db: Postgres) {}
 
-  async create(userId: string, input: CreateTokenInput): Promise<CreatedToken> {
+  // NOTE: undefined once the person is removed
+  async create(userId: string, input: CreateTokenInput): Promise<CreatedToken | undefined> {
     const { name, access, expires_in_days }: CreateTokenInput = input;
     const token: string = `${Tokens.PREFIX}${createSecret()}`;
     const created: number = Date.now();
 
     await this.deleteLongExpired(userId, created);
 
-    const [row]: TokenRow[] = await this.db
-      .insert(apiTokens)
-      .values({
-        id: randomUUID(),
-        hash: hashSecret(token),
-        user_id: userId,
-        name,
-        access,
-        expires: created + expires_in_days * Tokens.DAY_MS,
-        created,
-      })
-      .returning();
+    const row: TokenRow | undefined = await this.db.transaction(async (tx) => {
+      const isActive: boolean = await lockActive(tx, userId);
+
+      if (!isActive) return undefined;
+
+      const [inserted]: TokenRow[] = await tx
+        .insert(apiTokens)
+        .values({
+          id: randomUUID(),
+          hash: hashSecret(token),
+          user_id: userId,
+          name,
+          access,
+          expires: created + expires_in_days * Tokens.DAY_MS,
+          created,
+        })
+        .returning();
+
+      return inserted;
+    });
+
+    if (!row) return undefined;
 
     const saved: CreatedToken = { ...this.toToken(row), token };
 

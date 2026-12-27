@@ -65,6 +65,16 @@ describe('When logging an inbound request', function () {
     { name: 'a GitHub hook delivery', path: '/v1/hooks/github', route: '/v1/hooks/github' },
     { name: 'an invite', path: '/v1/users', route: '/v1/users' },
     { name: 'a request refused before its route is known', path: '/v1/users', route: undefined },
+    {
+      name: 'a saved AI plan token',
+      path: '/v1/users/me/ai-credentials/claude',
+      route: '/v1/users/me/ai-credentials/:provider',
+    },
+    {
+      name: "a run's AI plan token",
+      path: '/v1/tickets/1/runs/2/ai-credentials/claude',
+      route: '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
+    },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',
@@ -117,6 +127,18 @@ describe('When logging an inbound request', function () {
     });
 
     expect(lines[0]).not.toContain(email);
+  });
+
+  it('should censor the run code an agent pod sends', function () {
+    const lines: string[] = [];
+    const redacting: Logger = pino(
+      { redact: { paths: Logs.REDACT_PATHS, censor: Logs.CENSOR } },
+      { write: (line: string) => void lines.push(line) },
+    );
+
+    redacting.info({ request: { headers: { 'x-run-code': 'a1'.repeat(32) } } });
+
+    expect(JSON.parse(lines[0]).request.headers).toEqual({ 'x-run-code': Logs.CENSOR });
   });
 
   it('should log a ticket with every email in it censored', function () {

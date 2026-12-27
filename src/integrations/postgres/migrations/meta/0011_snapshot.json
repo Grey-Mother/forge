@@ -1,9 +1,80 @@
 {
-  "id": "391985b2-8daf-477a-8c8d-5684cd276772",
+  "id": "50f5a921-3eaf-429c-b16f-bcb1c80ebc96",
   "prevId": "d44f849d-98ee-40a8-b8e4-dfac16c590fd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
+    "public.ai_credentials": {
+      "name": "ai_credentials",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "secret": {
+          "name": "secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created": {
+          "name": "created",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "problem": {
+          "name": "problem",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_failed": {
+          "name": "last_failed",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ai_credentials_user_id_users_id_fk": {
+          "name": "ai_credentials_user_id_users_id_fk",
+          "tableFrom": "ai_credentials",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "ai_credentials_user_id_provider_pk": {
+          "name": "ai_credentials_user_id_provider_pk",
+          "columns": [
+            "user_id",
+            "provider"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.api_tokens": {
       "name": "api_tokens",
       "schema": "",
@@ -347,18 +418,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "checks_status": {
-          "name": "checks_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "failed_checks": {
-          "name": "failed_checks",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -556,6 +615,18 @@
         "finished": {
           "name": "finished",
           "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paid_by": {
+          "name": "paid_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fallback_reason": {
+          "name": "fallback_reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -951,13 +1022,6 @@
           "type": "numeric(12, 6)",
           "primaryKey": false,
           "notNull": false
-        },
-        "checks_rounds": {
-          "name": "checks_rounds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         },
         "created": {
           "name": "created",

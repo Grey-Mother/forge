@@ -1,11 +1,12 @@
+import { AiCredential } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { TokenAccess, CreatedToken } from '../../src/servers/tokens/tokens.types';
+import { buildArtifactInput, buildTicketInput, buildAiToken } from './builders';
 import { Role, User } from '../../src/servers/users/users.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
-import { buildArtifactInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { FakePerson, OidcFake } from './oidc';
 import { createServer, Server } from 'http';
@@ -41,6 +42,8 @@ export class SignInForge {
   readonly client: AxiosInstance = axios.create({ maxRedirects: 0, validateStatus: () => true });
 
   private readonly tickets: string[] = [];
+  // NOTE: their keys, so stop() can delete the runs a deleted ticket leaves behind
+  private readonly ticketKeys: string[] = [];
   private readonly artifacts: string[] = [];
   private adminHeaders: Record<string, string> = {};
   private server?: Server;
@@ -70,6 +73,7 @@ export class SignInForge {
 
     for (const id of this.artifacts) await this.client.delete(`v1/artifacts/${id}`, { headers });
 
+    await DB.deleteRuns(this.ticketKeys);
     await DB.deleteUsers(this.domain);
     await DB.close();
     await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
@@ -154,9 +158,30 @@ export class SignInForge {
       headers,
     });
 
-    if (this.isCreated(response.status)) this.tickets.push(response.data.id);
+    if (this.isCreated(response.status)) {
+      this.tickets.push(response.data.id);
+      this.ticketKeys.push(response.data.key);
+    }
 
     return response;
+  }
+
+  // NOTE: a person's own ticket on risk R1, whose plan run starts unless overrides say otherwise
+  async createTicketOf(
+    { headers }: SignedIn,
+    overrides: Partial<CreateTicketInput> = {},
+  ): Promise<Ticket> {
+    const input: CreateTicketInput = {
+      ...buildTicketInput(),
+      risk: { level: 'R1' },
+      ...overrides,
+    };
+
+    const { status, data }: AxiosResponse<Ticket> = await this.createTicket(input, headers);
+
+    expect(status).toBe(HttpStatusCodes.CREATED);
+
+    return data;
   }
 
   // NOTE: what a test made without the methods here, for stop() to delete
@@ -175,6 +200,28 @@ export class SignInForge {
     expect(status).toBe(HttpStatusCodes.CREATED);
 
     return data;
+  }
+
+  async saveAiPlan(
+    headers: Record<string, string>,
+    token: string = buildAiToken(),
+  ): Promise<AxiosResponse<AiCredential>> {
+    const response: AxiosResponse<AiCredential> = await this.client.put(
+      'v1/users/me/ai-credentials/claude',
+      { token },
+      { headers },
+    );
+
+    return response;
+  }
+
+  async signInWithPlan(token?: string): Promise<SignedIn> {
+    const person: SignedIn = await this.signInWith('approver');
+    const { status }: AxiosResponse = await this.saveAiPlan(person.headers, token);
+
+    expect(status).toBe(HttpStatusCodes.OK);
+
+    return person;
   }
 
   async createArtifact(): Promise<Artifact> {

@@ -94,6 +94,8 @@ describe('Signing in and roles', function () {
     'GET /v1/auth/callback',
     'DELETE /v1/auth/session',
     'GET /v1/tickets/:id/runs/:run_id/instructions',
+    // NOTE: it asks for the run's code instead of a session
+    'GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
     'PATCH /v1/tickets/:id/runs/:run_id',
     'GET /v1/budget',
   ];
@@ -549,6 +551,9 @@ describe('Signing in and roles', function () {
       { route: 'PATCH /v1/users/me', roles: [...ROLES] },
       { route: 'POST /v1/users/me/tokens', roles: [...ROLES] },
       { route: 'DELETE /v1/users/me/tokens/:id', roles: [...ROLES] },
+      { route: 'PUT /v1/users/me/ai-credentials/:provider', roles: [...ROLES] },
+      { route: 'DELETE /v1/users/me/ai-credentials/:provider', roles: [...ROLES] },
+      { route: 'DELETE /v1/users/:id/ai-credentials/:provider', roles: admins },
       // NOTE: a session is 401 there, whatever the role: it takes personal tokens
       { route: 'POST /mcp', roles: [...ROLES] },
       { route: 'DELETE /mcp', roles: [...ROLES] },

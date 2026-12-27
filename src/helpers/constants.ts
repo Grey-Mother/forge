@@ -15,6 +15,7 @@ export const Headers = {
   X_GITHUB_DELIVERY: 'x-github-delivery',
   X_GITHUB_EVENT: 'x-github-event',
   X_HUB_SIGNATURE_256: 'x-hub-signature-256',
+  X_RUN_CODE: 'x-run-code',
 };
 
 export const Common = {
@@ -51,6 +52,9 @@ export const Common = {
     // NOTE: the answer to a new token is the token itself
     '/v1/users/me/tokens',
     '/v1/users/me/tokens/:id',
+    // NOTE: the token of a person's AI plan
+    '/v1/users/me/ai-credentials/:provider',
+    '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
     // NOTE: whole tickets and artifacts; the API requests behind a call are logged as any other
     '/mcp',
   ],
@@ -127,6 +131,8 @@ export const Logs = {
     'request.headers.authorization',
     'request.headers.cookie',
     'request.headers["x-hub-signature-256"]',
+    // NOTE: opens the AI plan token of its run
+    'request.headers["x-run-code"]',
     // NOTE: the signed-in person's email; the request context has their id
     'request.headers["x-user-id"]',
     'response.headers["set-cookie"]',
@@ -199,6 +205,28 @@ export const Tokens = {
   // NOTE: how long an expired one stays listed, to explain a client that stopped working
   KEEP_EXPIRED_MS: 2_592_000_000,
 };
+
+export const AiCredentials = {
+  // NOTE: AI_CREDENTIALS_KEY: 32 bytes in hex
+  KEY: /^[0-9a-f]{64}$/i,
+  // NOTE: what `claude setup-token` prints
+  TOKENS: { claude: /^sk-ant-oat01-[A-Za-z0-9_-]+$/ },
+  COVERED_MODEL: /^claude-[A-Za-z0-9._-]+$/,
+  // NOTE: the one provider whose plan the agents can use
+  PLAN_PROVIDER: 'claude',
+  CIPHER: 'aes-256-gcm',
+  DIGEST: 'sha256',
+  KEY_BYTES: 32,
+  IV_BYTES: 12,
+  TAG_BYTES: 16,
+  KEY_ENCODING: 'hex',
+  SECRET_ENCODING: 'base64',
+  RUN_CODE_ENCODING: 'hex',
+  // NOTE: one key for each use, both from AI_CREDENTIALS_KEY
+  SECRET_PURPOSE: 'forge ai credentials',
+  RUN_CODE_PURPOSE: 'forge run codes',
+  SEPARATOR: ':',
+} as const;
 
 // NOTE: how forge says how long something took
 export const Time = {
