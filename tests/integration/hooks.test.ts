@@ -60,6 +60,10 @@ describe('POST /v1/hooks/github', function () {
     it('should finish a ticket waiting at code_review at deploy and close its gate as github:<login>', async function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const gate: OpenGate = openGateOf(waiting);
+
+      // NOTE: only the checks were read so far; the hook itself asks GitHub nothing
+      githubFake.reset();
+
       const { status, data: body }: AxiosResponse<unknown> = await deliver(
         pullRequestEvent(pull, login),
       );
@@ -130,6 +134,8 @@ describe('POST /v1/hooks/github', function () {
     it('should finish a ticket with a review run still open, and record the late review on the run only', async function () {
       const reviewing: Ticket = await inReview([pull]);
 
+      // NOTE: only the checks were read so far; the hook itself asks GitHub nothing
+      githubFake.reset();
       await deliver(pullRequestEvent(pull, login));
 
       const done: Ticket = await getTicket(reviewing.id);

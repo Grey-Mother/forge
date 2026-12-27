@@ -1,5 +1,13 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
 import { Common, Headers } from '../../src/helpers/constants';
+import {
+  GitHubCheckContext,
+  GitHubCheckedCommit,
+  GitHubCheckSuite,
+  GitHubCheckRun,
+  GitHubWorkflowRun,
+  PullState,
+} from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { PullRequestRef } from './pipeline';
 import { AddressInfo } from 'net';
@@ -37,12 +45,62 @@ export interface FakePullRequest {
   mergedAnyway?: boolean;
   failClose?: boolean;
   failRead?: boolean;
+  // NOTE: what its last commit's checks query answers, one passed check run unless told
+  checks: FakeChecks;
+  // NOTE: what replaces them once a draft is marked ready, for a repo that skips checks on drafts
+  readyChecks?: FakeChecks;
+  sha: string;
+}
+
+export interface FakeChecks {
+  contexts: GitHubCheckContext[];
+  suites?: GitHubCheckSuite[];
+  // NOTE: as many as listed unless told
+  suiteCount?: number;
+  // NOTE: how many contexts one page holds, all of them unless told
+  pageSize?: number;
+  // NOTE: answered beside the data, as GitHub does for what it could not read
+  errors?: { message: string }[];
+}
+
+export function workflowRun(overrides: Partial<GitHubWorkflowRun> = {}): GitHubWorkflowRun {
+  const run: GitHubWorkflowRun = {
+    databaseId: 1,
+    event: 'push',
+    url: 'https://github.com/runs/1',
+    workflow: { databaseId: 1, name: 'CI' },
+    ...overrides,
+  };
+
+  return run;
+}
+
+export function checkRun(
+  name: string,
+  conclusion: string | null = 'SUCCESS',
+  overrides: Partial<GitHubCheckRun> = {},
+): GitHubCheckRun {
+  const run: GitHubCheckRun = {
+    __typename: 'CheckRun',
+    databaseId: 1,
+    name,
+    status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
+    conclusion,
+    detailsUrl: `https://github.com/checks/${name}`,
+    checkSuite: {
+      app: { slug: 'github-actions' },
+      workflowRun: workflowRun(),
+    },
+    ...overrides,
+  };
+
+  return run;
 }
 
 // NOTE: a JSON body forge sends; only the fields the fake reads are named
 export interface FakeBody {
   state?: FakePullRequest['state'];
-  variables?: { id?: string };
+  variables?: { id?: string; owner?: string; name?: string; number?: number; after?: string };
   [field: string]: unknown;
 }
 
@@ -178,6 +236,8 @@ export class GitHubFake {
       state: 'open',
       author: BOT_LOGIN,
       headRepo: repo,
+      checks: { contexts: [checkRun('test')] },
+      sha: 'a'.repeat(40),
     };
 
     return pull;
@@ -338,7 +398,53 @@ export class GitHubFake {
     };
   }
 
+  // NOTE: the cursor is the index of the first context of the page
+  private getChecks({ owner, name, number, after }: NonNullable<FakeBody['variables']>): Reply {
+    const {
+      checks,
+      sha,
+      failRead,
+      state,
+      merged,
+      draft: isDraft,
+    }: FakePullRequest = this.getPullState(`${owner}/${name}`, Number(number));
+
+    if (failRead) return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
+
+    const { contexts, suites = [], pageSize = 100, errors }: FakeChecks = checks;
+    const start: number = Number(after ?? 0);
+    const end: number = start + pageSize;
+    const openState: PullState = state === 'open' ? 'OPEN' : 'CLOSED';
+    const pullState: PullState = merged ? 'MERGED' : openState;
+    const commit: GitHubCheckedCommit = {
+      oid: sha,
+      checkSuites: { totalCount: checks.suiteCount ?? suites.length, nodes: suites },
+      statusCheckRollup: contexts.length
+        ? {
+            contexts: {
+              pageInfo: { hasNextPage: end < contexts.length, endCursor: String(end) },
+              nodes: contexts.slice(start, end),
+            },
+          }
+        : null,
+    };
+
+    return {
+      status: HttpStatusCodes.OK,
+      body: {
+        data: {
+          repository: {
+            pullRequest: { state: pullState, isDraft, commits: { nodes: [{ commit }] } },
+          },
+        },
+        ...(errors && { errors }),
+      },
+    };
+  }
+
   private graphql(body?: FakeBody): Reply {
+    if (body?.variables?.number) return this.getChecks(body.variables);
+
     const node: [string, number] | undefined = this.nodes.get(body?.variables?.id ?? '');
 
     if (!node)
@@ -347,7 +453,9 @@ export class GitHubFake {
         body: { errors: [{ message: 'Could not resolve to a node' }] },
       };
 
-    this.setPull(node[0], node[1], { draft: false });
+    const { readyChecks }: FakePullRequest = this.getPullState(node[0], node[1]);
+
+    this.setPull(node[0], node[1], { draft: false, ...(readyChecks && { checks: readyChecks }) });
 
     return {
       status: HttpStatusCodes.OK,

@@ -1,7 +1,20 @@
 import { GitHubClient, toGraphqlUrl, toPem } from '../../src/integrations/github/github.client';
 import { GitHubAppSettings, GitHubPullRequest } from '../../src/integrations/github/github.types';
 import { generateKeyPairSync, createVerify, KeyObject } from 'crypto';
-import { BOT_LOGIN, GitHubFake, FakeRequest } from '../utils/github';
+import {
+  BOT_LOGIN,
+  GitHubFake,
+  FakeRequest,
+  FakeChecks,
+  checkRun,
+  workflowRun,
+} from '../utils/github';
+import {
+  GitHubCheckRun,
+  GitHubCheckSuite,
+  PullRequestChecks,
+  GitHubStatusContext,
+} from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { vi } from 'vitest';
 
@@ -178,11 +191,11 @@ describe('GitHubClient', function () {
   });
 
   it('should squash-merge with the title as the commit title', async function () {
-    await new GitHubClient(app).squashMerge(repo, 7, 'feat: remove the flag');
+    await new GitHubClient(app).squashMerge(repo, 7, 'feat: remove the flag', 'abc');
 
     expect(github.requestsTo('PUT', repo, 7, '/merge')).toEqual([
       expect.objectContaining({
-        body: { merge_method: 'squash', commit_title: 'feat: remove the flag' },
+        body: { merge_method: 'squash', commit_title: 'feat: remove the flag', sha: 'abc' },
       }),
     ]);
 
@@ -197,7 +210,9 @@ describe('GitHubClient', function () {
       },
     });
 
-    await expect(new GitHubClient(app).squashMerge(repo, 7, 'feat: x')).rejects.toMatchObject({
+    await expect(
+      new GitHubClient(app).squashMerge(repo, 7, 'feat: x', 'abc'),
+    ).rejects.toMatchObject({
       response: {
         status: HttpStatusCodes.METHOD_NOT_ALLOWED,
         data: { message: 'Pull Request is not mergeable' },
@@ -252,5 +267,290 @@ describe('GitHubClient', function () {
     { apiUrl: 'https://github.acme.io/api/v3/', graphqlUrl: 'https://github.acme.io/api/graphql' },
   ])('should derive $graphqlUrl from $apiUrl', function ({ apiUrl, graphqlUrl }) {
     expect(toGraphqlUrl(apiUrl)).toBe(graphqlUrl);
+  });
+
+  describe('When reading the checks of a pull request', function () {
+    const passed: Pick<PullRequestChecks, 'status' | 'failed'> = { status: 'passed', failed: [] };
+    const pending: Pick<PullRequestChecks, 'status' | 'failed'> = { status: 'pending', failed: [] };
+    const lintFailed: Pick<PullRequestChecks, 'status' | 'failed'> = {
+      status: 'failed',
+      failed: [{ name: 'CI / lint', url: 'https://github.com/checks/lint' }],
+    };
+
+    // NOTE: a workflow run still queued, with a job
+    const suite: GitHubCheckSuite = {
+      status: 'QUEUED',
+      conclusion: null,
+      checkRuns: { totalCount: 1 },
+      workflowRun: workflowRun(),
+    };
+
+    const ended: GitHubCheckSuite = { ...suite, status: 'COMPLETED', conclusion: 'SUCCESS' };
+
+    // NOTE: a check of another run of the same workflow
+    function inRun(databaseId: number): Partial<GitHubCheckRun> {
+      const run: Partial<GitHubCheckRun> = {
+        databaseId,
+        checkSuite: { app: { slug: 'github-actions' }, workflowRun: workflowRun({ databaseId }) },
+      };
+
+      return run;
+    }
+
+    function status(state: string): GitHubStatusContext {
+      return { __typename: 'StatusContext', context: 'ci/build', state, targetUrl: null };
+    }
+
+    it.each<{
+      name: string;
+      checks: FakeChecks;
+      expected: Pick<PullRequestChecks, 'status' | 'failed'>;
+    }>([
+      {
+        name: 'passed when each succeeded, was neutral or was skipped',
+        checks: {
+          contexts: [
+            checkRun('lint'),
+            checkRun('docs', 'NEUTRAL'),
+            checkRun('e2e', 'SKIPPED'),
+            status('SUCCESS'),
+          ],
+        },
+        expected: passed,
+      },
+      ...['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STALE'].map((conclusion) => ({
+        name: `failed on ${conclusion}`,
+        checks: { contexts: [checkRun('test'), checkRun('lint', conclusion)] },
+        expected: lintFailed,
+      })),
+      {
+        name: 'failed on a commit status that failed, without a link',
+        checks: { contexts: [status('ERROR')] },
+        expected: { status: 'failed', failed: [{ name: 'ci/build' }] },
+      },
+      {
+        name: 'none without any',
+        checks: { contexts: [] },
+        expected: { status: 'none', failed: [] },
+      },
+      {
+        name: 'none when an App left an empty suite queued',
+        checks: {
+          contexts: [],
+          suites: [{ ...suite, checkRuns: { totalCount: 0 }, workflowRun: null }],
+        },
+        expected: { status: 'none', failed: [] },
+      },
+      {
+        name: 'pending while one still runs, though another failed',
+        checks: { contexts: [checkRun('lint', 'FAILURE'), checkRun('test', null)] },
+        expected: pending,
+      },
+      ...['EXPECTED', 'PENDING'].map((state) => ({
+        name: `pending on a commit status that is ${state}`,
+        checks: { contexts: [status(state)] },
+        expected: pending,
+      })),
+      {
+        name: 'pending while a suite may still add checks, though the listed ones finished',
+        checks: {
+          contexts: [checkRun('lint')],
+          suites: [{ ...suite, status: 'IN_PROGRESS' }],
+        },
+        expected: pending,
+      },
+      {
+        name: 'none when every check was skipped',
+        checks: { contexts: [checkRun('lint', 'SKIPPED')] },
+        expected: { status: 'none', failed: [] },
+      },
+      {
+        name: 'pending while a workflow is queued with no job yet',
+        checks: {
+          contexts: [checkRun('lint')],
+          suites: [{ ...suite, checkRuns: { totalCount: 0 } }],
+        },
+        expected: pending,
+      },
+      {
+        name: 'failed when a workflow ended without a job',
+        checks: {
+          contexts: [checkRun('lint')],
+          suites: [
+            {
+              ...suite,
+              status: 'COMPLETED',
+              conclusion: 'STARTUP_FAILURE',
+              checkRuns: { totalCount: 0 },
+            },
+          ],
+        },
+        expected: { status: 'failed', failed: [{ name: 'CI', url: 'https://github.com/runs/1' }] },
+      },
+      {
+        name: 'failed when only one of two Apps with one check name passed',
+        checks: {
+          contexts: [
+            checkRun('build', 'FAILURE', {
+              checkSuite: { app: { slug: 'one' }, workflowRun: null },
+            }),
+            checkRun('build', 'SUCCESS', {
+              databaseId: 2,
+              checkSuite: { app: { slug: 'two' }, workflowRun: null },
+            }),
+          ],
+        },
+        expected: {
+          status: 'failed',
+          failed: [{ name: 'build', url: 'https://github.com/checks/build' }],
+        },
+      },
+      {
+        name: 'passed when a failed check passed in a later run, in any order',
+        checks: {
+          contexts: [checkRun('lint', 'SUCCESS', inRun(9)), checkRun('lint', 'FAILURE', inRun(5))],
+        },
+        expected: passed,
+      },
+      {
+        name: 'pending when a failed check is queued in a later run',
+        checks: {
+          contexts: [checkRun('lint', 'FAILURE', inRun(5)), checkRun('lint', null, inRun(9))],
+        },
+        expected: pending,
+      },
+      {
+        name: 'failed when one of two jobs with one name in a run failed, whichever came first',
+        checks: {
+          contexts: [
+            checkRun('lint', 'FAILURE', { databaseId: 5 }),
+            checkRun('lint', 'SUCCESS', { databaseId: 9 }),
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'failed when a later run only skipped the failed check',
+        checks: {
+          contexts: [
+            checkRun('lint', 'FAILURE', inRun(5)),
+            checkRun('lint', 'SKIPPED', inRun(9)),
+            checkRun('test'),
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'passed when a run was cancelled for a newer one that passed',
+        checks: {
+          contexts: [
+            checkRun('matrix', 'CANCELLED', inRun(5)),
+            checkRun('matrix (1)', 'SUCCESS', inRun(9)),
+          ],
+          suites: [
+            {
+              ...ended,
+              conclusion: 'CANCELLED',
+              checkRuns: { totalCount: 0 },
+              workflowRun: workflowRun({ databaseId: 5 }),
+            },
+            { ...ended, workflowRun: workflowRun({ databaseId: 9 }) },
+          ],
+        },
+        expected: passed,
+      },
+      {
+        name: 'failed when a run was cancelled and the newer one was skipped',
+        checks: {
+          contexts: [
+            checkRun('lint', 'CANCELLED', inRun(5)),
+            checkRun('lint', 'SKIPPED', inRun(9)),
+          ],
+          suites: [
+            { ...ended, conclusion: 'SKIPPED', workflowRun: workflowRun({ databaseId: 9 }) },
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'failed, its name on one line and cut',
+        checks: {
+          contexts: [
+            checkRun(
+              `a
+## b${'c'.repeat(300)}`,
+              'FAILURE',
+              { detailsUrl: null },
+            ),
+          ],
+        },
+        expected: { status: 'failed', failed: [{ name: `CI / a ## b${'c'.repeat(189)}` }] },
+      },
+      {
+        name: 'failed when it failed for the push and passed for the pull request',
+        checks: {
+          contexts: [
+            checkRun('lint', 'FAILURE', { databaseId: 5 }),
+            checkRun('lint', 'SUCCESS', {
+              databaseId: 9,
+              checkSuite: {
+                app: { slug: 'github-actions' },
+                workflowRun: workflowRun({ event: 'pull_request' }),
+              },
+            }),
+          ],
+        },
+        expected: lintFailed,
+      },
+      {
+        name: 'failed when only the last page has the failed one',
+        checks: {
+          contexts: [checkRun('test'), checkRun('docs'), checkRun('lint', 'FAILURE')],
+          pageSize: 1,
+        },
+        expected: lintFailed,
+      },
+    ])('should answer $name', async function ({ checks, expected }) {
+      github.setPull(repo, 7, { checks, sha: 'abc' });
+
+      await expect(new GitHubClient(app).getChecks(repo, 7)).resolves.toEqual({
+        sha: 'abc',
+        state: 'OPEN',
+        draft: false,
+        ...expected,
+      });
+    });
+
+    it('should throw when the commit has more check suites than one page', async function () {
+      github.setPull(repo, 7, { checks: { contexts: [checkRun('lint')], suiteCount: 101 } });
+
+      await expect(new GitHubClient(app).getChecks(repo, 7)).rejects.toThrow('more check suites');
+    });
+
+    // NOTE: the fake answers whatever is asked, so only this holds the query to what toChecks needs
+    it('should ask for every page of the last commit', async function () {
+      await new GitHubClient(app).getChecks(repo, 7);
+
+      const query: unknown = github.requests.at(-1)?.body?.query;
+
+      expect(query).toContain('commits(last: 1)');
+      expect(query).toContain('isDraft');
+      expect(query).toContain('contexts(first: 100, after: $after)');
+      expect(query).toContain('checkSuites(first: 100)');
+      expect(query).toContain('name status conclusion detailsUrl');
+    });
+
+    it('should throw the errors of an answer that has data too', async function () {
+      const checks: FakeChecks = {
+        contexts: [checkRun('lint')],
+        errors: [{ message: 'Resource not accessible by integration' }],
+      };
+
+      github.setPull(repo, 7, { checks });
+
+      await expect(new GitHubClient(app).getChecks(repo, 7)).rejects.toThrow(
+        'Resource not accessible by integration',
+      );
+    });
   });
 });

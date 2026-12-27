@@ -61,7 +61,9 @@ describe('Merging a ticket', function () {
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
 
     expect(stateOf(reviewed)).toEqual({ status: 'done', station: 'deploy' });
-    expect(githubFake.mergesOf(pull)).toEqual([{ merge_method: 'squash', commit_title: title }]);
+    expect(githubFake.mergesOf(pull)).toEqual([
+      { merge_method: 'squash', commit_title: title, sha: 'a'.repeat(40) },
+    ]);
     expect(reviewed.pull_requests).toEqual([
       shownPullRequestOf(pull, { merged: expect.any(String) }),
     ]);
@@ -261,12 +263,14 @@ describe('Merging a ticket', function () {
       [
         {
           merge_method: 'squash',
+          sha: 'a'.repeat(40),
           commit_title: githubFake.getPullState(pull.repository, pull.number).title,
         },
       ],
       [
         {
           merge_method: 'squash',
+          sha: 'a'.repeat(40),
           commit_title: githubFake.getPullState(other.repository, other.number).title,
         },
       ],

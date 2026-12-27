@@ -75,6 +75,13 @@ tasks:
       {comments}
 
       Push your fixes to the ticket's existing pull requests. Open no new pull request.
+    failed_checks: |-
+      ## Failed checks
+      {failed_checks}
+
+      Read each log with `gh run view --log-failed`. Fix the cause and push to the existing pull requests.
+      Never delete, skip or weaken a test to make a check pass. If the check also fails without your change,
+      leave it and say so in your report.
   review:
     task: |-
       Review the pull requests of ticket {key} against it.

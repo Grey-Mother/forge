@@ -6,6 +6,7 @@ import HttpStatusCodes from 'http-status-codes';
 import { buildInstructions } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
+import { vi } from 'vitest';
 import githubFake from './github';
 import API from './api';
 
@@ -194,12 +195,13 @@ export function codeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
 // NOTE: a pull request as the ticket shows it, by its repository lower-cased
 export function shownPullRequestOf(
   { repository, number }: PullRequestRef,
-  merge: Pick<Types.TicketPullRequest, 'merged' | 'merge_error'> = {},
+  merge: Pick<Types.TicketPullRequest, 'merged' | 'merge_error' | 'checks'> = {},
 ): Types.TicketPullRequest {
   const shown: Types.TicketPullRequest = {
     repository: repository.toLowerCase(),
     number,
     url: `https://github.com/${repository}/pull/${number}`,
+    checks: { status: 'passed', failed: [] },
     ...merge,
   };
 
@@ -268,9 +270,33 @@ async function end(
 
   await API.reportRun(ticket.id, run.id, output);
 
-  const next: Types.Ticket = await getTicket(ticket.id);
+  const next: Types.Ticket = await checked(ticket.id);
 
   return next;
+}
+
+// NOTE: in progress at build with no open run: forge's next sweep reads the checks from the fake GitHub
+export function waitsForChecks({ status, station, runs }: Types.Ticket): boolean {
+  const waits: boolean =
+    status === 'in_progress' && station === 'build' && !runs.some((run) => isOpenRun(run));
+
+  return waits;
+}
+
+// NOTE: the ticket once its checks ended, or at once when it waits for none
+export async function checked(id: string): Promise<Types.Ticket> {
+  const ticket: Types.Ticket = await vi.waitFor(
+    async () => {
+      const read: Types.Ticket = await getTicket(id);
+
+      if (waitsForChecks(read)) throw new Error(`Ticket '${id}' still waits for its checks`);
+
+      return read;
+    },
+    { timeout: 10_000, interval: 200 },
+  );
+
+  return ticket;
 }
 
 // NOTE: an R2 ticket whose plan run succeeded with this cost, waiting at its plan_approval gate

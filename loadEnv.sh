@@ -137,6 +137,7 @@ setv KAFKAJS_NO_PARTITIONER_WARNING=1
 setv SERVER_SHUTDOWN_TIMEOUT=1
 setv SERVER_SHUTDOWN_DELAY=1
 setv RUN_SWEEP_INTERVAL=1000 # Short, so the integration tests see the sweep
+setv CHECKS_GRACE=0 # The fake GitHub has a pull request's checks at once
 setv GITHUB_APP_ID=1 # Fake, like the rest of the GitHub settings: only the fake GitHub sees them
 setv GITHUB_ORG=Grey-Mother # The organization of every ticket: the integration tests' repositories are its own
 setv GITHUB_APP_PRIVATE_KEY="$github_app_private_key"
@@ -153,6 +154,8 @@ setv TICKET_KEY_PREFIX=GM
 setv RUN_REQUESTED_TIMEOUT=900000
 setv RUN_RUNNING_TIMEOUT=3600000
 setv RUN_MERGE_TIMEOUT=300000
+setv CHECKS_MAX_ROUNDS=2
+setv CHECKS_TIMEOUT=3600000
 
 echo
 echo "🎉  .env file created successfully for local development!"

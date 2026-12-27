@@ -71,7 +71,11 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
     },
     tasks: {
       plan: { task: 'Plan {key}: {title}', changes: 'Asked:\n{comments}' },
-      build: { task: 'Build {key}', changes: 'Fix:\n{comments}' },
+      build: {
+        task: 'Build {key}',
+        changes: 'Fix:\n{comments}',
+        failed_checks: 'Red:\n{failed_checks}',
+      },
       review: { task: 'Review {key}', changes: 'After a fix:\n{comments}' },
       deploy: { task: 'Promote {key}.' },
     },
@@ -113,7 +117,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
 export function buildRunContext(ticket: Types.Ticket): Types.RunContext {
   const { id, key, type, priority, risk, tags, repositories, organization }: Types.Ticket = ticket;
   const pullRequests: Types.TicketPullRequest[] = ticket.pull_requests.map(
-    ({ merge_error: _mergeError, ...shown }) => shown,
+    ({ merge_error: _mergeError, checks: _checks, ...shown }) => shown,
   );
 
   const artifacts: Types.ContextArtifact[] = ticket.artifacts.map(
@@ -229,6 +233,7 @@ export function buildPipelineTicket(
     ...ticket,
     runs: [],
     copy: buildPipeline(),
+    checks_rounds: 0,
     ...overrides,
   };
 
@@ -285,6 +290,8 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     url: `https://github.com/grey-mother/forge/pull/${number}`,
     merged: null,
     merge_error: null,
+    checks_status: 'passed',
+    failed_checks: null,
     created: now,
     modified: now,
     ...overrides,

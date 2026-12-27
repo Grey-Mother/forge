@@ -10,10 +10,16 @@ import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
+import githubFake from '../utils/github';
 import API from '../utils/api';
 import DB, { OLD_KEY_PREFIX } from '../utils/db';
 
+beforeAll(async function () {
+  await githubFake.serve();
+});
+
 afterAll(async function () {
+  await githubFake.stop();
   await deleteTickets();
   await DB.close();
 });

@@ -1,10 +1,13 @@
 import { GitHubPullRequest, GraphqlResponse, Installation, AccessToken } from './github.types';
+import { GitHubCheckedCommit, GitHubCheckContext, GitHubCheckedPull } from './github.types';
 import { GitHubAppSettings, InstallationToken, GitHubApp } from './github.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Headers, Common, GitHub } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
+import { PullRequestChecks, ChecksData } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
+import { toChecks } from './github.checks';
 import { env } from '../../helpers/env';
 
 // NOTE: calls GitHub as one organization's App installation, token cached; REST and GraphQL
@@ -55,30 +58,94 @@ export class GitHubClient {
 
   // NOTE: GraphQL only: REST cannot take a pull request out of draft
   async markReadyForReview(nodeId: string): Promise<void> {
-    const headers: Record<string, string> = await this.authorize();
-    const body: Record<string, unknown> = {
-      query: GitHub.MARK_READY_FOR_REVIEW,
-      variables: { id: nodeId },
-    };
-
-    const { data }: AxiosResponse<GraphqlResponse> = await this.http.post<GraphqlResponse>(
-      this.graphqlUrl,
-      body,
-      { headers },
-    );
-
-    if (!data.errors?.length) return;
-
-    const messages: string = data.errors
-      .map(({ message }) => message)
-      .join(GitHub.GRAPHQL_ERROR_SEPARATOR);
-
-    throw new Error(messages);
+    await this.graphql(GitHub.MARK_READY_FOR_REVIEW, { id: nodeId });
   }
 
-  async squashMerge(repo: string, number: number, title: string): Promise<void> {
+  // NOTE: every page of the last commit's checks; sha is the first page's, so a merge with it fails once a commit is pushed
+  async getChecks(repo: string, number: number): Promise<PullRequestChecks> {
+    const pull: GitHubCheckedPull = await this.getCheckedPull(repo, number);
+    const { state, isDraft: draft, commit: first }: GitHubCheckedPull = pull;
+    const pages: GitHubCheckedCommit[] = [first];
+    let after: string | undefined = nextCursorOf(first);
+
+    while (after) {
+      const { commit }: GitHubCheckedPull = await this.getCheckedPull(repo, number, after);
+
+      pages.push(commit);
+      after = nextCursorOf(commit);
+    }
+
+    const contexts: GitHubCheckContext[] = pages.flatMap(
+      ({ statusCheckRollup }) => statusCheckRollup?.contexts.nodes ?? [],
+    );
+
+    // NOTE: every page has the same suites
+    const { totalCount, nodes: suites }: GitHubCheckedCommit['checkSuites'] = first.checkSuites;
+
+    if (totalCount > suites.length) throw new Error(GitHub.TOO_MANY_SUITES);
+
+    const checks: PullRequestChecks = {
+      sha: first.oid,
+      state,
+      draft,
+      ...toChecks(contexts, suites),
+    };
+
+    return checks;
+  }
+
+  // NOTE: the pull request's last commit with one page of its checks
+  private async getCheckedPull(
+    repo: string,
+    number: number,
+    after?: string,
+  ): Promise<GitHubCheckedPull> {
+    const [owner, name]: string[] = repo.split(GitHub.REPO_SEPARATOR);
+    const variables: Record<string, unknown> = { owner, name, number, after };
+    const { repository }: ChecksData = await this.graphql<ChecksData>(
+      GitHub.CHECKS_QUERY,
+      variables,
+    );
+
+    const pull = repository?.pullRequest;
+    const commit: GitHubCheckedCommit | undefined = pull?.commits.nodes[0]?.commit;
+
+    if (!pull || !commit) throw new Error(GitHub.NO_COMMIT);
+
+    const checked: GitHubCheckedPull = { state: pull.state, isDraft: pull.isDraft, commit };
+
+    return checked;
+  }
+
+  // NOTE: an answer with errors throws even when it has data: half of the checks must not pass for all of them
+  private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const headers: Record<string, string> = await this.authorize();
-    const body: Record<string, string> = { merge_method: GitHub.MERGE_METHOD, commit_title: title };
+    const { data: answer }: AxiosResponse<GraphqlResponse<T>> = await this.http.post<
+      GraphqlResponse<T>
+    >(this.graphqlUrl, { query, variables }, { headers });
+
+    const { data, errors = [] }: GraphqlResponse<T> = answer;
+
+    if (!data || errors.length) {
+      const messages: string = errors
+        .map(({ message }) => message)
+        .join(GitHub.GRAPHQL_ERROR_SEPARATOR);
+
+      throw new Error(messages || GitHub.NO_DATA);
+    }
+
+    return data;
+  }
+
+  // NOTE: GitHub refuses the merge when `sha` is no longer the head, so nothing unchecked is merged
+  async squashMerge(repo: string, number: number, title: string, sha: string): Promise<void> {
+    const headers: Record<string, string> = await this.authorize();
+    const body: Record<string, string> = {
+      merge_method: GitHub.MERGE_METHOD,
+      commit_title: title,
+      sha,
+    };
+
     const path: string = `${toRepoPath(repo)}${GitHub.PULLS_PATH}${number}${GitHub.MERGE_PATH}`;
 
     await this.http.put(path, body, { headers });
@@ -235,6 +302,13 @@ export function toGraphqlUrl(apiUrl: string): string {
     : `${base}${GitHub.GRAPHQL_PATH}`;
 
   return url;
+}
+
+function nextCursorOf({ statusCheckRollup }: GitHubCheckedCommit): string | undefined {
+  const { hasNextPage = false, endCursor = null } = statusCheckRollup?.contexts.pageInfo ?? {};
+  const cursor: string | undefined = hasNextPage && endCursor ? endCursor : undefined;
+
+  return cursor;
 }
 
 function isEnterprise(apiUrl: string): boolean {

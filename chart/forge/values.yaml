@@ -98,6 +98,16 @@ runs:
   # At least 60000.
   mergeTimeoutMs: 300000
 
+# The checks (CI) of a ticket's pull requests. Forge waits for them after a build, before the review.
+checks:
+  # How many build runs in a row may fix failed checks before a person decides. 0 to 10; 0 turns
+  # the fix runs off.
+  maxRounds: 2
+  # A person decides when the checks have not finished this long after the build. At least 60000.
+  timeoutMs: 3600000
+  # Forge first reads the checks this long after the build, as GitHub takes a moment to start them.
+  graceMs: 120000
+
 # Spend limits in US dollars, summed from the cost agents report for their runs. Unset (null), there
 # is no limit. 0 is a limit: it allows no spend.
 budget:
