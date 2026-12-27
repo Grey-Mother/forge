@@ -1,2 +1,0 @@
-ALTER TABLE "tickets" ADD COLUMN "organization" text;--> statement-breakpoint
-ALTER TABLE "tickets" ADD CONSTRAINT "tickets_organization_lower_check" CHECK ("tickets"."organization" = lower("tickets"."organization"));
