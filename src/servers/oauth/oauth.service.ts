@@ -1,13 +1,8 @@
-import {
-  isUnreachable,
-  toFailedUrl,
-  isKnownHost,
-  toRefusal,
-  toMcpUrl,
-} from '../../integrations/oauth/oauth.provider';
+import { isUnreachable, toFailedUrl, isKnownHost } from '../../integrations/oauth/oauth.provider';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../helpers/errors';
 import { ACCESS_ROLES, TOKEN_ACCESS, TokenAccess } from '../tokens/tokens.types';
 import { OauthClient, AnswerInput, Interaction, NextStep } from './oauth.types';
+import { toRefusal, toMcpUrl } from '../../integrations/oauth/oauth.provider';
 import { ResourceMetadata, Details, Client, Grant } from './oauth.types';
 import { isDisplayName, isEmpty, isSent } from '../../helpers/utils';
 import { Common, Oauth, Auth, Mcp } from '../../helpers/constants';
@@ -37,7 +32,7 @@ export class OauthService {
       resource_name: Mcp.NAME,
       authorization_servers: [env.PUBLIC_URL],
       scopes_supported: TOKEN_ACCESS,
-      bearer_methods_supported: ['header'],
+      bearer_methods_supported: Oauth.BEARER_METHODS,
     };
 
     return metadata;
@@ -70,14 +65,14 @@ export class OauthService {
     // NOTE: by the cookie, as the library does: it never compares it with the uid of the address
     const uid: string = ctx.cookies.get(cookie) ?? Common.EMPTY_STRING;
     const interaction: Details | undefined = await this.provider.Interaction.find(uid);
-    const allowedBy: string | undefined = interaction?.result?.login?.accountId;
+    const answeredBy: string | undefined = interaction?.result?.login?.accountId;
 
-    if (!person || (allowedBy && allowedBy !== person.id)) {
+    if (!person || (answeredBy && answeredBy !== person.id)) {
       const url: string = toFailedUrl();
 
       logger.warn(
-        { context: ctx.context, user_id: person?.id, allowed_by: allowedBy },
-        'Refused to finish a sign-in in the browser of someone who did not allow it',
+        { context: ctx.context, user_id: person?.id, answered_by: answeredBy },
+        'Refused to finish a sign-in in the browser of someone who did not answer it',
       );
 
       return url;
@@ -104,9 +99,13 @@ export class OauthService {
 
   async answer(ctx: Context, { decision, access }: AnswerInput): Promise<NextStep> {
     const { params }: Details = await this.getDetails(ctx);
-    const result: InteractionResults = this.isAllow(decision)
+    const decided: InteractionResults = this.isAllow(decision)
       ? await this.allow(ctx, params, access)
       : { error: Oauth.ACCESS_DENIED };
+
+    // NOTE: also of a refusal, so resume lets nobody else finish it
+    const login: InteractionResults['login'] = { accountId: ctx.state.user.id, remember: false };
+    const result: InteractionResults = { ...decided, login };
 
     const url: string = await this.provider.interactionResult(ctx.req, ctx.res, result);
 
@@ -159,7 +158,7 @@ export class OauthService {
 
     logger.info({ context: ctx.context, token_id: grantId, access }, 'Connected an app');
 
-    return { login: { accountId, remember: false }, consent: { grantId } };
+    return { consent: { grantId } };
   }
 
   // NOTE: the library finds it by its own cookie, so nobody answers the sign-in of another browser

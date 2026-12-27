@@ -138,6 +138,7 @@ export class OauthModel {
   async getOwner(token: string): Promise<TokenOwner | undefined> {
     const now: number = Date.now();
     const isOwner: SQL = eq(users.id, connections.user_id);
+    const isItsConnection: SQL | undefined = this.whereItsConnection(now);
     const conditions: (SQL | undefined)[] = [
       this.whereRecord(ACCESS, token),
       gt(oauthRecords.expires, now),
@@ -158,7 +159,7 @@ export class OauthModel {
         data: oauthRecords.data,
       })
       .from(oauthRecords)
-      .innerJoin(connections, this.whereItsConnection(now))
+      .innerJoin(connections, isItsConnection)
       .innerJoin(users, isOwner)
       .where(where);
 
@@ -244,9 +245,15 @@ export class OauthModel {
     return isAccessToken;
   }
 
+  private isRenewal(kind: string): boolean {
+    const isRenewalToken: boolean = kind === RENEWAL;
+
+    return isRenewalToken;
+  }
+
   private isInGrace({ kind, consumed }: OauthRow): boolean {
     const isRecent: boolean = Date.now() - (consumed ?? 0) < Oauth.RENEWAL_GRACE_MS;
-    const isAgain: boolean = kind === RENEWAL && isRecent;
+    const isAgain: boolean = this.isRenewal(kind) && isRecent;
 
     return isAgain;
   }

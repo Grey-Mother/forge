@@ -83,8 +83,9 @@ function isSentAway({ oidc, response }: Partial<KoaContextWithOIDC>): boolean {
 
   const { hostname }: URL = new URL(oidc.client.clientId);
   const isKnown: boolean = isKnownHost(hostname);
-  const location: string = String(response.get(Headers.LOCATION));
-  const isAsking: boolean = location.startsWith(`${Oauth.CONSENT_PATH}/`);
+  // NOTE: koa gives undefined when there is none, whatever its type says
+  const location: string | undefined = response.get(Headers.LOCATION);
+  const isAsking: boolean = Boolean(location?.startsWith(`${Oauth.CONSENT_PATH}/`));
   const isAway: boolean = !isKnown && !isAsking;
 
   return isAway;
@@ -114,7 +115,7 @@ function toProtocol(): Configuration {
     scopes: [],
     jwks: { keys: [createSigningKey()] },
     pkce: { required: () => true },
-    responseTypes: ['code'],
+    responseTypes: [...Oauth.RESPONSE_TYPES],
     rotateRefreshToken: true,
     // NOTE: the default keeps the connection when a client gives up only its access token
     revokeGrantPolicy: () => true,
@@ -178,7 +179,7 @@ function toFeatures(oauthModel: OauthModel): Configuration['features'] {
     dPoP: { enabled: false },
     clientIdMetadataDocument: {
       enabled: true,
-      ack: 'draft-03',
+      ack: Oauth.CLIENT_DOCUMENT_DRAFT,
       allowFetch: async (ctx, clientId) => {
         if (isSignedIn(ctx)) return true;
 

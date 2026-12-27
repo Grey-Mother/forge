@@ -127,6 +127,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const tokensModel: TokensModel = new TokensModel(pg);
   const oauthModel: OauthModel = new OauthModel(pg);
   const tokensService: TokensService = new TokensService(tokensModel, oauthModel);
+  const oauthService: OauthService | undefined = wireOauth(oauthModel, usersModel, authService);
 
   return {
     ticketsModel,
@@ -136,7 +137,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     usersModel,
     authService,
     tokensService,
-    oauthService: wireOauth(oauthModel, usersModel, authService),
+    oauthService,
     aiCredentialsService,
     github,
   };

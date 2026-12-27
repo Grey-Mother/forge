@@ -56,6 +56,11 @@ describe('Signing in to /mcp from an AI client', function () {
     body: { description: 'Allow apps in the UI, not with a token' },
   };
 
+  const signInFirst: Answer = {
+    status: HttpStatusCodes.UNAUTHORIZED,
+    body: { description: 'Sign in first' },
+  };
+
   const invalidGrant: Answer = {
     status: HttpStatusCodes.BAD_REQUEST,
     body: { error: 'invalid_grant', error_description: 'grant request is invalid' },
@@ -157,7 +162,7 @@ describe('Signing in to /mcp from an AI client', function () {
     ])('should say where on /mcp $name', async function ({ headers, error }) {
       const response: AxiosResponse = await callMcp(headers, 'show_board');
 
-      expect(response.status).toBe(HttpStatusCodes.UNAUTHORIZED);
+      expect(answerOf(response)).toEqual(signInFirst);
       expect(response.headers['www-authenticate']).toBe(
         `Bearer ${error}scope="read write approve", resource_metadata="${metadataUrl}"`,
       );
@@ -178,12 +183,10 @@ describe('Signing in to /mcp from an AI client', function () {
     });
 
     it('should not say so on the rest of the API', async function () {
-      const { status, headers }: AxiosResponse = await forge.getMe({
-        'x-request-id': randomUUID(),
-      });
+      const response: AxiosResponse = await forge.getMe({ 'x-request-id': randomUUID() });
 
-      expect(status).toBe(HttpStatusCodes.UNAUTHORIZED);
-      expect(headers).not.toHaveProperty('www-authenticate');
+      expect(answerOf(response)).toEqual(signInFirst);
+      expect(response.headers).not.toHaveProperty('www-authenticate');
     });
 
     it('should describe /mcp', async function () {
@@ -450,6 +453,23 @@ describe('Signing in to /mcp from an AI client', function () {
 
       expect(answer.status).toBe(HttpStatusCodes.OK);
       expect([guessed, taken]).toEqual([{ code: '' }, { code: '' }]);
+    });
+
+    it('should send nobody on with the refusal of another person', async function () {
+      const thief: SignedIn = await forge.signInWith('viewer');
+      const victim: SignedIn = await forge.signInWith('member');
+      const question: Question = await claude.open(thief.headers);
+      const answer: AxiosResponse = await claude.answer(question, { decision: 'refuse' });
+      const planted: string = question.headers.cookie.replace(thief.headers.cookie, '');
+      const headers: Record<string, string> = {
+        ...victim.headers,
+        cookie: `${victim.headers.cookie}${planted}`,
+      };
+
+      const { pathname }: URL = new URL(answer.data.url);
+      const response: AxiosResponse = await forge.client.get(pathname, { headers });
+
+      expect(response.headers.location).toBe(`${forge.publicUrl}/connect/failed`);
     });
 
     it('should read no document and send nobody away for a signed-out caller', async function () {

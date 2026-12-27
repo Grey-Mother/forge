@@ -233,6 +233,10 @@ export const Oauth = {
   // NOTE: the makers of Claude Code and VS Code; the consent page warns about any other
   KNOWN_HOSTS: ['claude.ai', 'vscode.dev'],
   WEB_PROTOCOLS: ['http:', 'https:'],
+  BEARER_METHODS: ['header'],
+  RESPONSE_TYPES: ['code'] as const,
+  // NOTE: what the pinned library speaks: another version may want another draft
+  CLIENT_DOCUMENT_DRAFT: 'draft-03',
   INVALID_TOKEN: 'error="invalid_token"',
   TEMPORARILY_UNAVAILABLE: 'temporarily_unavailable',
   ACCESS_DENIED: 'access_denied',
