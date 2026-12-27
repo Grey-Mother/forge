@@ -302,12 +302,6 @@ describe('When moving a ticket through the pipeline', function () {
         input: { type: 'run_ended', station: 'review', status: 'failed', failures: 1 },
         expected: undefined,
       },
-      {
-        name: 'a station no agent runs',
-        state: at('deploy', 'R1'),
-        input: { type: 'run_ended', station: 'deploy', status: 'failed', failures: 1 },
-        expected: undefined,
-      },
     ])('should refuse $name', function ({ state, input, expected }) {
       expect(transition(state, input)).toEqual(expected);
     });
@@ -372,6 +366,58 @@ describe('When moving a ticket through the pipeline', function () {
         state: at('plan', 'R2'),
         input: { type: 'gate_decided', kind: 'plan_approval', decision: 'approved' },
         expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
+  describe('When forge has a Slack channel', function () {
+    const slack = (state: PipelineState): PipelineState => ({ ...state, postsToSlack: true });
+    const posting = (state: PipelineState): Transition => ({
+      state: { ...state, status: 'in_progress', station: 'deploy' },
+      actions: [{ type: 'post_to_slack' }],
+    });
+    const ran = (
+      status: 'succeeded' | 'failed' | 'incomplete',
+      failures: number,
+    ): PipelineInput => ({
+      type: 'run_ended',
+      station: 'deploy',
+      status,
+      failures,
+    });
+
+    it.each<Row>([
+      {
+        name: 'a merged ticket is posted first, even past its cap',
+        state: { ...slack(at('review', 'R1', 'waiting')), overCap: true },
+        input: { type: 'merged' },
+        expected: posting({ ...slack(at('review', 'R1', 'waiting')), overCap: true }),
+      },
+      {
+        name: 'a posted ticket is done',
+        state: slack(at('deploy', 'R1')),
+        input: ran('succeeded', 0),
+        expected: done(slack(at('deploy', 'R1'))),
+      },
+      {
+        name: 'a first failed post is tried again',
+        state: slack(at('deploy', 'R1')),
+        input: ran('failed', 1),
+        expected: posting(slack(at('deploy', 'R1'))),
+      },
+      {
+        name: 'a post cut short is tried again',
+        state: slack(at('deploy', 'R1')),
+        input: ran('incomplete', 1),
+        expected: posting(slack(at('deploy', 'R1'))),
+      },
+      {
+        name: 'a second failed post does not hold the ticket',
+        state: slack(at('deploy', 'R1')),
+        input: ran('failed', 2),
+        expected: done(slack(at('deploy', 'R1'))),
       },
     ])('$name', function ({ state, input, expected }) {
       expect(transition(state, input)).toEqual(expected);
@@ -594,6 +640,7 @@ describe('When moving a ticket through the pipeline', function () {
           pipeline,
           maxAttempts: 2,
           overCap: false,
+          postsToSlack: false,
           canFixChecks: true,
         };
 
@@ -608,6 +655,7 @@ describe('When moving a ticket through the pipeline', function () {
         pipeline: { planApproval: true, codeReview: true },
         maxAttempts: 2,
         overCap: false,
+        postsToSlack: false,
         canFixChecks: true,
       };
 
@@ -632,6 +680,7 @@ describe('When moving a ticket through the pipeline', function () {
         pipeline: { planApproval: true, codeReview: false },
         maxAttempts: 4,
         overCap: false,
+        postsToSlack: false,
         canFixChecks: true,
       };
 

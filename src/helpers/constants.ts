@@ -75,6 +75,8 @@ export const Common = {
   HTTPS_PROTOCOL: 'https:',
   LOCALHOST: 'localhost',
   LIST_SEPARATOR: ',',
+  // NOTE: a channel by its name, without the #, which starts a comment in YAML and .env, or by its ID
+  SLACK_CHANNEL: /^([a-z0-9_-]{1,80}|[CG][A-Z0-9]{8,})$/,
   TRUE: 'true',
   FALSE: 'false',
   // NOTE: Postgres text and jsonb cannot hold U+0000
@@ -114,6 +116,7 @@ export const EnvDefaults = {
   CHECKS_GRACE: 120_000,
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
+  SLACK_API_URL: 'https://slack.com/api',
   AUTH_DISABLED: false,
 };
 
@@ -415,6 +418,7 @@ export const RunReasons = {
   INVALID_CODE_OUTPUT: 'invalid code output',
   INVALID_PLAN_OUTPUT: 'invalid plan output',
   CANCELLED: 'cancelled',
+  MERGED: 'the ticket was merged before this run ended',
 } as const;
 
 // NOTE: why a build run's pull requests are refused; logged, and the run fails as invalid code output
@@ -590,6 +594,20 @@ export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
   comment: 1,
   request_changes: 2,
 };
+
+export const Slack = {
+  AUTH_SCHEME: 'Bearer',
+  POST_PATH: '/chat.postMessage',
+  PERMALINK_PATH: '/chat.getPermalink',
+  // NOTE: a person who approves waits for the post, so it gets less than HTTP_TIMEOUT
+  TIMEOUT_MS: 10_000,
+  CHANNEL_ID: /^[CG][A-Z0-9]{8,}$/,
+  CHANNEL_PREFIX: '#',
+  // NOTE: no model writes the post; a cost of 0, not none, so no total counts it as missing
+  COST_USD: 0,
+  TICKETS_PATH: '/tickets/',
+  NEWLINE: '\n',
+} as const;
 
 export const GitHub = {
   API_VERSION: '2022-11-28',

@@ -198,6 +198,24 @@ describe('When loading the pipeline file', function () {
   });
 
   describe('When the file is valid', function () {
+    it.each([
+      {
+        name: 'on deploy alone when forge has one',
+        channel: 'deploys',
+        slack: { channel: 'deploys' },
+      },
+      { name: 'nowhere when it is empty', channel: '', slack: undefined },
+    ])('should show the Slack channel $name', async function ({ channel, slack }) {
+      const { stations }: Pipeline = await new PipelineService(channel).load(await write(valid));
+
+      expect(stations.map((station) => station.slack)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        slack,
+      ]);
+    });
+
     it('should resolve it: the stations in order, texts as one string, skills whole, gates as a list, the briefs and tasks as written', async function () {
       const path: string = await write(valid);
       const text: string = await readFile(path, 'utf8');

@@ -576,7 +576,7 @@ export class TicketsModel {
   async createRun(
     ticketId: string,
     ticketKey: string,
-    station: Types.AgentStation,
+    station: Types.RunStation,
     attempt: number,
     payer?: Types.StationPayer,
   ): Promise<Types.Run> {

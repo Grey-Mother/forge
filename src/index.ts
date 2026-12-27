@@ -8,6 +8,7 @@ import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { BudgetService } from './servers/budget/budget.service';
 import { TokensService } from './servers/tokens/tokens.service';
+import { SlackClient } from './integrations/slack/slack.client';
 import { GitHubApps } from './integrations/github/github.apps';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { StatsService } from './servers/stats/stats.service';
@@ -48,7 +49,7 @@ interface Wired {
 
 async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
   // NOTE: first, so a missing or invalid pipeline file stops forge before it connects to anything
-  const pipelineService: PipelineService = new PipelineService();
+  const pipelineService: PipelineService = new PipelineService(env.SLACK_CHANNEL);
   const pipeline: Pipeline = await pipelineService.load(env.PIPELINE_CONFIG_PATH);
   const pg: Postgres = await Pg.init();
 
@@ -113,6 +114,8 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
   // NOTE: read here, so an organization's missing or unreadable App stops forge at its start
   const github: GitHubApps = GitHubApps.load();
+  // NOTE: read here, so a channel without a token stops forge at its start
+  const slack: SlackClient | undefined = SlackClient.load();
   const budgetModel: BudgetModel = new BudgetModel(pg);
   const budgetService: BudgetService = new BudgetService(budgetModel);
   const aiCredentialsModel: AiCredentialsModel = new AiCredentialsModel(pg);
@@ -125,6 +128,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     pipeline,
     budgetService,
     aiCredentialsService,
+    slack,
   );
 
   const statsModel: StatsModel = new StatsModel(pg);

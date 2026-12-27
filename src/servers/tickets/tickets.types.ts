@@ -69,6 +69,9 @@ export const STATION_AGENT_TYPES = {
 
 export type AgentStation = keyof typeof STATION_AGENT_TYPES;
 
+// NOTE: the stations with runs: an agent's, and deploy, whose run is forge's own post to Slack
+export type RunStation = AgentStation | 'deploy';
+
 // NOTE: a run, one attempt of a station on the ticket, as the ticket lists it; its id is the run_id
 export const runSummarySchema = z
   .object({
@@ -566,6 +569,8 @@ export interface PipelineState {
   canFixChecks: boolean;
   // NOTE: what would pay for each station's next run; none while AI plans are off
   payers?: StationPayers;
+  // NOTE: whether a merged ticket is posted to Slack before it is done
+  postsToSlack: boolean;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -623,6 +628,8 @@ export type PipelineAction =
   | { type: 'open_gate'; kind: GateKind }
   | { type: 'merge' }
   | { type: 'close_pull_requests' }
+  // NOTE: a run of the deploy station, by forge itself
+  | { type: 'post_to_slack' }
   // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
   | { type: 'raise_cap' };
 
@@ -641,7 +648,7 @@ export interface BudgetedState {
 // NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
 export type MovedState = Omit<
   PipelineState,
-  'pipeline' | 'maxAttempts' | 'overCap' | 'canFixChecks' | 'payers'
+  'pipeline' | 'maxAttempts' | 'overCap' | 'canFixChecks' | 'payers' | 'postsToSlack'
 >;
 
 export interface Transition {
@@ -649,9 +656,9 @@ export interface Transition {
   actions: PipelineAction[];
 }
 
-// NOTE: a run just requested, with the agent station it was requested for
+// NOTE: a run just requested: of an agent, or forge's own at deploy
 export interface RequestedRun extends Run {
-  station: AgentStation;
+  station: RunStation;
 }
 
 // NOTE: `actions` are the move's actions: those that call out run after the commit

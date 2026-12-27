@@ -39,6 +39,7 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import { buildGitHubApps, ORGANIZATION } from '../utils/builders';
+import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -182,7 +183,7 @@ describe('TicketsOrchestrator', function () {
   }
 
   // NOTE: a TicketsService on the mocked model, with its publish, artifact and GitHub calls mocked
-  function wire(): TicketsService {
+  function wire(slack?: SlackClient): TicketsService {
     const ticketsModel: TicketsModel = model as unknown as TicketsModel;
     const wired: TicketsService = new TicketsService(
       ticketsModel,
@@ -192,6 +193,7 @@ describe('TicketsOrchestrator', function () {
       loaded,
       budget as unknown as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      slack,
     );
 
     wired.publishStationRequested = publishStationRequested;
@@ -3157,6 +3159,94 @@ describe('TicketsOrchestrator', function () {
         expect.objectContaining({ ticket_id: ticket.id, err }),
         'Failed to merge the pull requests; the sweep merges them again',
       );
+    });
+  });
+
+  describe('When a ticket merged on GitHub is posted to Slack', function () {
+    const message = { channel: 'deploys', channel_id: 'C012345678', ts: '1700000000.000100' };
+    const delivery: MergedDelivery = {
+      delivery_id: randomUUID(),
+      repository: 'Grey-Mother/forge',
+      number: 87,
+      merged_by: 'octocat',
+    };
+    const post = vi.fn();
+    let ticket: PipelineTicket;
+    let open: Run;
+
+    // NOTE: the ticket as the database keeps it, so each lock reads what the last move saved
+    beforeEach(function () {
+      open = buildRun({ station: 'build', status: 'running' });
+      ticket = buildPipelineTicket({ station: 'build', runs: [open], risk: { level: 'R1' } });
+      orchestrator = wire({ post } as unknown as SlackClient);
+
+      const pull: PullRequestRow = buildPullRequest({ ticket_id: ticket.id });
+
+      model.saveDelivery.mockResolvedValue(true);
+      model.getPullRequest.mockResolvedValue(pull);
+      model.listPullRequests.mockResolvedValue([pull]);
+      model.getByIdForUpdate.mockImplementation(async () => ticket);
+      model.createRun.mockImplementation(async (_ticketId, _ticketKey, station, attempt) => {
+        const run: Run = buildRun({ station, attempt });
+
+        ticket = { ...ticket, runs: [...ticket.runs, run] };
+
+        return run;
+      });
+      model.updateRun.mockImplementation(async (id: string, { status }: RunReport) => {
+        const runs: Run[] = ticket.runs.map((run) => (run.id === id ? { ...run, status } : run));
+
+        ticket = { ...ticket, runs };
+
+        return runs.find((run) => run.id === id);
+      });
+      model.updateState.mockImplementation(async (id: string, state: TicketState) => {
+        ticket = { ...ticket, status: state.status, station: state.station };
+
+        return buildTicket({ id, ...state, runs: ticket.runs.map(toRecord) });
+      });
+    });
+
+    it('should end the open run, post once, keep the message on a deploy run and finish', async function () {
+      post.mockResolvedValue(message);
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+
+      expect(post).toHaveBeenCalledOnce();
+      expect(model.updateRun).toHaveBeenCalledWith(
+        open.id,
+        expect.objectContaining({
+          status: 'failed',
+          reason: 'the ticket was merged before this run ended',
+        }),
+        expect.any(Number),
+      );
+      expect(model.updateRun).toHaveBeenLastCalledWith(
+        ticket.runs[1].id,
+        expect.objectContaining({ status: 'succeeded', output: { result: message }, cost_usd: 0 }),
+        expect.any(Number),
+      );
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it('should try a failed post once more, then finish with the reason on the run', async function () {
+      post.mockRejectedValue(new Error('Slack refused it: not_in_channel'));
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(model.updateRun).toHaveBeenLastCalledWith(
+        ticket.runs[2].id,
+        expect.objectContaining({
+          status: 'failed',
+          reason: 'Slack refused it: not_in_channel',
+          cost_usd: 0,
+        }),
+        expect.any(Number),
+      );
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+      expect(publishStationRequested).not.toHaveBeenCalled();
     });
   });
 

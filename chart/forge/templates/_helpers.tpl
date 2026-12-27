@@ -221,6 +221,14 @@ not the code's defaults, are what runs.
 {{- else }}
 - { name: AI_CREDENTIALS_KEY, value: "" }
 {{- end }}
+- { name: SLACK_CHANNEL, value: {{ .Values.slack.channel | default "" | quote }} }
+{{- if .Values.slack.channel }}
+- name: SLACK_BOT_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "slack.tokenSecret.name is required with slack.channel: the Secret with the bot token" .Values.slack.tokenSecret.name }}
+      key: {{ required "slack.tokenSecret.key is required" .Values.slack.tokenSecret.key }}
+{{- end }}
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
 {{- $auth := .Values.auth }}
 {{- /* A list, or an already comma-separated string. */}}

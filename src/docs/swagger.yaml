@@ -4199,6 +4199,19 @@ components:
           description: In the order the file lists them; left out when the station has none
           items:
             $ref: '#/components/schemas/PipelineCheck'
+        slack:
+          type: object
+          description: >-
+            Where forge posts a ticket once its pull requests are merged. On `deploy` only, and left
+            out when forge has no channel. A setting of forge (`SLACK_CHANNEL`), not of the file.
+          required:
+            - channel
+          properties:
+            channel:
+              type: string
+              description: The name of the channel without its hash sign, or its ID
+              example: deploys
+          additionalProperties: false
       additionalProperties: false
 
     PipelineBriefs:
