@@ -98,6 +98,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     github,
     pipeline,
     budgetService,
+    aiCredentialsService,
   );
 
   const usersModel: UsersModel = new UsersModel(pg);

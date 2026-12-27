@@ -1,6 +1,10 @@
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
+import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
+import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
+import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
+import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
@@ -53,6 +57,7 @@ export class TicketsService {
     // NOTE: the loaded pipeline, stamped on every new ticket
     private readonly pipeline: Pipeline,
     private readonly budgetService: BudgetService,
+    private readonly aiCredentialsService: AiCredentialsService,
   ) {}
 
   // NOTE: who the agent is, from the ticket's pipeline alone, and what to do in this run, from its task wording and the ticket
@@ -84,6 +89,53 @@ export class TicketsService {
     this.warnPlanless(ctx.context, ticket, run);
 
     return instructions;
+  }
+
+  // NOTE: the code is checked before anything is read, so a pod learns nothing of a run that is not its own
+  async getRunAiCredential(ctx: Context, provider: AiProvider): Promise<RunAiCredential> {
+    const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
+    const code: string = ctx.get(Constants.Headers.X_RUN_CODE);
+    const opensRun: boolean =
+      this.aiCredentialsService.isOn() && this.aiCredentialsService.isRunCode(runId, code);
+
+    if (!opensRun) throw new ForbiddenError('This code does not open this run');
+
+    await this.checkRequested(ticketId, runId);
+
+    const token: string | undefined = await this.readCreatorToken(
+      this.ticketsModel,
+      ticketId,
+      provider,
+    );
+
+    if (!token) throw new NotFoundError(`The ticket's creator has no ${provider} plan to use`);
+
+    const isMarked: boolean = await this.ticketsModel.markTokenGiven(runId);
+
+    if (!isMarked) throw this.notRequested(runId);
+
+    logger.info({ context: ctx.context, provider }, 'Gave a run the token of its AI plan');
+
+    return { provider, token };
+  }
+
+  // NOTE: the ticket before the run: a cancel ends the run too, and must answer 404
+  private async checkRequested(ticketId: string, runId: string): Promise<void> {
+    const ticket: Types.Ticket | undefined = await this.ticketsModel.getById(ticketId);
+
+    if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
+
+    const run: Types.RunSummary = this.getRecord(ticket, runId);
+
+    this.checkOpen(ticket);
+
+    if (!this.isRequested(run)) throw this.notRequested(runId);
+  }
+
+  private notRequested(runId: string): ForbiddenError {
+    const error: ForbiddenError = new ForbiddenError(`Run '${runId}' is no longer requested`);
+
+    return error;
   }
 
   // NOTE: what a run reads besides its task, read when asked; every run gets every field that has data
@@ -581,16 +633,27 @@ export class TicketsService {
 
   // NOTE: a run can get its instructions until it ends or its ticket is done or cancelled
   private getOpenRun(ticket: Types.Ticket, runId: string): Types.RunSummary {
-    const run: Types.RunSummary | undefined = ticket.runs.find(({ id }) => id === runId);
-    if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
+    const run: Types.RunSummary = this.getRecord(ticket, runId);
 
     if (this.isEnded(run.status)) throw new NotFoundError(`Run '${runId}' has ended`);
 
+    this.checkOpen(ticket);
+
+    return run;
+  }
+
+  private getRecord(ticket: Types.Ticket, runId: string): Types.RunSummary {
+    const run: Types.RunSummary | undefined = ticket.runs.find(({ id }) => id === runId);
+
+    if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+    return run;
+  }
+
+  private checkOpen(ticket: Types.Ticket): void {
     if (this.isCancelled(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' was cancelled`);
 
     if (this.isDone(ticket)) throw new NotFoundError(`Ticket '${ticket.id}' is done`);
-
-    return run;
   }
 
   // NOTE: what a pipeline turns on for a risk; no risk counts as UNSET_RISK
@@ -662,9 +725,15 @@ export class TicketsService {
   ): Types.Transition | undefined {
     if (!next || !state.overCap || this.isBudgetDecided(input)) return next;
 
-    const requestsRun: boolean = next.actions.some((action) => this.isRequestRun(action));
+    const request: Types.RequestRunAction | undefined = next.actions.find((action) =>
+      this.isRequestRun(action),
+    );
 
-    if (!requestsRun) return next;
+    if (!request) return next;
+
+    const payer: Types.StationPayer | undefined = state.payers?.[request.station];
+
+    if (this.isPaidByPlan(payer)) return next;
 
     const held: Types.Transition = this.wait(next.state, 'budget');
 
@@ -689,8 +758,8 @@ export class TicketsService {
     return budget;
   }
 
-  private isRequestRun({ type }: Types.PipelineAction): boolean {
-    const requestsRun: boolean = type === 'request_run';
+  private isRequestRun(action: Types.PipelineAction): action is Types.RequestRunAction {
+    const requestsRun: boolean = action.type === 'request_run';
 
     return requestsRun;
   }
@@ -1089,7 +1158,7 @@ export class TicketsService {
     // NOTE: a person's cancel and a rejected budget gate: a rejected code_review still cancels, closing the unmerged rest
     if (this.isGuardedCancel(input)) await this.checkNoneMerged(model, ticket);
 
-    const requested: Types.RequestedRun[] = await this.performAll(model, ticket, next.actions);
+    const requested: Types.RequestedRun[] = await this.performAll(model, ticket, next);
     const runs: Types.Run[] = [...ticket.runs, ...requested];
     const rank: number = this.rankAfter(ticket, next.state);
     const moved: Types.MovedState = this.toMoved(next.state);
@@ -1105,6 +1174,7 @@ export class TicketsService {
       pipeline: _pipeline,
       maxAttempts: _maxAttempts,
       overCap: _overCap,
+      payers: _payers,
       ...moved
     }: Types.PipelineState = state;
 
@@ -1161,10 +1231,112 @@ export class TicketsService {
   ): Promise<Types.BudgetedState> {
     const budget: Types.TicketBudget | undefined = await this.readBudget(model, ticket);
     const overCap: boolean = this.isOverCap(budget);
-    const state: Types.PipelineState = this.toState(ticket, overCap);
+    const payers: Types.StationPayers | undefined = await this.choosePayers(model, ticket);
+    const state: Types.PipelineState = this.toState(ticket, overCap, payers);
     const read: Types.BudgetedState = { state, ...(budget && { budget }) };
 
     return read;
+  }
+
+  // NOTE: undefined while AI plans are off; else always the creator's plan, whoever causes the run
+  private async choosePayers(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<Types.StationPayers | undefined> {
+    if (!this.aiCredentialsService.isOn()) return undefined;
+
+    const token: string | undefined = await this.readCreatorToken(
+      model,
+      ticket.id,
+      Constants.AiCredentials.PLAN_PROVIDER,
+    );
+
+    const hasToken: boolean = Boolean(token);
+    const payers: Types.StationPayers = {
+      plan: this.choosePayer(ticket, 'plan', hasToken),
+      build: this.choosePayer(ticket, 'build', hasToken),
+      review: this.choosePayer(ticket, 'review', hasToken),
+    };
+
+    return payers;
+  }
+
+  // NOTE: undefined without a token forge can read, and for a creator who lost access
+  private async readCreatorToken(
+    model: TicketsModel,
+    ticketId: string,
+    provider: AiProvider,
+  ): Promise<string | undefined> {
+    const sealed: SealedToken | undefined = await model.getCreatorToken(ticketId, provider);
+
+    if (!sealed) return undefined;
+
+    const token: string | undefined = this.aiCredentialsService.open(sealed);
+
+    return token;
+  }
+
+  private choosePayer(
+    ticket: Types.PipelineTicket,
+    station: Types.AgentStation,
+    hasToken: boolean,
+  ): Types.StationPayer {
+    if (!this.isCovered(ticket.copy, station)) return { paid_by: 'gateway' };
+
+    const problem: FallbackReason | undefined = this.findPlanProblem(ticket.runs, station);
+
+    if (problem) return { paid_by: 'gateway', fallback_reason: problem };
+
+    if (!hasToken) return { paid_by: 'gateway', fallback_reason: 'no_token' };
+
+    return { paid_by: 'plan' };
+  }
+
+  private isCovered({ stations }: Pipeline, station: Types.AgentStation): boolean {
+    const model: string | undefined = stations.find(({ key }) => key === station)?.work.model;
+
+    if (!model) return false;
+
+    const covered: boolean = Constants.AiCredentials.COVERED_MODEL.test(model);
+
+    return covered;
+  }
+
+  // NOTE: the run after one the plan could not pay for uses LiteLLM
+  private findPlanProblem(
+    runs: Types.Run[],
+    station: Types.AgentStation,
+  ): FallbackReason | undefined {
+    const [latest]: Types.Run[] = runs
+      .filter((run) => run.station === station)
+      .toSorted((a, b) => b.attempt - a.attempt);
+
+    if (!latest || this.isSucceeded(latest)) return undefined;
+
+    // NOTE: a LiteLLM run's no_token is no problem of the plan: the person may have saved a token since
+    if (this.isUnpaid(latest)) return latest.fallback_reason;
+
+    const problem: AiProblem | undefined = this.toProblem(latest.fallback_reason);
+
+    return problem;
+  }
+
+  private toProblem(reason?: unknown): AiProblem | undefined {
+    const problem: AiProblem | undefined = AI_PROBLEMS.find((known) => known === reason);
+
+    return problem;
+  }
+
+  private isUnpaid(run: Types.Run): boolean {
+    const isUnpaid: boolean = this.isPaidByPlan(run) && Boolean(run.fallback_reason);
+
+    return isUnpaid;
+  }
+
+  private isPaidByPlan({ paid_by }: Partial<Types.StationPayer> = {}): boolean {
+    const byPlan: boolean = paid_by === 'plan';
+
+    return byPlan;
   }
 
   // NOTE: read after this move's run saved its cost; unset BUDGET_TICKET_CAP_USD means no cap, a raised one lifts a lower approved cap
@@ -1191,7 +1363,11 @@ export class TicketsService {
   }
 
   // NOTE: the gates and retries come from the ticket's own pipeline, not the loaded one
-  private toState(ticket: Types.PipelineTicket, overCap: boolean): Types.PipelineState {
+  private toState(
+    ticket: Types.PipelineTicket,
+    overCap: boolean,
+    payers?: Types.StationPayers,
+  ): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
     const rules: Types.RiskPipeline = this.pipelineOf(pipeline, ticket.risk?.level);
     const state: Types.PipelineState = {
@@ -1201,6 +1377,7 @@ export class TicketsService {
       pipeline: rules,
       maxAttempts: pipeline.defaults.max_attempts,
       overCap,
+      ...(payers && { payers }),
     };
 
     return state;
@@ -1223,13 +1400,18 @@ export class TicketsService {
   private async performAll(
     model: TicketsModel,
     ticket: Types.PipelineTicket,
-    actions: readonly Types.PipelineAction[],
+    { state, actions }: Types.Transition,
   ): Promise<Types.RequestedRun[]> {
     const requested: Types.RequestedRun[] = [];
 
     // NOTE: sequential on purpose: the rows are written on the transaction's one connection
     for (const action of actions) {
-      const run: Types.RequestedRun | undefined = await this.perform(model, ticket, action);
+      const run: Types.RequestedRun | undefined = await this.perform(
+        model,
+        ticket,
+        action,
+        state.payers,
+      );
 
       if (run) requested.push(run);
     }
@@ -1242,15 +1424,14 @@ export class TicketsService {
     model: TicketsModel,
     ticket: Types.PipelineTicket,
     action: Types.PipelineAction,
+    payers?: Types.StationPayers,
   ): Promise<Types.RequestedRun | undefined> {
     switch (action.type) {
       case 'request_run': {
-        const station: Types.AgentStation = action.station;
-        const attempt: number = this.nextAttempt(ticket.runs, station);
-        const run: Types.Run = await model.createRun(ticket.id, ticket.key, station, attempt);
-        const requested: Types.RequestedRun = { ...run, station };
+        const payer: Types.StationPayer | undefined = payers?.[action.station];
+        const run: Types.RequestedRun = await this.createRun(model, ticket, action.station, payer);
 
-        return requested;
+        return run;
       }
       case 'open_gate':
         await model.createGate(ticket.id, action.kind);
@@ -1270,6 +1451,20 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  private async createRun(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    station: Types.AgentStation,
+    payer?: Types.StationPayer,
+  ): Promise<Types.RequestedRun> {
+    const { id, key, runs }: Types.PipelineTicket = ticket;
+    const attempt: number = this.nextAttempt(runs, station);
+    const run: Types.Run = await model.createRun(id, key, station, attempt, payer);
+    const requested: Types.RequestedRun = { ...run, station };
+
+    return requested;
   }
 
   // NOTE: unset since the gate opened, no cap applies, so there is none to raise
@@ -1923,6 +2118,10 @@ export class TicketsService {
           attempt: run.attempt,
           repositories: ticket.repositories,
           organization: ticket.organization,
+          // NOTE: made here and never stored
+          ...(this.isPaidByPlan(run) && {
+            run_code: this.aiCredentialsService.createRunCode(run.id),
+          }),
         });
       } catch {
         // NOTE: logged by publishStationRequested; the sweep fails the requested run and it retries
@@ -2624,7 +2823,7 @@ export class TicketsService {
     if (ticket.gate) await this.closeGate(model, ticket.gate.id, { status: 'rejected' }, userId);
 
     // NOTE: saveRun, so the cancelled run gets its finished time like any run that ends
-    if (open) await this.saveRun(model, open, ended);
+    if (open) await this.saveRun(model, ticket, open, ended);
 
     return applied;
   }
@@ -2672,13 +2871,13 @@ export class TicketsService {
   }
 
   private async sweepRuns(now: number): Promise<void> {
-    const requested: number | undefined = await this.getRequestedCutoff(now);
-    const cutoffs: Types.Cutoffs = { requested, running: now - env.RUN_RUNNING_TIMEOUT };
+    const cutoffs: Types.Cutoffs = {
+      requested: await this.getRequestedCutoff(now),
+      requestedOnPlan: now - env.RUN_REQUESTED_TIMEOUT,
+      running: now - env.RUN_RUNNING_TIMEOUT,
+    };
 
-    const overdue: Types.OverdueRun[] = await this.ticketsModel.listOverdueRuns(
-      cutoffs.requested,
-      cutoffs.running,
-    );
+    const overdue: Types.OverdueRun[] = await this.ticketsModel.listOverdueRuns(cutoffs);
 
     // NOTE: sequential on purpose: each run takes its ticket's lock
     for (const run of overdue) {
@@ -2804,7 +3003,7 @@ export class TicketsService {
     context: RequestContext,
     ticket: Types.PipelineTicket,
     run: Types.Run,
-    reported: Types.RunReport,
+    received: Types.RunReport,
     artifactIds: string[],
     countsAs?: Types.EndedRunStatus,
   ): Promise<Types.Recorded> {
@@ -2812,8 +3011,10 @@ export class TicketsService {
       ...this.logFields(context, ticket),
       run_id: run.id,
       stored: run.status,
-      reported: reported.status,
+      reported: received.status,
     };
+
+    const reported: Types.RunReport = this.settlePayer(run, received);
 
     if (this.isIgnored(ticket, run, reported, log)) {
       const ignored: Types.Recorded = await this.ignore(model, ticket, run, reported, log);
@@ -2823,7 +3024,7 @@ export class TicketsService {
 
     const withIds: Types.RunReport = await this.saveArtifacts(model, ticket, reported, artifactIds);
     const checked: Types.CheckedReport = await this.checkReport(model, ticket, run, withIds, log);
-    const updated: Types.Run = await this.saveRun(model, run, checked.report);
+    const updated: Types.Run = await this.saveRun(model, ticket, run, checked.report);
     const resource: Types.RunResource = this.toResource(ticket.id, updated, checked.report);
     const recorded: Types.Recorded = { run: resource, changed: true };
     const { status }: Types.RunReport = checked.report;
@@ -2838,15 +3039,48 @@ export class TicketsService {
     return moved;
   }
 
+  // NOTE: only a run on the plan says why it could not pay; what such a run would have cost is not money spent
+  private settlePayer(run: Types.Run, reported: Types.RunReport): Types.RunReport {
+    const { fallback_reason: _reason, ...paid }: Types.RunReport = reported;
+
+    if (!this.isPaidByPlan(run)) return paid;
+
+    // NOTE: an older controller or agent ignores the run code and spends on LiteLLM
+    if (reported.cost_usd && !run.token_given) return { ...paid, paid_by: 'gateway' };
+
+    const { cost_usd: _cost, ...free }: Types.RunReport = reported;
+
+    return free;
+  }
+
+  private async markPlan(
+    model: TicketsModel,
+    { id }: Types.PipelineTicket,
+    run: Types.Run,
+  ): Promise<void> {
+    const problem: AiProblem | undefined = this.toProblem(run.fallback_reason);
+
+    if (!this.isPaidByPlan(run) || (!problem && !this.isSucceeded(run))) return;
+
+    const provider: AiProvider = Constants.AiCredentials.PLAN_PROVIDER;
+    const before: number = run.started ?? run.created;
+    const planProblem: Types.PlanProblem = { provider, before, problem: problem ?? null };
+
+    await model.savePlanProblem(id, planProblem);
+  }
+
   // NOTE: one time, read under the ticket's lock, so started and finished match modified
   private async saveRun(
     model: TicketsModel,
+    ticket: Types.PipelineTicket,
     run: Types.Run,
     report: Types.RunReport,
   ): Promise<Types.Run> {
     const now: number = Date.now();
     const timed: Types.RunReport = { ...report, ...this.toTimes(report.status, now) };
     const updated: Types.Run = await model.updateRun(run.id, timed, now);
+
+    await this.markPlan(model, ticket, updated);
 
     return updated;
   }
@@ -3017,12 +3251,13 @@ export class TicketsService {
 
   // NOTE: a field the report did not send stays undefined, which the model leaves out of the update
   private toLateFields(reported: Types.RunReport): Types.LateFields {
-    const { job_name, model, input_tokens, output_tokens }: Types.RunReport = reported;
+    const { job_name, paid_by, model, input_tokens, output_tokens }: Types.RunReport = reported;
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.RunReport =
       reported;
 
     const fields: Types.LateFields = {
       job_name,
+      paid_by,
       model,
       input_tokens,
       output_tokens,
@@ -3104,12 +3339,27 @@ export class TicketsService {
 
     const report: Types.RunReport = {
       status,
-      ...(hasEnded && { output: stripNulFromDocument(body), ...usage }),
+      ...(hasEnded && {
+        output: stripNulFromDocument(body),
+        ...usage,
+        ...this.readFallbackReason(body),
+      }),
       ...(keepsReason && { reason }),
       ...(jobName && { job_name: jobName }),
     };
 
     return report;
+  }
+
+  // NOTE: a value forge does not know is skipped, never a 400, so a run's work is not lost over it
+  private readFallbackReason({
+    fallback_reason,
+  }: Types.RunReportBody): Pick<Types.RunReport, 'fallback_reason'> {
+    const reason: FallbackReason | undefined = FALLBACK_REASONS.find(
+      (known) => known === fallback_reason,
+    );
+
+    return reason ? { fallback_reason: reason } : {};
   }
 
   // NOTE: forge's clock: a recorded running report is always the run's first, as a repeat is ignored
@@ -3222,8 +3472,11 @@ export class TicketsService {
   private isOverdue(cutoffs: Types.Cutoffs, run?: Types.Run): run is Types.Run {
     if (!run) return false;
 
-    const isRequestedOverdue: boolean =
-      this.isRequested(run) && this.isCreatedBefore(run, cutoffs.requested);
+    const cutoff: number | undefined = this.isPaidByPlan(run)
+      ? cutoffs.requestedOnPlan
+      : cutoffs.requested;
+
+    const isRequestedOverdue: boolean = this.isRequested(run) && this.isCreatedBefore(run, cutoff);
     const isRunningOverdue: boolean =
       this.isRunning(run) && this.isRunModifiedBefore(run, cutoffs.running);
     const isOverdue: boolean = isRequestedOverdue || isRunningOverdue;
@@ -3252,7 +3505,7 @@ export class TicketsService {
     outcome: Types.RunOutcome,
   ): Types.RunResource {
     const { id, station, attempt, status, cost_usd, job_name, usage }: Types.Run = run;
-    const { created, modified }: Types.Run = run;
+    const { paid_by, fallback_reason, created, modified }: Types.Run = run;
     const reported: Types.RunReportedFields = this.toReportedFields(outcome);
     const times: Types.RunTimeFields = this.toTimeFields(run);
 
@@ -3265,6 +3518,8 @@ export class TicketsService {
       ...reported,
       ...(job_name && { job_name }),
       ...(cost_usd !== undefined && { cost_usd }),
+      ...(paid_by && { paid_by }),
+      ...(fallback_reason && { fallback_reason }),
       ...(usage && { usage }),
       ...times,
       created: new Date(created).toISOString(),
@@ -3300,7 +3555,7 @@ export class TicketsService {
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended
   private countFailures(runs: Types.Run[], ended: Types.Run): number {
     const history: Types.Run[] = runs
-      .filter(({ station }) => station === ended.station)
+      .filter((run) => run.station === ended.station && !this.isUnpaid(run))
       .toSorted((a, b) => b.attempt - a.attempt);
 
     const lastSuccess: number = history.findIndex((run) => this.isSucceeded(run));
@@ -3436,7 +3691,7 @@ export class TicketsService {
     return failed;
   }
 
-  private isRequested({ status }: Types.Run): boolean {
+  private isRequested({ status }: Types.RunSummary): boolean {
     const requested: boolean = status === 'requested';
 
     return requested;

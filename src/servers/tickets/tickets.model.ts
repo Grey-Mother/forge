@@ -12,7 +12,9 @@ import {
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, lt, ne, or } from 'drizzle-orm';
-import { arrayContains, isNotNull, notExists, inArray, isNull, desc } from 'drizzle-orm';
+import { arrayContains, isNotNull, notExists, inArray, isNull, desc, lte } from 'drizzle-orm';
+import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
+import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
@@ -25,6 +27,7 @@ import { Pipeline } from '../pipeline/pipeline.types';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
+import { QueryResult } from 'pg';
 
 // NOTE: the one status that makes a gate the ticket's open one, in SQL and in code alike
 const OPEN: GateRow['status'] = 'open';
@@ -217,6 +220,70 @@ export class TicketsModel {
     const pipeline: Pipeline | undefined = row?.pipeline;
 
     return pipeline;
+  }
+
+  // NOTE: the encrypted token of the person who created the ticket, saved on it by email; none once they lost access
+  async getCreatorToken(ticketId: string, provider: AiProvider): Promise<SealedToken | undefined> {
+    const isCreator: SQL = eq(users.email, tickets.user_id);
+    const isTheirs: SQL = eq(aiCredentials.user_id, users.id);
+    const conditions: SQL[] = [
+      eq(tickets.id, ticketId),
+      eq(users.status, 'active'),
+      eq(aiCredentials.provider, provider),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
+
+    const [sealed]: (SealedToken | undefined)[] = await this.db
+      .select({
+        user_id: aiCredentials.user_id,
+        provider: aiCredentials.provider,
+        secret: aiCredentials.secret,
+      })
+      .from(tickets)
+      .innerJoin(users, isCreator)
+      .innerJoin(aiCredentials, isTheirs)
+      .where(where);
+
+    return sealed;
+  }
+
+  // NOTE: false once the run is no longer requested; a pod that asks again keeps the first time
+  async markTokenGiven(runId: string): Promise<boolean> {
+    const where: SQL | undefined = and(eq(runs.id, runId), eq(runs.status, 'requested'));
+    const { rowCount }: QueryResult = await this.db
+      .update(runs)
+      .set({ token_given: this.keepFirst(runs.token_given, Date.now()) })
+      .where(where);
+
+    const isMarked: boolean = Boolean(rowCount);
+
+    return isMarked;
+  }
+
+  // NOTE: null clears it; a token saved after the run began to use one is neither blamed nor cleared
+  async savePlanProblem(
+    ticketId: string,
+    { provider, before, problem }: Types.PlanProblem,
+  ): Promise<void> {
+    const isCreator: SQL = eq(tickets.user_id, users.email);
+    const isTicket: SQL = eq(tickets.id, ticketId);
+    const creator: SQLWrapper = this.db
+      .select({ id: users.id })
+      .from(users)
+      .innerJoin(tickets, isCreator)
+      .where(isTicket);
+
+    const conditions: SQL[] = [
+      inArray(aiCredentials.user_id, creator),
+      eq(aiCredentials.provider, provider),
+      lte(aiCredentials.created, before),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
+    const last_failed: number | null = problem ? Date.now() : null;
+
+    await this.db.update(aiCredentials).set({ problem, last_failed }).where(where);
   }
 
   // NOTE: open and decided, oldest first
@@ -507,6 +574,7 @@ export class TicketsModel {
     ticketKey: string,
     station: Types.AgentStation,
     attempt: number,
+    payer?: Types.StationPayer,
   ): Promise<Types.Run> {
     const created: number = Date.now();
 
@@ -521,6 +589,7 @@ export class TicketsModel {
         attempt,
         created,
         modified: created,
+        ...payer,
       })
       .returning(runColumns);
 
@@ -548,7 +617,7 @@ export class TicketsModel {
 
   // NOTE: an ignored report fills only empty fields and never the times, so its cost's month stays
   async fillRun(runId: string, fields: Types.LateFields): Promise<Types.Run> {
-    const { job_name, model, input_tokens, output_tokens }: Types.LateFields = fields;
+    const { job_name, paid_by, model, input_tokens, output_tokens }: Types.LateFields = fields;
     const { reasoning_tokens, cache_read_tokens, cache_write_tokens, cost_usd }: Types.LateFields =
       fields;
     const values: PgUpdateSetSource<typeof runs> = {
@@ -560,6 +629,7 @@ export class TicketsModel {
       cache_read_tokens: this.keepFirst(runs.cache_read_tokens, cache_read_tokens),
       cache_write_tokens: this.keepFirst(runs.cache_write_tokens, cache_write_tokens),
       cost_usd: this.keepFirst(runs.cost_usd, cost_usd),
+      ...(paid_by && { paid_by }),
     };
 
     const [row]: Types.RunColumns[] = await this.db
@@ -872,18 +942,21 @@ export class TicketsModel {
   }
 
   // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in
-  async listOverdueRuns(
-    requestedBefore: number | undefined,
-    runningBefore: number,
-  ): Promise<Types.OverdueRun[]> {
-    const conditions: (SQL | undefined)[] = [];
+  async listOverdueRuns({
+    requested,
+    requestedOnPlan,
+    running,
+  }: Types.Cutoffs): Promise<Types.OverdueRun[]> {
+    const isRequested: SQL = eq(runs.status, 'requested');
+    const conditions: (SQL | undefined)[] = [
+      and(isRequested, eq(runs.paid_by, 'plan'), lt(runs.created, requestedOnPlan)),
+      and(eq(runs.status, 'running'), lt(runs.modified, running)),
+    ];
 
     // NOTE: held requested runs are left out in SQL, so they never fill SWEEP_LIMIT
-    if (requestedBefore !== undefined) {
-      conditions.push(and(eq(runs.status, 'requested'), lt(runs.created, requestedBefore)));
+    if (requested !== undefined) {
+      conditions.push(and(isRequested, lt(runs.created, requested)));
     }
-
-    conditions.push(and(eq(runs.status, 'running'), lt(runs.modified, runningBefore)));
 
     const overdue: Types.OverdueRun[] = await this.db
       .select({ id: runs.id, ticket_id: tickets.id })
@@ -938,7 +1011,7 @@ export class TicketsModel {
   }
 
   private toRun(row: Types.RunColumns): Types.Run {
-    const { job_name, started, finished, created, modified }: Types.RunColumns = row;
+    const { job_name, started, finished, token_given, created, modified }: Types.RunColumns = row;
     const summary: Types.RunSummary = this.toRunSummary(row);
     const usage: Types.RunUsageRecord = this.toUsage(row);
     const usageFields: string[] = Object.keys(usage);
@@ -949,6 +1022,7 @@ export class TicketsModel {
       ...(hasUsage && { usage }),
       ...(started !== null && { started }),
       ...(finished !== null && { finished }),
+      ...(token_given !== null && { token_given }),
       created,
       modified,
     };
@@ -980,6 +1054,8 @@ export class TicketsModel {
     status,
     attempt,
     cost_usd,
+    paid_by,
+    fallback_reason,
   }: Types.RunColumns | Types.Run): Types.RunSummary {
     const summary: Types.RunSummary = Types.runSummarySchema.parse({
       id,
@@ -987,6 +1063,8 @@ export class TicketsModel {
       status,
       attempt,
       ...(this.hasCost(cost_usd) && { cost_usd }),
+      ...(paid_by && { paid_by }),
+      ...(fallback_reason && { fallback_reason }),
     });
 
     return summary;

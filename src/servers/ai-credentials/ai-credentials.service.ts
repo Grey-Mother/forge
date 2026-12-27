@@ -1,13 +1,15 @@
 import { AiProviderInput, AiCredential, SealedToken, AiProvider } from './ai-credentials.types';
 import { SaveAiCredentialInput, AiCredentialList } from './ai-credentials.types';
-import { createCipheriv, randomBytes, CipherGCM, hkdfSync } from 'crypto';
 import { BadRequestError, ForbiddenError } from '../../helpers/errors';
+import { createDecipheriv, createCipheriv, randomBytes } from 'crypto';
+import { DecipherGCM, createHmac, CipherGCM, hkdfSync } from 'crypto';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { AiCredentialsModel } from './ai-credentials.model';
 import { Pagination } from '../../middlewares/paginate';
 import { AiCredentials } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
+import { timingSafeEqual } from 'crypto';
 import { env } from '../../helpers/env';
 import { Context } from 'koa';
 
@@ -87,6 +89,53 @@ export class AiCredentialsService {
       { context: ctx.context, provider, owner: userId },
       "Removed the token of a person's AI plan",
     );
+  }
+
+  // NOTE: undefined when it cannot be read: another key encrypted it, or the row was copied from someone else
+  open({ user_id, provider, secret }: SealedToken): string | undefined {
+    try {
+      const sealed: Buffer = Buffer.from(secret, AiCredentials.SECRET_ENCODING);
+      const tagEnd: number = AiCredentials.IV_BYTES + AiCredentials.TAG_BYTES;
+      const iv: Buffer = sealed.subarray(0, AiCredentials.IV_BYTES);
+      const tag: Buffer = sealed.subarray(AiCredentials.IV_BYTES, tagEnd);
+      const encrypted: Buffer = sealed.subarray(tagEnd);
+      const owner: Buffer = this.toOwner(user_id, provider);
+      const key: Buffer = this.deriveKey(AiCredentials.SECRET_PURPOSE);
+      const decipher: DecipherGCM = createDecipheriv(AiCredentials.CIPHER, key, iv, {
+        authTagLength: AiCredentials.TAG_BYTES,
+      });
+
+      decipher.setAAD(owner).setAuthTag(tag);
+
+      const opened: Buffer[] = [decipher.update(encrypted), decipher.final()];
+      const token: string = Buffer.concat(opened).toString();
+
+      return token;
+    } catch (err: unknown) {
+      logger.warn({ err, owner: user_id, provider }, 'Could not read the token of an AI plan');
+
+      return undefined;
+    }
+  }
+
+  // NOTE: proves to forge that a pod works on this run, as the pods' routes have no login
+  createRunCode(runId: string): string {
+    const key: Buffer = this.deriveKey(AiCredentials.RUN_CODE_PURPOSE);
+    const code: string = createHmac(AiCredentials.DIGEST, key)
+      .update(runId)
+      .digest(AiCredentials.RUN_CODE_ENCODING);
+
+    return code;
+  }
+
+  isRunCode(runId: string, code: string): boolean {
+    const sent: Buffer = Buffer.from(code);
+    const expectedCode: string = this.createRunCode(runId);
+    const expected: Buffer = Buffer.from(expectedCode);
+    // NOTE: timingSafeEqual throws on buffers of different lengths
+    const isSame: boolean = sent.length === expected.length && timingSafeEqual(sent, expected);
+
+    return isSame;
   }
 
   private seal(userId: string, provider: AiProvider, token: string): SealedToken {
