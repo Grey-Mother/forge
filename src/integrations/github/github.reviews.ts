@@ -1,18 +1,31 @@
-import { PullRequestReview, GitHubReview } from './github.types';
+import { GitHubReviewedPull, PullRequestReview, GitHubReview } from './github.types';
 import { GitHub } from '../../helpers/constants';
 
 // NOTE: only what a person decided: a review of an App, a dismissed one or a mere comment decides nothing.
 // clockAhead turns GitHub's time into forge's, which a gate has
 export function toReviews(
-  reviews: GitHubReview[],
-  sha: string,
+  { headRefOid: sha, latestOpinionatedReviews: latest, reviews }: GitHubReviewedPull,
   clockAhead: number,
 ): PullRequestReview[] {
-  const decided: PullRequestReview[] = reviews.flatMap((review) =>
+  const decided: PullRequestReview[] = (latest?.nodes ?? []).flatMap((review) =>
     toReview(review, sha, clockAhead),
   );
 
-  return decided;
+  const approvals: PullRequestReview[] = decided.filter((review) => !asksForChanges(review));
+  const asking: Set<string> = new Set(decided.filter(asksForChanges).map(({ login }) => login));
+
+  // NOTE: all that a person asked for, while their latest review still asks: an approval since takes them back
+  const requests: PullRequestReview[] = (reviews?.nodes ?? [])
+    .flatMap((review) => toReview(review, sha, clockAhead))
+    .filter(({ login }) => asking.has(login));
+
+  return [...approvals, ...requests];
+}
+
+function asksForChanges({ state }: PullRequestReview): boolean {
+  const asks: boolean = state === GitHub.CHANGES_REQUESTED;
+
+  return asks;
 }
 
 function toReview(review: GitHubReview, sha: string, clockAhead: number): PullRequestReview[] {

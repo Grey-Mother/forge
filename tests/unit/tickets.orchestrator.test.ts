@@ -17,6 +17,7 @@ import {
   OpenGate,
   Recorded,
   Ticket,
+  GateStatus,
   Gate,
   Risk,
   Run,
@@ -108,6 +109,7 @@ describe('TicketsOrchestrator', function () {
     raiseCostCap: vi.fn(),
     listChecksPending: vi.fn(),
     listMergeable: vi.fn(),
+    listGates: vi.fn(),
     getRunCreated: vi.fn(),
     listOpenCodeReviews: vi.fn(),
     setApproved: vi.fn(),
@@ -214,6 +216,7 @@ describe('TicketsOrchestrator', function () {
     model.listMergePending.mockResolvedValue([]);
     model.listChecksPending.mockResolvedValue([]);
     model.listMergeable.mockResolvedValue([]);
+    model.listGates.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
     github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
@@ -3840,6 +3843,8 @@ describe('TicketsOrchestrator', function () {
 
   describe('When sweeping for reviews on GitHub', function () {
     const OPENED: number = 10_000_000;
+    // NOTE: when the gate before this one was decided, for the cases that have one
+    const ANSWERED: number = OPENED - 60_000;
     const created: string = new Date(OPENED).toISOString();
     const approval: PullRequestReview = {
       state: 'APPROVED',
@@ -3873,6 +3878,16 @@ describe('TicketsOrchestrator', function () {
       state: PullRequestReviews['state'] = 'OPEN',
     ): PullRequestReviews {
       return { sha: 'abc', state, reviews };
+    }
+
+    function answers(status: GateStatus, decided_by: string): void {
+      const decided: string = new Date(ANSWERED).toISOString();
+      const before: Gate = buildGate({ kind: 'code_review', status, decided, decided_by });
+
+      model.listGates.mockImplementation(
+        async (_ticketId: string, _kind: string, listed: GateStatus) =>
+          listed === status ? [before] : [],
+      );
     }
 
     beforeEach(function () {
@@ -3990,11 +4005,13 @@ describe('TicketsOrchestrator', function () {
         second: reviewed([{ ...approval, current: false }]),
       },
       {
-        name: 'has a request for changes to the same commit from before the gate opened',
-        second: reviewed([approval, { ...request, submitted: OPENED - 2_000 }]),
+        name: 'has a request for changes to the same commit that a fix run got',
+        second: reviewed([approval, { ...request, submitted: ANSWERED - 2_000 }]),
       },
       { name: 'is closed', second: reviewed([approval], 'CLOSED') },
+      { name: 'was closed after changes were requested', second: reviewed([request], 'CLOSED') },
     ])('should keep waiting when one $name', async function ({ second }) {
+      answers('changes_requested', 'github:hubot');
       github.getReviews.mockResolvedValueOnce(reviewed([approval])).mockResolvedValueOnce(second);
 
       await orchestrator.sweepReviews();
@@ -4003,14 +4020,56 @@ describe('TicketsOrchestrator', function () {
     });
 
     it('should approve past a request for changes to an older commit, which a fix run answered', async function () {
-      const answered: PullRequestReview = { ...request, submitted: OPENED - 2_000, current: false };
+      const answered: PullRequestReview = {
+        ...request,
+        submitted: ANSWERED - 2_000,
+        current: false,
+      };
 
+      answers('changes_requested', 'github:hubot');
       github.getReviews.mockResolvedValue(reviewed([answered, approval]));
 
       await orchestrator.sweepReviews();
 
       expect(pullRequests.merge).toHaveBeenCalledOnce();
     });
+
+    it.each<{ name: string; answer?: [GateStatus, string] }>([
+      { name: 'no gate was decided since' },
+      {
+        name: 'changes were asked for in forge since, which that fix run got alone',
+        answer: ['changes_requested', randomUUID()],
+      },
+      {
+        name: 'the merge approved on GitHub since was refused for it',
+        answer: ['approved', 'github:octocat'],
+      },
+    ])(
+      'should request a fix run for changes to an older commit from before the gate when $name',
+      async function ({ answer }) {
+        const early: PullRequestReview = {
+          ...request,
+          submitted: ANSWERED - 2_000,
+          current: false,
+        };
+
+        if (answer) answers(...answer);
+
+        github.getReviews.mockResolvedValue(reviewed([early, approval]));
+
+        await orchestrator.sweepReviews();
+
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          {
+            status: 'changes_requested',
+            comment: 'grey-mother/forge#7: Rename it\ngrey-mother/forge#3: Rename it',
+          },
+          'github:hubot',
+        );
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+      },
+    );
 
     it('should keep waiting when one cannot be read, and log it', async function () {
       github.getReviews

@@ -145,6 +145,8 @@ export interface GitHubReviewedPull {
   state: PullState;
   headRefOid: string;
   latestOpinionatedReviews: { nodes: GitHubReview[] } | null;
+  // NOTE: every request for changes that was not dismissed, of anyone
+  reviews: { nodes: GitHubReview[] } | null;
 }
 
 export interface ReviewsData {

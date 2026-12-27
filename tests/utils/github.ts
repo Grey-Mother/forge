@@ -57,6 +57,8 @@ export interface FakePullRequest {
   sha: string;
   // NOTE: the latest review of each person, none unless told
   reviews?: GitHubReview[];
+  // NOTE: requests for changes sent before each person's latest review
+  earlier?: GitHubReview[];
 }
 
 export interface FakeChecks {
@@ -478,6 +480,7 @@ export class GitHubFake {
       sha,
       failRead,
       reviews = [],
+      earlier = [],
     }: FakePullRequest = this.getPullState(`${owner}/${name}`, Number(number));
 
     if (failRead) return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
@@ -487,6 +490,9 @@ export class GitHubFake {
       state: merged ? 'MERGED' : openState,
       headRefOid: sha,
       latestOpinionatedReviews: { nodes: reviews },
+      reviews: {
+        nodes: [...earlier, ...reviews].filter(({ state: sent }) => sent === 'CHANGES_REQUESTED'),
+      },
     };
 
     return { status: HttpStatusCodes.OK, body: { data: { repository: { pullRequest } } } };

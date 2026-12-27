@@ -326,6 +326,31 @@ describe('GitHubClient', function () {
       });
     });
 
+    it('should answer all that a person asked for, not only their latest request', async function () {
+      github.setPull('Grey-Mother/forge', 87, {
+        earlier: [review('CHANGES_REQUESTED', { body: 'Five things' })],
+        reviews: [review('CHANGES_REQUESTED', { body: 'Also rename the endpoint' })],
+      });
+
+      const { reviews }: PullRequestReviews = await client.getReviews('Grey-Mother/forge', 87);
+
+      expect(reviews.map(({ comment }) => comment)).toEqual([
+        'Five things',
+        'Also rename the endpoint',
+      ]);
+    });
+
+    it('should leave out what a person asked for before they approved', async function () {
+      github.setPull('Grey-Mother/forge', 87, {
+        earlier: [review('CHANGES_REQUESTED', { body: 'Five things' })],
+        reviews: [review('APPROVED')],
+      });
+
+      const { reviews }: PullRequestReviews = await client.getReviews('Grey-Mother/forge', 87);
+
+      expect(reviews.map(({ state }) => state)).toEqual(['APPROVED']);
+    });
+
     it("should answer when a review was sent by forge's clock, though GitHub's is behind", async function () {
       const minute: number = 60_000;
       const sent: number = Date.now();

@@ -278,6 +278,54 @@ describe('Waiting for the checks of a build', function () {
     expect(githubFake.mergesOf(pull)).toEqual([]);
   });
 
+  it('should give the fix run changes requested before the gate opened, though a commit was pushed and approved since', async function () {
+    const built: Ticket = await succeed(await atBuild(), 'code', codeResultOf([pull]));
+    const old = { oid: 'b'.repeat(40) };
+    const hubot = { __typename: 'User', login: 'hubot' };
+
+    githubFake.setPull(pull.repository, pull.number, {
+      earlier: [review('CHANGES_REQUESTED', { body: 'Five things', commit: old, author: hubot })],
+      reviews: [
+        review('CHANGES_REQUESTED', { body: 'Also the endpoint', commit: old, author: hubot }),
+        review('APPROVED'),
+      ],
+    });
+
+    // NOTE: R0, so forge would merge here with no gate
+    await succeed(built, 'review', reviewResultOf([pull]));
+
+    const fixing: Ticket = await vi.waitFor(async () => {
+      const read: Ticket = await getTicket(built.id);
+
+      expect(stationsOf(read)).toEqual(['plan', 'build', 'review', 'build']);
+
+      return read;
+    }, WAIT);
+
+    const { data: instructions }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
+      fixing.id,
+      fixing.runs[3].id,
+    );
+
+    expect(instructions.task).toContain('Five things');
+    expect(instructions.task).toContain('Also the endpoint');
+    expect(githubFake.mergesOf(pull)).toEqual([]);
+  });
+
+  it('should leave the gate to a person when the pull request was closed after changes were requested', async function () {
+    const waiting: Ticket = await atCodeReview([pull]);
+
+    githubFake.setPull(pull.repository, pull.number, {
+      reviews: [review('CHANGES_REQUESTED', { body: 'Dropping this' })],
+      state: 'closed',
+    });
+
+    // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read the request
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+    expect(openGateOf(await getTicket(waiting.id)).id).toBe(openGateOf(waiting).id);
+  });
+
   it('should wait for the checks before it takes an approval on GitHub', async function () {
     const waiting: Ticket = await atCodeReview([pull]);
 

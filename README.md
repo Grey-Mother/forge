@@ -821,18 +821,23 @@ which has a limit of its own. With many tickets open at once, raise `RUN_SWEEP_I
 waits at a `code_review` gate, so a person can decide there instead of in forge. Only people who can
 push to the repository count, never an App. **They need no account in forge:** whoever can push to a
 repository can approve a ticket's merge into it, whatever their role in forge. Per pull request, each
-person's latest approval or request for changes counts, if they sent it after the gate opened:
+person's latest approval counts, if they sent it after the gate opened, and all the changes they
+requested until they approve or the request is dismissed:
 
 - **Every pull request approved:** once their checks have finished, the gate closes as `approved` and
   forge merges. The approval must be of the last commit, and forge merges only that commit: when
   another is pushed before the merge, the ticket waits at a new gate. A request for changes to that
-  same commit, even one from before the gate opened, holds the approval back until that person
-  approves or it is dismissed. Forge reads the reviews again right before it merges, so one sent
-  meanwhile, or an approval taken back, stops the merge and opens a new gate.
+  same commit holds the approval back until that person approves or it is dismissed, also once a fix
+  run got it.
 - **Changes requested on one of them:** the gate closes as `changes_requested`, with the review's text
   and its comments on files as the comment, and a fix run starts. It does not wait for other
-  reviewers. The comment holds up to 50 file comments a review and 10,000 characters in all, and says
-  so when some are left out.
+  reviewers. A request sent before the gate opened counts too, whatever commit it was of, unless a fix
+  run already got it or a person approved in forge after it. The comment holds up to 50 file comments
+  a review and 10,000 characters in all, and says so when some are left out.
+- **One of them closed without being merged:** the gate stays open for a person to decide, in forge.
+- **Before every merge,** at `R0` too, forge reads the reviews again. A request for changes that no fix
+  run got, or an approval taken back, stops the merge and opens a `code_review` gate. Changes requested
+  then start a fix run from that gate.
 - After a merge that failed, the new gate needs a new review, or a decision in forge.
 
 The gate is decided by `github:<login>`. The other gates have no pull request to review: they are

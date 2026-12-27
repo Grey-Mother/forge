@@ -378,6 +378,7 @@ export const MergeRefusals = {
   CHECKS_MISSING: 'it has no checks',
   CHECK_SEPARATOR: ', ',
   APPROVED_OTHER_COMMIT: 'commits were pushed after it was approved on GitHub',
+  CHANGES_REQUESTED: 'changes were requested on GitHub',
   APPROVAL_WITHDRAWN: 'its approval on GitHub no longer stands',
 } as const;
 
@@ -616,19 +617,24 @@ export const GitHub = {
   // NOTE: GitHub's times have whole seconds (ms)
   TIME_STEP: 1_000,
   NO_REVIEW_COMMENT: '(changes requested without a comment)',
-  // NOTE: the latest review of each person who can push to the repository
+  // NOTE: the latest review of each person who can push to the repository, and every request for changes, as the
+  // latest alone would lose what a person asked for before it
   REVIEWS_QUERY: `query ($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {
         state headRefOid
         latestOpinionatedReviews(first: 100, writersOnly: true) { nodes {
-          state submittedAt body
-          author { __typename login }
-          commit { oid }
-          comments(first: 50) { totalCount nodes { path line body } }
+          ...decision
         } }
+        reviews(last: 100, states: [CHANGES_REQUESTED]) { nodes { ...decision } }
       }
     }
+  }
+  fragment decision on PullRequestReview {
+    state submittedAt body
+    author { __typename login }
+    commit { oid }
+    comments(first: 50) { totalCount nodes { path line body } }
   }`,
   // NOTE: 100 suites is one per App and workflow run of the commit; with more the read fails
   CHECKS_QUERY: `query ($owner: String!, $name: String!, $number: Int!, $after: String) {

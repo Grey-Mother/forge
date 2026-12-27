@@ -2099,8 +2099,8 @@ export class TicketsService {
         .getChecks(repository, number);
       // NOTE: a person made it a draft again, or it never waited for its checks
       const draft: boolean = await this.markReady(pull, checks);
-      const withdrawn: boolean = await this.isApprovalWithdrawn(pull);
-      const read: Types.ChecksForMerge = { ...checks, draft, withdrawn };
+      const objection: string | undefined = await this.findReviewRefusal(pull);
+      const read: Types.ChecksForMerge = { ...checks, draft, objection };
 
       return read;
     } catch (err) {
@@ -2113,34 +2113,78 @@ export class TicketsService {
     }
   }
 
-  // NOTE: only for one approved on GitHub: since then a person may have asked for changes there, or taken the approval back
-  private async isApprovalWithdrawn({
+  // NOTE: read for every merge: a person may ask for changes while no gate is open, or once it was approved
+  private async findReviewRefusal({
+    ticket_id,
     repository,
     number,
     approved_sha,
-  }: PullRequestRow): Promise<boolean> {
-    if (!approved_sha) return false;
-
+  }: PullRequestRow): Promise<string | undefined> {
+    const answered: number = await this.getAnswered(ticket_id);
     const read: PullRequestReviews = await this.github
       .of(repository)
       .getReviews(repository, number);
 
-    const withdrawn: boolean = !this.isApprovedOnGitHub(read);
+    const isOpenRequest: boolean = read.reviews.some((review) => this.isUnmet(review, answered));
 
-    return withdrawn;
+    if (isOpenRequest) return Constants.MergeRefusals.CHANGES_REQUESTED;
+
+    if (approved_sha && !this.isApprovedOnGitHub(read))
+      return Constants.MergeRefusals.APPROVAL_WITHDRAWN;
+
+    return undefined;
+  }
+
+  // NOTE: until when requests for changes on GitHub are dealt with: a fix run got them, or a person approved in forge
+  // despite them. Changes asked for in forge do not count, as that fix run got only what was written there
+  private async getAnswered(ticketId: string): Promise<number> {
+    const fixed: Types.Gate[] = await this.ticketsModel.listGates(
+      ticketId,
+      'code_review',
+      'changes_requested',
+    );
+
+    const approved: Types.Gate[] = await this.ticketsModel.listGates(
+      ticketId,
+      'code_review',
+      'approved',
+    );
+
+    const answering: Types.Gate[] = [
+      ...fixed.filter((gate) => this.isDecidedOnGitHub(gate)),
+      ...approved.filter((gate) => !this.isDecidedOnGitHub(gate)),
+    ];
+
+    const times: number[] = answering.map(({ decided }) => (decided ? Date.parse(decided) : 0));
+    const answered: number = Math.max(0, ...times);
+
+    return answered;
+  }
+
+  private isDecidedOnGitHub({ decided_by }: Types.Gate): boolean {
+    const onGitHub: boolean = Boolean(decided_by?.startsWith(Constants.GitHub.PROVIDER));
+
+    return onGitHub;
+  }
+
+  // NOTE: whatever commit it was of: one pushed since does not answer it
+  private isUnmet(review: PullRequestReview, answered: number): boolean {
+    const unmet: boolean = this.asksForChanges(review) && review.submitted > answered;
+
+    return unmet;
   }
 
   // NOTE: none is let through only when forge knew it before, so a person approved that. Else it may be a commit
   // pushed since, whose checks GitHub has not started
   private findChecksRefusal(
     { checks_status, approved_sha }: PullRequestRow,
-    { sha, state, status, failed, withdrawn }: Types.ChecksForMerge,
+    { sha, state, status, failed, objection }: Types.ChecksForMerge,
   ): string | undefined {
     if (state === Constants.GitHub.PULL_CLOSED) return Constants.MergeRefusals.CLOSED;
 
     if (approved_sha && approved_sha !== sha) return Constants.MergeRefusals.APPROVED_OTHER_COMMIT;
 
-    if (withdrawn) return Constants.MergeRefusals.APPROVAL_WITHDRAWN;
+    if (objection) return objection;
 
     switch (status) {
       case 'pending':
@@ -2634,7 +2678,12 @@ export class TicketsService {
   // SKIP LOCKED, so a person never waits on the sweep
   private async sweepGateReviews(context: RequestContext, gate: Types.Gate): Promise<void> {
     const reviewed: Types.ReviewedPullRequest[] = await this.readReviews(context, gate.ticket_id);
-    const decision: Types.ReviewDecision | undefined = this.toReviewDecision(gate, reviewed);
+    const answered: number = await this.getAnswered(gate.ticket_id);
+    const decision: Types.ReviewDecision | undefined = this.toReviewDecision(
+      gate,
+      reviewed,
+      answered,
+    );
 
     if (!decision) return;
 
@@ -2751,32 +2800,54 @@ export class TicketsService {
     return reviewed;
   }
 
-  // NOTE: only reviews sent after the gate opened decide it: after a failed merge a new gate opens, and the approval
-  // before it would merge again every sweep. One request for changes decides; an approval is needed on every pull request
+  // NOTE: one request for changes decides, also one sent before the gate opened that no fix run got. An approval is
+  // needed on every pull request, sent after the gate opened: after a failed merge a new gate opens, and the approval
+  // before it would merge again every sweep. With one closed a person decides: a fix run would work on it for nothing
   private toReviewDecision(
     gate: Types.Gate,
     reviewed: Types.ReviewedPullRequest[],
+    answered: number,
   ): Types.ReviewDecision | undefined {
-    const fresh: Types.ReviewedPullRequest[] = reviewed.map((read) => this.toFresh(read, gate));
-    const reviews: PullRequestReview[] = fresh.flatMap((read) => read.reviews);
-    const changes: PullRequestReview[] = reviews.filter((review) => this.asksForChanges(review));
+    const isAllOpen: boolean = reviewed.every(({ state }) => this.isOpenState(state));
+
+    if (isEmpty(reviewed) || !isAllOpen) return undefined;
+
+    const unmet: Types.ReviewedPullRequest[] = reviewed.map((read) => ({
+      ...read,
+      reviews: read.reviews.filter((review) => this.isUnmet(review, answered)),
+    }));
+
+    const changes: PullRequestReview[] = unmet.flatMap(({ reviews }) => reviews);
 
     if (!isEmpty(changes)) {
-      const comment: string = this.toReviewComment(fresh);
+      const comment: string = this.toReviewComment(unmet);
       const decidedBy: string = this.toReviewer(changes);
 
       return { input: { status: 'changes_requested', comment }, decidedBy };
     }
 
+    const approval: Types.ReviewDecision | undefined = this.toApproval(gate, reviewed);
+
+    return approval;
+  }
+
+  private toApproval(
+    gate: Types.Gate,
+    reviewed: Types.ReviewedPullRequest[],
+  ): Types.ReviewDecision | undefined {
+    const fresh: Types.ReviewedPullRequest[] = reviewed.map((read) => this.toFresh(read, gate));
+
     // NOTE: with the older reviews too, as an older request for changes to the same commit still stands
-    const isApproved: boolean =
-      !isEmpty(reviewed) &&
-      reviewed.every((read) => this.isApprovedOnGitHub(read)) &&
-      fresh.every((read) => this.isApprovedOnGitHub(read));
+    const isApproved: boolean = [...reviewed, ...fresh].every((read) =>
+      this.isApprovedOnGitHub(read),
+    );
 
     if (!isApproved) return undefined;
 
-    const approvals: PullRequestReview[] = reviews.filter(({ current }) => current);
+    const approvals: PullRequestReview[] = fresh.flatMap(({ reviews }) =>
+      reviews.filter(({ current }) => current),
+    );
+
     const decidedBy: string = this.toReviewer(approvals);
 
     return { input: { status: 'approved' }, decidedBy };
@@ -2817,12 +2888,10 @@ export class TicketsService {
   }
 
   // NOTE: what the fix run is told, each review under its pull request; it says so when it is cut
-  private toReviewComment(fresh: Types.ReviewedPullRequest[]): string {
+  private toReviewComment(unmet: Types.ReviewedPullRequest[]): string {
     const { MAX_REVIEW_COMMENT: max, REVIEW_CUT: cut, NEWLINE } = Constants.GitHub;
-    const comments: string[] = fresh.flatMap(({ pull, reviews }) =>
-      reviews
-        .filter((review) => this.asksForChanges(review))
-        .map((review) => this.toReviewItem(pull, review)),
+    const comments: string[] = unmet.flatMap(({ pull, reviews }) =>
+      reviews.map((review) => this.toReviewItem(pull, review)),
     );
 
     const all: string = stripNul(comments.join(NEWLINE));

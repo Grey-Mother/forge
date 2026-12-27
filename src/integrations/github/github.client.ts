@@ -1,10 +1,10 @@
 import { GitHubPullRequest, GraphqlResponse, Installation, AccessToken } from './github.types';
 import { GitHubCheckedCommit, GitHubCheckContext, GitHubCheckedPull } from './github.types';
 import { GitHubAppSettings, InstallationToken, GitHubApp } from './github.types';
-import { GitHubReviewedPull, GitHubReview, ReviewsData } from './github.types';
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { PullRequestReviews, PullRequestReview } from './github.types';
 import { Headers, Common, GitHub } from '../../helpers/constants';
+import { GitHubReviewedPull, ReviewsData } from './github.types';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
 import { PullRequestChecks, ChecksData } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
@@ -112,9 +112,8 @@ export class GitHubClient {
 
     if (!pull) throw new Error(GitHub.NO_DATA);
 
-    const { state, headRefOid: sha, latestOpinionatedReviews: latest }: GitHubReviewedPull = pull;
-    const nodes: GitHubReview[] = latest?.nodes ?? [];
-    const decided: PullRequestReview[] = toReviews(nodes, sha, this.clockAhead);
+    const { state, headRefOid: sha }: GitHubReviewedPull = pull;
+    const decided: PullRequestReview[] = toReviews(pull, this.clockAhead);
     const reviews: PullRequestReviews = { sha, state, reviews: decided };
 
     return reviews;

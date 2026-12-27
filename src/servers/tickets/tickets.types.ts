@@ -696,9 +696,9 @@ export interface CheckedPullRequest {
   checks: PullRequestChecks;
 }
 
-// NOTE: withdrawn when it was approved on GitHub and no longer is
+// NOTE: objection is why the reviews on GitHub stop the merge, left undefined when they do not
 export interface ChecksForMerge extends PullRequestChecks {
-  withdrawn: boolean;
+  objection?: string;
 }
 
 // NOTE: a ticket's build whose checks forge waits for, read outside the ticket's lock; checked is left out when GitHub could not be read
