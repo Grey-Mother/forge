@@ -1,9 +1,10 @@
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
+import { PullRequestReviews, PullRequestReview } from '../../integrations/github/github.types';
 import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
-import { PullRequestChecks, ChecksStatus } from '../../integrations/github/github.types';
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
+import { PullRequestChecks, PullState } from '../../integrations/github/github.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
@@ -11,6 +12,7 @@ import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
 import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
 import { GitHubApps } from '../../integrations/github/github.apps';
@@ -38,7 +40,7 @@ export class TicketsService {
 
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
-  private sweepingChecks?: Promise<void>;
+  private sweepingGitHub?: Promise<void>;
   private closing: boolean = false;
   // NOTE: why a state cannot take an input, as the 409 tells a person
   private readonly refusals: Record<Types.PipelineInput['type'], string> = {
@@ -537,9 +539,9 @@ export class TicketsService {
   }
 
   // NOTE: one list item per failed check, `- owner/name#12: <check> (<url>)`
-  private toCheckItems({ repository, number, checks }: Types.TicketPullRequest): string[] {
-    const { failed = [] }: Partial<Types.Checks> = checks ?? {};
-    const pull: string = `${repository}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`;
+  private toCheckItems(shown: Types.TicketPullRequest): string[] {
+    const { failed = [] }: Partial<Types.Checks> = shown.checks ?? {};
+    const pull: string = this.toPullKey(shown);
     const items: string[] = failed.map(({ name, url }) => {
       const link: string = url
         ? `${Constants.Tickets.DECIDED_OPEN}${url}${Constants.Tickets.DECIDED_CLOSE}`
@@ -1189,6 +1191,7 @@ export class TicketsService {
   }
 
   // NOTE: waiting too, and at build during a fix round: a person may merge on GitHub instead of at the gate
+  // (also TicketsModel.listMergeable; change both)
   private onMerged(state: Types.PipelineState): Types.Transition | undefined {
     const isAtStation: boolean = this.isReview(state.station) || this.isBuild(state.station);
     const isMergeable: boolean =
@@ -1924,12 +1927,7 @@ export class TicketsService {
     pulls: Types.ReportedPullRequest[],
   ): string | undefined {
     const repositories: Set<string> = this.repositoriesOf(ticket);
-    const keys: Set<string> = new Set(
-      pulls.map(
-        ({ repository, number }) =>
-          `${repository.toLowerCase()}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`,
-      ),
-    );
+    const keys: Set<string> = new Set(pulls.map((pull) => this.toPullKey(pull).toLowerCase()));
 
     if (isEmpty(pulls)) return Constants.CodeOutputProblems.NO_PULL_REQUESTS;
 
@@ -2065,7 +2063,7 @@ export class TicketsService {
   ): Promise<PullRequestChecks | undefined> {
     const { id, repository, number }: PullRequestRow = pull;
     const pullLog: object = { ...log, repo: repository, number };
-    const checks: PullRequestChecks | undefined = await this.readForMerge(pullLog, pull);
+    const checks: Types.ChecksForMerge | undefined = await this.readForMerge(pullLog, pull);
 
     if (!checks) return undefined;
 
@@ -2092,7 +2090,7 @@ export class TicketsService {
   private async readForMerge(
     log: object,
     pull: PullRequestRow,
-  ): Promise<PullRequestChecks | undefined> {
+  ): Promise<Types.ChecksForMerge | undefined> {
     const { id, repository, number }: PullRequestRow = pull;
 
     try {
@@ -2101,7 +2099,8 @@ export class TicketsService {
         .getChecks(repository, number);
       // NOTE: a person made it a draft again, or it never waited for its checks
       const draft: boolean = await this.markReady(pull, checks);
-      const read: PullRequestChecks = { ...checks, draft };
+      const objection: string | undefined = await this.findReviewRefusal(pull);
+      const read: Types.ChecksForMerge = { ...checks, draft, objection };
 
       return read;
     } catch (err) {
@@ -2114,13 +2113,78 @@ export class TicketsService {
     }
   }
 
+  // NOTE: read for every merge: a person may ask for changes while no gate is open, or once it was approved
+  private async findReviewRefusal({
+    ticket_id,
+    repository,
+    number,
+    approved_sha,
+  }: PullRequestRow): Promise<string | undefined> {
+    const answered: number = await this.getAnswered(ticket_id);
+    const read: PullRequestReviews = await this.github
+      .of(repository)
+      .getReviews(repository, number);
+
+    const isOpenRequest: boolean = read.reviews.some((review) => this.isUnmet(review, answered));
+
+    if (isOpenRequest) return Constants.MergeRefusals.CHANGES_REQUESTED;
+
+    if (approved_sha && !this.isApprovedOnGitHub(read))
+      return Constants.MergeRefusals.APPROVAL_WITHDRAWN;
+
+    return undefined;
+  }
+
+  // NOTE: until when requests for changes on GitHub are dealt with: a fix run got them, or a person approved in forge
+  // despite them. Changes asked for in forge do not count, as that fix run got only what was written there
+  private async getAnswered(ticketId: string): Promise<number> {
+    const fixed: Types.Gate[] = await this.ticketsModel.listGates(
+      ticketId,
+      'code_review',
+      'changes_requested',
+    );
+
+    const approved: Types.Gate[] = await this.ticketsModel.listGates(
+      ticketId,
+      'code_review',
+      'approved',
+    );
+
+    const answering: Types.Gate[] = [
+      ...fixed.filter((gate) => this.isDecidedOnGitHub(gate)),
+      ...approved.filter((gate) => !this.isDecidedOnGitHub(gate)),
+    ];
+
+    const times: number[] = answering.map(({ decided }) => (decided ? Date.parse(decided) : 0));
+    const answered: number = Math.max(0, ...times);
+
+    return answered;
+  }
+
+  private isDecidedOnGitHub({ decided_by }: Types.Gate): boolean {
+    const onGitHub: boolean = Boolean(decided_by?.startsWith(Constants.GitHub.PROVIDER));
+
+    return onGitHub;
+  }
+
+  // NOTE: whatever commit it was of: one pushed since does not answer it
+  private isUnmet(review: PullRequestReview, answered: number): boolean {
+    const unmet: boolean = this.asksForChanges(review) && review.submitted > answered;
+
+    return unmet;
+  }
+
   // NOTE: none is let through only when forge knew it before, so a person approved that. Else it may be a commit
   // pushed since, whose checks GitHub has not started
   private findChecksRefusal(
-    { checks_status }: PullRequestRow,
-    { state, status, failed }: PullRequestChecks,
+    { checks_status, approved_sha }: PullRequestRow,
+    { sha, state, status, failed, objection }: Types.ChecksForMerge,
   ): string | undefined {
     if (state === Constants.GitHub.PULL_CLOSED) return Constants.MergeRefusals.CLOSED;
+
+    if (approved_sha && approved_sha !== sha) return Constants.MergeRefusals.APPROVED_OTHER_COMMIT;
+
+    if (objection) return objection;
 
     switch (status) {
       case 'pending':
@@ -2228,17 +2292,26 @@ export class TicketsService {
     return merged;
   }
 
-  // NOTE: a read that fails counts as not merged
-  private async isMergedOnGitHub(
+  private async isMergedOnGitHub(log: object, pull: PullRequestRow): Promise<boolean> {
+    const found: GitHubPullRequest | undefined = await this.findMerged(log, pull);
+    const merged: boolean = Boolean(found);
+
+    return merged;
+  }
+
+  // NOTE: undefined for one that is not merged; a read that fails counts as not merged
+  private async findMerged(
     log: object,
     { repository, number }: PullRequestRow,
-  ): Promise<boolean> {
+  ): Promise<GitHubPullRequest | undefined> {
     try {
-      const { merged }: GitHubPullRequest = await this.github
+      const remote: GitHubPullRequest = await this.github
         .of(repository)
         .getPullRequest(repository, number);
 
-      return merged;
+      const found: GitHubPullRequest | undefined = remote.merged ? remote : undefined;
+
+      return found;
     } catch (err) {
       const error: string = toGitHubError(err);
 
@@ -2247,8 +2320,52 @@ export class TicketsService {
         'Failed to read whether a pull request merged',
       );
 
-      return false;
+      return undefined;
     }
+  }
+
+  // NOTE: undefined too for one that is not the build's work: an agent may report any number, and one that merged
+  // before must not finish the ticket with nothing reviewed
+  private async findHandMerge(
+    log: object,
+    pull: PullRequestRow,
+  ): Promise<Types.MergedPullRequest | undefined> {
+    const remote: GitHubPullRequest | undefined = await this.findMerged(log, pull);
+
+    if (!remote) return undefined;
+
+    const ofBuild: boolean = await this.isOfBuild(pull, remote);
+
+    if (!ofBuild) return undefined;
+
+    const merged: Types.MergedPullRequest = {
+      repository: pull.repository,
+      number: pull.number,
+      merged_by: remote.merged_by?.login ?? null,
+    };
+
+    return merged;
+  }
+
+  // NOTE: opened by the App and merged after the build that reported it was requested
+  private async isOfBuild(
+    { repository, run_id }: PullRequestRow,
+    remote: GitHubPullRequest,
+  ): Promise<boolean> {
+    const requested: number | undefined = await this.ticketsModel.getRunCreated(run_id);
+    const botLogin: string = await this.github.of(repository).getBotLogin();
+    const ofBuild: boolean =
+      this.isOpenedBy(remote, botLogin) && this.isMergedAfter(remote, requested);
+
+    return ofBuild;
+  }
+
+  private isMergedAfter({ merged_at }: GitHubPullRequest, time?: number): boolean {
+    if (!merged_at || !time) return false;
+
+    const after: boolean = Date.parse(merged_at) > time;
+
+    return after;
   }
 
   // NOTE: a late close is never retried, so its failure is logged at error: someone closes it by hand
@@ -2454,8 +2571,20 @@ export class TicketsService {
 
     const pending: string[] = await this.ticketsModel.listMergePending(cutoff);
 
-    // NOTE: sequential on purpose: each ticket takes its lock, and its merge calls GitHub
-    for (const ticketId of pending) {
+    await this.sweepEach(
+      pending,
+      'Failed to merge again a ticket left waiting for its merge',
+      (context, ticketId) => this.mergeAgain(context, ticketId, cutoff),
+    );
+  }
+
+  // NOTE: one that fails is logged and the next goes on. Sequential, so a slow GitHub sees one call of forge's at a time
+  private async sweepEach(
+    ticketIds: string[],
+    failure: string,
+    work: (context: RequestContext, ticketId: string, index: number) => Promise<void>,
+  ): Promise<void> {
+    for (const [index, ticketId] of ticketIds.entries()) {
       if (this.closing) return;
 
       const context: RequestContext = {
@@ -2464,12 +2593,9 @@ export class TicketsService {
       };
 
       try {
-        await this.mergeAgain(context, ticketId, cutoff);
+        await work(context, ticketId, index);
       } catch (err) {
-        logger.error(
-          { err: toLoggable(err), context },
-          'Failed to merge again a ticket left waiting for its merge',
-        );
+        logger.error({ err: toLoggable(err), context }, failure);
       }
     }
   }
@@ -2505,26 +2631,304 @@ export class TicketsService {
     await this.merge(context, claimed);
   }
 
+  // NOTE: how forge learns of a merge by hand without the hook; one the hook reported already is not listed
+  async sweepMerged(): Promise<void> {
+    const mergeable: string[] = await this.ticketsModel.listMergeable();
+
+    await this.sweepEach(
+      mergeable,
+      "Failed to record a ticket's merged pull requests",
+      (context, ticketId) => this.sweepTicketMerged(context, ticketId),
+    );
+  }
+
+  // NOTE: GitHub is read outside the ticket's lock; recordPullRequest then reads the ticket again under it
+  private async sweepTicketMerged(context: RequestContext, ticketId: string): Promise<void> {
+    const pulls: PullRequestRow[] = await this.listUnmerged(ticketId);
+
+    for (const pull of pulls) {
+      const merged: Types.MergedPullRequest | undefined = await this.findHandMerge(
+        { context },
+        pull,
+      );
+
+      if (!merged) continue;
+
+      const applied: Types.Applied | undefined = await this.ticketsModel.transaction((model) =>
+        this.recordPullRequest(model, context, merged),
+      );
+
+      if (applied) await this.afterCommit(context, applied);
+    }
+  }
+
+  // NOTE: how forge learns of a review on GitHub: an approval there decides the gate as one in forge does
+  async sweepReviews(): Promise<void> {
+    const open: Types.Gate[] = await this.ticketsModel.listOpenCodeReviews();
+    const ticketIds: string[] = open.map(({ ticket_id }) => ticket_id);
+
+    await this.sweepEach(
+      ticketIds,
+      'Failed to decide a gate from its reviews',
+      (context, _ticketId, index) => this.sweepGateReviews(context, open[index]),
+    );
+  }
+
+  // NOTE: GitHub is read outside the ticket's lock; the lock then checks that the ticket still waits at this gate.
+  // SKIP LOCKED, so a person never waits on the sweep
+  private async sweepGateReviews(context: RequestContext, gate: Types.Gate): Promise<void> {
+    const reviewed: Types.ReviewedPullRequest[] = await this.readReviews(context, gate.ticket_id);
+    const answered: number = await this.getAnswered(gate.ticket_id);
+    const decision: Types.ReviewDecision | undefined = this.toReviewDecision(
+      gate,
+      reviewed,
+      answered,
+    );
+
+    if (!decision) return;
+
+    const isReady: boolean = await this.isReadyToDecide(context, gate, decision);
+
+    if (!isReady) return;
+
+    const decided: Types.DecidedGate | undefined = await this.ticketsModel.transaction((model) =>
+      this.decideByReviews(model, context, gate, decision, reviewed),
+    );
+
+    if (decided) await this.afterCommit(context, decided.applied);
+  }
+
+  // NOTE: an approval waits for the checks: a merge now would be refused, and the gate it opens would need a second one
+  private async isReadyToDecide(
+    context: RequestContext,
+    { ticket_id }: Types.Gate,
+    { input }: Types.ReviewDecision,
+  ): Promise<boolean> {
+    if (!this.isApprovedStatus(input.status)) return true;
+
+    const ready: boolean = await this.isChecksFinished(context, ticket_id);
+
+    return ready;
+  }
+
+  private async decideByReviews(
+    model: TicketsModel,
+    context: RequestContext,
+    { id, ticket_id }: Types.Gate,
+    decision: Types.ReviewDecision,
+    reviewed: Types.ReviewedPullRequest[],
+  ): Promise<Types.DecidedGate | undefined> {
+    const ticket: Types.PipelineTicket | undefined = await model.getByIdForUpdate(ticket_id, true);
+
+    if (!ticket || !this.isOpenGate(ticket, id)) return undefined;
+
+    // NOTE: saved, not passed on, so a merge the sweep repeats after a crash is held to it too
+    if (this.isApprovedStatus(decision.input.status)) await this.pinApproved(model, reviewed);
+
+    const decided: Types.DecidedGate = await this.applyDecision(
+      model,
+      context,
+      ticket,
+      id,
+      decision,
+    );
+
+    return decided;
+  }
+
+  private isApprovedStatus(status: Types.GateDecision): boolean {
+    const approved: boolean = status === 'approved';
+
+    return approved;
+  }
+
+  // NOTE: false too when one cannot be read, or was a draft until now
+  private async isChecksFinished(context: RequestContext, ticketId: string): Promise<boolean> {
+    const checked: Types.CheckedPullRequest[] | undefined = await this.readChecks(
+      context,
+      ticketId,
+    );
+
+    const finished: boolean = Boolean(checked) && !this.isAnyPending(checked);
+
+    return finished;
+  }
+
+  private isAnyPending(checked: Types.CheckedPullRequest[] = []): boolean {
+    const pending: boolean = checked.some(({ checks }) => this.isPendingChecks(checks));
+
+    return pending;
+  }
+
+  private isPendingChecks({ status }: PullRequestChecks): boolean {
+    const pending: boolean = status === 'pending';
+
+    return pending;
+  }
+
+  private async pinApproved(
+    model: TicketsModel,
+    reviewed: Types.ReviewedPullRequest[],
+  ): Promise<void> {
+    for (const { pull, sha } of reviewed) await model.setApproved(pull.id, sha);
+  }
+
+  // NOTE: none when one cannot be read: a gate is never decided on half of the pull requests
+  private async readReviews(
+    context: RequestContext,
+    ticketId: string,
+  ): Promise<Types.ReviewedPullRequest[]> {
+    const pulls: PullRequestRow[] = await this.listUnmerged(ticketId);
+    const reviewed: Types.ReviewedPullRequest[] = [];
+
+    try {
+      for (const pull of pulls) {
+        const read: PullRequestReviews = await this.github
+          .of(pull.repository)
+          .getReviews(pull.repository, pull.number);
+
+        reviewed.push({ pull, ...read });
+      }
+    } catch (err) {
+      const error: string = toGitHubError(err);
+
+      logger.warn({ context, ticket_id: ticketId, error }, 'Failed to read the reviews');
+
+      return [];
+    }
+
+    return reviewed;
+  }
+
+  // NOTE: one request for changes decides, also one sent before the gate opened that no fix run got. An approval is
+  // needed on every pull request, sent after the gate opened: after a failed merge a new gate opens, and the approval
+  // before it would merge again every sweep. With one closed a person decides: a fix run would work on it for nothing
+  private toReviewDecision(
+    gate: Types.Gate,
+    reviewed: Types.ReviewedPullRequest[],
+    answered: number,
+  ): Types.ReviewDecision | undefined {
+    const isAllOpen: boolean = reviewed.every(({ state }) => this.isOpenState(state));
+
+    if (isEmpty(reviewed) || !isAllOpen) return undefined;
+
+    const unmet: Types.ReviewedPullRequest[] = reviewed.map((read) => ({
+      ...read,
+      reviews: read.reviews.filter((review) => this.isUnmet(review, answered)),
+    }));
+
+    const changes: PullRequestReview[] = unmet.flatMap(({ reviews }) => reviews);
+
+    if (!isEmpty(changes)) {
+      const comment: string = this.toReviewComment(unmet);
+      const decidedBy: string = this.toReviewer(changes);
+
+      return { input: { status: 'changes_requested', comment }, decidedBy };
+    }
+
+    const approval: Types.ReviewDecision | undefined = this.toApproval(gate, reviewed);
+
+    return approval;
+  }
+
+  private toApproval(
+    gate: Types.Gate,
+    reviewed: Types.ReviewedPullRequest[],
+  ): Types.ReviewDecision | undefined {
+    const fresh: Types.ReviewedPullRequest[] = reviewed.map((read) => this.toFresh(read, gate));
+
+    // NOTE: with the older reviews too, as an older request for changes to the same commit still stands
+    const isApproved: boolean = [...reviewed, ...fresh].every((read) =>
+      this.isApprovedOnGitHub(read),
+    );
+
+    if (!isApproved) return undefined;
+
+    const approvals: PullRequestReview[] = fresh.flatMap(({ reviews }) =>
+      reviews.filter(({ current }) => current),
+    );
+
+    const decidedBy: string = this.toReviewer(approvals);
+
+    return { input: { status: 'approved' }, decidedBy };
+  }
+
+  // NOTE: up to two seconds early, as GitHub's times have whole seconds: at worst a merge that failed right after its
+  // approval is tried once more, where a review sent as the gate opened would never count
+  private toFresh(
+    read: Types.ReviewedPullRequest,
+    { created }: Types.Gate,
+  ): Types.ReviewedPullRequest {
+    const opened: number = Date.parse(created) - Constants.GitHub.TIME_STEP;
+    const reviews: PullRequestReview[] = read.reviews.filter(({ submitted }) => submitted > opened);
+    const fresh: Types.ReviewedPullRequest = { ...read, reviews };
+
+    return fresh;
+  }
+
+  private asksForChanges({ state }: PullRequestReview): boolean {
+    const asks: boolean = state === Constants.GitHub.CHANGES_REQUESTED;
+
+    return asks;
+  }
+
+  // NOTE: of the last commit, with no request for changes to that same commit
+  private isApprovedOnGitHub({ state, reviews }: PullRequestReviews): boolean {
+    const current: PullRequestReview[] = reviews.filter((review) => review.current);
+    const isRefused: boolean = current.some((review) => this.asksForChanges(review));
+    const approved: boolean = this.isOpenState(state) && !isEmpty(current) && !isRefused;
+
+    return approved;
+  }
+
+  private isOpenState(state: PullState): boolean {
+    const open: boolean = state === Constants.GitHub.PULL_OPEN;
+
+    return open;
+  }
+
+  // NOTE: what the fix run is told, each review under its pull request; it says so when it is cut
+  private toReviewComment(unmet: Types.ReviewedPullRequest[]): string {
+    const { MAX_REVIEW_COMMENT: max, REVIEW_CUT: cut, NEWLINE } = Constants.GitHub;
+    const comments: string[] = unmet.flatMap(({ pull, reviews }) =>
+      reviews.map((review) => this.toReviewItem(pull, review)),
+    );
+
+    const all: string = stripNul(comments.join(NEWLINE));
+    const comment: string = all.length > max ? `${all.slice(0, max - cut.length)}${cut}` : all;
+
+    return comment;
+  }
+
+  private toReviewItem(pull: PullRequestRow, { comment }: PullRequestReview): string {
+    const text: string = comment || Constants.GitHub.NO_REVIEW_COMMENT;
+    const item: string = `${this.toPullKey(pull)}: ${text}`;
+
+    return item;
+  }
+
+  private toPullKey({ repository, number }: Types.PullRequestKey): string {
+    const key: string = `${repository}${Constants.GitHub.PULL_KEY_SEPARATOR}${number}`;
+
+    return key;
+  }
+
+  // NOTE: the last one, whose review made the decision
+  private toReviewer(reviews: PullRequestReview[]): string {
+    const [last]: PullRequestReview[] = reviews.toSorted((a, b) => b.submitted - a.submitted);
+    const decidedBy: string = this.toDecidedBy(last.login);
+
+    return decidedBy;
+  }
+
   // NOTE: how forge learns that checks finished: GitHub is asked every sweep, as no hook says that all of them did
   async sweepChecks(): Promise<void> {
     const cutoff: number = Date.now() - env.CHECKS_GRACE;
     const pending: string[] = await this.ticketsModel.listChecksPending(cutoff);
 
-    // NOTE: sequential, so a slow GitHub sees one call of forge's at a time
-    for (const ticketId of pending) {
-      if (this.closing) return;
-
-      const context: RequestContext = {
-        [Constants.Headers.X_REQUEST_ID]: randomUUID(),
-        ticket_id: ticketId,
-      };
-
-      try {
-        await this.sweepTicketChecks(context, ticketId);
-      } catch (err) {
-        logger.error({ err: toLoggable(err), context }, "Failed to move on a ticket's checks");
-      }
-    }
+    await this.sweepEach(pending, "Failed to move on a ticket's checks", (context, ticketId) =>
+      this.sweepTicketChecks(context, ticketId),
+    );
   }
 
   // NOTE: GitHub is read outside the ticket's lock; the lock then checks that the ticket still waits for the same build
@@ -2559,7 +2963,7 @@ export class TicketsService {
   }
 
   // NOTE: undefined when GitHub cannot be read, which is never taken for a pull request without checks, and when one
-  // was a draft until now
+  // was a draft or merged by hand only now
   private async readChecks(
     context: RequestContext,
     ticketId: string,
@@ -2575,7 +2979,10 @@ export class TicketsService {
           .getChecks(pull.repository, pull.number);
         const wasDraft: boolean = await this.markReady(pull, checks);
 
-        if (wasDraft) isReady = false;
+        // NOTE: merged by hand since sweepMerged looked: the next one records it
+        const wasMerged: boolean = await this.isMergedMeanwhile({ context }, pull, checks);
+
+        if (wasDraft || wasMerged) isReady = false;
 
         checked.push({ pull, checks });
       }
@@ -2591,6 +2998,19 @@ export class TicketsService {
     const read: Types.CheckedPullRequest[] | undefined = isReady ? checked : undefined;
 
     return read;
+  }
+
+  private async isMergedMeanwhile(
+    log: object,
+    pull: PullRequestRow,
+    checks: PullRequestChecks,
+  ): Promise<boolean> {
+    if (!this.isMergedState(checks)) return false;
+
+    const found: Types.MergedPullRequest | undefined = await this.findHandMerge(log, pull);
+    const merged: boolean = Boolean(found);
+
+    return merged;
   }
 
   // NOTE: true for a draft of forge's own that is ready for review from now on: a repo may skip checks on a draft
@@ -2629,11 +3049,11 @@ export class TicketsService {
     for (const { pull, checks } of checked ?? []) {
       await model.setChecks(pull.id, checks);
 
-      // NOTE: merged by a person with no hook delivery: recorded, so the next build waits only for the others
+      // NOTE: not of this build, or it would have been waited for: recorded, so nothing tries to merge it
       if (this.isMergedState(checks)) await model.setMerged(pull.id);
     }
 
-    const input: Types.ChecksEndedInput = { type: 'checks_ended', result };
+    const input: Types.PipelineInput = { type: 'checks_ended', result };
     const applied: Types.Applied = await this.apply(model, context, ticket, input);
 
     return applied;
@@ -2651,9 +3071,7 @@ export class TicketsService {
 
     if (!allOpen) return 'closed';
 
-    const statuses: ChecksStatus[] | undefined = checked?.map(({ checks }) => checks.status);
-
-    if (!statuses || statuses.includes('pending')) {
+    if (!checked || this.isAnyPending(checked)) {
       const deadline: number = (finished ?? modified) + env.CHECKS_TIMEOUT;
       const timedOut: Types.ChecksResult | undefined =
         Date.now() > deadline ? 'timed_out' : undefined;
@@ -2661,6 +3079,7 @@ export class TicketsService {
       return timedOut;
     }
 
+    const statuses: ChecksStatus[] = checked.map(({ checks }) => checks.status);
     const result: Types.ChecksResult = statuses.includes('failed') ? 'failed' : 'passed';
 
     return result;
@@ -2688,21 +3107,40 @@ export class TicketsService {
 
     const decided: Types.DecidedGate = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockGateTicket(model, open);
-      const gate: Types.Gate = await this.closeGate(model, open.id, input, userId);
-      const decision: Types.GateDecidedInput = {
-        type: 'gate_decided',
-        kind: gate.kind,
-        decision: input.status,
-      };
 
-      const applied: Types.Applied = await this.apply(model, context, ticket, decision);
+      await model.clearApproved(ticket.id);
 
-      return { gate, applied };
+      const applied: Types.DecidedGate = await this.applyDecision(model, context, ticket, open.id, {
+        input,
+        decidedBy: userId,
+      });
+
+      return applied;
     });
 
     await this.afterCommit(context, decided.applied);
 
     return decided.gate;
+  }
+
+  // NOTE: the caller holds the ticket's lock and checked that it waits at this gate
+  private async applyDecision(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: Types.PipelineTicket,
+    gateId: string,
+    { input, decidedBy }: Types.ReviewDecision,
+  ): Promise<Types.DecidedGate> {
+    const gate: Types.Gate = await this.closeGate(model, gateId, input, decidedBy);
+    const decision: Types.GateDecidedInput = {
+      type: 'gate_decided',
+      kind: gate.kind,
+      decision: input.status,
+    };
+
+    const applied: Types.Applied = await this.apply(model, context, ticket, decision);
+
+    return { gate, applied };
   }
 
   // NOTE: a budget gate holds a run that has not started, so there is nothing for an agent to change
@@ -2745,7 +3183,7 @@ export class TicketsService {
   }
 
   // NOTE: with its delivery in one transaction, the ticket locked first: a redelivery is a no-op
-  async mergedOnGitHub(context: RequestContext, merged: Types.MergedPullRequest): Promise<void> {
+  async mergedOnGitHub(context: RequestContext, merged: Types.MergedDelivery): Promise<void> {
     const applied: Types.Applied | undefined = await this.ticketsModel.transaction(
       async (model) => {
         const isNew: boolean = await model.saveDelivery(
@@ -3323,17 +3761,24 @@ export class TicketsService {
     }
   }
 
-  // NOTE: each skips a tick while its last one still runs; the checks apart, so a slow GitHub holds up no overdue run
+  // NOTE: each skips a tick while its last one still runs; GitHub's apart, so a slow GitHub holds up no overdue run
   startSweep(): void {
     this.sweepTimer = setInterval((): void => {
       this.sweeping ??= this.tick(() => this.sweep()).finally(() => {
         this.sweeping = undefined;
       });
 
-      this.sweepingChecks ??= this.tick(() => this.sweepChecks()).finally(() => {
-        this.sweepingChecks = undefined;
+      this.sweepingGitHub ??= this.tick(() => this.sweepGitHub()).finally(() => {
+        this.sweepingGitHub = undefined;
       });
     }, env.RUN_SWEEP_INTERVAL);
+  }
+
+  // NOTE: merges first, so a ticket merged by hand finishes instead of waiting for its checks
+  private async sweepGitHub(): Promise<void> {
+    await this.sweepMerged();
+    await this.sweepReviews();
+    await this.sweepChecks();
   }
 
   // NOTE: a sweep that is still running stops at its next run, and resolves this once it has
@@ -3341,7 +3786,7 @@ export class TicketsService {
     this.closing = true;
     clearInterval(this.sweepTimer);
 
-    await Promise.all([this.sweeping, this.sweepingChecks]);
+    await Promise.all([this.sweeping, this.sweepingGitHub]);
 
     logger.info('Stopped the run timeout sweep');
   }

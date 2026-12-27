@@ -377,6 +377,9 @@ export const MergeRefusals = {
   // NOTE: one that had checks, or was never read, may only not have started them yet
   CHECKS_MISSING: 'it has no checks',
   CHECK_SEPARATOR: ', ',
+  APPROVED_OTHER_COMMIT: 'commits were pushed after it was approved on GitHub',
+  CHANGES_REQUESTED: 'changes were requested on GitHub',
+  APPROVAL_WITHDRAWN: 'its approval on GitHub no longer stands',
 } as const;
 
 export const Runs = {
@@ -602,6 +605,37 @@ export const GitHub = {
   NO_DATA: 'GitHub answered no data',
   TOO_MANY_SUITES: 'GitHub has more check suites for the commit than forge reads',
   NO_COMMIT: 'GitHub answered no commit for the pull request',
+  APPROVED: 'APPROVED',
+  CHANGES_REQUESTED: 'CHANGES_REQUESTED',
+  // NOTE: the author of a review a person wrote, not an App
+  PERSON: 'User',
+  // NOTE: a gate's comment made of reviews: at most what PATCH /v1/gates/:id takes
+  MAX_REVIEW_COMMENT: 10_000,
+  REVIEW_CUT: '\n(cut here: read the rest of the reviews on GitHub)',
+  // NOTE: follows how many comments on files a review has beyond those read
+  MORE_COMMENTS: ' more comments on files: read them on GitHub',
+  // NOTE: GitHub's times have whole seconds (ms)
+  TIME_STEP: 1_000,
+  NO_REVIEW_COMMENT: '(changes requested without a comment)',
+  // NOTE: the latest review of each person who can push to the repository, and every request for changes, as the
+  // latest alone would lose what a person asked for before it
+  REVIEWS_QUERY: `query ($owner: String!, $name: String!, $number: Int!) {
+    repository(owner: $owner, name: $name) {
+      pullRequest(number: $number) {
+        state headRefOid
+        latestOpinionatedReviews(first: 100, writersOnly: true) { nodes {
+          ...decision
+        } }
+        reviews(last: 100, states: [CHANGES_REQUESTED]) { nodes { ...decision } }
+      }
+    }
+  }
+  fragment decision on PullRequestReview {
+    state submittedAt body
+    author { __typename login }
+    commit { oid }
+    comments(first: 50) { totalCount nodes { path line body } }
+  }`,
   // NOTE: 100 suites is one per App and workflow run of the commit; with more the read fails
   CHECKS_QUERY: `query ($owner: String!, $name: String!, $number: Int!, $after: String) {
     repository(owner: $owner, name: $name) {

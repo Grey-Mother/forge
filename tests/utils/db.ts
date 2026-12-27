@@ -137,6 +137,16 @@ class DB {
     return row;
   }
 
+  // NOTE: pins a commit as a review on GitHub does; no API leaves one pinned before its merge, as a crash does
+  async setApproved({ repository, number }: PullRequestRef, sha: string): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({ approved_sha: sha })
+      .where(
+        and(eq(pullRequests.repository, repository.toLowerCase()), eq(pullRequests.number, number)),
+      );
+  }
+
   // NOTE: holds the ticket's row lock, as a slow transaction would, until unlock is called
   async lockTicket(ticketId: string): Promise<() => Promise<void>> {
     const client: PoolClient = await this.pool.connect();

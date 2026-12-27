@@ -8,9 +8,10 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
-import { buildPipeline, buildPullRequest } from '../utils/builders';
+import { buildPullRequest, buildPipeline, buildGate } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
-import { BOT_LOGIN, FakeRequest, GitHubFake, FakePullRequest, checkRun } from '../utils/github';
+import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
+import { checkRun, review } from '../utils/github';
 import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number> = vi.hoisted(() => ({
@@ -26,8 +27,12 @@ vi.mock('../../src/helpers/logger', () => ({
 
 describe('TicketsPullRequests', function () {
   const github: GitHubFake = new GitHubFake();
-  const model: Record<'listPullRequests' | 'setMerged' | 'setMergeError' | 'setChecks', Mock> = {
+  const model: Record<
+    'listPullRequests' | 'listGates' | 'setMerged' | 'setMergeError' | 'setChecks',
+    Mock
+  > = {
     listPullRequests: vi.fn(),
+    listGates: vi.fn(),
     setMerged: vi.fn(),
     setMergeError: vi.fn(),
     setChecks: vi.fn(),
@@ -59,6 +64,7 @@ describe('TicketsPullRequests', function () {
   beforeEach(function () {
     vi.resetAllMocks();
     github.reset();
+    model.listGates.mockResolvedValue([]);
 
     ticketId = randomUUID();
     const service: TicketsService = new TicketsService(
@@ -340,6 +346,81 @@ describe('TicketsPullRequests', function () {
         );
       },
     );
+
+    it('should merge none when a commit was pushed to one since it was approved on GitHub', async function () {
+      lists(
+        { ...green, approved_sha: 'a'.repeat(40) },
+        { ...red, checks_status: 'passed', approved_sha: 'b'.repeat(40) },
+      );
+      github.setPull(green.repository, green.number, { reviews: [review('APPROVED')] });
+      github.setPull(red.repository, red.number, { checks: { contexts: [checkRun('lint')] } });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        red.id,
+        expect.objectContaining({ status: 'passed' }),
+        'commits were pushed after it was approved on GitHub',
+      );
+    });
+
+    it('should not merge one approved on GitHub whose approval was dismissed', async function () {
+      lists({ ...green, approved_sha: 'a'.repeat(40) });
+      github.setPull(green.repository, green.number, { reviews: [review('DISMISSED')] });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        green.id,
+        expect.objectContaining({ status: 'passed' }),
+        'its approval on GitHub no longer stands',
+      );
+    });
+
+    it.each<{ name: string; approved_sha: string | null; oid: string }>([
+      { name: 'approved on GitHub', approved_sha: 'a'.repeat(40), oid: 'a'.repeat(40) },
+      { name: 'with no gate', approved_sha: null, oid: 'a'.repeat(40) },
+      { name: 'whose request is of an older commit', approved_sha: null, oid: 'b'.repeat(40) },
+    ])(
+      'should not merge one $name while a request for changes is open',
+      async function ({ approved_sha, oid }) {
+        lists({ ...green, approved_sha });
+        github.setPull(green.repository, green.number, {
+          reviews: [review('APPROVED'), review('CHANGES_REQUESTED', { commit: { oid } })],
+        });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+        expect(model.setChecks).toHaveBeenLastCalledWith(
+          green.id,
+          expect.objectContaining({ status: 'passed' }),
+          'changes were requested on GitHub',
+        );
+      },
+    );
+
+    it('should merge past a request for changes that a person then approved over in forge', async function () {
+      const decided: string = new Date(Date.now() + 5_000).toISOString();
+
+      lists(green);
+      model.listGates.mockImplementation(
+        async (_ticketId: string, _kind: string, status: string) =>
+          status === 'approved' ? [buildGate({ status, decided, decided_by: randomUUID() })] : [],
+      );
+      github.setPull(green.repository, green.number, { reviews: [review('CHANGES_REQUESTED')] });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+    });
+
+    it('should merge one whose approval on GitHub still stands', async function () {
+      lists({ ...green, approved_sha: 'a'.repeat(40) });
+      github.setPull(green.repository, green.number, { reviews: [review('APPROVED')] });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+    });
 
     it('should merge one that had no checks before either', async function () {
       lists({ ...red, checks_status: 'none' });

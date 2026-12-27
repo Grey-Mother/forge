@@ -1,7 +1,7 @@
 import { pullRequestEventSchema, PullRequestEvent } from './hooks.types';
-import { MergedPullRequest } from '../tickets/tickets.types';
 import { TicketsService } from '../tickets/tickets.service';
 import { RequestContext } from '../../middlewares/context';
+import { MergedDelivery } from '../tickets/tickets.types';
 import { Headers, GitHub } from '../../helpers/constants';
 import { ownerOf } from '../../helpers/utils';
 import { logger } from '../../helpers/logger';
@@ -48,7 +48,7 @@ export class HooksService {
       return;
     }
 
-    const merged: MergedPullRequest = this.toMerged(ctx, parsed.data);
+    const merged: MergedDelivery = this.toMerged(ctx, parsed.data);
 
     if (!this.isSignedFor(ctx, merged)) {
       logger.warn(
@@ -63,7 +63,7 @@ export class HooksService {
   }
 
   // NOTE: one organization's webhook secret must never move a ticket of another
-  private isSignedFor(ctx: Context, { repository }: MergedPullRequest): boolean {
+  private isSignedFor(ctx: Context, { repository }: MergedDelivery): boolean {
     const organizations: string[] = ctx.state.signedFor ?? [];
     const signed: boolean = organizations.includes(ownerOf(repository));
 
@@ -82,11 +82,8 @@ export class HooksService {
     return closed;
   }
 
-  private toMerged(
-    ctx: Context,
-    { pull_request, repository }: PullRequestEvent,
-  ): MergedPullRequest {
-    const merged: MergedPullRequest = {
+  private toMerged(ctx: Context, { pull_request, repository }: PullRequestEvent): MergedDelivery {
+    const merged: MergedDelivery = {
       delivery_id: ctx.get(Headers.X_GITHUB_DELIVERY),
       repository: repository.full_name,
       number: pull_request.number,

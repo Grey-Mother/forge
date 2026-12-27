@@ -13,7 +13,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 
 > **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
 > which report back through the run endpoints. People decide its gates; forge merges its pull
-> requests, and the GitHub hook sees the ones merged by hand. A ticket can be listed, read back by ID
+> requests, and sees the ones merged by hand. A ticket can be listed, read back by ID
 > and deleted.
 > Artifacts can be created with their content, listed, read back by ID, edited and deleted, and
 > attached to tickets.
@@ -91,6 +91,9 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 | `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                                                                          |
 | `approver` | Also decide gates, set a risk that opens no gate (`R0`; a ticket without a risk counts as `R3`) or its reason, and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
 | `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                                                                                                              |
+
+A `code_review` gate can also be decided by a review on GitHub, by anyone who can push to the
+repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
 
 `ROLE_PERMISSIONS` in `src/servers/users/users.types.ts` is the one list of what a role can do, and
 `allow(permission)` on a route checks it (`403`).
@@ -320,7 +323,8 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | `budget` rejected                                 | Cancel, and close the run's unmerged pull requests                                            |
 | Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs                           |
 
-Gate decisions come from `PATCH /v1/gates/:id`, merges from forge itself and from the GitHub hook
+Gate decisions come from `PATCH /v1/gates/:id` or, for `code_review`, from reviews on GitHub. Merges come
+from forge itself, or are made by hand on GitHub, where forge's sweep or the hook sees them
 (see [Merging](#merging-and-the-github-hook)).
 
 The same pipeline as a flow. Each box is the ticket's station and status. A miss is a run that ended
@@ -751,7 +755,8 @@ required or not, and forge does not look at what one does: a pull request is gre
 - **Not finished** `CHECKS_TIMEOUT` ms after the build ended: a `code_review` gate, `R0` too. While
   GitHub cannot be read forge keeps waiting, up to the same limit; it never takes that for a pull
   request without checks.
-- **Closed on GitHub meanwhile, or merged there without the hook:** a `code_review` gate, `R0` too.
+- **Closed on GitHub meanwhile:** a `code_review` gate, `R0` too. One merged there is recorded, and
+  forge waits for the others (see [Merged by hand](#merging-and-the-github-hook)).
 - **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
   cannot be read, was closed, is a draft again (forge marks it ready), or has no checks where it had
   some before, none is merged and its `merge_error` says why. A commit pushed after that read
@@ -778,7 +783,7 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
-`repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged; left
+`repository` (lower-cased), `number`, `url`, `merged` (when Forge first saw it merged; left
 out until then), `merge_error` (why the last merge failed; left out without one) and `checks`,
 ordered by repository, then number; `[]` before any.
 
@@ -796,7 +801,54 @@ ticket's pipeline has one for its risk; without one (`R0`) forge merges. A pull 
 GitHub during the fix round still finishes the ticket. A rejected `code_review` cancels the ticket
 and closes its unmerged pull requests the App opened (best effort: a failure is logged).
 
-**The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
+**Merged by hand.** Every `RUN_SWEEP_INTERVAL` ms forge asks GitHub about each unmerged pull request
+of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and
+no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`,
+and an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever
+merged.
+
+Only a pull request that the App opened, and that merged after its build run was requested, counts, as
+an agent may report any number. One that had merged before, or that a person opened, does not finish
+the ticket: at `build` it opens a `code_review` gate, and approving that finishes it. The hook does not
+check who opened a pull request.
+
+**What it costs.** Each forge replica asks for itself. In an hour at the default 60 seconds, one
+replica makes 60 REST requests for each unmerged pull request, so 3 replicas reach the App's limit
+(5,000 or more an hour, shared with the agents) at about 28 of them. The reviews and the checks are read over GraphQL,
+which has a limit of its own. With many tickets open at once, raise `RUN_SWEEP_INTERVAL`.
+
+**Reviewed on GitHub.** The same sweep reads the reviews of the pull requests of each ticket that
+waits at a `code_review` gate, so a person can decide there instead of in forge. Only people who can
+push to the repository count, never an App. **They need no account in forge:** whoever can push to a
+repository can approve a ticket's merge into it, whatever their role in forge. Per pull request, each
+person's latest approval counts, if they sent it after the gate opened, and all the changes they
+requested until they approve or the request is dismissed:
+
+- **Every pull request approved:** once their checks have finished, the gate closes as `approved` and
+  forge merges. The approval must be of the last commit, and forge merges only that commit: when
+  another is pushed before the merge, the ticket waits at a new gate. A request for changes to that
+  same commit holds the approval back until that person approves or it is dismissed, also once a fix
+  run got it.
+- **Changes requested on one of them:** the gate closes as `changes_requested`, with the review's text
+  and its comments on files as the comment, and a fix run starts. It does not wait for other
+  reviewers. A request sent before the gate opened counts too, whatever commit it was of, unless a fix
+  run already got it or a person approved in forge after it. The comment holds up to 50 file comments
+  a review and 10,000 characters in all, and says so when some are left out.
+- **One of them closed without being merged:** the gate stays open for a person to decide, in forge.
+- **Before every merge,** at `R0` too, forge reads the reviews again. A request for changes that no fix
+  run got, or an approval taken back, stops the merge and opens a `code_review` gate. Changes requested
+  then start a fix run from that gate.
+- After a merge that failed, the new gate needs a new review, or a decision in forge.
+
+The gate is decided by `github:<login>`. The other gates have no pull request to review: they are
+decided in forge. The hook does not report reviews, so they take up to a sweep.
+
+**When you upgrade** to the first version that reads reviews, approvals already on GitHub take effect
+at once: a ticket that waits at a `code_review` gate is merged if its pull requests were approved
+after that gate opened.
+
+**The hook** is optional: it reports a merge by hand at once, instead of at the next sweep.
+`POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
 - `X-Hub-Signature-256` is checked first, against the webhook secret of every GitHub App forge
   has (`GITHUB_WEBHOOK_SECRET`, or each organization's `webhook-secret`): missing, malformed or
@@ -817,12 +869,13 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 - Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
   own: redeliver from the App's **Advanced > Recent deliveries** page.
 
-Without a public hook forge still finishes `R0` tickets and approved code reviews itself; only pull
-requests merged by hand on GitHub go unseen. To set it up, see
+Without a public hook forge sees a merge by hand up to a sweep later, and otherwise works the same but
+for a pull request a person opened (see **Merged by hand**). To set
+the hook up, see
 [The GitHub App and its webhook](#the-github-app-and-its-webhook).
 
-**Known gap.** Forge merges each pull request's head as it is at merge time, so a commit pushed after
-the review is merged unreviewed.
+**Known gap.** When the gate is approved in forge, or there is none (`R0`), forge merges each pull
+request's head as it is at merge time, so a commit pushed after the review is merged unreviewed.
 
 ## GitHub organizations
 
@@ -1080,8 +1133,8 @@ ready.
 
 ### The GitHub App and its webhook
 
-Forge uses the GitHub App the agents already use. To let GitHub tell Forge about pull requests
-merged by hand:
+Forge uses the GitHub App the agents already use. The webhook is optional: Forge asks GitHub about
+pull requests merged by hand every `RUN_SWEEP_INTERVAL` ms. To hear of them at once:
 
 1. In the App's settings, turn **Webhook** on. Set the URL to `https://<host>/v1/hooks/github`, the
    content type to `application/json`, and a secret. Subscribe to **Pull request** events.
@@ -1152,7 +1205,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `KAFKA_ACKS`                    | optional | `1`                           | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                                                                        |
 | `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`     | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                                                                             |
 | `TICKET_KEY_PREFIX`             | optional | `GM`                          | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                                                                              |
-| `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often the run timeout sweep runs (ms).                                                                                                                                                          |
+| `RUN_SWEEP_INTERVAL`            | optional | `60000`                       | whole number, `1000` to `2147483647`                           | How often forge fails runs that timed out, and reads merges, reviews and checks from GitHub (ms).                                                                                                   |
 | `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                                                                                   |
 | `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                                                                        |
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                      | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                                                                               |
@@ -1447,7 +1500,7 @@ DROP SCHEMA IF EXISTS drizzle CASCADE;
 Then run the migrations (the Helm Job, or `pnpm migrate` locally). Locally,
 `docker exec postgres psql -U postgres -d forge -c '…'` runs them on the devstack's `forge` database.
 
-The next migration is `0001_...`.
+The migrations after it start at `0001`.
 
 ## OpenAPI validation
 

@@ -61,9 +61,6 @@ describe('POST /v1/hooks/github', function () {
       const waiting: Ticket = await atCodeReview([pull]);
       const gate: OpenGate = openGateOf(waiting);
 
-      // NOTE: only the checks were read so far; the hook itself asks GitHub nothing
-      githubFake.reset();
-
       const { status, data: body }: AxiosResponse<unknown> = await deliver(
         pullRequestEvent(pull, login),
       );
@@ -88,7 +85,7 @@ describe('POST /v1/hooks/github', function () {
         },
       });
 
-      expect(githubFake.requests).toEqual([]);
+      expect(githubFake.mergesOf(pull)).toEqual([]);
     });
 
     it.each([
@@ -147,7 +144,7 @@ describe('POST /v1/hooks/github', function () {
         runs: [plan, build, { ...reviewRun, status: 'succeeded' }],
       });
 
-      expect(githubFake.requests).toEqual([]);
+      expect(githubFake.mergesOf(pull)).toEqual([]);
       expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
     });
 

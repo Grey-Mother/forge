@@ -158,6 +158,8 @@ export const pullRequests = pgTable(
     // NOTE: null until a build run reports it after GM-054, and while a new build run replaces what was pending
     checks_status: text('checks_status').$type<ChecksStatus>(),
     failed_checks: jsonb('failed_checks').$type<FailedCheck[]>(),
+    // NOTE: the commit approved on GitHub, the only one forge then merges; null when a person decided in forge
+    approved_sha: text('approved_sha'),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },

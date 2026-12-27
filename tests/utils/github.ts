@@ -6,6 +6,7 @@ import {
   GitHubCheckSuite,
   GitHubCheckRun,
   GitHubWorkflowRun,
+  GitHubReview,
   PullState,
 } from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
@@ -35,6 +36,10 @@ export interface FakePullRequest {
   title: string;
   draft: boolean;
   merged: boolean;
+  // NOTE: the login of who merged it
+  mergedBy?: string;
+  // NOTE: when it merged, just now unless told
+  mergedAt?: string;
   state: 'open' | 'closed';
   author: string;
   // NOTE: the repo the head branch is in, the base repo unless told; null once it was deleted
@@ -50,6 +55,10 @@ export interface FakePullRequest {
   // NOTE: what replaces them once a draft is marked ready, for a repo that skips checks on drafts
   readyChecks?: FakeChecks;
   sha: string;
+  // NOTE: the latest review of each person, none unless told
+  reviews?: GitHubReview[];
+  // NOTE: requests for changes sent before each person's latest review
+  earlier?: GitHubReview[];
 }
 
 export interface FakeChecks {
@@ -73,6 +82,21 @@ export function workflowRun(overrides: Partial<GitHubWorkflowRun> = {}): GitHubW
   };
 
   return run;
+}
+
+// NOTE: a person's review sent now, of the commit every pull request of the fake has unless told
+export function review(state: string, overrides: Partial<GitHubReview> = {}): GitHubReview {
+  const sent: GitHubReview = {
+    state,
+    submittedAt: new Date().toISOString(),
+    body: '',
+    author: { __typename: 'User', login: 'octocat' },
+    commit: { oid: 'a'.repeat(40) },
+    comments: { totalCount: 0, nodes: [] },
+    ...overrides,
+  };
+
+  return sent;
 }
 
 export function checkRun(
@@ -99,6 +123,7 @@ export function checkRun(
 
 // NOTE: a JSON body forge sends; only the fields the fake reads are named
 export interface FakeBody {
+  query?: string;
   state?: FakePullRequest['state'];
   variables?: { id?: string; owner?: string; name?: string; number?: number; after?: string };
   [field: string]: unknown;
@@ -164,6 +189,8 @@ export class GitHubFake {
   // NOTE: false answers 404 for the org, as GitHub does for a personal account
   isOrg: boolean = true;
   tokenTtlMs: number = TOKEN_TTL_MS;
+  // NOTE: how far its clock is behind (ms), as its Date header tells
+  clockBehind: number = 0;
 
   // NOTE: answers the base URL it serves
   async start(port: number = 0): Promise<string> {
@@ -203,6 +230,7 @@ export class GitHubFake {
     this.tokens = 0;
     this.isOrg = true;
     this.tokenTtlMs = TOKEN_TTL_MS;
+    this.clockBehind = 0;
     this.mergeHold = undefined;
     this.revokedTokens = 0;
   }
@@ -298,6 +326,7 @@ export class GitHubFake {
 
     res.statusCode = reply.status;
     res.setHeader(Headers.CONTENT_TYPE, Common.JSON_TYPE);
+    res.setHeader('Date', new Date(Date.now() - this.clockBehind).toUTCString());
     res.end(json);
   }
 
@@ -357,6 +386,8 @@ export class GitHubFake {
         title: pull.title,
         draft: pull.draft,
         merged: pull.merged,
+        merged_by: pull.mergedBy ? { login: pull.mergedBy } : null,
+        merged_at: pull.merged ? (pull.mergedAt ?? new Date().toISOString()) : null,
         state: pull.state,
         user: { login: pull.author },
         head: { repo: pull.headRepo && { full_name: pull.headRepo } },
@@ -442,7 +473,35 @@ export class GitHubFake {
     };
   }
 
+  private getReviews({ owner, name, number }: NonNullable<FakeBody['variables']>): Reply {
+    const {
+      state,
+      merged,
+      sha,
+      failRead,
+      reviews = [],
+      earlier = [],
+    }: FakePullRequest = this.getPullState(`${owner}/${name}`, Number(number));
+
+    if (failRead) return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
+
+    const openState: PullState = state === 'open' ? 'OPEN' : 'CLOSED';
+    const pullRequest = {
+      state: merged ? 'MERGED' : openState,
+      headRefOid: sha,
+      latestOpinionatedReviews: { nodes: reviews },
+      reviews: {
+        nodes: [...earlier, ...reviews].filter(({ state: sent }) => sent === 'CHANGES_REQUESTED'),
+      },
+    };
+
+    return { status: HttpStatusCodes.OK, body: { data: { repository: { pullRequest } } } };
+  }
+
   private graphql(body?: FakeBody): Reply {
+    if (body?.variables && body.query?.includes('latestOpinionatedReviews'))
+      return this.getReviews(body.variables);
+
     if (body?.variables?.number) return this.getChecks(body.variables);
 
     const node: [string, number] | undefined = this.nodes.get(body?.variables?.id ?? '');
