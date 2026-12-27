@@ -3,6 +3,7 @@ import { PullRequestChecks, CHECKS_STATUSES } from '../../integrations/github/gi
 import { FALLBACK_REASONS, PAYERS, Payer } from '../ai-credentials/ai-credentials.types';
 import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
 import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
+import { PullRequestReviews } from '../../integrations/github/github.types';
 import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
@@ -654,12 +655,27 @@ export interface Applied {
 // NOTE: what a log line needs of a ticket
 export type LoggedTicket = Pick<Ticket, 'id' | 'key'>;
 
-// NOTE: a pull request merged on GitHub, as its hook delivery reports it; merged_by is GitHub's login
+// NOTE: a pull request merged on GitHub, as the hook or the sweep finds it; merged_by is GitHub's login
 export interface MergedPullRequest {
-  delivery_id: string;
   repository: string;
   number: number;
   merged_by: string | null;
+}
+
+export interface MergedDelivery extends MergedPullRequest {
+  delivery_id: string;
+}
+
+// NOTE: an unmerged pull request with its reviews, as GitHub was just read
+export interface ReviewedPullRequest {
+  pull: PullRequestRow;
+  reviewed: PullRequestReviews;
+}
+
+// NOTE: what the reviews on GitHub decide a code_review gate as, and who by (github:<login>)
+export interface ReviewDecision {
+  input: DecideGateInput;
+  decidedBy: string;
 }
 
 // NOTE: a pull request and its ticket, locked

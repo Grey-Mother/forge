@@ -5,6 +5,8 @@ export interface GitHubPullRequest {
   title: string;
   draft: boolean;
   merged: boolean;
+  // NOTE: null while it is not merged, and when GitHub names no one
+  merged_by: { login: string } | null;
   state: 'open' | 'closed';
   user: { login: string } | null;
   // NOTE: head.repo is null once the repo the pull request came from is deleted
@@ -125,6 +127,43 @@ export interface ChecksData {
       commits: { nodes: { commit: GitHubCheckedCommit }[] };
     } | null;
   } | null;
+}
+
+// NOTE: a review as GitHub answers it; author is null for a deleted account, commit for one that is gone
+export interface GitHubReview {
+  state: string;
+  submittedAt: string | null;
+  body: string;
+  author: { __typename: string; login: string } | null;
+  commit: { oid: string } | null;
+  // NOTE: line is null for a comment on a whole file, or on a line no longer in the diff
+  comments: { nodes: { path: string; line: number | null; body: string }[] };
+}
+
+export interface ReviewsData {
+  repository: {
+    pullRequest: {
+      state: PullState;
+      headRefOid: string;
+      latestOpinionatedReviews: { nodes: GitHubReview[] } | null;
+    } | null;
+  } | null;
+}
+
+// NOTE: a person's approval or request for changes; submitted in ms
+export interface PullRequestReview {
+  state: 'APPROVED' | 'CHANGES_REQUESTED';
+  login: string;
+  submitted: number;
+  // NOTE: of the pull request's last commit, `sha`, not of an older one
+  current: boolean;
+  comment: string;
+}
+
+export interface PullRequestReviews {
+  sha: string;
+  state: PullState;
+  reviews: PullRequestReview[];
 }
 
 // NOTE: the body of a GitHub error response

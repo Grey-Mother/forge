@@ -292,6 +292,7 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     merge_error: null,
     checks_status: 'passed',
     failed_checks: null,
+    approved_sha: null,
     created: now,
     modified: now,
     ...overrides,

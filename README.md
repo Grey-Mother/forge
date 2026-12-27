@@ -13,7 +13,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 
 > **Status:** a submitted ticket starts its pipeline: plan, build and review runs by agent pods,
 > which report back through the run endpoints. People decide its gates; forge merges its pull
-> requests, and the GitHub hook sees the ones merged by hand. A ticket can be listed, read back by ID
+> requests, and sees the ones merged by hand. A ticket can be listed, read back by ID
 > and deleted.
 > Artifacts can be created with their content, listed, read back by ID, edited and deleted, and
 > attached to tickets.
@@ -91,6 +91,9 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 | `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                                                                          |
 | `approver` | Also decide gates, set a risk that opens no gate (`R0`; a ticket without a risk counts as `R3`) or its reason, and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
 | `admin`    | Also delete tickets and artifacts, and invite people, change their role, remove and restore them.                                                                                                                                              |
+
+A `code_review` gate can also be decided by a review on GitHub, by anyone who can push to the
+repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
 
 `ROLE_PERMISSIONS` in `src/servers/users/users.types.ts` is the one list of what a role can do, and
 `allow(permission)` on a route checks it (`403`).
@@ -751,7 +754,8 @@ required or not, and forge does not look at what one does: a pull request is gre
 - **Not finished** `CHECKS_TIMEOUT` ms after the build ended: a `code_review` gate, `R0` too. While
   GitHub cannot be read forge keeps waiting, up to the same limit; it never takes that for a pull
   request without checks.
-- **Closed on GitHub meanwhile, or merged there without the hook:** a `code_review` gate, `R0` too.
+- **Closed on GitHub meanwhile:** a `code_review` gate, `R0` too. One merged there is recorded, and
+  forge waits for the others (see [Merged by hand](#merging-and-the-github-hook)).
 - **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
   cannot be read, was closed, is a draft again (forge marks it ready), or has no checks where it had
   some before, none is merged and its `merge_error` says why. A commit pushed after that read
@@ -778,7 +782,7 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
-`repository` (lower-cased), `number`, `url`, `merged` (when Forge or the hook first saw it merged; left
+`repository` (lower-cased), `number`, `url`, `merged` (when Forge first saw it merged; left
 out until then), `merge_error` (why the last merge failed; left out without one) and `checks`,
 ordered by repository, then number; `[]` before any.
 
@@ -796,7 +800,33 @@ ticket's pipeline has one for its risk; without one (`R0`) forge merges. A pull 
 GitHub during the fix round still finishes the ticket. A rejected `code_review` cancels the ticket
 and closes its unmerged pull requests the App opened (best effort: a failure is logged).
 
-**The hook.** `POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
+**Merged by hand.** Every `RUN_SWEEP_INTERVAL` ms forge asks GitHub about each unmerged pull request
+of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and no public address.
+Once every pull request of the ticket is merged, the ticket is done at `deploy`, and an open
+`code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever merged.
+It takes one GitHub request per pull request a sweep, and another for one at a `code_review` gate, from the App's hourly limit (5,000 or more,
+shared with the agents). With many tickets open at once, raise `RUN_SWEEP_INTERVAL`.
+
+**Reviewed on GitHub.** The same sweep reads the reviews of the pull requests of each ticket that
+waits at a `code_review` gate, so a person can decide there instead of in forge. Only people who can
+push to the repository count, never an App. **They need no account in forge:** whoever can push to a
+repository can approve a ticket's merge into it, whatever their role in forge. Per pull request, each
+person's latest approval or request for changes counts, if they sent it after the gate opened:
+
+- **Every pull request approved:** the gate closes as `approved` and forge merges. The approval must
+  be of the last commit, and forge merges only that commit: when another is pushed before the merge,
+  the ticket waits at a new gate. A request for changes to that same commit, even one from before the
+  gate opened, holds the approval back until that person approves or it is dismissed.
+- **Changes requested on one of them:** the gate closes as `changes_requested`, with the review's text
+  and its comments on files (up to 10,000 characters in all) as the comment, and a fix run starts.
+  It does not wait for other reviewers.
+- After a merge that failed, the new gate needs a new review, or a decision in forge.
+
+The gate is decided by `github:<login>`. The other gates have no pull request to review: they are
+decided in forge. The hook does not report reviews, so they take up to a sweep.
+
+**The hook** is optional: it reports a merge by hand at once, instead of at the next sweep.
+`POST /v1/hooks/github` takes the GitHub App's webhook deliveries:
 
 - `X-Hub-Signature-256` is checked first, against the webhook secret of every GitHub App forge
   has (`GITHUB_WEBHOOK_SECRET`, or each organization's `webhook-secret`): missing, malformed or
@@ -817,12 +847,12 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 - Any error saves nothing, the delivery included, and answers `5xx`. GitHub does not redeliver on its
   own: redeliver from the App's **Advanced > Recent deliveries** page.
 
-Without a public hook forge still finishes `R0` tickets and approved code reviews itself; only pull
-requests merged by hand on GitHub go unseen. To set it up, see
+Without a public hook forge works the same; it only sees a merge by hand up to a sweep later. To set
+the hook up, see
 [The GitHub App and its webhook](#the-github-app-and-its-webhook).
 
-**Known gap.** Forge merges each pull request's head as it is at merge time, so a commit pushed after
-the review is merged unreviewed.
+**Known gap.** When the gate is approved in forge, or there is none (`R0`), forge merges each pull
+request's head as it is at merge time, so a commit pushed after the review is merged unreviewed.
 
 ## GitHub organizations
 
@@ -1080,8 +1110,8 @@ ready.
 
 ### The GitHub App and its webhook
 
-Forge uses the GitHub App the agents already use. To let GitHub tell Forge about pull requests
-merged by hand:
+Forge uses the GitHub App the agents already use. The webhook is optional: Forge asks GitHub about
+pull requests merged by hand every `RUN_SWEEP_INTERVAL` ms. To hear of them at once:
 
 1. In the App's settings, turn **Webhook** on. Set the URL to `https://<host>/v1/hooks/github`, the
    content type to `application/json`, and a secret. Subscribe to **Pull request** events.
@@ -1447,7 +1477,7 @@ DROP SCHEMA IF EXISTS drizzle CASCADE;
 Then run the migrations (the Helm Job, or `pnpm migrate` locally). Locally,
 `docker exec postgres psql -U postgres -d forge -c '…'` runs them on the devstack's `forge` database.
 
-The next migration is `0001_...`.
+The migrations after it start at `0001`.
 
 ## OpenAPI validation
 

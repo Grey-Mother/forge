@@ -4,9 +4,11 @@ import { GitHubAppSettings, InstallationToken, GitHubApp } from './github.types'
 import axios, { AxiosInstance, AxiosResponse, isAxiosError } from 'axios';
 import { Headers, Common, GitHub } from '../../helpers/constants';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
+import { PullRequestReviews, ReviewsData } from './github.types';
 import { PullRequestChecks, ChecksData } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { GitHubError } from './github.types';
+import { toReviews } from './github.reviews';
 import { toChecks } from './github.checks';
 import { env } from '../../helpers/env';
 
@@ -92,6 +94,29 @@ export class GitHubClient {
     };
 
     return checks;
+  }
+
+  // NOTE: what people who can push to the repository decided about the pull request, each one's latest review
+  async getReviews(repo: string, number: number): Promise<PullRequestReviews> {
+    const [owner, name]: string[] = repo.split(GitHub.REPO_SEPARATOR);
+    const { repository }: ReviewsData = await this.graphql<ReviewsData>(GitHub.REVIEWS_QUERY, {
+      owner,
+      name,
+      number,
+    });
+
+    const pull = repository?.pullRequest;
+
+    if (!pull) throw new Error(GitHub.NO_DATA);
+
+    const { state, headRefOid: sha, latestOpinionatedReviews: latest } = pull;
+    const reviews: PullRequestReviews = {
+      sha,
+      state,
+      reviews: toReviews(latest?.nodes ?? [], sha),
+    };
+
+    return reviews;
   }
 
   // NOTE: the pull request's last commit with one page of its checks

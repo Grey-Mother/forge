@@ -168,8 +168,8 @@ auth:
 
 # Exposes only the GitHub webhook, POST /v1/hooks/github, so GitHub can tell Forge a pull request
 # was merged. Every other route stays inside the cluster: people reach the API through forge-ui, and
-# the run routes have no auth. Without it, Forge still merges R0 tickets and approved code reviews itself;
-# only pull requests merged by hand on GitHub go unseen.
+# the run routes have no auth. Optional: without it, Forge asks GitHub about pull requests merged by hand
+# every runs.sweepIntervalMs, so it sees them up to that much later.
 ingress:
   enabled: false
   # Required when enabled: the host GitHub sends deliveries to.

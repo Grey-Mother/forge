@@ -8,6 +8,7 @@ import {
   FakeChecks,
   checkRun,
   workflowRun,
+  review,
 } from '../utils/github';
 import {
   GitHubCheckRun,
@@ -267,6 +268,66 @@ describe('GitHubClient', function () {
     { apiUrl: 'https://github.acme.io/api/v3/', graphqlUrl: 'https://github.acme.io/api/graphql' },
   ])('should derive $graphqlUrl from $apiUrl', function ({ apiUrl, graphqlUrl }) {
     expect(toGraphqlUrl(apiUrl)).toBe(graphqlUrl);
+  });
+
+  describe('When reading the reviews of a pull request', function () {
+    let client: GitHubClient;
+
+    beforeEach(function () {
+      client = new GitHubClient(app);
+    });
+
+    it("should answer what people decided, with a review's comments on files, and leave out the rest", async function () {
+      const submittedAt: string = '2026-12-27T10:00:00Z';
+      const old = { commit: { oid: 'b'.repeat(40) }, submittedAt };
+
+      github.setPull('Grey-Mother/forge', 87, {
+        reviews: [
+          review('APPROVED', { submittedAt }),
+          review('CHANGES_REQUESTED', {
+            ...old,
+            body: 'Two things ',
+            comments: {
+              nodes: [
+                { path: 'src/app.ts', line: 7, body: 'Rename this' },
+                { path: 'README.md', line: null, body: 'Update it' },
+              ],
+            },
+          }),
+          review('DISMISSED'),
+          review('COMMENTED'),
+          review('APPROVED', { author: { __typename: 'Bot', login: 'reviewer' } }),
+          review('APPROVED', { author: null }),
+        ],
+      });
+
+      await expect(client.getReviews('Grey-Mother/forge', 87)).resolves.toEqual({
+        sha: 'a'.repeat(40),
+        state: 'OPEN',
+        reviews: [
+          {
+            state: 'APPROVED',
+            login: 'octocat',
+            submitted: Date.parse(submittedAt),
+            current: true,
+            comment: '',
+          },
+          {
+            state: 'CHANGES_REQUESTED',
+            login: 'octocat',
+            submitted: Date.parse(submittedAt),
+            current: false,
+            comment: 'Two things\nsrc/app.ts:7: Rename this\nREADME.md: Update it',
+          },
+        ],
+      });
+    });
+
+    it('should ask GitHub only for the reviews of people who can push', async function () {
+      await client.getReviews('Grey-Mother/forge', 87);
+
+      expect(github.requests.at(-1)?.body?.query).toContain('writersOnly: true');
+    });
   });
 
   describe('When reading the checks of a pull request', function () {

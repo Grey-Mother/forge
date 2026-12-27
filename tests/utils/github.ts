@@ -5,6 +5,7 @@ import {
   GitHubCheckedCommit,
   GitHubCheckSuite,
   GitHubCheckRun,
+  GitHubReview,
   GitHubWorkflowRun,
   PullState,
 } from '../../src/integrations/github/github.types';
@@ -35,6 +36,8 @@ export interface FakePullRequest {
   title: string;
   draft: boolean;
   merged: boolean;
+  // NOTE: the login of who merged it
+  mergedBy?: string;
   state: 'open' | 'closed';
   author: string;
   // NOTE: the repo the head branch is in, the base repo unless told; null once it was deleted
@@ -50,6 +53,8 @@ export interface FakePullRequest {
   // NOTE: what replaces them once a draft is marked ready, for a repo that skips checks on drafts
   readyChecks?: FakeChecks;
   sha: string;
+  // NOTE: the latest review of each person, none unless told
+  reviews?: GitHubReview[];
 }
 
 export interface FakeChecks {
@@ -73,6 +78,21 @@ export function workflowRun(overrides: Partial<GitHubWorkflowRun> = {}): GitHubW
   };
 
   return run;
+}
+
+// NOTE: a person's review sent now, of the commit every pull request of the fake has unless told
+export function review(state: string, overrides: Partial<GitHubReview> = {}): GitHubReview {
+  const sent: GitHubReview = {
+    state,
+    submittedAt: new Date().toISOString(),
+    body: '',
+    author: { __typename: 'User', login: 'octocat' },
+    commit: { oid: 'a'.repeat(40) },
+    comments: { nodes: [] },
+    ...overrides,
+  };
+
+  return sent;
 }
 
 export function checkRun(
@@ -99,6 +119,7 @@ export function checkRun(
 
 // NOTE: a JSON body forge sends; only the fields the fake reads are named
 export interface FakeBody {
+  query?: string;
   state?: FakePullRequest['state'];
   variables?: { id?: string; owner?: string; name?: string; number?: number; after?: string };
   [field: string]: unknown;
@@ -357,6 +378,7 @@ export class GitHubFake {
         title: pull.title,
         draft: pull.draft,
         merged: pull.merged,
+        merged_by: pull.mergedBy ? { login: pull.mergedBy } : null,
         state: pull.state,
         user: { login: pull.author },
         head: { repo: pull.headRepo && { full_name: pull.headRepo } },
@@ -442,7 +464,31 @@ export class GitHubFake {
     };
   }
 
+  private getReviews({ owner, name, number }: NonNullable<FakeBody['variables']>): Reply {
+    const {
+      state,
+      merged,
+      sha,
+      failRead,
+      reviews = [],
+    }: FakePullRequest = this.getPullState(`${owner}/${name}`, Number(number));
+
+    if (failRead) return { status: HttpStatusCodes.BAD_GATEWAY, body: { message: 'Server Error' } };
+
+    const openState: PullState = state === 'open' ? 'OPEN' : 'CLOSED';
+    const pullRequest = {
+      state: merged ? 'MERGED' : openState,
+      headRefOid: sha,
+      latestOpinionatedReviews: { nodes: reviews },
+    };
+
+    return { status: HttpStatusCodes.OK, body: { data: { repository: { pullRequest } } } };
+  }
+
   private graphql(body?: FakeBody): Reply {
+    if (body?.variables && body.query?.includes('latestOpinionatedReviews'))
+      return this.getReviews(body.variables);
+
     if (body?.variables?.number) return this.getChecks(body.variables);
 
     const node: [string, number] | undefined = this.nodes.get(body?.variables?.id ?? '');

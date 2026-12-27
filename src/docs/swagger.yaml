@@ -2683,7 +2683,7 @@ components:
           $ref: '#/components/schemas/GateStatus'
         decided_by:
           type: string
-          description: The user who decided it; left out while it is open
+          description: The user who decided it, or `github:<login>` for a review or a merge on GitHub; left out while it is open
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         decided:
           type: string

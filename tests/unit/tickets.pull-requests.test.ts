@@ -341,6 +341,23 @@ describe('TicketsPullRequests', function () {
       },
     );
 
+    it('should merge none when a commit was pushed to one since it was approved on GitHub', async function () {
+      lists(
+        { ...green, approved_sha: 'a'.repeat(40) },
+        { ...red, checks_status: 'passed', approved_sha: 'b'.repeat(40) },
+      );
+      github.setPull(red.repository, red.number, { checks: { contexts: [checkRun('lint')] } });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        red.id,
+        expect.objectContaining({ status: 'passed' }),
+        'commits were pushed after it was approved on GitHub',
+      );
+    });
+
     it('should merge one that had no checks before either', async function () {
       lists({ ...red, checks_status: 'none' });
       github.setPull(red.repository, red.number, { checks: { contexts: [] } });

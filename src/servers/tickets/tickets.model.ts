@@ -9,10 +9,10 @@ import {
   gates,
   runs,
 } from '../../integrations/postgres/postgres.definitions';
+import { arrayContains, isNotNull, notExists, inArray, isNull, exists, desc } from 'drizzle-orm';
 import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
-import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, lt, ne, or } from 'drizzle-orm';
-import { arrayContains, isNotNull, notExists, inArray, isNull, desc, lte } from 'drizzle-orm';
+import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, ne, or } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
 import { TicketArtifactRow } from '../../integrations/postgres/postgres.types';
@@ -27,6 +27,7 @@ import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
+import { lte, lt } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { QueryResult } from 'pg';
 
@@ -748,6 +749,7 @@ export class TicketsModel {
           merge_error: null,
           checks_status,
           failed_checks: null,
+          approved_sha: null,
           modified: now,
         },
       });
@@ -894,6 +896,21 @@ export class TicketsModel {
       .where(and(eq(pullRequests.ticket_id, ticketId), eq(pullRequests.checks_status, 'pending')));
   }
 
+  async setApproved(pullRequestId: string, sha: string): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({ approved_sha: sha, modified: Date.now() })
+      .where(eq(pullRequests.id, pullRequestId));
+  }
+
+  // NOTE: a person who decides in forge decides about the pull requests as they are now
+  async clearApproved(ticketId: string): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({ approved_sha: null })
+      .where(and(eq(pullRequests.ticket_id, ticketId), isNotNull(pullRequests.approved_sha)));
+  }
+
   async setChecksRounds(ticketId: string, rounds: number): Promise<void> {
     await this.db.update(tickets).set({ checks_rounds: rounds }).where(eq(tickets.id, ticketId));
   }
@@ -961,6 +978,19 @@ export class TicketsModel {
     return gate;
   }
 
+  // NOTE: of every ticket; ponytail: no limit, like listMergeable
+  async listOpenCodeReviews(): Promise<Types.Gate[]> {
+    const rows: GateRow[] = await this.db
+      .select()
+      .from(gates)
+      .where(and(eq(gates.kind, 'code_review'), eq(gates.status, 'open')))
+      .orderBy(asc(gates.created));
+
+    const open: Types.Gate[] = rows.map((row) => this.toGate(row));
+
+    return open;
+  }
+
   // NOTE: a ticket's gates of one kind and status, oldest first
   async listGates(
     ticketId: string,
@@ -1024,6 +1054,31 @@ export class TicketsModel {
   // NOTE: TicketsService.isChecksPending defines it too; change both together
   async listChecksPending(modifiedBefore: number): Promise<string[]> {
     const ids: string[] = await this.listIdle('build', modifiedBefore);
+
+    return ids;
+  }
+
+  // NOTE: with a pull request left to merge, wherever TicketsService.onMerged takes a merge; change both together.
+  // ponytail: no limit, and one GitHub read a sweep for each pull request; send ETags (a 304 is free) if the App's
+  // hourly limit gets near
+  async listMergeable(): Promise<string[]> {
+    const unmerged: SQLWrapper = this.db
+      .select({ id: pullRequests.id })
+      .from(pullRequests)
+      .where(and(eq(pullRequests.ticket_id, tickets.id), isNull(pullRequests.merged)));
+
+    const rows: Pick<TicketRow, 'id'>[] = await this.db
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(
+        and(
+          inArray(tickets.status, ['in_progress', 'waiting']),
+          inArray(tickets.station, ['build', 'review']),
+          exists(unmerged),
+        ),
+      );
+
+    const ids: string[] = rows.map(({ id }) => id);
 
     return ids;
   }
