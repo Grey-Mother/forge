@@ -1,6 +1,6 @@
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { ARTIFACT_TYPES, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
-import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
+import { ArtifactSummary, ListedArtifact } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import { buildArtifactContent } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
@@ -214,8 +214,11 @@ describe('GET /v1/artifacts', function () {
 
   const isPlan = ({ type }: ArtifactSummary): boolean => type === 'plan';
 
-  // NOTE: an artifact as the list answers it, without its content
-  const toSummary = ({ content: _content, ...summary }: Artifact): ArtifactSummary => summary;
+  // NOTE: an artifact that no ticket has as the list answers it, without its content
+  const toSummary = ({ content: _content, ...summary }: Artifact): ListedArtifact => ({
+    ...summary,
+    tickets: [],
+  });
 
   // NOTE: in the order the API should return for a sort: by the field, then by id
   const sortBy = (artifacts: ArtifactSummary[], sort: string = '-created'): ArtifactSummary[] => {

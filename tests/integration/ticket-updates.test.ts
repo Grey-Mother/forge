@@ -239,6 +239,28 @@ describe('PATCH /v1/tickets/:id', function () {
       expect(stored).toEqual(body);
     });
 
+    it('should try a stopped ticket again with a new run of its station, and publish it', async function () {
+      const ticket: Types.Ticket = await Pipeline.createTicket('R1');
+      const retried: Types.Ticket = await Pipeline.fail(ticket, 'plan');
+      const failed: Types.Ticket = await Pipeline.fail(retried, 'plan');
+
+      const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        ticket.id,
+        { status: 'in_progress' },
+        headers,
+      );
+
+      const events: Types.StationRequested[] = await listener.settled(ticket.id);
+      const attempts: number[] = events.map(({ attempt }) => attempt);
+
+      expect(failed.status).toBe('failed');
+      expect(status).toBe(HttpStatusCodes.OK);
+      expect(body).toMatchObject({ status: 'in_progress', station: 'plan' });
+      expect(body.runs).toHaveLength(3);
+      expect(body.runs[2]).toMatchObject({ station: 'plan', status: 'requested', attempt: 3 });
+      expect(attempts).toEqual([1, 2, 3]);
+    });
+
     it('should start a backlog ticket once when two starts are sent at the same time', async function () {
       const ticket: Types.Ticket = await Pipeline.createBacklogTicket('R1');
 
@@ -257,7 +279,7 @@ describe('PATCH /v1/tickets/:id', function () {
         {
           status: HttpStatusCodes.CONFLICT,
           body: {
-            description: `Ticket '${ticket.id}' is in_progress at plan; only a backlog ticket can be started`,
+            description: `Ticket '${ticket.id}' is in_progress at plan; only a backlog or a stopped ticket can be started`,
           },
         },
       ]);
@@ -551,7 +573,13 @@ describe('PATCH /v1/tickets/:id', function () {
         station: 'build',
         runs: [
           ...waiting.runs,
-          { id: expect.any(String), station: 'build', status: 'requested', attempt: 1 },
+          {
+            id: expect.any(String),
+            station: 'build',
+            status: 'requested',
+            attempt: 1,
+            created: expect.any(String),
+          },
         ],
         gates: Pipeline.gatesAfter(waiting, 'approved'),
         rank: expect.any(Number),
@@ -758,7 +786,7 @@ describe('PATCH /v1/tickets/:id', function () {
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.CONFLICT,
         body: {
-          description: `Ticket '${ticket.id}' is in_progress at plan; only a backlog ticket can be started`,
+          description: `Ticket '${ticket.id}' is in_progress at plan; only a backlog or a stopped ticket can be started`,
         },
       });
       expect(stored).toEqual(ticket);
@@ -845,7 +873,7 @@ describe('PATCH /v1/tickets/:id', function () {
         name: 'start it',
         change: { status: 'in_progress' },
         description: (id: string): string =>
-          `Ticket '${id}' is done at deploy; only a backlog ticket can be started`,
+          `Ticket '${id}' is done at deploy; only a backlog or a stopped ticket can be started`,
       },
       {
         name: 'edit it',

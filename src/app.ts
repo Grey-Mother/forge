@@ -17,6 +17,8 @@ import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
 import { budgetRouter } from './servers/budget/budget.routes';
 import { tokensRouter } from './servers/tokens/tokens.routes';
+import { StatsService } from './servers/stats/stats.service';
+import { statsRouter } from './servers/stats/stats.routes';
 import { usersRouter } from './servers/users/users.routes';
 import { gatesRouter } from './servers/gates/gates.routes';
 import { hooksRouter } from './servers/hooks/hooks.routes';
@@ -72,6 +74,7 @@ async function createApplication(
   artifactsModel: ArtifactsModel,
   pipelineService: PipelineService,
   budgetService: BudgetService,
+  statsService: StatsService,
   usersModel: UsersModel,
   authService: AuthService,
   tokensService: TokensService,
@@ -103,6 +106,7 @@ async function createApplication(
   app.use(gatesRouter(ticketsModel, ticketsService));
   app.use(artifactsRouter(artifactsModel));
   app.use(pipelineRouter(pipelineService));
+  app.use(statsRouter(statsService));
   app.use(organizationsRouter(github));
   app.use(mcpRouter(skills));
 

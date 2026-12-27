@@ -29,6 +29,11 @@ export const artifactSummarySchema = artifactSchema.omit({ content: true });
 
 export type ArtifactSummary = z.infer<typeof artifactSummarySchema>;
 
+// NOTE: an artifact with the tickets that have it, as GET /v1/artifacts lists it
+export interface ListedArtifact extends ArtifactSummary {
+  tickets: ArtifactTicket[];
+}
+
 // NOTE: mirrors CreateArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
 export const createArtifactSchema = artifactSchema.pick({ type: true, name: true, content: true });
 
@@ -53,11 +58,11 @@ export interface ArtifactList {
     page: number;
     total: number;
   };
-  data: ArtifactSummary[];
+  data: ListedArtifact[];
 }
 
 export interface ArtifactPage {
-  data: ArtifactSummary[];
+  data: ListedArtifact[];
   total: number;
 }
 

@@ -6,6 +6,7 @@ import {
   ArtifactSummary,
   CountedArtifact,
   DeletedArtifact,
+  ListedArtifact,
   ArtifactPage,
   Artifact,
 } from './artifacts.types';
@@ -25,6 +26,14 @@ import { GATE_KINDS } from '../tickets/tickets.types';
 import { UNSET_RISK } from '../../helpers/constants';
 import { PgColumn } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'crypto';
+
+const artifactTicketColumns = {
+  id: tickets.id,
+  key: tickets.key,
+  title: tickets.title,
+  station: tickets.station,
+  status: tickets.status,
+};
 
 export class ArtifactsModel {
   constructor(private readonly db: Postgres) {}
@@ -92,25 +101,30 @@ export class ArtifactsModel {
 
   // NOTE: the tickets that have the artifact in the order it was attached to them; ties are ordered by ticket id
   async listTickets(artifactId: string): Promise<ArtifactTicket[]> {
-    const on: SQL = eq(tickets.id, ticketArtifacts.ticket_id);
-    const where: SQL = eq(ticketArtifacts.artifact_id, artifactId);
+    const attached: Map<string, ArtifactTicket[]> = await this.mapTickets([artifactId]);
+    const listed: ArtifactTicket[] = attached.get(artifactId) ?? [];
 
-    const rows: ArtifactTicketRow[] = await this.db
-      .select({
-        id: tickets.id,
-        key: tickets.key,
-        title: tickets.title,
-        station: tickets.station,
-        status: tickets.status,
-      })
+    return listed;
+  }
+
+  // NOTE: the tickets of each artifact by its id, in one query for a whole page
+  private async mapTickets(artifactIds: string[]): Promise<Map<string, ArtifactTicket[]>> {
+    const byArtifact: Map<string, ArtifactTicket[]> = new Map(artifactIds.map((id) => [id, []]));
+    const on: SQL = eq(tickets.id, ticketArtifacts.ticket_id);
+    const where: SQL = inArray(ticketArtifacts.artifact_id, artifactIds);
+
+    const rows: { artifact_id: string; ticket: ArtifactTicketRow }[] = await this.db
+      .select({ artifact_id: ticketArtifacts.artifact_id, ticket: artifactTicketColumns })
       .from(ticketArtifacts)
       .innerJoin(tickets, on)
       .where(where)
       .orderBy(ticketArtifacts.created, ticketArtifacts.ticket_id);
 
-    const listed: ArtifactTicket[] = rows.map((row) => artifactTicketSchema.parse(row));
+    rows.forEach(({ artifact_id, ticket }) =>
+      byArtifact.get(artifact_id)?.push(artifactTicketSchema.parse(ticket)),
+    );
 
-    return listed;
+    return byArtifact;
   }
 
   // NOTE: the artifacts of these ids that exist, without their content
@@ -149,7 +163,13 @@ export class ArtifactsModel {
       .limit(limit)
       .offset(offset);
 
-    const data: ArtifactSummary[] = rows.map(({ artifact }) => toArtifactSummary(artifact));
+    const ids: string[] = rows.map(({ artifact }) => artifact.id);
+    const attached: Map<string, ArtifactTicket[]> = await this.mapTickets(ids);
+    const data: ListedArtifact[] = rows.map(({ artifact }) => ({
+      ...toArtifactSummary(artifact),
+      tickets: attached.get(artifact.id) ?? [],
+    }));
+
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(artifacts, where);
 

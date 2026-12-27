@@ -1130,11 +1130,18 @@ export class TicketsModel {
   private toRun(row: Types.RunColumns): Types.Run {
     const { job_name, started, finished, token_given, created, modified }: Types.RunColumns = row;
     const summary: Types.RunSummary = this.toRunSummary(row);
+    const { id, station, status, attempt, cost_usd, paid_by, fallback_reason } = summary;
     const usage: Types.RunUsageRecord = this.toUsage(row);
     const usageFields: string[] = Object.keys(usage);
     const hasUsage: boolean = !isEmpty(usageFields);
     const run: Types.Run = {
-      ...summary,
+      id,
+      station,
+      status,
+      attempt,
+      ...(cost_usd !== undefined && { cost_usd }),
+      ...(paid_by && { paid_by }),
+      ...(fallback_reason && { fallback_reason }),
       ...(job_name && { job_name }),
       ...(hasUsage && { usage }),
       ...(started !== null && { started }),
@@ -1173,6 +1180,9 @@ export class TicketsModel {
     cost_usd,
     paid_by,
     fallback_reason,
+    created,
+    started,
+    finished,
   }: Types.RunColumns | Types.Run): Types.RunSummary {
     const summary: Types.RunSummary = Types.runSummarySchema.parse({
       id,
@@ -1182,6 +1192,9 @@ export class TicketsModel {
       ...(this.hasCost(cost_usd) && { cost_usd }),
       ...(paid_by && { paid_by }),
       ...(fallback_reason && { fallback_reason }),
+      created: new Date(created).toISOString(),
+      ...(started && { started: new Date(started).toISOString() }),
+      ...(finished && { finished: new Date(finished).toISOString() }),
     });
 
     return summary;

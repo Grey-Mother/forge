@@ -44,7 +44,8 @@ export class TicketsService {
   private closing: boolean = false;
   // NOTE: why a state cannot take an input, as the 409 tells a person
   private readonly refusals: Record<Types.PipelineInput['type'], string> = {
-    created: 'only a backlog ticket can be started',
+    created: 'only a backlog or a stopped ticket can be started',
+    retried: 'only a backlog or a stopped ticket can be started',
     cancelled: 'a done or cancelled ticket cannot be cancelled',
     run_ended: 'it does not wait for this run to end',
     checks_ended: 'it does not wait for checks',
@@ -725,6 +726,7 @@ export class TicketsService {
   ): Types.Transition | undefined {
     switch (input.type) {
       case 'created':
+      case 'retried':
       case 'cancelled': {
         const next: Types.Transition | undefined = this.transitionByPerson(state, input);
 
@@ -820,6 +822,11 @@ export class TicketsService {
 
         return next;
       }
+      case 'retried': {
+        const next: Types.Transition | undefined = this.onRetried(state, input);
+
+        return next;
+      }
       case 'cancelled': {
         const next: Types.Transition | undefined = this.onCancelled(state);
 
@@ -894,6 +901,24 @@ export class TicketsService {
 
     // NOTE: every ticket starts at plan, as only a plan names the build's repositories; a stored copy's old skip is ignored
     const next: Types.Transition = this.requestRun(state, 'plan');
+
+    return next;
+  }
+
+  // NOTE: one more run of the station it stopped at; if that one fails too, the ticket stops again.
+  // Another review of refused code could merge it with nobody asked, so a person decides instead
+  private onRetried(
+    state: Types.PipelineState,
+    { refused }: Types.RetriedInput,
+  ): Types.Transition | undefined {
+    const { status, station }: Types.PipelineState = state;
+    const hasStopped: boolean = this.isFailed(status) || this.isWaiting(status);
+
+    if (!hasStopped || !this.isAgentStation(station)) return undefined;
+
+    const next: Types.Transition = refused
+      ? this.wait(state, 'code_review')
+      : this.requestRun(state, station);
 
     return next;
   }
@@ -2956,7 +2981,7 @@ export class TicketsService {
     if (applied) await this.afterCommit(context, applied);
   }
 
-  private findLastBuild<T extends Types.RunSummary>(runs: T[]): T | undefined {
+  private findLastBuild<T extends Pick<Types.Run, 'station'>>(runs: T[]): T | undefined {
     const last: T | undefined = runs.findLast(({ station }) => this.isBuild(station));
 
     return last;
@@ -3624,9 +3649,11 @@ export class TicketsService {
       case undefined:
         return undefined;
       case 'in_progress': {
-        const applied: Types.Applied = await this.apply(model, context, ticket, {
-          type: 'created',
-        });
+        const input: Types.PersonInput = this.isStopped(ticket)
+          ? { type: 'retried', refused: this.isRefused(ticket) }
+          : { type: 'created' };
+
+        const applied: Types.Applied = await this.apply(model, context, ticket, input);
 
         return applied;
       }
@@ -3641,6 +3668,23 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: failed, or waiting for a person with no gate to decide; one at a gate moves by its decision
+  private isStopped(ticket: Types.PipelineTicket): boolean {
+    const isStuck: boolean = this.isWaiting(ticket.status) && !ticket.gate;
+    const stopped: boolean = this.isFailed(ticket.status) || isStuck;
+
+    return stopped;
+  }
+
+  // NOTE: a review that succeeded and still left the ticket stopped did not approve
+  private isRefused({ station, runs }: Types.PipelineTicket): boolean {
+    const last: Types.Run | undefined = runs.at(-1);
+    const refused: boolean =
+      this.isReview(station) && !!last && this.isReview(last.station) && this.isSucceeded(last);
+
+    return refused;
   }
 
   // NOTE: like a rejected gate; the Applied it answers has a stale gate and runs, read only by afterCommit
@@ -4556,7 +4600,7 @@ export class TicketsService {
     return failed;
   }
 
-  private isRequested({ status }: Types.RunSummary): boolean {
+  private isRequested({ status }: Pick<Types.Run, 'status'>): boolean {
     const requested: boolean = status === 'requested';
 
     return requested;

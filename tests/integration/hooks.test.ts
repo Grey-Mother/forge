@@ -141,7 +141,7 @@ describe('POST /v1/hooks/github', function () {
 
       expect(after).toEqual({
         ...done,
-        runs: [plan, build, { ...reviewRun, status: 'succeeded' }],
+        runs: [plan, build, { ...reviewRun, status: 'succeeded', finished: expect.any(String) }],
       });
 
       expect(githubFake.mergesOf(pull)).toEqual([]);

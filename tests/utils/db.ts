@@ -96,6 +96,22 @@ class DB {
     await this.db.update(runs).set({ finished }).where(eq(runs.id, runId));
   }
 
+  // NOTE: when a run worked, and why it ended, as no API takes a time
+  async setRunTimes(
+    runId: string,
+    times: { started: number; finished: number; reason?: string },
+  ): Promise<void> {
+    await this.db.update(runs).set(times).where(eq(runs.id, runId));
+  }
+
+  // NOTE: makes the ticket's gates wait `ms` for their decision
+  async setGateWaits(ticketId: string, ms: number): Promise<void> {
+    await this.db
+      .update(gates)
+      .set({ decided: sql`${gates.created} + ${ms}` })
+      .where(eq(gates.ticket_id, ticketId));
+  }
+
   // NOTE: a deleted ticket keeps its runs (GM-034) and no API deletes one, so tests delete them here
   async deleteRuns(ticketKeys: string[]): Promise<void> {
     await this.db

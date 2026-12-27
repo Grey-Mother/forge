@@ -97,6 +97,10 @@ class API {
     return this.client.get('v1/budget', { headers });
   }
 
+  async getStats(headers: any = {}): Promise<AxiosResponse<any>> {
+    return this.client.get('v1/stats', { headers });
+  }
+
   // NOTE: sends a new X-Request-Id, as the agent pod does, unless the test sets its own headers
   async getRunInstructions(
     id: string,

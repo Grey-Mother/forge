@@ -138,6 +138,7 @@ describe('Runs on an AI plan', function () {
       station: 'plan',
       status: 'requested',
       attempt: 1,
+      created: expect.any(String),
       ...fields,
     };
 
@@ -862,11 +863,16 @@ describe('Runs on an AI plan', function () {
       const gatewayRuns: RunSummary[] = await readRuns(onLiteLLM, other);
 
       expect(planRuns).toEqual([
-        { ...onPlan.runs[0], status: 'failed' },
+        {
+          ...onPlan.runs[0],
+          status: 'failed',
+          created: expect.any(String),
+          finished: expect.any(String),
+        },
         requestedRun({ attempt: 2, paid_by: 'plan' }),
       ]);
 
-      expect(gatewayRuns).toEqual(onLiteLLM.runs);
+      expect(gatewayRuns).toEqual([{ ...onLiteLLM.runs[0], created: expect.any(String) }]);
     });
   });
 
