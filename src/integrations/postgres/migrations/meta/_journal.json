@@ -15,6 +15,13 @@
       "when": 1798368597346,
       "tag": "0001_pull_request_approved_sha",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798375319836,
+      "tag": "0002_oauth_records",
+      "breakpoints": true
     }
   ]
 }

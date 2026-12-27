@@ -3,8 +3,10 @@ import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postg
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
 import { aiCredentials } from '../../src/integrations/postgres/postgres.definitions';
+import { oauthRecords } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { runs } from '../../src/integrations/postgres/postgres.definitions';
+import { OauthRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
@@ -197,6 +199,18 @@ class DB {
     const ids: string[] = rows.map(({ id }) => id);
 
     return ids;
+  }
+
+  // NOTE: what forge stores of the sign-ins to /mcp, which no API shows
+  async listOauthRecords(): Promise<OauthRow[]> {
+    const rows: OauthRow[] = await this.db.select().from(oauthRecords);
+
+    return rows;
+  }
+
+  // NOTE: a sign-in nobody finished belongs to no person, so it does not go with them
+  async deleteOpenSignIns(): Promise<void> {
+    await this.db.delete(oauthRecords).where(isNull(oauthRecords.user_id));
   }
 
   // NOTE: the encrypted token of a person's AI plan, which no API shows

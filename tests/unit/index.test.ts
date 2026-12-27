@@ -52,7 +52,7 @@ vi.mock('../../src/helpers/graceful-shutdown', () => ({
 }));
 vi.mock('../../src/helpers/utils', () => ({ exit: vi.fn() }));
 vi.mock('../../src/helpers/env', () => ({
-  env: { PORT: 4500, PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml' },
+  env: { PORT: 4500, PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml', AUTH_DISABLED: true },
 }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -92,6 +92,7 @@ describe('When booting the server', function () {
       expect.anything(),
       expect.anything(),
       github,
+      undefined,
     );
     expect(register).toHaveBeenCalledWith(
       expect.objectContaining({ clients: [Pg, producer, orchestrator] }),

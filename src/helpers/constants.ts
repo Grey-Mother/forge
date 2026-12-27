@@ -10,6 +10,10 @@ export const Headers = {
   ORIGIN: 'origin',
   CONTENT_TYPE: 'Content-Type',
   AUTHORIZATION: 'Authorization',
+  WWW_AUTHENTICATE: 'WWW-Authenticate',
+  LOCATION: 'Location',
+  X_FORWARDED_HOST: 'x-forwarded-host',
+  X_FORWARDED_PROTO: 'x-forwarded-proto',
   ACCEPT: 'Accept',
   GITHUB_API_VERSION: 'X-GitHub-Api-Version',
   X_GITHUB_DELIVERY: 'x-github-delivery',
@@ -52,6 +56,8 @@ export const Common = {
     // NOTE: the answer to a new token is the token itself
     '/v1/users/me/tokens',
     '/v1/users/me/tokens/:id',
+    // NOTE: where a sign-in to /mcp goes on
+    '/v1/oauth/interactions/:uid',
     // NOTE: the token of a person's AI plan
     '/v1/users/me/ai-credentials/:provider',
     '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
@@ -204,6 +210,57 @@ export const Tokens = {
   LAST_USED_MS: 60_000,
   // NOTE: how long an expired one stays listed, to explain a client that stopped working
   KEEP_EXPIRED_MS: 2_592_000_000,
+};
+
+// NOTE: the sign-in of AI clients to /mcp; the TTL is in seconds, as oidc-provider takes it
+export const Oauth = {
+  AUTHORIZE_PATH: '/oauth/authorize',
+  // NOTE: the library's name for it
+  AUTHORIZE_ROUTE: 'authorization',
+  RESUME_PATH: '/oauth/authorize/:uid',
+  TOKEN_PATH: '/oauth/token',
+  REVOKE_PATH: '/oauth/revoke',
+  JWKS_PATH: '/oauth/jwks',
+  SERVER_PATH: '/.well-known/oauth-authorization-server',
+  // NOTE: the address the MCP standard derives from /mcp
+  RESOURCE_PATH: '/.well-known/oauth-protected-resource/mcp',
+  // NOTE: their queries, bodies and redirects hold codes and tokens, so none is logged
+  UNLOGGED_PREFIX: '/oauth/',
+  // NOTE: forge-ui's page that asks the person; without a uid it keeps the place of a signed-out one
+  CONSENT_PATH: '/connect',
+  // NOTE: no sign-in has this uid, so forge-ui says to start again
+  FAILED_PATH: '/connect/failed',
+  // NOTE: the makers of Claude Code and VS Code; the consent page warns about any other
+  KNOWN_HOSTS: ['claude.ai', 'vscode.dev'],
+  WEB_PROTOCOLS: ['http:', 'https:'],
+  INVALID_TOKEN: 'error="invalid_token"',
+  TEMPORARILY_UNAVAILABLE: 'temporarily_unavailable',
+  ACCESS_DENIED: 'access_denied',
+  COOKIE_KEY: 'oauth-cookies',
+  INTERACTION_COOKIE: '_interaction',
+  // NOTE: the library's words when it cannot read a client's document
+  UNREACHABLE: 'client_id metadata document fetch failed',
+  RSA_BITS: 2_048,
+  MAX_KEYS_BYTES: 65_536,
+  // NOTE: a longer one could hold a text that pushes the page's warning away
+  MAX_NAME_LENGTH: 60,
+  // NOTE: by the names oidc-provider has for what it stores; a Grant is a connected app
+  TTL: {
+    Interaction: 600,
+    Session: 600,
+    AuthorizationCode: 60,
+    AccessToken: 3_600,
+    RefreshToken: 2_592_000,
+    Grant: 7_776_000,
+  },
+  KINDS: {
+    SESSION: 'Session',
+    CONNECTION: 'Grant',
+    ACCESS: 'AccessToken',
+    RENEWAL: 'RefreshToken',
+  },
+  // NOTE: two windows of one app may renew at once; after this a second use ends the connection
+  RENEWAL_GRACE_MS: 10_000,
 };
 
 export const AiCredentials = {

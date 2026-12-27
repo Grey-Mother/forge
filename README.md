@@ -49,14 +49,17 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/auth/session`: Sign out; `204`
 - `GET /v1/users/me`: The signed-in person, their role and what it lets them do; `401` when nobody is signed in
 - `PATCH /v1/users/me`: Change your own nickname, whatever your role; an empty one takes it away
-- `GET /v1/users/me/tokens`: Your personal tokens, expired ones included, without the token itself
+- `GET /v1/users/me/tokens`: Your personal tokens, expired ones included, without the token itself, and the apps you connected, which have a `host`
 - `POST /v1/users/me/tokens`: Create one with a `name` and an `access` of `read`, `write` (the default) or `approve`; `201`, the only answer that has the token
-- `DELETE /v1/users/me/tokens/:id`: Revoke one of yours; `204`, or `404` when you have no such token
+- `DELETE /v1/users/me/tokens/:id`: Revoke one of yours, or disconnect an app; `204`, or `404` when you have no such token
 - `GET /v1/users/me/ai-credentials`: Your AI plans and whether forge can use them, never the token; see [AI plans](#ai-plans)
 - `PUT /v1/users/me/ai-credentials/:provider`: Save or replace the token of your plan; `200` with the plan, without the token
 - `DELETE /v1/users/me/ai-credentials/:provider`: Remove yours; `204`, or `404` when you have none
 - `DELETE /v1/users/:id/ai-credentials/:provider`: Remove someone's (admin); `204`, or `404` when they have none
-- `POST /mcp`: The MCP server, for AI clients with a personal token; see [MCP server](#mcp-server)
+- `GET /v1/oauth/interactions/:uid`: What an AI client that signs in asks for, for forge-ui's `/connect` page
+- `POST /v1/oauth/interactions/:uid`: Allow or refuse it; `200` with the `url` the browser goes to next
+- `GET /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke`, `GET /oauth/jwks`, `GET /.well-known/oauth-authorization-server` and `GET /.well-known/oauth-protected-resource/mcp`: The sign-in of AI clients, as the MCP standard has it; see [MCP server](#mcp-server)
+- `POST /mcp`: The MCP server, for AI clients; see [MCP server](#mcp-server)
 - `GET /v1/users/`: List the people who were invited; `200` with `{ metadata, data }`. An admin also sees who has an AI plan, never the token
 - `POST /v1/users/`: Invite a person by email with a role (admin); `201`, or `409` when the email was already invited
 - `PATCH /v1/users/:id`: Change a person's role, remove or restore them (admin); `409` for yourself and the admins of `ADMIN_EMAILS`
@@ -109,7 +112,7 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
   open `PUBLIC_URL`. Their first sign-in ties the invite to their account at the provider, so another
   account that later gets the same email is refused, also for an email in `ADMIN_EMAILS`. The log then
   says `not the account this person first signed in with`, with the person's ID.
-- **Removing a person** ends their sessions at once. Restoring them is a fresh invite, tied to the account
+- **Removing a person** ends their sessions, tokens and connected apps at once. Restoring them is a fresh invite, tied to the account
   they next sign in with. A role change counts from their next request.
 - **An account created again** at the provider is refused until an admin removes and restores the person.
   For someone in `ADMIN_EMAILS`, first take the email off the list and restart forge; another admin
@@ -123,7 +126,7 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
   UPDATE users SET subject = NULL;
   ```
 
-- **Personal tokens** are for clients that are not the UI, sent as `Authorization: Bearer forge_...`. They
+- **Personal tokens** are for clients that are not the UI and cannot [sign in themselves](#mcp-server), sent as `Authorization: Bearer forge_...`. They
   last 7, 30, 60 or 90 days (`expires_in_days`, 90 when left out), only their hash is stored, and they end when revoked or when their owner is removed. A
   token acts as its owner with today's role, up to its `access`: `read` as a `viewer`, `write` as a
   `member`, `approve` as an `approver`. Only people who can decide gates can create an `approve` token:
@@ -176,8 +179,24 @@ Settings. The runs of the tickets they create then use that plan instead of Lite
 ## MCP server
 
 `/mcp` lets an AI client such as Claude Code or Cursor work with forge: Streamable HTTP, without
-sessions. It takes a personal token only, never the UI's session cookie; with `AUTH_DISABLED=true`
-it takes requests without one. forge-ui's Settings page creates the token and shows the setup.
+sessions. It takes the token of a signed-in client or a personal token, never the UI's session cookie;
+with `AUTH_DISABLED=true` it takes requests without one. forge-ui's Settings page shows the setup.
+
+**Signing in.** A client that gets a `401` from `/mcp` reads there where to sign in, and opens forge in
+the browser. The person signs in as always and picks what the app may do on forge-ui's `/connect` page.
+[`oidc-provider`](https://github.com/panva/node-oidc-provider) speaks the protocol (`src/integrations/oauth`);
+its version is pinned, as the part that reads client documents is still experimental.
+
+- **Any app may connect.** It names itself by the https address of a document that its maker publishes.
+  Forge reads that document, so it needs egress to it; addresses inside the network are refused. The page
+  warns about every maker but those in `Oauth.KNOWN_HOSTS`.
+- **What it may do:** as with a personal token, up to the person's role of today. `approve` is offered only
+  to people who can decide gates, and never picked for them.
+- **How long:** a token works for an hour. The client renews it by itself, for 90 days or until 30 days
+  without use; then the person allows it again. A renewal token works once: a second use later than 10
+  seconds after the first ends the connection, since someone may have stolen it.
+- **Ending it:** revoke it in Settings, or remove the person. Both count from the next request.
+- **The public address:** forge-ui's proxy must pass `/oauth/` and the two `/.well-known/` pages to forge.
 
 | Tool                                         | Does                                                                                                                                     |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1435,6 +1454,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `gates`            | One row per human decision point on a ticket                                                                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                                                   |
 | `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                                                        |
 | `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                               |
+| `oauth_records`    | What `oidc-provider` keeps of the sign-ins of AI clients: a `Grant` is a connected app, the other kinds are its codes and tokens and the sign-ins under way                                      | The key is `kind` and `hash`, the sha256 of the code or token, which is stored nowhere. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go when another is written.                                             |
 | `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                          |
 | `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                        |
 | `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                    |
@@ -1550,7 +1570,8 @@ src/
     github/              # The GitHub App of each organization (github.apps.ts) and the client that calls GitHub as one (github.client.ts)
     kafka/               # Kafka producer
     oidc/                # OpenID Connect client for sign-in
-  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), allow (role checks), ticket-by-id, paginate
+    oauth/               # Forge as the sign-in server of AI clients (oidc-provider)
+  middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), challenge (tells an AI client where to sign in), allow (role checks), ticket-by-id, paginate
   servers/
     health/              # /health
     tickets/             # /v1/tickets (create, list, getById, deleteById, run instructions and reports): routes, controller, service, model, types
@@ -1558,6 +1579,7 @@ src/
     organizations/       # /v1/organizations, the GitHub organizations forge has an App for: routes, controller, types
     auth/                # /v1/auth (sign in, sign out): routes, controller, service, model, types
     tokens/              # /v1/users/me/tokens (personal tokens): routes, controller, service, model, types
+    oauth/               # /oauth and /v1/oauth (AI clients sign in, a person allows them): routes, controller, service, model, types
     mcp/                 # /mcp, the MCP server: routes, tools (mcp.server.ts), client of forge's own API, types
     users/               # /v1/users (me, list, invite, change access): routes, controller, service, model, types
     ai-credentials/      # /v1/users/me/ai-credentials and /v1/users/:id/ai-credentials (AI plans): routes, controller, service, model, types

@@ -3,10 +3,10 @@ import { UnauthorizedError, ForbiddenError } from '../helpers/errors';
 import { TokensService } from '../servers/tokens/tokens.service';
 import { TokenActor } from '../servers/tokens/tokens.types';
 import { AuthService } from '../servers/auth/auth.service';
+import { isPersonalToken, isSent } from '../helpers/utils';
 import { Actor } from '../servers/users/users.types';
 import { Middleware, Context, Next } from 'koa';
 import { readCookie } from '../helpers/cookies';
-import { isSent } from '../helpers/utils';
 import { env } from '../helpers/env';
 
 // NOTE: a member's role, used only on the agent routes, so an agent can create the artifacts it reports
@@ -19,7 +19,7 @@ const AGENT: Actor = {
 declare module 'koa' {
   interface DefaultState {
     user: Actor;
-    // NOTE: true when the request came with a personal token and not from the UI
+    // NOTE: true when the request came with a token, a person's or a connected app's, and not from the UI
     token?: boolean;
   }
 }
@@ -60,13 +60,15 @@ async function readTokenUser(
 ): Promise<Actor | undefined> {
   const header: string = ctx.get(Headers.AUTHORIZATION);
 
-  if (!header.startsWith(`${Tokens.SCHEME}${Tokens.PREFIX}`)) return undefined;
+  if (!header.startsWith(Tokens.SCHEME)) return undefined;
 
   const token: string = header.slice(Tokens.SCHEME.length);
   const found: TokenActor | undefined = await tokensService.getActor(token);
 
-  if (!found)
+  if (!found && isPersonalToken(token))
     throw new UnauthorizedError('This token expired or was revoked: create a new one in Settings');
+
+  if (!found) return undefined;
 
   const { actor, tokenId }: TokenActor = found;
 

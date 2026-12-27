@@ -8,6 +8,7 @@ import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
 import { numeric, check } from 'drizzle-orm/pg-core';
 import { Database } from '../../helpers/constants';
+import { AdapterPayload } from 'oidc-provider';
 import { sql } from 'drizzle-orm';
 
 // NOTE: no foreign keys on project_id and pipeline_id until those tables exist
@@ -277,6 +278,30 @@ export const apiTokens = pgTable(
     created: bigint('created', { mode: 'number' }).notNull(),
   },
   (table) => [index('api_tokens_user_id_idx').on(table.user_id)],
+);
+
+// NOTE: what oidc-provider keeps of a sign-in to /mcp; a Grant is a connected app, and hash the sha256 of a code or token
+export const oauthRecords = pgTable(
+  'oauth_records',
+  {
+    kind: text('kind').notNull(),
+    hash: text('hash').notNull(),
+    connection_id: uuid('connection_id'),
+    user_id: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    // NOTE: the app's own name for itself, on a connection only
+    name: text('name'),
+    data: jsonb('data').$type<AdapterPayload>().notNull(),
+    consumed: bigint('consumed', { mode: 'number' }),
+    last_used: bigint('last_used', { mode: 'number' }),
+    expires: bigint('expires', { mode: 'number' }).notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.kind, table.hash] }),
+    index('oauth_records_connection_id_kind_idx').on(table.connection_id, table.kind),
+    index('oauth_records_user_id_idx').on(table.user_id),
+    index('oauth_records_expires_idx').on(table.expires),
+  ],
 );
 
 // NOTE: secret is the token of a person's AI plan, encrypted; problem is why a run last could not use it

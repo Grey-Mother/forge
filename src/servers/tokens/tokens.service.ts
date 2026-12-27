@@ -7,8 +7,9 @@ import {
   Token,
 } from './tokens.types';
 import { ForbiddenError, ConflictError, NotFoundError, toLoggable } from '../../helpers/errors';
+import { isPersonalToken, toActor, can } from '../../helpers/utils';
 import { ROLES, Actor, Role } from '../users/users.types';
-import { toActor, can } from '../../helpers/utils';
+import { OauthModel } from '../oauth/oauth.model';
 import { Tokens } from '../../helpers/constants';
 import { ACCESS_ROLES } from './tokens.types';
 import { logger } from '../../helpers/logger';
@@ -17,7 +18,10 @@ import { env } from '../../helpers/env';
 import { Context } from 'koa';
 
 export class TokensService {
-  constructor(private readonly tokensModel: TokensModel) {}
+  constructor(
+    private readonly tokensModel: TokensModel,
+    private readonly oauthModel: OauthModel,
+  ) {}
 
   async create(ctx: Context, input: CreateTokenInput): Promise<CreatedToken> {
     const person: Actor = this.getPerson(ctx);
@@ -40,7 +44,12 @@ export class TokensService {
 
   async list(ctx: Context): Promise<TokenList> {
     const { id: userId }: Actor = this.getPerson(ctx);
-    const data: Token[] = await this.tokensModel.list(userId);
+    const lists: Token[][] = await Promise.all([
+      this.tokensModel.list(userId),
+      this.oauthModel.list(userId),
+    ]);
+
+    const data: Token[] = lists.flat().toSorted((a, b) => b.created.localeCompare(a.created));
     const list: TokenList = { data };
 
     return list;
@@ -49,16 +58,23 @@ export class TokensService {
   async revoke(ctx: Context): Promise<void> {
     const { id: userId }: Actor = this.getPerson(ctx);
     const tokenId: string = ctx.params.id;
-    const isRevoked: boolean = await this.tokensModel.delete(userId, tokenId);
+    const revoked: boolean[] = await Promise.all([
+      this.tokensModel.delete(userId, tokenId),
+      this.oauthModel.disconnect(userId, tokenId),
+    ]);
 
-    if (!isRevoked) throw new NotFoundError(`Token '${tokenId}' does not exist`);
+    if (!revoked.some(Boolean)) throw new NotFoundError(`Token '${tokenId}' does not exist`);
 
-    logger.info({ context: ctx.context, token_id: tokenId }, 'Revoked a personal token');
+    logger.info({ context: ctx.context, token_id: tokenId }, 'Revoked a token');
   }
 
   // NOTE: who a token acts as: its owner, with the lower of their role and what the token allows
   async getActor(token: string): Promise<TokenActor | undefined> {
-    const owner: TokenOwner | undefined = await this.tokensModel.getOwner(token);
+    const store: TokensModel | OauthModel = isPersonalToken(token)
+      ? this.tokensModel
+      : this.oauthModel;
+
+    const owner: TokenOwner | undefined = await store.getOwner(token);
 
     if (!owner) return undefined;
 
@@ -68,15 +84,15 @@ export class TokensService {
     const isCapped: boolean = ROLES.indexOf(actor.role) > ROLES.indexOf(most);
     const capped: Actor = isCapped ? { ...actor, role: most } : actor;
 
-    if (Date.now() - (last_used ?? 0) > Tokens.LAST_USED_MS) await this.touch(tokenId);
+    if (Date.now() - (last_used ?? 0) > Tokens.LAST_USED_MS) await this.touch(store, tokenId);
 
     return { actor: capped, tokenId };
   }
 
   // NOTE: only says when a token was used, so a write that fails must not fail the request
-  private async touch(tokenId: string): Promise<void> {
+  private async touch(store: TokensModel | OauthModel, tokenId: string): Promise<void> {
     try {
-      await this.tokensModel.touch(tokenId);
+      await store.touch(tokenId);
     } catch (err: unknown) {
       logger.warn(
         { err: toLoggable(err), token_id: tokenId },

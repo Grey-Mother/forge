@@ -1,4 +1,4 @@
-import { Common, Auth, Logs } from '../helpers/constants';
+import { Common, Oauth, Auth, Logs } from '../helpers/constants';
 import { isServerError } from '../helpers/utils';
 import { Middleware, Context, Next } from 'koa';
 import { logger } from '../helpers/logger';
@@ -27,11 +27,13 @@ function toLog(ctx: Context, start: Date): Record<string, unknown> {
   const { context, query, request, response, _matchedRoute, path }: Context = ctx;
   // NOTE: without the query string, which can hold a person's email; query has it, redacted
   const url: string = _matchedRoute || path;
-  const logQuery: boolean = !isCallback(_matchedRoute);
+  const isPrivate: boolean = isOauth(path);
+  const logQuery: boolean = !isCallback(_matchedRoute) && !isPrivate;
+  const { location, ...headers }: Context['response']['headers'] = response.headers;
   const elapsed: string = `${Date.now() - start.getTime()}ms`;
   const isUnlogged: boolean = Common.UNLOGGED_BODY_ROUTES.some((route) => route === _matchedRoute);
   // NOTE: a request refused before its route is known, such as a 401, may be one of those
-  const logBodies: boolean = Boolean(_matchedRoute) && !isUnlogged;
+  const logBodies: boolean = Boolean(_matchedRoute) && !isUnlogged && !isPrivate;
   const log: Record<string, unknown> = {
     context,
     request: {
@@ -43,7 +45,7 @@ function toLog(ctx: Context, start: Date): Record<string, unknown> {
     },
     response: {
       status_code: response.status,
-      headers: response.headers,
+      headers: { ...headers, ...(location && !isPrivate && { location }) },
       ...(logBodies && { body: response.body }),
     },
     timestamp: new Date().toISOString(),
@@ -51,6 +53,12 @@ function toLog(ctx: Context, start: Date): Record<string, unknown> {
   };
 
   return log;
+}
+
+function isOauth(path: string): boolean {
+  const isTheirs: boolean = path.startsWith(Oauth.UNLOGGED_PREFIX);
+
+  return isTheirs;
 }
 
 function isCallback(route?: string): boolean {
