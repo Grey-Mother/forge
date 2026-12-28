@@ -286,6 +286,16 @@ jobs:
             echo "::error::With pipeline.existingConfigMap the pods must mount that ConfigMap at /etc/forge/pipeline.yaml."
             exit 1
           fi
+      # Optional, so an upgrade of a release without the Secret still starts.
+      - name: Takes the LLM gateway's key from the agents' Secret, when there is one
+        run: |
+          helm template forge chart/forge -f chart/forge/ci/ci-values.yaml --show-only templates/deployment.yaml > deployment.yaml
+          got=$(yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "LLM_API_KEY")
+            | .valueFrom.secretKeyRef | .name + "/" + .key + "/" + (.optional | tostring)' deployment.yaml)
+          if [ "$got" != "litellm-agent-key/LLM_API_KEY/true" ]; then
+            echo "::error::LLM_API_KEY must come from the Secret litellm-agent-key and be optional, got: $got"
+            exit 1
+          fi
       - name: The migration Job gets only DATABASE_URL and LOG_LEVEL
         run: |
           helm template forge chart/forge -f chart/forge/ci/ci-values.yaml \
