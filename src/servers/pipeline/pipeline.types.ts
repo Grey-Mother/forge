@@ -124,12 +124,19 @@ export interface BlockAttributes {
   skills?: string[];
 }
 
+// NOTE: the channel forge posts merged tickets to: its name without the #, or its ID
+export interface PipelineSlack {
+  channel: string;
+}
+
 export interface PipelineStation {
   key: StationKey;
   max_rounds: number;
   work: PipelineAgent;
   checks?: PipelineCheck[];
   advisors?: PipelineCheck[];
+  // NOTE: of deploy only, and from SLACK_CHANNEL, not the file: the chart's file is the same for every install
+  slack?: PipelineSlack;
 }
 
 export interface PipelineGate {

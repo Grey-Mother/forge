@@ -1,6 +1,7 @@
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { PullRequestReviews, PullRequestReview } from '../../integrations/github/github.types';
+import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
 import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
@@ -11,10 +12,12 @@ import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
+import { toMergedMessage } from '../../integrations/slack/slack.message';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
 import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
+import { SlackMessage } from '../../integrations/slack/slack.types';
 import { GitHubApps } from '../../integrations/github/github.apps';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
@@ -24,6 +27,7 @@ import { BudgetService } from '../budget/budget.service';
 import { Pagination } from '../../middlewares/paginate';
 import { ownerOf, toLogin } from '../../helpers/utils';
 import { ForbiddenError } from '../../helpers/errors';
+import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
@@ -41,6 +45,7 @@ export class TicketsService {
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
   private sweepingGitHub?: Promise<void>;
+  private readonly posting: Set<Promise<void>> = new Set();
   private closing: boolean = false;
   // NOTE: why a state cannot take an input, as the 409 tells a person
   private readonly refusals: Record<Types.PipelineInput['type'], string> = {
@@ -64,6 +69,8 @@ export class TicketsService {
     private readonly pipeline: Pipeline,
     private readonly budgetService: BudgetService,
     private readonly aiCredentialsService: AiCredentialsService,
+    // NOTE: undefined while SLACK_CHANNEL is unset: a merged ticket is then done at once
+    private readonly slack?: SlackClient,
   ) {}
 
   // NOTE: who the agent is, from the ticket's pipeline alone, and what to do in this run, from its task wording and the ticket
@@ -867,7 +874,27 @@ export class TicketsService {
     return { state: { ...state, status: 'in_progress' }, actions: [{ type: 'merge' }] };
   }
 
-  // NOTE: a merged ticket is done at deploy; rollout tracking comes later
+  // NOTE: what the deploy station does today: a post to Slack, or nothing. The release, the rollout and its monitoring come later
+  private deploy(state: Types.PipelineState): Types.Transition {
+    const next: Types.Transition = state.postsToSlack ? this.postToSlack(state) : this.done(state);
+
+    return next;
+  }
+
+  // NOTE: not a request_run: no agent runs it, so it starts no pod and no budget holds it
+  private postToSlack(state: Types.PipelineState): Types.Transition {
+    return {
+      state: { ...state, status: 'in_progress', station: 'deploy' },
+      actions: [{ type: 'post_to_slack' }],
+    };
+  }
+
+  private isDeploy(station: Types.Station): station is 'deploy' {
+    const deploy: boolean = station === 'deploy';
+
+    return deploy;
+  }
+
   private done(state: Types.PipelineState): Types.Transition {
     return { state: { ...state, status: 'done', station: 'deploy' }, actions: [] };
   }
@@ -946,7 +973,15 @@ export class TicketsService {
     const isCurrentRun: boolean =
       this.isInProgress(state.status) && this.isAtStation(state, station);
 
-    if (!isCurrentRun || !this.isAgentStation(station)) return undefined;
+    if (!isCurrentRun) return undefined;
+
+    if (this.isDeploy(station)) {
+      const next: Types.Transition = this.onPosted(state, input);
+
+      return next;
+    }
+
+    if (!this.isAgentStation(station)) return undefined;
 
     if (!this.isSucceeded(input)) {
       const next: Types.Transition = this.onRunNotSucceeded(state, station, input);
@@ -974,6 +1009,15 @@ export class TicketsService {
         return unhandled;
       }
     }
+  }
+
+  // NOTE: posted again only when the sweep ended it, not when Slack refused it or may have it; the code is merged, so no failure holds the ticket
+  private onPosted(state: Types.PipelineState, input: Types.RunEndedInput): Types.Transition {
+    const isLeftOpen: boolean = input.status === 'incomplete';
+    const postsAgain: boolean = isLeftOpen && this.canRetry(state, input.failures);
+    const next: Types.Transition = postsAgain ? this.deploy(state) : this.done(state);
+
+    return next;
   }
 
   // NOTE: red checks go back to the build while rounds are left; then, or when they never finish, a person decides, on R0 too
@@ -1224,7 +1268,7 @@ export class TicketsService {
 
     if (!isMergeable) return undefined;
 
-    const next: Types.Transition = this.done(state);
+    const next: Types.Transition = this.deploy(state);
 
     return next;
   }
@@ -1302,6 +1346,7 @@ export class TicketsService {
       overCap: _overCap,
       canFixChecks: _canFixChecks,
       payers: _payers,
+      postsToSlack: _postsToSlack,
       ...moved
     }: Types.PipelineState = state;
 
@@ -1507,6 +1552,8 @@ export class TicketsService {
       pipeline: rules,
       maxAttempts: pipeline.defaults.max_attempts,
       overCap,
+      // NOTE: from the settings, not the ticket's copy, so fixing a wrong channel also helps a ticket already merged
+      postsToSlack: this.slack !== undefined,
       canFixChecks,
       ...(payers && { payers }),
     };
@@ -1566,6 +1613,11 @@ export class TicketsService {
 
         return run;
       }
+      case 'post_to_slack': {
+        const requested: Types.RequestedRun = await this.startPost(model, ticket);
+
+        return requested;
+      }
       case 'open_gate':
         await model.createGate(ticket.id, action.kind);
 
@@ -1595,6 +1647,26 @@ export class TicketsService {
     const { id, key, runs }: Types.PipelineTicket = ticket;
     const attempt: number = this.nextAttempt(runs, station);
     const run: Types.Run = await model.createRun(id, key, station, attempt, payer);
+    const requested: Types.RequestedRun = { ...run, station };
+
+    return requested;
+  }
+
+  // NOTE: forge's own run: running at once, so the sweep takes one cut short by a crash as timed out and posts again
+  private async startPost(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<Types.RequestedRun> {
+    const open: Types.Run | undefined = this.findOpenRun(ticket);
+    const merged: Types.RunReport = { status: 'failed', reason: Constants.RunReasons.MERGED };
+
+    // NOTE: a ticket merged by hand mid-run: the database takes one open run of a ticket
+    if (open) await this.saveRun(model, ticket, open, merged);
+
+    const station: Types.RunStation = 'deploy';
+    const attempt: number = this.nextAttempt(ticket.runs, station);
+    const created: Types.Run = await model.createRun(ticket.id, ticket.key, station, attempt);
+    const run: Types.Run = await this.saveRun(model, ticket, created, { status: 'running' });
     const requested: Types.RequestedRun = { ...run, station };
 
     return requested;
@@ -2451,7 +2523,7 @@ export class TicketsService {
 
   // NOTE: what a move calls out to, once its transaction has committed
   private async afterCommit(context: RequestContext, applied: Types.Applied): Promise<void> {
-    const { ticket, actions }: Types.Applied = applied;
+    const { ticket, actions, requested }: Types.Applied = applied;
 
     await this.publish(context, applied);
 
@@ -2459,6 +2531,113 @@ export class TicketsService {
 
     if (actions.some((action) => this.isClose(action)))
       await this.closePullRequests(context, ticket);
+
+    for (const run of requested) {
+      if (this.isDeploy(run.station)) this.startPosting(context, ticket, run);
+    }
+  }
+
+  // NOTE: not awaited, so whoever approved the merge does not wait for Slack; close() waits for it
+  private startPosting(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.RequestedRun,
+  ): void {
+    const posting: Promise<void> = this.post(context, ticket, run).finally(() => {
+      this.posting.delete(posting);
+    });
+
+    this.posting.add(posting);
+  }
+
+  // NOTE: a post Slack was down for, or forge could not save, leaves its run open: the sweep posts it again
+  private async post(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.RequestedRun,
+  ): Promise<void> {
+    const log: object = { ...this.logFields(context, ticket), run_id: run.id };
+
+    try {
+      const report: Types.RunReport | undefined = await this.sendToSlack(log, ticket, run);
+
+      if (!report) return;
+
+      const recorded: Types.Recorded = await this.savePost(context, ticket, run, report);
+
+      if (recorded.applied) await this.afterCommit(context, recorded.applied);
+    } catch (err) {
+      logger.error({ ...log, err: toLoggable(err) }, 'Failed to save how a post to Slack went');
+    }
+  }
+
+  // NOTE: tried again, as a message whose post is not saved is posted twice
+  private async savePost(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.RequestedRun,
+    report: Types.RunReport,
+    tries: number = Constants.Slack.SAVE_TRIES,
+  ): Promise<Types.Recorded> {
+    try {
+      const recorded: Types.Recorded = await this.ticketsModel.transaction(async (model) => {
+        const locked: Types.PipelineTicket = await this.lockTicket(model, ticket.id);
+        const current: Types.Run = this.findRun(locked, run.id) ?? run;
+        const result: Types.Recorded = await this.record(
+          model,
+          context,
+          locked,
+          current,
+          report,
+          [],
+        );
+
+        return result;
+      });
+
+      return recorded;
+    } catch (err) {
+      if (tries <= 1) throw err;
+
+      await sleep(Constants.Slack.SAVE_DELAY_MS);
+
+      const recorded: Types.Recorded = await this.savePost(context, ticket, run, report, tries - 1);
+
+      return recorded;
+    }
+  }
+
+  // NOTE: the message's channel and ts are kept, so a later step can update it or reply in its thread; undefined when Slack was down for the first post
+  private async sendToSlack(
+    log: object,
+    ticket: Types.Ticket,
+    { attempt }: Types.RequestedRun,
+  ): Promise<Types.RunReport | undefined> {
+    const cost_usd: number = Constants.Slack.COST_USD;
+
+    try {
+      if (!this.slack) throw new Error('SLACK_CHANNEL is not set');
+
+      const text: string = toMergedMessage(ticket, env.PUBLIC_URL);
+      const message: SlackMessage = await this.slack.post(text);
+      const posted: Types.RunReport = {
+        status: 'succeeded',
+        output: { result: { ...message } },
+        cost_usd,
+      };
+
+      return posted;
+    } catch (err) {
+      const reason: string = toSlackError(err);
+
+      logger.warn({ ...log, error: reason }, 'Failed to post to Slack');
+
+      if (attempt === 1 && isSlackDown(err)) return undefined;
+
+      const failed: Types.RunReport = { status: 'failed', reason, cost_usd };
+
+      return failed;
+    }
   }
 
   private isMerge(action: Types.PipelineAction): boolean {
@@ -2478,13 +2657,17 @@ export class TicketsService {
     { ticket, requested }: Types.Applied,
   ): Promise<void> {
     for (const run of requested) {
+      const station: Types.RunStation = run.station;
+
+      if (!this.isAgentStation(station)) continue;
+
       try {
         await this.publishStationRequested(context, {
           run_id: run.id,
           ticket_id: ticket.id,
           ticket_key: ticket.key,
-          station: run.station,
-          agent_type: Types.STATION_AGENT_TYPES[run.station],
+          station,
+          agent_type: Types.STATION_AGENT_TYPES[station],
           attempt: run.attempt,
           repositories: ticket.repositories,
           organization: ticket.organization,
@@ -3327,7 +3510,8 @@ export class TicketsService {
       return relocked;
     }
 
-    if (!ticket || this.isDone(ticket) || this.isCancelled(ticket)) return undefined;
+    // NOTE: at deploy everything is merged: the hook reports a merge forge made or the sweep already saw
+    if (!ticket || this.isClosed(ticket) || this.isDeploy(ticket.station)) return undefined;
 
     const held: Types.HeldPullRequest = { ticket, pull };
 
@@ -3727,6 +3911,10 @@ export class TicketsService {
 
       if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
+      // NOTE: forge's own post to Slack: a report from outside would end it early, or post it twice
+      if (this.isDeploy(run.station))
+        throw new ConflictError(`Run '${runId}' is forge's own; it takes no report`);
+
       const result: Types.Recorded = await this.record(
         model,
         context,
@@ -3760,6 +3948,7 @@ export class TicketsService {
       requested: await this.getRequestedCutoff(now),
       requestedOnPlan: now - env.RUN_REQUESTED_TIMEOUT,
       running: now - env.RUN_RUNNING_TIMEOUT,
+      posting: now - Constants.Slack.POST_OVERDUE_MS,
     };
 
     const overdue: Types.OverdueRun[] = await this.ticketsModel.listOverdueRuns(cutoffs);
@@ -3831,6 +4020,9 @@ export class TicketsService {
     clearInterval(this.sweepTimer);
 
     await Promise.all([this.sweeping, this.sweepingGitHub]);
+
+    // NOTE: a loop, as a post that fails starts its second one
+    while (this.posting.size) await Promise.all(this.posting);
 
     logger.info('Stopped the run timeout sweep');
   }
@@ -4386,8 +4578,9 @@ export class TicketsService {
       : cutoffs.requested;
 
     const isRequestedOverdue: boolean = this.isRequested(run) && this.isCreatedBefore(run, cutoff);
+    const runningCutoff: number = this.isDeploy(run.station) ? cutoffs.posting : cutoffs.running;
     const isRunningOverdue: boolean =
-      this.isRunning(run) && this.isRunModifiedBefore(run, cutoffs.running);
+      this.isRunning(run) && this.isRunModifiedBefore(run, runningCutoff);
     const isOverdue: boolean = isRequestedOverdue || isRunningOverdue;
 
     return isOverdue;

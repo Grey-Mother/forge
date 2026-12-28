@@ -11,6 +11,8 @@ import { load } from 'js-yaml';
 export class PipelineService {
   private pipeline?: Types.Pipeline;
 
+  constructor(private readonly slackChannel?: string) {}
+
   // NOTE: throws one error that names every problem of the file, so forge does not start on a bad one
   async load(path: string): Promise<Types.Pipeline> {
     const text: string = await this.read(path);
@@ -248,6 +250,12 @@ export class PipelineService {
     return problems;
   }
 
+  private isDeploy(key: Types.StationKey): boolean {
+    const deploy: boolean = key === 'deploy';
+
+    return deploy;
+  }
+
   private checkSkills(file: Types.PipelineFile, name: string, agent: Types.FileAgent): string[] {
     const { skills = [] }: Types.FileAgent = agent;
     const unknown: string[] = skills.filter((skill) => !Object.hasOwn(file.skills, skill));
@@ -313,6 +321,7 @@ export class PipelineService {
       ...(!isEmpty(advisors) && {
         advisors: advisors.map((name) => this.resolveCheck(file, name, off)),
       }),
+      ...(this.slackChannel && this.isDeploy(key) && { slack: { channel: this.slackChannel } }),
     };
 
     return station;

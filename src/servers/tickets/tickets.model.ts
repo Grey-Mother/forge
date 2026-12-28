@@ -576,7 +576,7 @@ export class TicketsModel {
   async createRun(
     ticketId: string,
     ticketKey: string,
-    station: Types.AgentStation,
+    station: Types.RunStation,
     attempt: number,
     payer?: Types.StationPayer,
   ): Promise<Types.Run> {
@@ -1024,11 +1024,14 @@ export class TicketsModel {
     requested,
     requestedOnPlan,
     running,
+    posting,
   }: Types.Cutoffs): Promise<Types.OverdueRun[]> {
     const isRequested: SQL = eq(runs.status, 'requested');
+    const isRunning: SQL = eq(runs.status, 'running');
     const conditions: (SQL | undefined)[] = [
       and(isRequested, eq(runs.paid_by, 'plan'), lt(runs.created, requestedOnPlan)),
-      and(eq(runs.status, 'running'), lt(runs.modified, running)),
+      and(isRunning, lt(runs.modified, running)),
+      and(isRunning, eq(runs.station, 'deploy'), lt(runs.modified, posting)),
     ];
 
     // NOTE: held requested runs are left out in SQL, so they never fill SWEEP_LIMIT

@@ -151,6 +151,17 @@ github:
   # https://api.github.com, or https://<host>/api/v3 for GitHub Enterprise.
   apiUrl: https://api.github.com
 
+# Tells a Slack channel about every ticket whose pull requests are merged, before the ticket is done.
+slack:
+  # The channel's name without the #, or its ID. Empty: Forge posts nothing.
+  channel: ''
+  # Secret, in the release's namespace, with the bot token (xoxb-...) of a Slack app that has the
+  # scope chat:write and is a member of the channel. Needed only with a channel; the pods do not
+  # start without it then.
+  tokenSecret:
+    name: forge-slack
+    key: bot-token
+
 # How people sign in: an OpenID Connect client of your identity provider, e.g. Google Workspace.
 auth:
   # Required. The address people open forge-ui at, without a path: https, or http://localhost:<port>

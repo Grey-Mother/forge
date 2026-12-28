@@ -117,6 +117,14 @@ const publicUrl = makeValidator<string>((input: string): string => {
   return origin;
 });
 
+// NOTE: the chart sends an empty one for none
+const slackChannel = makeValidator<string>((input: string): string => {
+  if (input && !Common.SLACK_CHANNEL.test(input))
+    throw new Error(`Expected a Slack channel's name without the #, or its ID, got "${input}"`);
+
+  return input;
+});
+
 // NOTE: what a ticket's key may start with; the API refuses any other key
 const keyPrefix = makeValidator<string>((input: string): string => {
   if (!Tickets.KEY_PREFIX.test(input))
@@ -242,6 +250,11 @@ const env = cleanEnv(process.env, {
   BUDGET_TICKET_CAP_USD: usd({ default: undefined }),
   // NOTE: optional: unset, nobody can save an AI plan token and LiteLLM pays for every run
   AI_CREDENTIALS_KEY: secretKey({ default: undefined }),
+  // NOTE: optional: unset or empty, a merged ticket is done with no post
+  SLACK_CHANNEL: slackChannel({ default: undefined }),
+  // NOTE: optional, but needed with SLACK_CHANNEL
+  SLACK_BOT_TOKEN: str({ default: undefined }),
+  SLACK_API_URL: secureUrl({ default: EnvDefaults.SLACK_API_URL }),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
   PUBLIC_URL: publicUrl(forSignIn(Common.EMPTY_STRING)),

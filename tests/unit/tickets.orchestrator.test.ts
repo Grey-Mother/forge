@@ -33,13 +33,14 @@ import {
 } from '../utils/builders';
 import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
-import { GATE_STATIONS, Artifacts, Headers } from '../../src/helpers/constants';
+import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import { buildGitHubApps, ORGANIZATION } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
@@ -48,6 +49,7 @@ import { RequestContext } from '../../src/middlewares/context';
 import { PullRequestChecks } from '../../src/integrations/github/github.types';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
+import { AxiosError } from 'axios';
 import { Context } from 'koa';
 import { vi } from 'vitest';
 
@@ -182,7 +184,7 @@ describe('TicketsOrchestrator', function () {
   }
 
   // NOTE: a TicketsService on the mocked model, with its publish, artifact and GitHub calls mocked
-  function wire(): TicketsService {
+  function wire(slack?: SlackClient): TicketsService {
     const ticketsModel: TicketsModel = model as unknown as TicketsModel;
     const wired: TicketsService = new TicketsService(
       ticketsModel,
@@ -192,6 +194,7 @@ describe('TicketsOrchestrator', function () {
       loaded,
       budget as unknown as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      slack,
     );
 
     wired.publishStationRequested = publishStationRequested;
@@ -1386,6 +1389,18 @@ describe('TicketsOrchestrator', function () {
       await expect(
         orchestrator.reportRun(requestFor(ticketId), { status: 'running' }),
       ).rejects.toEqual(new NotFoundError(`Ticket '${ticketId}' does not exist`));
+    });
+
+    it("should refuse a report on forge's own post to Slack", async function () {
+      const run: Run = buildRun({ station: 'deploy', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'deploy', runs: [run] });
+
+      reads(ticket);
+
+      await expect(
+        orchestrator.reportRun(requestFor(ticket.id, run.id), { status: 'failed' }),
+      ).rejects.toEqual(new ConflictError(`Run '${run.id}' is forge's own; it takes no report`));
+      expect(model.updateRun).not.toHaveBeenCalled();
     });
 
     it('should answer not found for a run the ticket does not have', async function () {
@@ -3160,6 +3175,181 @@ describe('TicketsOrchestrator', function () {
     });
   });
 
+  describe('When a ticket merged on GitHub is posted to Slack', function () {
+    const message = { channel: 'deploys', channel_id: 'C012345678', ts: '1700000000.000100' };
+    const delivery: MergedDelivery = {
+      delivery_id: randomUUID(),
+      repository: 'Grey-Mother/forge',
+      number: 87,
+      merged_by: 'octocat',
+    };
+    const post = vi.fn();
+    let ticket: PipelineTicket;
+    let open: Run;
+
+    // NOTE: the ticket as the database keeps it, so each lock reads what the last move saved
+    beforeEach(function () {
+      open = buildRun({ station: 'build', status: 'running' });
+      ticket = buildPipelineTicket({ station: 'build', runs: [open], risk: { level: 'R1' } });
+      orchestrator = wire({ post } as unknown as SlackClient);
+
+      const pull: PullRequestRow = buildPullRequest({ ticket_id: ticket.id });
+
+      model.saveDelivery.mockResolvedValue(true);
+      model.getPullRequest.mockResolvedValue(pull);
+      model.listPullRequests.mockResolvedValue([pull]);
+      model.getByIdForUpdate.mockImplementation(async () => ticket);
+      model.createRun.mockImplementation(async (_ticketId, _ticketKey, station, attempt) => {
+        const run: Run = buildRun({ station, attempt });
+
+        ticket = { ...ticket, runs: [...ticket.runs, run] };
+
+        return run;
+      });
+      model.updateRun.mockImplementation(async (id: string, { status }: RunReport) => {
+        const runs: Run[] = ticket.runs.map((run) => (run.id === id ? { ...run, status } : run));
+
+        ticket = { ...ticket, runs };
+
+        return runs.find((run) => run.id === id);
+      });
+      model.updateState.mockImplementation(async (id: string, state: TicketState) => {
+        ticket = { ...ticket, status: state.status, station: state.station };
+
+        return buildTicket({ id, ...state, runs: ticket.runs.map(toRecord) });
+      });
+    });
+
+    it('should end the open run, post once, keep the message on a deploy run and finish', async function () {
+      post.mockResolvedValue(message);
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+      await orchestrator.close();
+
+      expect(post).toHaveBeenCalledOnce();
+      expect(model.updateRun).toHaveBeenCalledWith(
+        open.id,
+        expect.objectContaining({
+          status: 'failed',
+          reason: 'the ticket was merged before this run ended',
+        }),
+        expect.any(Number),
+      );
+      expect(model.updateRun).toHaveBeenLastCalledWith(
+        ticket.runs[1].id,
+        expect.objectContaining({ status: 'succeeded', output: { result: message }, cost_usd: 0 }),
+        expect.any(Number),
+      );
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    // NOTE: the ticket as the sweep finds it, two minutes after its post was left open
+    async function sweepPost(): Promise<void> {
+      const run: Run = ticket.runs[ticket.runs.length - 1];
+      const modified: number = Date.now() - Slack.POST_OVERDUE_MS - 1;
+
+      ticket = { ...ticket, runs: [...ticket.runs.slice(0, -1), { ...run, modified }] };
+      model.listOverdueRuns.mockResolvedValueOnce([{ id: run.id, ticket_id: ticket.id }]);
+
+      await orchestrator.sweep();
+    }
+
+    it('should not try a refused post again, but finish with the reason on the run', async function () {
+      post.mockRejectedValue(new Error('Slack refused it: not_in_channel'));
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+      await orchestrator.close();
+
+      expect(post).toHaveBeenCalledOnce();
+      expect(model.updateRun).toHaveBeenLastCalledWith(
+        ticket.runs[1].id,
+        expect.objectContaining({
+          status: 'failed',
+          reason: 'Slack refused it: not_in_channel',
+          cost_usd: 0,
+        }),
+        expect.any(Number),
+      );
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it('should leave a post open while Slack is down, and post again from the sweep', async function () {
+      post.mockRejectedValueOnce(new AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'));
+      post.mockResolvedValue(message);
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+      await vi.waitFor(() => expect(logger.warn).toHaveBeenCalled());
+
+      expect(post).toHaveBeenCalledOnce();
+      expect(ticket).toMatchObject({ status: 'in_progress', station: 'deploy' });
+      expect(ticket.runs[1].status).toBe('running');
+
+      await sweepPost();
+      await orchestrator.close();
+
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(ticket.runs.map(({ status }) => status)).toEqual(['failed', 'failed', 'succeeded']);
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+    });
+
+    it('should finish with the reason when Slack is still down the second time', async function () {
+      post.mockRejectedValue(new AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'));
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+      await vi.waitFor(() => expect(logger.warn).toHaveBeenCalled());
+      await sweepPost();
+      await orchestrator.close();
+
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(model.updateRun).toHaveBeenLastCalledWith(
+        ticket.runs[2].id,
+        expect.objectContaining({ status: 'failed', reason: 'connect ECONNREFUSED' }),
+        expect.any(Number),
+      );
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+    });
+
+    it('should save a post again after the database drops, without posting again', async function () {
+      vi.useFakeTimers();
+
+      try {
+        post.mockImplementation(async () => {
+          model.getByIdForUpdate.mockRejectedValueOnce(new Error('connection lost'));
+
+          return message;
+        });
+
+        await orchestrator.mergedOnGitHub(context, delivery);
+        await vi.advanceTimersByTimeAsync(Slack.SAVE_DELAY_MS);
+        await orchestrator.close();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(post).toHaveBeenCalledOnce();
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+    });
+
+    it('should not wait for Slack, but finish the post before it closes', async function () {
+      const slack: PromiseWithResolvers<typeof message> = Promise.withResolvers();
+
+      post.mockReturnValue(slack.promise);
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+
+      expect(ticket).toMatchObject({ status: 'in_progress', station: 'deploy' });
+
+      const closing: Promise<void> = orchestrator.close();
+
+      slack.resolve(message);
+      await closing;
+
+      expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+    });
+  });
+
   describe('When GitHub reports a merged pull request', function () {
     const merged: MergedDelivery = {
       delivery_id: randomUUID(),
@@ -4193,6 +4383,7 @@ describe('TicketsOrchestrator', function () {
           requested: NOW - REQUESTED_TIMEOUT,
           requestedOnPlan: NOW - REQUESTED_TIMEOUT,
           running: NOW - RUNNING_TIMEOUT,
+          posting: NOW - Slack.POST_OVERDUE_MS,
         });
         expect(model.getByIdForUpdate).toHaveBeenCalledWith(ticket.id, true);
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
@@ -4242,6 +4433,7 @@ describe('TicketsOrchestrator', function () {
           requested: undefined,
           requestedOnPlan: NOW - REQUESTED_TIMEOUT,
           running: NOW - RUNNING_TIMEOUT,
+          posting: NOW - Slack.POST_OVERDUE_MS,
         });
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
           running.id,
@@ -4259,6 +4451,7 @@ describe('TicketsOrchestrator', function () {
           requested: NOW - REQUESTED_TIMEOUT,
           requestedOnPlan: NOW - REQUESTED_TIMEOUT,
           running: NOW - RUNNING_TIMEOUT,
+          posting: NOW - Slack.POST_OVERDUE_MS,
         });
         expect(model.updateRun.mock.calls.map(([id]) => id)).toEqual([requested.id, running.id]);
       });
@@ -4280,6 +4473,7 @@ describe('TicketsOrchestrator', function () {
           requested: undefined,
           requestedOnPlan: NOW - REQUESTED_TIMEOUT,
           running: NOW - RUNNING_TIMEOUT,
+          posting: NOW - Slack.POST_OVERDUE_MS,
         });
         expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
           running.id,

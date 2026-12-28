@@ -35,6 +35,7 @@ vi.mock('../../src/servers/budget/budget.service', () => ({
 vi.mock('../../src/integrations/github/github.apps', () => ({
   GitHubApps: { load: vi.fn(() => github) },
 }));
+vi.mock('../../src/integrations/slack/slack.client', () => ({ SlackClient: { load: vi.fn() } }));
 vi.mock('../../src/servers/tickets/tickets.service', () => ({
   TicketsService: vi.fn(function () {
     return orchestrator;

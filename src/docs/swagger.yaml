@@ -561,7 +561,9 @@ paths:
         requests it names that are still open, in the ticket's repositories and opened by the App
         (see `PATCH /v1/tickets/{id}`). A run that ends moves the ticket on; 409 when
         the ticket's state cannot take it. A run of a done ticket (someone merged while it was still
-        going) is recorded and answers 200, and the ticket stays done. A succeeded review run without a
+        going) is recorded and answers 200, and the ticket stays done. When forge has a Slack channel, the
+        merge ends that run as failed, and its later report does not change that. A run of deploy is
+        forge's own post to Slack, so a report on it is 409. A succeeded review run without a
         known verdict is recorded as failed with reason `invalid review output`,
         and a succeeded build run without pull requests it may take (see RunReport) with reason
         `invalid code output`; either
@@ -866,7 +868,8 @@ paths:
 
         A delivery is applied once: a redelivery answers 200 and changes nothing. A merged pull
         request of no run, or of a done or cancelled ticket, is ignored. Once every pull request of the
-        ticket's latest build run is merged, the ticket is done at deploy;
+        ticket's latest build run is merged, the ticket is done at deploy, after its
+        post to Slack when forge has a channel;
         an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever merged
         (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
         A ticket whose state cannot take the merge is logged and answers 200. Any error saves
@@ -1817,8 +1820,8 @@ components:
 
     RunConflict:
       description: >-
-        The ticket's state cannot take this report, or the report would leave the ticket with more
-        than 20 artifacts
+        The ticket's state cannot take this report, the run is forge's own post to Slack, or the
+        report would leave the ticket with more than 20 artifacts
       content:
         application/json:
           schema:
@@ -4199,6 +4202,19 @@ components:
           description: In the order the file lists them; left out when the station has none
           items:
             $ref: '#/components/schemas/PipelineCheck'
+        slack:
+          type: object
+          description: >-
+            Where forge posts a ticket once its pull requests are merged. On `deploy` only, and left
+            out when forge has no channel. A setting of forge (`SLACK_CHANNEL`), not of the file.
+          required:
+            - channel
+          properties:
+            channel:
+              type: string
+              description: The name of the channel without its hash sign, or its ID
+              example: deploys
+          additionalProperties: false
       additionalProperties: false
 
     PipelineBriefs:

@@ -147,11 +147,12 @@ umbrella chart's global one. Each may be a list or an already comma-separated st
 
 {{/*
 Kubernetes must not kill the pod before Forge's own shutdown is over: the delay, then the wait
-for open requests, plus 10 seconds to close its Postgres and Kafka clients.
+for open requests, plus 40 seconds to finish an open post to Slack (up to 28) and close its
+Postgres and Kafka clients.
 */}}
 {{- define "forge.terminationGracePeriodSeconds" -}}
 {{- $shutdownMs := add (int64 .Values.shutdown.delayMs) (int64 .Values.shutdown.timeoutMs) }}
-{{- add (div (add $shutdownMs 999) 1000) 10 }}
+{{- add (div (add $shutdownMs 999) 1000) 40 }}
 {{- end }}
 
 {{/*
@@ -221,6 +222,17 @@ not the code's defaults, are what runs.
 {{- else }}
 - { name: AI_CREDENTIALS_KEY, value: "" }
 {{- end }}
+- { name: SLACK_CHANNEL, value: {{ .Values.slack.channel | default "" | quote }} }
+{{- if .Values.slack.channel }}
+- name: SLACK_BOT_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "slack.tokenSecret.name is required with slack.channel: the Secret with the bot token" .Values.slack.tokenSecret.name }}
+      key: {{ required "slack.tokenSecret.key is required" .Values.slack.tokenSecret.key }}
+{{- else }}
+- { name: SLACK_BOT_TOKEN, value: "" }
+{{- end }}
+- { name: SLACK_API_URL, value: "https://slack.com/api" }
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
 {{- $auth := .Values.auth }}
 {{- /* A list, or an already comma-separated string. */}}

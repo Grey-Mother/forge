@@ -336,7 +336,9 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge, or a gate too when a PR has no checks |
 | Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                                     |
 | A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it                          |
-| Merged, in progress or waiting at build or review | Done, at station `deploy`                                                                     |
+| Merged, in progress or waiting at build or review | Post to [Slack](#slack) at station `deploy`, or done there when forge has no channel          |
+| Posted to Slack                                   | Done, at station `deploy`                                                                     |
+| The post failed                                   | Retry once; then done anyway, with the error on the run                                       |
 | Merge failed                                      | Open a `code_review` gate and wait, `R0` too                                                  |
 | `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task                          |
 | `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                                            |
@@ -405,7 +407,7 @@ stateDiagram-v2
     reviewGate --> build: changes requested, fix the PRs, comment goes in the task (GM-039)
     reviewGate --> cancelled: rejected, PRs closed (GM-025)
 
-    merging --> done: PRs merged, at deploy (GM-025)
+    merging --> done: PRs merged, at deploy, posted to Slack when set (GM-025)
     merging --> reviewGate: merge failed (GM-025)
     reviewGate --> done: merged on GitHub (GM-025)
     build --> done: merged on GitHub during a fix (GM-039)
@@ -451,7 +453,9 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   nothing; the last two are logged at `warn`. The exception is a build run a cancel ended that
   reports `succeeded` late: its output is stored once, and forge closes the App's open pull requests
   it names in the ticket's repositories (see Cancel). A run of a done ticket (merged while it was still
-  going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
+  going) is recorded and answers `200`; the ticket stays done. When forge has a Slack channel, the merge ends
+  that run as failed, and its later report does not change that. A run of `deploy` is forge's own post, so a
+  report on it is `409`. A run of another ticket is `404`.
   The shapes of `result.reviews` (each `repository`, a positive `number` and a `verdict` of `approve`,
   `request_changes` or `comment`), `result.pull_requests` (each `repository`, a positive `number` and an
   `https://` `url`), `result.risk` (`level` and `reason`) and `result.repositories` (one or more
@@ -519,7 +523,8 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
-they started, with reason `timeout`, and the normal retry follows. A timeout counts as `incomplete`
+they started, with reason `timeout`, and the normal retry follows. A post to [Slack](#slack) gets two
+minutes instead. A timeout counts as `incomplete`
 for the retry rules, so it never fails the ticket. This covers pods killed before they could report
 and `station.requested` events that never reached Kafka. It looks only at runs of the station an
 `in_progress` ticket is at. It locks each ticket with `SKIP LOCKED`, so a ticket a live report holds
@@ -686,6 +691,26 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   is the agent's follow-up. Forge itself reads the gates `plan_approval` and `code_review`, and
   `max_attempts`.
 
+## Slack
+
+With `SLACK_CHANNEL` and `SLACK_BOT_TOKEN` set, a ticket whose pull requests are all merged goes to the
+`deploy` station and forge posts it to that channel: its key and title, its risk and its pull requests. The
+ticket is done once the message is posted or has failed. Without a channel it is done at once. Releasing,
+rolling out and monitoring come later; forge does not deploy anything yet.
+
+- **Setup.** Create a Slack app with the bot scope `chat:write`, install it, invite it to the channel and
+  use its bot token. Forge does not start with a channel and no token.
+- **The run.** Each post is a run of `deploy` that forge itself makes: no agent, no pod, no cost, and no
+  budget holds it. Its `result` has `channel`, `channel_id`, `ts` and `permalink`; `channel_id` and `ts` are
+  what Slack needs to update the message later.
+- **A post that fails** does not hold the ticket: it is done without it, as its code is merged already. The
+  run's `error` says why, such as `Slack refused it: not_in_channel`, and forge does not post that ticket again.
+- **When Slack is down**, answers `429` or `503`, or cannot be reached, the run stays open and the sweep posts
+  again about two minutes later, up to the pipeline's `max_attempts` (2 as shipped). No answer within 10 seconds
+  is a failure instead, as Slack may have the message.
+- **Posted twice, rarely.** When forge is killed between Slack's answer and saving it, or cannot reach its
+  database for about 10 seconds then, the run stays open too, so the sweep posts again.
+
 ## Budget
 
 `GET /v1/budget` answers the spend of the current UTC calendar month against the limits in
@@ -800,7 +825,7 @@ and each build waits `CHECKS_TIMEOUT` for a person: add them before upgrading.
 forge reads their checks (see [Waiting for checks](#waiting-for-checks)), then squash-merges each of
 its pull requests that is not merged yet, after the commit. The PR title is the commit title. One
 already merged is only recorded. When
-every one is merged, the ticket is done at `deploy`. When one fails (branch protection, a required
+every one is merged, the ticket is done at `deploy`, after its post to [Slack](#slack) when forge has a channel. When one fails (branch protection, a required
 check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
 `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to cancel the ticket,
 or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one of its pull
@@ -830,7 +855,8 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 
 **Merged by hand.** Every `RUN_SWEEP_INTERVAL` ms forge asks GitHub about each unmerged pull request
 of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and
-no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`,
+no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`, after
+its post to [Slack](#slack) when forge has a channel,
 and an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever
 merged.
 
@@ -889,7 +915,8 @@ after that gate opened.
 - `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id. Each delivery is applied once,
   in the same transaction as the move: a redelivery answers `200` and changes nothing.
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
-  ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` or
+  ticket's latest build run is merged, the ticket is done at `deploy`, after its post to [Slack](#slack) when
+  forge has a channel, and an open `code_review` or
   `budget` gate closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
   no run opened, and one of a done or cancelled ticket answer `200` and change nothing. One a fix run
   replaced is only recorded as merged.
@@ -1062,6 +1089,8 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `github.organizations`                              | `[]`                             | Several organizations: each one's App is the Secret `<appSecret>-<login>`.  |
 | `github.defaultOrganization`                        | none; required with several      | `GITHUB_ORG` when `github.organizations` is set. See the upgrade note.      |
 | `github.apiUrl`                                     | `https://api.github.com`         | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
+| `slack.channel`                                     | `''`                             | `SLACK_CHANNEL`: empty posts nothing.                                       |
+| `slack.tokenSecret.name`, `slack.tokenSecret.key`   | `forge-slack`, `bot-token`       | The Secret and key that hold `SLACK_BOT_TOKEN`; read only with a channel.   |
 | `auth.publicUrl`, `auth.clientId`                   | none, required                   | `PUBLIC_URL` and `OIDC_CLIENT_ID`.                                          |
 | `auth.adminEmails`                                  | none, required                   | `ADMIN_EMAILS`: a list, or one comma-separated string.                      |
 | `auth.clientSecret.name`, `auth.clientSecret.key`   | `forge-auth`, `client-secret`    | The Secret and key that hold `OIDC_CLIENT_SECRET`.                          |
@@ -1245,6 +1274,9 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `BUDGET_MONTHLY_USD`            | optional | unset                         | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                                                                            |
 | `BUDGET_TICKET_CAP_USD`         | optional | unset                         | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget)                                                     |
 | `AI_CREDENTIALS_KEY`            | optional | unset                         | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of people's AI plans. Unset: AI plans are off, LiteLLM pays for every run. See [AI plans](#ai-plans)                                                                            |
+| `SLACK_CHANNEL`                 | optional | unset                         | a channel's name without the `#`, or its ID                    | Where forge posts merged tickets. Unset or empty: nowhere. See [Slack](#slack).                                                                                                                     |
+| `SLACK_BOT_TOKEN`               | optional | unset                         | any string                                                     | The bot token of the Slack app forge posts as. Required with `SLACK_CHANNEL`.                                                                                                                       |
+| `SLACK_API_URL`                 | optional | `https://slack.com/api`       | an https URL; http when `CLUSTER` is `local`                   | Slack's API; a fake one in tests.                                                                                                                                                                   |
 | `OIDC_ISSUER_URL`               | optional | `https://accounts.google.com` | an https URL; http when `CLUSTER` is `local`                   | The sign-in provider, any with OpenID Connect discovery.                                                                                                                                            |
 | `AUTH_DISABLED`                 | optional | `false`                       | `true` (only when `CLUSTER` is `local`) or `false`             | `true`: no sign-in, every request acts as an admin. The four sign-in settings above are then not needed.                                                                                            |
 
@@ -1579,6 +1611,7 @@ src/
     kafka/               # Kafka producer
     oidc/                # OpenID Connect client for sign-in
     oauth/               # Forge as the sign-in server of AI clients (oidc-provider)
+    slack/               # Slack client and the message of a merged ticket
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), challenge (tells an AI client where to sign in), allow (role checks), ticket-by-id, paginate
   servers/
     health/              # /health
