@@ -477,6 +477,14 @@ export const Budgets = {
   NO_REMAINING_USD: 0,
 };
 
+// NOTE: what GET /v1/stats counts: whole UTC days, today included
+export const StatsRange = {
+  DAYS: 14,
+  DAY_MS: 86_400_000,
+  // NOTE: a day is named by the first characters of an ISO date, YYYY-MM-DD
+  DAY_NAME_LENGTH: 10,
+};
+
 // NOTE: a ticket whose risk has not been assessed yet takes the most careful path of its pipeline
 export const UNSET_RISK: RiskLevel = 'R3';
 

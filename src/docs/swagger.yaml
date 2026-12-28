@@ -273,7 +273,7 @@ paths:
 
     patch:
       operationId: updateTicket
-      summary: Edit, start or cancel a ticket
+      summary: Edit, start, try again or cancel a ticket
       description: |
         Changes the fields sent and leaves the rest, in one transaction under the ticket's lock.
         A `risk` whose tickets open no gate needs an approver, and so does a change to its
@@ -290,7 +290,12 @@ paths:
           station, by the pipeline or by this request, lands at the top of its new column, unless
           this request also sends `rank`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
-          with one requested run, as after `POST /v1/tickets`.
+          with one requested run, as after `POST /v1/tickets`. On a stopped ticket (failed, or
+          waiting with no open `gate`) it tries again: one new run of the station it stopped at.
+          If that run fails too, the ticket stops again. One whose review did not approve gets no
+          new run: a `code_review` gate opens, where a person asks for a fix or approves. Over the
+          ticket's cap, a `budget` gate opens instead of the run. A ticket at an open gate is 409:
+          decide the gate.
         - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
           as rejected, decided by the signed-in person; the open run ends as failed with reason `cancelled`,
           so a late report from its pod changes nothing; after the commit forge closes the
@@ -304,8 +309,8 @@ paths:
           on a cancelled ticket: `Ticket '<id>' has a merged pull request; it cannot be cancelled`.
 
         A done or cancelled ticket takes only `rank`; any other field is 409. A status change the
-        ticket's state cannot take (in_progress off the backlog, any change on a done or cancelled
-        ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
+        ticket's state cannot take (in_progress on a ticket that is neither in the backlog nor
+        stopped, any change on a done or cancelled ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
         fields, such as `station`, any other `status` and an empty body are 400. Decide a gate with
         `PATCH /v1/gates/{id}`. 503 when the ticket stays locked or the database is too slow; the
         request can be sent again.
@@ -736,6 +741,33 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/stats:
+    get:
+      operationId: getStats
+      summary: Get the last days in numbers
+      description: >-
+        The last 14 UTC days, today included. `spend` has every day, the oldest first, with the cost
+        of the runs that finished on it, the runs of deleted tickets included. `stations` has how
+        long a ticket that shipped in these days took on average at each station: `agent_ms` while
+        its agents worked, all its runs there added up but those that timed out, and `person_ms` while its plan approval or
+        code review waited for a decision. Budget gates are not counted.
+      tags:
+        - Stats
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Stats'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /v1/gates/{id}:
     get:
       operationId: getGateById
@@ -874,7 +906,8 @@ paths:
       summary: List artifacts
       description: |
         Artifacts that match every filter sent, sorted and paged. Each filter takes one value. An
-        artifact is listed without its `content`, which can be large; `GET /v1/artifacts/{id}` has it.
+        artifact is listed with the `tickets` that have it, and without its `content`, which can be
+        large; `GET /v1/artifacts/{id}` has that.
 
         The signed-in person does not filter the list; use the `user_id` query parameter for that.
         `metadata.total` is the number of matching artifacts over all pages.
@@ -2209,6 +2242,12 @@ components:
                 name: grey-mother-labs
                 default: false
 
+    Stats:
+      description: The last 14 days in numbers
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Stats'
     Budget:
       description: The month's spend and the limits that are set
       content:
@@ -2458,7 +2497,7 @@ components:
         status:
           type: string
           enum: [in_progress, cancelled]
-          description: in_progress starts a backlog ticket; cancelled cancels the ticket
+          description: in_progress starts a backlog ticket or tries a stopped one again; cancelled cancels the ticket
           example: cancelled
       additionalProperties: false
 
@@ -3004,7 +3043,7 @@ components:
 
     ArtifactSummary:
       type: object
-      description: An artifact without its content, which can be large, as the list and a ticket show it
+      description: An artifact without its content, which can be large, as a ticket shows it
       required:
         - id
         - type
@@ -3038,6 +3077,48 @@ components:
           example: '2026-12-08T10:15:00.000Z'
       additionalProperties: false
 
+    ListedArtifact:
+      type: object
+      description: An artifact without its content, which can be large, with the tickets that have it, as the list shows it
+      required:
+        - id
+        - type
+        - name
+        - user_id
+        - created
+        - modified
+        - tickets
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 9c2f4b1e-7a3d-4c58-b6e0-1f5a8d3c2b47
+        type:
+          $ref: '#/components/schemas/ArtifactType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Plan for the checkout flag removal
+        user_id:
+          type: string
+          description: The user who created the artifact
+          example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-08T10:15:00.000Z'
+        tickets:
+          type: array
+          description: The tickets that have the artifact, in the order it was attached to them
+          items:
+            $ref: '#/components/schemas/ArtifactTicket'
+      additionalProperties: false
+
     ArtifactList:
       type: object
       required:
@@ -3049,7 +3130,7 @@ components:
         data:
           type: array
           items:
-            $ref: '#/components/schemas/ArtifactSummary'
+            $ref: '#/components/schemas/ListedArtifact'
       additionalProperties: false
 
     Role:
@@ -3434,6 +3515,7 @@ components:
         - station
         - status
         - attempt
+        - created
       properties:
         id:
           type: string
@@ -3457,6 +3539,21 @@ components:
           $ref: '#/components/schemas/Payer'
         fallback_reason:
           $ref: '#/components/schemas/FallbackReason'
+        created:
+          type: string
+          format: date-time
+          description: When forge asked for the run
+          example: '2026-12-08T10:15:00.000Z'
+        started:
+          type: string
+          format: date-time
+          description: When its agent reported it was running; left out until then
+          example: '2026-12-08T10:15:20.000Z'
+        finished:
+          type: string
+          format: date-time
+          description: When it ended; left out until then
+          example: '2026-12-08T10:29:00.000Z'
       additionalProperties: false
 
     Run:
@@ -4324,6 +4421,62 @@ components:
             full_name:
               type: string
               example: Grey-Mother/forge
+
+    Stats:
+      type: object
+      additionalProperties: false
+      required:
+        - spend
+        - shipped
+        - stations
+      properties:
+        spend:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - day
+              - cost_usd
+            properties:
+              day:
+                type: string
+                format: date
+                description: A UTC day, YYYY-MM-DD
+                example: '2026-12-27'
+              cost_usd:
+                type: number
+                minimum: 0
+                description: The cost in US dollars of the runs that finished on the day
+                example: 4.1
+        shipped:
+          type: integer
+          minimum: 0
+          description: How many tickets the averages are over
+          example: 7
+        stations:
+          type: array
+          description: Plan, Build and Review; all 0 while nothing shipped
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - station
+              - agent_ms
+              - person_ms
+            properties:
+              station:
+                $ref: '#/components/schemas/Station'
+              agent_ms:
+                type: integer
+                minimum: 0
+                description: Milliseconds its agents worked there, on average
+                example: 720000
+              person_ms:
+                type: integer
+                minimum: 0
+                description: Milliseconds it waited there for a person's decision, on average
+                example: 7800000
 
     Budget:
       type: object

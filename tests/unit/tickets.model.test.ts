@@ -102,7 +102,7 @@ describe('When the model maps a run to its summary', function () {
     { name: 'a cost of 0', cost_usd: 0, expected: { cost_usd: 0 } },
     { name: 'no cost', cost_usd: null, expected: {} },
   ])('should map a run with $name', function ({ cost_usd, expected }) {
-    const { id, station, status, attempt }: RunColumns = row;
+    const { id, station, status, attempt, created }: RunColumns = row;
     const record: RunSummary = toRecord({ ...row, cost_usd });
 
     expect(record).toStrictEqual({
@@ -110,7 +110,19 @@ describe('When the model maps a run to its summary', function () {
       station,
       status,
       attempt,
+      created: new Date(created).toISOString(),
       ...expected,
+    });
+  });
+
+  it('should tell when the run started and finished', function () {
+    const { created }: RunColumns = row;
+    const record: RunSummary = toRecord({ ...row, started: created + 1, finished: created + 2 });
+
+    expect(record).toMatchObject({
+      created: new Date(created).toISOString(),
+      started: new Date(created + 1).toISOString(),
+      finished: new Date(created + 2).toISOString(),
     });
   });
 });

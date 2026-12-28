@@ -126,6 +126,43 @@ describe('When moving a ticket through the pipeline', function () {
     });
   });
 
+  describe('When a stopped ticket is tried again', function () {
+    it.each<Row>([
+      {
+        name: 'a failed plan gets another plan run',
+        state: at('plan', 'R1', 'failed'),
+        input: { type: 'retried', refused: false },
+        expected: requested(at('plan', 'R1', 'failed'), 'plan'),
+      },
+      ...(['plan', 'build', 'review'] as const).map((station) => ({
+        name: `a ticket waiting at ${station} gets another ${station} run`,
+        state: at(station, 'R2', 'waiting'),
+        input: { type: 'retried', refused: false } as const,
+        expected: requested(at(station, 'R2', 'waiting'), station),
+      })),
+      ...(['R0', 'R2'] as const).map((risk) => ({
+        name: `code its review refused goes to a person at ${risk}, not to another review`,
+        state: at('review', risk, 'waiting'),
+        input: { type: 'retried', refused: true } as const,
+        expected: waiting(at('review', risk, 'waiting'), 'code_review'),
+      })),
+      {
+        name: 'over its cap, it waits at a budget gate instead',
+        state: { ...at('build', 'R1', 'waiting'), overCap: true },
+        input: { type: 'retried', refused: false },
+        expected: waiting({ ...at('build', 'R1', 'waiting'), overCap: true }, 'budget'),
+      },
+      ...(['ready', 'in_progress', 'done', 'cancelled'] as const).map((status) => ({
+        name: `a ticket that is ${status} is refused`,
+        state: at('build', 'R1', status),
+        input: { type: 'retried', refused: false } as const,
+        expected: undefined,
+      })),
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
   describe('When a plan run ends', function () {
     const plan = (risk?: RiskLevel): PipelineState => at('plan', risk);
 

@@ -47,6 +47,7 @@ describe('ticketSchema', function () {
           station: 'build',
           status: 'succeeded',
           attempt: 1,
+          created: now,
         },
       ],
       artifacts: [

@@ -481,7 +481,15 @@ export function startedOf(ticket: Types.Ticket, station: Types.AgentStation): Ty
     ...ticket,
     status: 'in_progress',
     station,
-    runs: [{ id: expect.any(String), station, status: 'requested', attempt: 1 }],
+    runs: [
+      {
+        id: expect.any(String),
+        station,
+        status: 'requested',
+        attempt: 1,
+        created: expect.any(String),
+      },
+    ],
     rank: expect.any(Number),
     modified: expect.any(String),
   };
@@ -499,7 +507,7 @@ function isOpenRun({ status }: Types.RunSummary): boolean {
 export function cancelledOf(before: Types.Ticket): Types.Ticket {
   const { gate: _gate, ...rest }: Types.Ticket = before;
   const runs: Types.RunSummary[] = before.runs.map((run): Types.RunSummary =>
-    isOpenRun(run) ? { ...run, status: 'failed' } : run,
+    isOpenRun(run) ? { ...run, status: 'failed', finished: expect.any(String) } : run,
   );
 
   const cancelled: Types.Ticket = {

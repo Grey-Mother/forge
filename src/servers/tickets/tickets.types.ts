@@ -80,6 +80,9 @@ export const runSummarySchema = z
     // NOTE: left out of a run requested while AI plans were off
     paid_by: z.enum(PAYERS).optional(),
     fallback_reason: z.enum(FALLBACK_REASONS).optional(),
+    created: z.iso.datetime(),
+    started: z.iso.datetime().optional(),
+    finished: z.iso.datetime().optional(),
   })
   .strict();
 
@@ -513,7 +516,7 @@ export interface RunUsageRecord {
 }
 
 // NOTE: a run starts at created, and modified is when its status last moved
-export interface Run extends RunSummary {
+export interface Run extends Omit<RunSummary, 'created' | 'started' | 'finished'> {
   job_name?: string;
   usage?: RunUsageRecord;
   started?: number;
@@ -593,8 +596,14 @@ export interface GateDecidedInput {
   decision: GateDecision;
 }
 
-// NOTE: the inputs a person causes: a ticket created or started, and a ticket cancelled
-export type PersonInput = { type: 'created' } | { type: 'cancelled' };
+// NOTE: the inputs a person causes: a ticket created or started, a stopped one tried again, and one cancelled
+export type PersonInput = { type: 'created' } | RetriedInput | { type: 'cancelled' };
+
+// NOTE: refused: it stopped as its review did not approve, not as a run went wrong
+export interface RetriedInput {
+  type: 'retried';
+  refused: boolean;
+}
 
 export type PipelineInput =
   | PersonInput

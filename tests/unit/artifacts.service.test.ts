@@ -2,6 +2,7 @@ import {
   CreateArtifactInput,
   UpdateArtifactInput,
   ArtifactFilters,
+  ListedArtifact,
   ArtifactList,
   Artifact,
 } from '../../src/servers/artifacts/artifacts.types';
@@ -114,7 +115,7 @@ describe('When listing artifacts', function () {
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let pagination: Pagination;
   let filters: ArtifactFilters;
-  let data: Artifact[];
+  let data: ListedArtifact[];
   let total: number;
   let ctx: Context;
 
@@ -124,7 +125,7 @@ describe('When listing artifacts', function () {
     pagination = { page: 3, limit: 2, offset: 4, sort: 'asc', sortBy: 'modified' };
     filters = { type: 'plan', user_id: randomUUID() };
     ctx = { state: { pagination } } as Context;
-    data = [{ id: randomUUID() } as Artifact];
+    data = [{ id: randomUUID() } as ListedArtifact];
     total = 7;
 
     list.mockResolvedValue({ data, total });

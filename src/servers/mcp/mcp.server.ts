@@ -274,7 +274,7 @@ function registerArtifacts(server: McpServer, forge: ForgeClient): void {
     'list_artifacts',
     {
       description:
-        "List artifacts of every ticket, without their content: plans, designs, data and links. A ticket's own are in get_ticket.",
+        "List artifacts of every ticket, without their content: plans, designs, data and links, each with the tickets that have it. A ticket's own are in get_ticket.",
       inputSchema: Inputs.listArtifactsInput,
       annotations: READS,
     },
@@ -390,7 +390,7 @@ function registerStart(server: McpServer, forge: ForgeClient): void {
     'start_ticket',
     {
       description:
-        'Start a backlog ticket: agents begin to plan it at once, which costs money. A ticket at risk R0 has no gates: it is also merged with nobody asked. Only when the user asked to start it.',
+        'Start a backlog ticket, or try a stopped one again (failed, or waiting with no open gate): agents begin at once, which costs money, unless a gate opens for a person to decide first. A ticket at risk R0 has no gates: it is also merged with nobody asked. Only when the user asked to start it.',
       inputSchema: Inputs.ticketInput,
       annotations: WRITES,
       _meta: Mcp.ASK_PERSON,

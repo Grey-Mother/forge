@@ -91,6 +91,7 @@ describe('When booting the server', function () {
       expect.anything(),
       expect.anything(),
       expect.anything(),
+      expect.anything(),
       github,
       undefined,
     );

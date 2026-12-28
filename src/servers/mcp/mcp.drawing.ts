@@ -361,9 +361,10 @@ function toNext({ status, gate, station }: Ticket): string {
     case 'waiting':
       return gate
         ? toDecide(gate.kind)
-        : `Next: stuck at ${station} with no gate to decide; the last run says why`;
-    case 'done':
+        : `Next: stuck at ${station} with no gate to decide; the last run says why. Start it to try again`;
     case 'failed':
+      return 'Next: it failed; the last run says why. Start it to try again';
+    case 'done':
     case 'cancelled':
     case 'rolled_back':
     default:

@@ -5,6 +5,8 @@ import { AuthService } from '../../src/servers/auth/auth.service';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { BudgetModel } from '../../src/servers/budget/budget.model';
+import { StatsService } from '../../src/servers/stats/stats.service';
+import { StatsModel } from '../../src/servers/stats/stats.model';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -95,6 +97,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     artifactsModel,
     pipelineService,
     budgetService,
+    new StatsService(new StatsModel(db)),
     usersModel,
     authService,
     new TokensService(new TokensModel(db), oauthModel),

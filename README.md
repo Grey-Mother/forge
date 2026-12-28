@@ -24,7 +24,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its runs, gates and artifacts; `404` when it does not exist
-- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket (`status: in_progress`) or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
+- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
 - `DELETE /v1/tickets/:id`: Delete a ticket with its gates and its links to artifacts, keeping its runs' cost records; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
@@ -38,9 +38,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate
+- `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
 - `POST /v1/hooks/github`: The webhook of every GitHub App forge has, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
-- `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged, without their content; `200` with `{ metadata, data }`
+- `GET /v1/artifacts/`: List artifacts, filtered, sorted and paged, with the `tickets` that have them and without their content; `200` with `{ metadata, data }`
 - `GET /v1/artifacts/:id`: Retrieve an artifact by ID, with its content and the `tickets` that have it (`id`, `key`, `title`, `station` and `status`); `404` when it does not exist
 - `PATCH /v1/artifacts/:id`: Change an artifact's `name` and `content`; `200` with the artifact, `404` when it does not exist
 - `DELETE /v1/artifacts/:id`: Delete an artifact; `204`, `404` when it does not exist, or `409` while a ticket has it
@@ -206,7 +207,7 @@ its version is pinned, as the part that reads client documents is still experime
 | `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
 | `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several                        |
 | `update_ticket`                              | Changes fields, never the status                                                                                                         |
-| `start_ticket`                               | Starts a backlog ticket                                                                                                                  |
+| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again                                                                                    |
 | `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                          |
 | `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate). Needs an `approve` token, and Claude Code asks the person on every call. |
 
@@ -325,6 +326,8 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | When                                              | Then                                                                                          |
 | ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Created, or a backlog ticket started              | Request plan                                                                                  |
+| A stopped ticket tried again                      | Request a run of its station                                                                  |
+| Tried again after a review that did not approve   | Open a `code_review` gate and wait, `R0` too                                                  |
 | Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build                      |
 | Build succeeded                                   | Wait for the [checks](#waiting-for-checks) of its pull requests                               |
 | Checks passed, or there are none                  | Request review                                                                                |
@@ -393,6 +396,11 @@ stateDiagram-v2
     review --> review: first miss, retry
     review --> person: second miss
 
+    person --> plan: tried again at plan
+    person --> build: tried again at build
+    person --> review: tried again at review
+    person --> reviewGate: tried again, the review did not approve
+
     reviewGate --> merging: approved (GM-025)
     reviewGate --> build: changes requested, fix the PRs, comment goes in the task (GM-039)
     reviewGate --> cancelled: rejected, PRs closed (GM-025)
@@ -403,7 +411,7 @@ stateDiagram-v2
     build --> done: merged on GitHub during a fix (GM-039)
 
     done --> [*]
-    failed --> [*]
+    failed --> plan: tried again
     cancelled --> [*]
 ```
 
@@ -947,8 +955,8 @@ types in `src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
   `artifacts`, the attach answers and a run's `result.artifacts` do not, as content can be large;
   a run's instructions do not either: their `context.ticket.artifacts` lists them, and the
   build task carries the latest plan's content.
-- **Tickets:** only `GET /v1/artifacts/:id` answers `tickets`, the tickets that have the artifact, in
-  the order it was attached to them; `[]` when none has it.
+- **Tickets:** the list and `GET /v1/artifacts/:id` answer `tickets`, the tickets that have the
+  artifact, in the order it was attached to them; `[]` when none has it.
 - **Created by:** `user_id` is the email of the person who created the artifact, or `*` for an agent's.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.
@@ -1585,6 +1593,7 @@ src/
     ai-credentials/      # /v1/users/me/ai-credentials and /v1/users/:id/ai-credentials (AI plans): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
     budget/              # /v1/budget, the month's spend against its limits, and the sweep's hold rule: routes, controller, service, model, types
+    stats/               # /v1/stats, the last 14 days in numbers: routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)
 chart/forge/             # Helm chart, with pipeline.yaml: the pipeline it deploys
