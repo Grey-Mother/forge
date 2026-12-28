@@ -4461,8 +4461,11 @@ export class TicketsService {
     return times;
   }
 
-  // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended
+  // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended. None after
+  // one the plan could not pay for: LiteLLM always gets its turn, also on a ticket retried after it stopped
   private countFailures(runs: Types.Run[], ended: Types.Run): number {
+    if (this.isUnpaid(ended)) return 0;
+
     const history: Types.Run[] = runs
       .filter((run) => run.station === ended.station && !this.isUnpaid(run))
       .toSorted((a, b) => b.attempt - a.attempt);

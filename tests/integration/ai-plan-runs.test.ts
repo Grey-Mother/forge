@@ -604,6 +604,30 @@ describe('Runs on an AI plan', function () {
       expect(last).toBe('failed');
     });
 
+    it('should retry on LiteLLM a retried ticket whose plan cannot pay, whatever failed before', async function () {
+      await report(run, { status: 'failed', error: 'clone failed' });
+      await report(latestOf(ticket), { status: 'failed', error: 'clone failed' });
+
+      const { status: stopped }: Ticket = await readTicket();
+
+      await updateTicket(ticket, { status: 'in_progress' }, person);
+      await report(latestOf(ticket), { status: 'failed', fallback_reason: 'limit' });
+
+      const { status, runs }: Ticket = await readTicket();
+
+      await report(latestOf(ticket), { status: 'failed', error: 'clone failed' });
+
+      const { status: last }: Ticket = await readTicket();
+
+      expect(stopped).toBe('failed');
+      expect(status).toBe('in_progress');
+      expect(runs[3]).toEqual(
+        requestedRun({ attempt: 4, paid_by: 'gateway', fallback_reason: 'limit' }),
+      );
+
+      expect(last).toBe('failed');
+    });
+
     it('should not count a run whose token was removed as an attempt', async function () {
       const url: string = 'v1/users/me/ai-credentials/claude';
 
