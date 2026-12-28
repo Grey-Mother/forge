@@ -47,6 +47,9 @@ describe('When loading the environment', function () {
     SLACK_CHANNEL: undefined,
     SLACK_BOT_TOKEN: undefined,
     SLACK_API_URL: undefined,
+    LLM_BASE_URL: undefined,
+    LLM_API_KEY: undefined,
+    LLM_TIMEOUT: undefined,
     BUDGET_MONTHLY_USD: undefined,
     BUDGET_TICKET_CAP_USD: undefined,
     AI_CREDENTIALS_KEY: undefined,
@@ -118,6 +121,9 @@ describe('When loading the environment', function () {
     SLACK_CHANNEL: undefined,
     SLACK_BOT_TOKEN: undefined,
     SLACK_API_URL: 'https://slack.com/api',
+    LLM_BASE_URL: 'http://litellm.litellm.svc:4000/v1',
+    LLM_API_KEY: undefined,
+    LLM_TIMEOUT: 10_000,
     ADMIN_EMAILS: ['maya@example.com'],
     OIDC_ISSUER_URL: 'https://accounts.google.com',
     AUTH_DISABLED: false,
@@ -302,6 +308,20 @@ describe('When loading the environment', function () {
     });
   });
 
+  it('should load outside local with an LLM gateway over plain http, and an empty key as unset', async function () {
+    const overrides: Record<string, string> = {
+      LLM_BASE_URL: 'http://gateway.example.svc:4000/v1',
+      LLM_API_KEY: '',
+      LLM_TIMEOUT: '1000',
+    };
+
+    await expect(loadEnv(overrides, required)).resolves.toMatchObject({
+      LLM_BASE_URL: 'http://gateway.example.svc:4000/v1',
+      LLM_API_KEY: undefined,
+      LLM_TIMEOUT: 1_000,
+    });
+  });
+
   it.each([
     { name: 'unset', key: undefined, expected: undefined },
     { name: 'empty', key: '', expected: undefined },
@@ -447,6 +467,8 @@ describe('When loading the environment', function () {
     { name: 'a RUN_EVENTS_TTL_DAYS over a year', overrides: { RUN_EVENTS_TTL_DAYS: '366' } },
     { name: 'a RUN_EVENTS_TTL_DAYS of half a day', overrides: { RUN_EVENTS_TTL_DAYS: '1.5' } },
     { name: 'more than 10 CHECKS_MAX_ROUNDS', overrides: { CHECKS_MAX_ROUNDS: '11' } },
+    { name: 'an LLM_TIMEOUT under 1s', overrides: { LLM_TIMEOUT: '999' } },
+    { name: 'an LLM_BASE_URL that is not a URL', overrides: { LLM_BASE_URL: 'litellm' } },
     { name: 'an empty DATABASE_URL', overrides: { DATABASE_URL: '' } },
     { name: 'a GITHUB_ORG with a slash', overrides: { GITHUB_ORG: 'grey-mother/forge' } },
     { name: 'a GITHUB_ORG with an underscore', overrides: { GITHUB_ORG: 'grey_mother' } },
