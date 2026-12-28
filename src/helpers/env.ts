@@ -1,10 +1,10 @@
 import {
-  AiCredentials,
   EnvDefaults,
   EnvBounds,
   LogLevels,
   Budgets,
   Tickets,
+  Secrets,
   Common,
   GitHub,
   Kafka,
@@ -148,7 +148,7 @@ const emails = makeValidator<string[]>((input: string): string[] => {
 
 // NOTE: the message leaves the value out, as it is a key
 const secretKey = makeValidator<string>((input: string): string => {
-  if (!AiCredentials.KEY.test(input))
+  if (!Secrets.KEY.test(input))
     throw new Error('Expected 64 hex characters, as `openssl rand -hex 32` prints');
 
   return input;

@@ -281,14 +281,10 @@ export const Oauth = {
   RENEWAL_GRACE_MS: 10_000,
 };
 
-export const AiCredentials = {
+// NOTE: how forge encrypts the tokens it stores and makes a run's codes; a change here makes what is stored unreadable
+export const Secrets = {
   // NOTE: AI_CREDENTIALS_KEY: 32 bytes in hex
   KEY: /^[0-9a-f]{64}$/i,
-  // NOTE: what `claude setup-token` prints
-  TOKENS: { claude: /^sk-ant-oat01-[A-Za-z0-9_-]+$/ },
-  COVERED_MODEL: /^claude-[A-Za-z0-9._-]+$/,
-  // NOTE: the one provider whose plan the agents can use
-  PLAN_PROVIDER: 'claude',
   CIPHER: 'aes-256-gcm',
   DIGEST: 'sha256',
   KEY_BYTES: 32,
@@ -297,6 +293,14 @@ export const AiCredentials = {
   KEY_ENCODING: 'hex',
   SECRET_ENCODING: 'base64',
   RUN_CODE_ENCODING: 'hex',
+} as const;
+
+export const AiCredentials = {
+  // NOTE: what `claude setup-token` prints
+  TOKENS: { claude: /^sk-ant-oat01-[A-Za-z0-9_-]+$/ },
+  COVERED_MODEL: /^claude-[A-Za-z0-9._-]+$/,
+  // NOTE: the one provider whose plan the agents can use
+  PLAN_PROVIDER: 'claude',
   // NOTE: one key for each use, both from AI_CREDENTIALS_KEY
   SECRET_PURPOSE: 'forge ai credentials',
   RUN_CODE_PURPOSE: 'forge run codes',
