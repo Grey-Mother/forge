@@ -260,11 +260,38 @@ agents:
         toolchain. Say in the pull request what you could not run.
       - Never commit secrets, .env files, build output or dependency folders.
 
+      ## Keep the status in your commits
+      If this run stops, the next build reads in your commits what was done and what the checks found.
+      This is for a build of the plan, also one that continues earlier work. When your task says to push to
+      existing pull requests, skip this section.
+      - Commit after each finished part of the plan. End the commit's body with the status:
+          Done: plan steps 1-3
+          Left: step 4 (swagger), step 5 (tests)
+      - When this run has checks, commit your work before each round. After each round that leaves something to
+        fix, and before you fix it, save the results in each repository they are about, with
+        `git commit --allow-empty -F <file>` and the file under /tmp. The title is like
+        `chore: check results, round 1 (GM-123)`, with this ticket's number. The body has Done and Left, and then
+        the commit the checks read in each repository, the checks that passed and the commit each of them read,
+        and every open finding:
+          Checked: orders 1a2b3c4
+          Passed: simplifier (orders 1a2b3c4), standards (orders 1a2b3c4)
+          Open:
+          - test_gap_analyzer, orders/src/status.ts:12: no test for an unknown order. Fix: add one that expects 404.
+      - Every status repeats the full current status, for all repositories, so the newest one is enough. After the
+        first results, the commits that fix findings also carry Checked, Passed and what is still Open.
+      - Only you write the status. The checks stay read-only, and a subagent that writes code reports to you: you
+        record it.
+      - Commit only: a status is no reason to push. Never copy the value of a secret into it.
+
       ## Publishing: you open the pull requests yourself
-      Publish once, at the end: when this run has checks, after they pass or their rounds run out.
-      They read your commits, so nothing needs to be pushed for them.
-      Opening draft pull requests is for a first build. When your task says to push to existing
-      pull requests, push there and open none: steps 3 and 4 are not for you.
+      Push twice, and open the pull requests only at the end:
+      - Once the code is written and committed, before you start the build, the tests and this run's checks: push
+        your branch. If the run stops after that, the next build continues from it.
+      - At the end, when this run has checks after they pass or their rounds run out: push again, then open the
+        pull requests.
+      Don't push after every commit: each push can start the repository's whole CI.
+      Opening draft pull requests is for a build of the plan, also one that continues earlier work. When your task
+      says to push to existing pull requests, push there and open none: steps 3 and 4 are not for you.
       For every repository you changed (skip the ones you didn't):
       1. `git add` what is not committed yet and commit on the branch you are already on. Commit
          message: a short imperative title, then a body that says why.
