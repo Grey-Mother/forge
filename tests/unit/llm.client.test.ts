@@ -10,15 +10,20 @@ vi.mock('../../src/helpers/logger', () => ({ logger: { warn: vi.fn() } }));
 
 describe('LlmClient', function () {
   const gateway: LlmGatewayFake = new LlmGatewayFake();
-  const yes = { supported: true };
-  const no = { supported: false };
+  const yes: { supported: boolean } = { supported: true };
+  const no: { supported: boolean } = { supported: false };
   let url: string;
 
   async function failureOf(): Promise<string> {
-    const err: unknown = await new LlmClient().listModels().catch((e) => e);
-    const error: string = toLlmError(err);
+    try {
+      await new LlmClient().listModels();
+    } catch (err) {
+      const error: string = toLlmError(err);
 
-    return error;
+      return error;
+    }
+
+    throw new Error('The list was read');
   }
 
   beforeAll(async function () {
@@ -99,15 +104,23 @@ describe('LlmClient', function () {
       change: { isDown: true },
       error: 'The LLM gateway could not be reached (ECONNRESET)',
     },
+    {
+      name: 'an answer cut off in its body',
+      change: { isCutOff: true },
+      error: 'The LLM gateway could not be reached (ERR_BAD_RESPONSE)',
+    },
   ])('should say what is wrong on $name', async function ({ change, error }) {
     Object.assign(gateway, change);
 
     await expect(failureOf()).resolves.toBe(error);
   });
 
-  it('should say how long it waited for a gateway that does not answer', async function () {
+  it.each([
+    { name: 'never answers', isCutOff: false },
+    { name: 'never ends its answer', isCutOff: true },
+  ])('should say how long it waited for a gateway that $name', async function ({ isCutOff }) {
     env.LLM_TIMEOUT = 50;
-    gateway.isSilent = true;
+    Object.assign(gateway, { isSilent: true, isCutOff });
 
     await expect(failureOf()).resolves.toBe('The LLM gateway did not answer in 50 ms');
   });

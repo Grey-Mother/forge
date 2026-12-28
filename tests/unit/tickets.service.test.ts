@@ -22,7 +22,6 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
 import { buildGitHubApps } from '../utils/builders';
-import { buildModelsService } from '../utils/models';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { BudgetService } from '../../src/servers/budget/budget.service';
@@ -31,6 +30,7 @@ import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Gate, Checks, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
+import { buildModelsService } from '../utils/models';
 import { logger } from '../../src/helpers/logger';
 import * as Utils from '../../src/helpers/utils';
 import { env } from '../../src/helpers/env';
@@ -1079,6 +1079,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
     listGates: vi.fn(),
     settings: () => ({ list: async () => [] }),
   };
+
   const artifactsModel = { getById: vi.fn() };
   const plan: Artifact = buildArtifact({
     type: 'plan',

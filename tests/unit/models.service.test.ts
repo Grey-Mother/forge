@@ -1,13 +1,13 @@
-import { AgentSettings, ModelList, Effort } from '../../src/servers/models/models.types';
 import { PipelineAgent, PipelineStation } from '../../src/servers/pipeline/pipeline.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
+import { AgentSettings, ModelList, Effort } from '../../src/servers/models/models.types';
 import { ModelsService } from '../../src/servers/models/models.service';
-import { ModelsModel } from '../../src/servers/models/models.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { logger } from '../../src/helpers/logger';
 import { LlmGatewayFake } from '../utils/models';
-import { vi } from 'vitest';
+import { Mock, vi } from 'vitest';
 
 const env: Record<string, string | number | undefined> = vi.hoisted(() => ({}));
 
@@ -16,7 +16,7 @@ vi.mock('../../src/helpers/logger', () => ({ logger: { info: vi.fn(), warn: vi.f
 
 describe('ModelsService', function () {
   const gateway: LlmGatewayFake = new LlmGatewayFake();
-  const model = { list: vi.fn() };
+  const model: { list: Mock } = { list: vi.fn() };
   const all: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
   const now: number = Date.parse('2026-12-28T10:00:00.000Z');
 
@@ -315,6 +315,30 @@ describe('ModelsService', function () {
 
       expect(gateway.requests).toEqual([]);
     });
+
+    it.each<{ effort: Effort; expected: Values }>([
+      { effort: 'low', expected: { effort: 'low', effort_from: 'default' } },
+      { effort: 'high', expected: {} },
+    ])(
+      'should keep an inherited $effort only when the gateway declares it',
+      async function ({ effort, expected }) {
+        const byDefault: Values = { model: 'claude-opus-5-6', model_from: 'default' };
+        const service: ModelsService = serviceOn(
+          pipelineWith({ ...byDefault, effort, effort_from: 'default' }),
+        );
+
+        gateway.declare('claude-opus-5-6', ['low', 'medium']);
+        await service.listModels();
+
+        const { stations }: Pipeline = await service.getPipeline();
+
+        expect(stations[0].work).toStrictEqual({
+          ...buildPipelineAgent('planner'),
+          ...byDefault,
+          ...expected,
+        });
+      },
+    );
 
     it("should take today's values for a ticket's copy, and the copy's for an agent the loaded pipeline no longer has", function () {
       const loaded: Pipeline = pipelineWith({ model: 'claude-opus-5-6', model_from: 'default' });

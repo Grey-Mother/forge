@@ -1,6 +1,7 @@
 import { ModelsService } from '../../src/servers/models/models.service';
-import { ModelsModel } from '../../src/servers/models/models.model';
+import { EFFORTS, Effort } from '../../src/servers/models/models.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import { createServer, Server } from 'http';
@@ -29,6 +30,8 @@ export class LlmGatewayFake {
   isSilent: boolean = false;
   // NOTE: drops the connection, as a gateway that is down
   isDown: boolean = false;
+  // NOTE: sends the start of an answer, then drops the connection or, when silent too, leaves it open
+  isCutOff: boolean = false;
   requests: { url?: string; authorization?: string }[] = [];
 
   private server?: Server;
@@ -40,7 +43,12 @@ export class LlmGatewayFake {
 
       if (this.isDown) req.socket.destroy();
 
-      if (this.isDown || this.isSilent) return;
+      if (this.isCutOff) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.write('{"data": [', () => this.isSilent || req.socket.destroy());
+      }
+
+      if (this.isDown || this.isSilent || this.isCutOff) return;
 
       res.writeHead(this.status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(this.body));
@@ -60,10 +68,23 @@ export class LlmGatewayFake {
     this.body = { object: 'list', data: ids.map((id) => ({ id, object: 'model' })) };
   }
 
+  // NOTE: one model with its levels, as Anthropic's Models API declares them
+  declare(id: string, efforts: Effort[]): void {
+    const levels: [Effort, object][] = EFFORTS.map((effort) => [
+      effort,
+      { supported: efforts.includes(effort) },
+    ]);
+
+    const effort: object = { supported: true, ...Object.fromEntries(levels) };
+
+    this.body = { data: [{ id, capabilities: { effort } }] };
+  }
+
   reset(): void {
     this.status = 200;
     this.isSilent = false;
     this.isDown = false;
+    this.isCutOff = false;
     this.requests = [];
     this.list();
   }

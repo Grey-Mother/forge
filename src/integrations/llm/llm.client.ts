@@ -3,15 +3,13 @@ import axios, { AxiosInstance, AxiosResponse, AxiosError } from 'axios';
 import { EFFORTS, Effort } from '../../servers/models/models.types';
 import { LlmAnswerModel, LlmAnswer, LlmModel } from './llm.types';
 import { Pipelines, Headers, Llm } from '../../helpers/constants';
+import HttpStatusCodes from 'http-status-codes';
 import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 
 // NOTE: reads the models of the LLM gateway the agents use
 export class LlmClient {
-  private readonly http: AxiosInstance = axios.create({
-    baseURL: env.LLM_BASE_URL,
-    timeout: env.LLM_TIMEOUT,
-  });
+  private readonly http: AxiosInstance = axios.create({ baseURL: env.LLM_BASE_URL });
 
   // NOTE: the Claude models, by name; one the pipeline could not name, such as the route anthropic/*, is dropped
   async listModels(): Promise<LlmModel[]> {
@@ -23,7 +21,13 @@ export class LlmClient {
       [Headers.AUTHORIZATION]: `${Llm.AUTH_SCHEME} ${key}`,
     };
 
-    const { data }: AxiosResponse<unknown> = await this.http.get(Llm.MODELS_PATH, { headers });
+    // NOTE: bounds the whole answer; axios's own timeout starts again with every byte of a body
+    const signal: AbortSignal = AbortSignal.timeout(env.LLM_TIMEOUT);
+    const { data }: AxiosResponse<unknown> = await this.http.get(Llm.MODELS_PATH, {
+      headers,
+      signal,
+    });
+
     const answer: ZodSafeParseResult<LlmAnswer> = llmAnswerSchema.safeParse(data);
 
     if (!answer.success) throw new Error(Llm.NO_LIST);
@@ -68,14 +72,27 @@ export function toLlmError(err: unknown): string {
   return error;
 }
 
+// NOTE: an answer cut off in its body also has a response, with the status of a good one
 function toFailure({ response, name, code = name }: AxiosError): string {
-  const isTimeout: boolean = Llm.TIMEOUT_CODES.includes(code);
-  const unanswered: string = isTimeout
+  const unanswered: string = isTimeout(code)
     ? `did not answer in ${env.LLM_TIMEOUT} ms`
     : `could not be reached (${code})`;
 
-  const problem: string = response ? `answered ${response.status}` : unanswered;
+  const problem: string = isRefused(response) ? `answered ${response.status}` : unanswered;
   const failure: string = `The LLM gateway ${problem}`;
 
   return failure;
+}
+
+function isTimeout(code: string): boolean {
+  const isAborted: boolean = code === Llm.TIMEOUT_CODE;
+
+  return isAborted;
+}
+
+function isRefused(response?: AxiosResponse): response is AxiosResponse {
+  const isError: boolean =
+    response !== undefined && response.status >= HttpStatusCodes.MULTIPLE_CHOICES;
+
+  return isError;
 }

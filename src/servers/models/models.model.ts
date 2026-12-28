@@ -11,10 +11,14 @@ export class ModelsModel {
   // NOTE: one save at a time, so two cannot leave a model and an effort that do not fit; reads go on
   async transaction<T>(work: (model: ModelsModel) => Promise<T>): Promise<T> {
     const result: T = await this.db.transaction(async (tx) => {
-      await tx.execute(sql.raw(`SET LOCAL lock_timeout = ${Database.LOCK_TIMEOUT_MS}`));
-      await tx.execute(sql`LOCK TABLE ${modelSettings} IN SHARE ROW EXCLUSIVE MODE`);
+      const timeout: SQL = sql.raw(`SET LOCAL lock_timeout = ${Database.LOCK_TIMEOUT_MS}`);
+      const lock: SQL = sql`LOCK TABLE ${modelSettings} IN SHARE ROW EXCLUSIVE MODE`;
+      const model: ModelsModel = new ModelsModel(tx);
 
-      const output: T = await work(new ModelsModel(tx));
+      await tx.execute(timeout);
+      await tx.execute(lock);
+
+      const output: T = await work(model);
 
       return output;
     });

@@ -1,16 +1,23 @@
+import {
+  PipelineStation,
+  PipelineAgent,
+  Pipeline,
+} from '../../src/servers/pipeline/pipeline.types';
 import { buildSignInServices, signInSettings, SignInServices } from '../utils/sign-in-app';
-import { PipelineAgent, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
-import { AgentSettings, Effort } from '../../src/servers/models/models.types';
 import { RunInstructions, Ticket } from '../../src/servers/tickets/tickets.types';
+import { AgentSettings, Effort } from '../../src/servers/models/models.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { LlmGatewayFake, ServedForge, Answer } from '../utils/models';
-import { SignInForge, SignedIn } from '../utils/sign-in';
+import { CreatedToken } from '../../src/servers/tokens/tokens.types';
+import { SignInForge, SignedIn, bearer } from '../utils/sign-in';
 import { Role } from '../../src/servers/users/users.types';
+import { buildInstructions } from '../utils/builders';
 import { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
 import { OidcFake } from '../utils/oidc';
 import { randomUUID } from 'crypto';
+import DB from '../utils/db';
 import { vi } from 'vitest';
 import { Pool } from 'pg';
 
@@ -63,6 +70,27 @@ describe('Models and effort', function () {
       { key: 'deploy', max_rounds: 1, work: buildPipelineAgent('promoter') },
     ],
   });
+
+  // NOTE: that pipeline with other values for the agents named
+  function pipelineWith(values: Record<string, Partial<PipelineAgent>>): Pipeline {
+    const stations: Pipeline['stations'] = pipeline.stations.map((station) => {
+      const { work, checks, advisors }: PipelineStation = station;
+      const changed: PipelineStation = {
+        ...station,
+        work: { ...work, ...values[work.name] },
+        ...(checks && { checks: checks.map((check) => ({ ...check, ...values[check.name] })) }),
+        ...(advisors && {
+          advisors: advisors.map((advisor) => ({ ...advisor, ...values[advisor.name] })),
+        }),
+      };
+
+      return changed;
+    });
+
+    const changed: Pipeline = { ...pipeline, stations };
+
+    return changed;
+  }
 
   let admin: SignedIn;
   // NOTE: a forge of the test's own, which never read the gateway's list
@@ -259,6 +287,28 @@ describe('Models and effort', function () {
       },
     );
 
+    it("should answer 403 to an admin's token, which acts as an approver at most", async function () {
+      const { token }: CreatedToken = await forge.createToken(admin.headers, 'approve');
+      const answer: Answer = await served.saveSettings('planner', { effort: 'low' }, bearer(token));
+
+      expect(answer).toEqual(
+        refused(HttpStatusCodes.FORBIDDEN, 'Your role, approver, cannot do this'),
+      );
+    });
+
+    it('should hold a save to the levels the gateway declares, not to the table', async function () {
+      gateway.declare('claude-opus-5-6', ['low', 'medium']);
+
+      const answer: Answer = await save('planner', { effort: 'high' });
+
+      expect(answer).toEqual(
+        refused(
+          HttpStatusCodes.BAD_REQUEST,
+          "Model 'claude-opus-5-6' does not support the effort 'high'. Use one of: low, medium",
+        ),
+      );
+    });
+
     it('should answer 404 for an agent the pipeline does not have', async function () {
       const answer: Answer = await save('nobody', { effort: 'low' });
 
@@ -409,11 +459,13 @@ describe('Models and effort', function () {
   });
 
   describe('When a run asks for its instructions', function () {
-    function shownOf({ body }: Answer): Partial<RunInstructions> {
-      const { model, effort, subagents }: RunInstructions = body as RunInstructions;
-      const shown: Partial<RunInstructions> = { model, effort, subagents };
+    // NOTE: the whole answer to a plan run of a ticket whose agents have these values over the default model
+    function given(ticket: Ticket, values: Record<string, Partial<PipelineAgent>>): Answer {
+      const effective: Pipeline = pipelineWith(values);
+      const body: RunInstructions = buildInstructions(effective, 'plan', ticket);
+      const answer: Answer = { status: HttpStatusCodes.OK, body };
 
-      return shown;
+      return answer;
     }
 
     it('should give a ticket created before a save the new values, also after a restart', async function () {
@@ -429,42 +481,29 @@ describe('Models and effort', function () {
 
       await restarted.stop();
 
-      const { system_prompt }: RunInstructions = after.body as RunInstructions;
-
-      // NOTE: the check that is off is in neither
-      expect(shownOf(before)).toEqual({
-        model: 'claude-opus-5-6',
-        subagents: [
-          { name: 'dod_scope_checker', model: 'claude-opus-5-6' },
-          { name: 'cost_estimator', model: 'claude-opus-5-6' },
-        ],
+      const { system_prompt, subagents }: RunInstructions = after.body as RunInstructions;
+      const expected: Answer = given(ticket, {
+        planner: { model: 'claude-sonnet-5-6', effort: 'high' },
+        dod_scope_checker: { effort: 'low' },
       });
 
-      expect(shownOf(after)).toEqual({
-        model: 'claude-sonnet-5-6',
-        effort: 'high',
-        subagents: [
-          { name: 'dod_scope_checker', model: 'claude-opus-5-6', effort: 'low' },
-          { name: 'cost_estimator', model: 'claude-opus-5-6' },
-        ],
-      });
-
+      expect(before).toEqual(given(ticket, {}));
+      expect([after, again]).toEqual([expected, expected]);
       expect(system_prompt).toContain(
         '<check name="dod_scope_checker" model="claude-opus-5-6" effort="low">',
       );
 
-      expect(system_prompt).toContain('<worker>\n');
-      expect(again).toEqual(after);
+      // NOTE: without the check that is off
+      expect(subagents).toEqual([
+        { name: 'dod_scope_checker', model: 'claude-opus-5-6', effort: 'low' },
+        { name: 'cost_estimator', model: 'claude-opus-5-6' },
+      ]);
     });
 
     it('should leave out an inherited effort the model does not support, and still start', async function () {
-      const strained: Pipeline = {
-        ...pipeline,
-        stations: pipeline.stations.map((station) => ({
-          ...station,
-          work: { ...station.work, effort: 'max', effort_from: 'default' },
-        })),
-      };
+      const strained: Pipeline = pipelineWith({
+        planner: { effort: 'max', effort_from: 'default' },
+      });
 
       const other: ServedForge = await serve(strained);
       const ticket: Ticket = await forge.createTicketOf(admin);
@@ -476,22 +515,26 @@ describe('Models and effort', function () {
 
       await other.stop();
 
-      expect(shownOf(inherited)).toMatchObject({ model: 'claude-opus-5-6', effort: 'max' });
-      expect(unsupported.status).toBe(HttpStatusCodes.OK);
-      expect(unsupported.body).toMatchObject({ model: 'claude-opus-4-5' });
-      expect(unsupported.body).not.toHaveProperty('effort');
+      expect(inherited).toEqual(given(ticket, { planner: { effort: 'max' } }));
+      expect(unsupported).toEqual(given(ticket, { planner: { model: 'claude-opus-4-5' } }));
     });
 
     it("should give a run of the chart's pipeline claude-opus-5-6 and no effort while nothing is saved", async function () {
       const chart: Pipeline = await new PipelineService().load('chart/forge/pipeline.yaml');
       const other: ServedForge = await serve(chart);
       const ticket: Ticket = await forge.createTicketOf(admin);
+
+      // NOTE: a copy with another model, which no API can write, so the answer can only be the chart's
+      await DB.setTicketPipeline(
+        ticket.id,
+        pipelineWith({ planner: { model: 'claude-opus-5-5' } }),
+      );
+
       const answer: Answer = await instructionsOf(ticket, other);
 
       await other.stop();
 
-      expect(answer.body).toMatchObject({ model: 'claude-opus-5-6' });
-      expect(answer.body).not.toHaveProperty('effort');
+      expect(answer).toEqual(given(ticket, {}));
     });
 
     it('should never ask the gateway, nor to start or to read the pipeline', async function () {
@@ -504,7 +547,8 @@ describe('Models and effort', function () {
 
       await started.stop();
 
-      expect([read.status, answer.status]).toEqual([HttpStatusCodes.OK, HttpStatusCodes.OK]);
+      expect(read).toEqual({ status: HttpStatusCodes.OK, body: pipeline });
+      expect(answer).toEqual(given(ticket, {}));
       expect(gateway.requests).toEqual([]);
     });
 

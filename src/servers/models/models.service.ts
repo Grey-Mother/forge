@@ -129,14 +129,19 @@ export class ModelsService {
   // NOTE: an effort the model does not take is left out, so it never fails a run; a pair saved together was checked as one
   private toValues(base: AgentValues, saved: Types.SettingValues = {}): AgentValues {
     const { model = base.model, effort = base.effort }: Types.SettingValues = saved;
-    const isPair: boolean = Boolean(saved.model && saved.effort);
-    const isKept: boolean = isPair || this.supports(model, effort);
+    const isKept: boolean = this.isPair(saved) || this.supports(model, effort);
     const values: AgentValues = {
       ...(model && { model, model_from: saved.model ? 'agent' : base.model_from }),
       ...(isKept && { effort, effort_from: saved.effort ? 'agent' : base.effort_from }),
     };
 
     return values;
+  }
+
+  private isPair({ model, effort }: Types.SettingValues): boolean {
+    const isPair: boolean = Boolean(model && effort);
+
+    return isPair;
   }
 
   private supports(model?: string, effort?: Types.Effort): boolean {

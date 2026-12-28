@@ -660,7 +660,8 @@ export const Llm = {
   MODELS_PATH: '/models',
   // NOTE: the gateway also has models of other makers
   MODEL_NAME: 'claude',
-  TIMEOUT_CODES: ['ECONNABORTED', 'ETIMEDOUT'],
+  // NOTE: the code of a request whose AbortSignal ended it
+  TIMEOUT_CODE: 'ERR_CANCELED',
   // NOTE: these texts reach people, so none names the address or the key
   NO_KEY: 'LLM_API_KEY is not set',
   NO_LIST: 'The LLM gateway answered no model list',

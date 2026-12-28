@@ -15,11 +15,11 @@ import { Pipeline, PipelineRisk } from '../../src/servers/pipeline/pipeline.type
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { buildGitHubApps } from '../utils/builders';
-import { buildModelsService } from '../utils/models';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { buildModelsService } from '../utils/models';
 import { Mock, vi } from 'vitest';
 
 // NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
