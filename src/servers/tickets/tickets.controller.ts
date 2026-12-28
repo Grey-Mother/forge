@@ -96,4 +96,12 @@ export class TicketsController {
     ctx.body = run;
     ctx.status = HttpStatusCodes.OK;
   }
+
+  async saveRunEvents(ctx: Context): Promise<void> {
+    const batch: Types.RunEventBatch = Types.runEventBatchSchema.parse(ctx.request.body);
+
+    await this.ticketsService.saveRunEvents(ctx, batch);
+
+    ctx.status = HttpStatusCodes.NO_CONTENT;
+  }
 }

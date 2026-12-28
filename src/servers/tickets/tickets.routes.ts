@@ -44,6 +44,10 @@ export function agentRouter(
     ticketsController.reportRun(ctx),
   );
 
+  router.post('/:id/runs/:run_id/events', context, validate, (ctx: Context): Promise<void> =>
+    ticketsController.saveRunEvents(ctx),
+  );
+
   // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const routes: Middleware = router.routes() as Middleware;

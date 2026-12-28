@@ -764,6 +764,24 @@ export const runFiltersSchema = z.object({ station: z.enum(STATIONS).optional() 
 
 export type RunFilters = z.infer<typeof runFiltersSchema>;
 
+// NOTE: one thing a run's agent did; for a tool, and an error of a call, the first word of `text` is the tool's name
+export const runEventSchema = z.object({
+  seq: z.number(),
+  time: z.string(),
+  type: z.enum(RUN_EVENT_TYPES),
+  text: z.string(),
+});
+
+export type RunEvent = z.infer<typeof runEventSchema>;
+
+// NOTE: mirrors RunEventBatch in swagger.yaml, which already validated the body; parsing only narrows the type
+export const runEventBatchSchema = z.object({ events: z.array(runEventSchema) });
+
+export type RunEventBatch = z.infer<typeof runEventBatchSchema>;
+
+// NOTE: what a run's row tells of its log; has_events stays true after the sweep deleted them
+export type RunLog = Pick<RunRow, 'finished' | 'has_events'>;
+
 export type RunReportedFields = Pick<RunResource, 'error' | 'result' | 'summary'>;
 
 export type RunTimeFields = Pick<RunResource, 'started' | 'finished'>;

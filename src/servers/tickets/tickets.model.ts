@@ -4,6 +4,7 @@ import {
   ticketArtifacts,
   ticketsKeySeq,
   pullRequests,
+  runEvents,
   artifacts,
   tickets,
   gates,
@@ -18,6 +19,7 @@ import { TicketArtifactRow, RunRow } from '../../integrations/postgres/postgres.
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
+import { RunEventRow } from '../../integrations/postgres/postgres.types';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
@@ -671,6 +673,28 @@ export class TicketsModel {
     const filled: SQL = sql`coalesce(${column}, ${value})`;
 
     return filled;
+  }
+
+  async getRunLog(ticketId: string, runId: string): Promise<Types.RunLog | undefined> {
+    const [log]: (Types.RunLog | undefined)[] = await this.db
+      .select({ finished: runs.finished, has_events: runs.has_events })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.ticket_id, ticketId)));
+
+    return log;
+  }
+
+  // NOTE: leaves modified alone: the timeout sweep keys on it
+  async markHasEvents(runId: string): Promise<void> {
+    await this.db.update(runs).set({ has_events: true }).where(eq(runs.id, runId));
+  }
+
+  // NOTE: an event already saved stays as it is, so a batch sent twice adds nothing
+  async insertRunEvents(rows: RunEventRow[]): Promise<void> {
+    await this.db
+      .insert(runEvents)
+      .values(rows)
+      .onConflictDoNothing({ target: [runEvents.run_id, runEvents.seq] });
   }
 
   // NOTE: before a ticket is deleted: its runs stay for their cost, so each gets an end and loses its documents
