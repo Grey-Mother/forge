@@ -14,8 +14,8 @@ import {
   ShownPage,
   Detail,
 } from '../../src/servers/mcp/mcp.types';
-import { Gate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { buildGate } from '../utils/builders';
+import { LinkedTicket, Gate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { buildLinkedTicket, buildGate } from '../utils/builders';
 
 const NOW: number = Date.parse('2026-12-22T12:00:00.000Z');
 const at = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -217,6 +217,43 @@ describe('drawTicket', function () {
     const card: TicketCard = toTicketCard(view(ticket, runs));
 
     expect(pathOf(card)).toEqual(path);
+  });
+});
+
+describe('a ticket that waits for others', function () {
+  const waited: LinkedTicket = buildLinkedTicket({ key: 'GM-6', status: 'ready' });
+  const done: LinkedTicket = buildLinkedTicket({ key: 'GM-8', status: 'done' });
+
+  it.each<{ name: string; waits_for: LinkedTicket[]; facts: string[]; next: string }>([
+    {
+      name: 'nothing',
+      waits_for: [],
+      facts: [],
+      next: 'Next: in the backlog, start it when it is ready',
+    },
+    {
+      name: 'one that is not done',
+      waits_for: [waited, done],
+      facts: ['waits for GM-6, GM-8'],
+      next: 'Next: in the backlog, it waits for others: GM-6 is not started yet',
+    },
+    {
+      name: 'one that is done',
+      waits_for: [done],
+      facts: ['waits for GM-8'],
+      next: 'Next: ready to start, every ticket it waits for is done',
+    },
+  ])('should say what is next when it waits for $name', function ({ waits_for, facts, next }) {
+    const card: TicketCard = toTicketCard(view({ status: 'ready', station: 'intake', waits_for }));
+
+    expect(card.facts).toEqual(['ready', 'no risk', '$0.00', ...facts]);
+    expect(card.next).toBe(next);
+  });
+
+  it('should name the tickets that wait for it', function () {
+    const card: TicketCard = toTicketCard(view({ waited_for_by: [waited] }));
+
+    expect(card.facts).toContain('waited for by GM-6');
   });
 });
 

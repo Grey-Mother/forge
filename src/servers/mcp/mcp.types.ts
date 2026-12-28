@@ -41,6 +41,12 @@ const fields = {
     .optional()
     .describe('owner/name on GitHub. May be left out: the plan names them.'),
   tags: z.array(z.string()).optional(),
+  waits_for: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'The tickets this one waits for: keys such as GM-123, or IDs, up to 20. It replaces the whole list, and [] clears it. Only while the ticket is in the backlog, and only those the user named.',
+    ),
 };
 
 export const listTicketsInput = z.object({
@@ -64,6 +70,16 @@ export const listTicketsInput = z.object({
 export const noInput = z.object({});
 
 export const ticketInput = z.object({ ticket });
+
+export const startTicketInput = z.object({
+  ticket,
+  start_anyway: z
+    .boolean()
+    .optional()
+    .describe(
+      'Start it although a ticket it waits for is not done. Only when the user said so for this ticket.',
+    ),
+});
 
 export const runInput = z.object({
   ticket,

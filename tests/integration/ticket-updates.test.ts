@@ -20,7 +20,7 @@ afterAll(async function () {
 describe('PATCH /v1/tickets/:id', function () {
   interface FieldEdit {
     name: string;
-    change: Types.UpdateTicketInput;
+    change: Types.TicketEdit;
   }
 
   interface BacklogStart {

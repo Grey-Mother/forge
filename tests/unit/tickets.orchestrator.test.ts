@@ -34,11 +34,12 @@ import {
 import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
+import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
+import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
-import { buildGitHubApps, ORGANIZATION } from '../utils/builders';
 import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
@@ -125,6 +126,9 @@ describe('TicketsOrchestrator', function () {
     markHasEvents: vi.fn(),
     insertRunEvents: vi.fn(),
     deleteRunEvents: vi.fn(),
+    listWaitsFor: vi.fn(),
+    replaceWaits: vi.fn(),
+    findLinked: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -227,6 +231,7 @@ describe('TicketsOrchestrator', function () {
     model.listChecksPending.mockResolvedValue([]);
     model.listMergeable.mockResolvedValue([]);
     model.listGates.mockResolvedValue([]);
+    model.listWaitsFor.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
     github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
@@ -452,6 +457,8 @@ describe('TicketsOrchestrator', function () {
         gates: [],
         pull_requests: [],
         artifacts: [],
+        waits_for: [],
+        waited_for_by: [],
         cost_usd: 0,
       });
       expect(model.create).toHaveBeenCalledExactlyOnceWith(
@@ -719,6 +726,71 @@ describe('TicketsOrchestrator', function () {
         1,
         undefined,
       );
+    });
+
+    interface Unfinished {
+      status: Exclude<TicketStatus, 'done'>;
+      text: string;
+    }
+
+    const unfinished: Unfinished[] = [
+      { status: 'ready', text: 'is not started yet' },
+      { status: 'in_progress', text: 'is not done yet' },
+      { status: 'waiting', text: 'is not done yet' },
+      { status: 'failed', text: 'failed' },
+      { status: 'cancelled', text: 'was cancelled' },
+      { status: 'rolled_back', text: 'was rolled back' },
+    ];
+
+    it.each(unfinished)(
+      'should not start a ticket that waits for a $status one, and say that it $text',
+      async function ({ status, text }) {
+        const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+        const done: LinkedTicket = buildLinkedTicket({ key: 'GM-5', status: 'done' });
+        const waited: LinkedTicket = buildLinkedTicket({ status });
+        const message: string = `The ticket was not started, as it waits for others: GM-6 ${text}`;
+
+        model.listWaitsFor.mockResolvedValue([done, waited]);
+
+        await expect(update(ticket, { status: 'in_progress' })).rejects.toMatchObject({
+          statusCode: 409,
+          message,
+          fields: { unfinished: [waited] },
+        });
+
+        expect(model.update).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should name every unfinished ticket it waits for in one warning', async function () {
+      const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+      const waited: LinkedTicket = buildLinkedTicket({ key: 'GM-6' });
+      const done: LinkedTicket = buildLinkedTicket({ key: 'GM-7', status: 'done' });
+      const failed: LinkedTicket = buildLinkedTicket({ key: 'GM-8', status: 'failed' });
+
+      model.listWaitsFor.mockResolvedValue([waited, done, failed]);
+
+      await expect(update(ticket, { status: 'in_progress' })).rejects.toMatchObject({
+        message:
+          'The ticket was not started, as it waits for others: GM-6 is not started yet, GM-8 failed',
+        fields: { unfinished: [waited, failed] },
+      });
+    });
+
+    it('should refuse with 400 a ticket to wait for that is deleted while it is linked', async function () {
+      const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+      const waited: LinkedTicket = buildLinkedTicket();
+      const err: Error = Object.assign(new Error('violates foreign key'), { code: '23503' });
+
+      model.findLinked.mockResolvedValue([waited]);
+      model.replaceWaits.mockRejectedValue(err);
+
+      await expect(update(ticket, { waits_for: [waited.key] })).rejects.toEqual(
+        new BadRequestError('A ticket to wait for does not exist anymore'),
+      );
+
+      expect(model.update).not.toHaveBeenCalled();
     });
 
     it.each([

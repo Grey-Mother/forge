@@ -21,11 +21,11 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 ## Endpoints
 
 - `GET /health`: Health check (pings Postgres, see below)
-- `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket
+- `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket, or `409` when it would start while a ticket it waits for is not done
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its runs, gates and artifacts; `404` when it does not exist
-- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change
-- `DELETE /v1/tickets/:id`: Delete a ticket with its gates and its links to artifacts, keeping its runs' cost records; `204`, or `404` when it does not exist
+- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change or it is started while a ticket it waits for is not done
+- `DELETE /v1/tickets/:id`: Delete a ticket with its gates and its links to artifacts and other tickets, keeping its runs' cost records; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model` and `effort`, when they are set; `context`, what the run reads besides its task (the ticket with its pull requests and its artifacts without their content); `task`, what to do in this run, from the pipeline's task wording and the ticket; `system_prompt`, who the agent is, from the ticket's pipeline; and `subagents`, the model and effort of each check and advisor (agent pod)
@@ -209,9 +209,9 @@ its version is pinned, as the part that reads client documents is still experime
 | `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                     |
 | `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
 | `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
-| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several                        |
-| `update_ticket`                              | Changes fields, never the status                                                                                                         |
-| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again                                                                                    |
+| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several, and `waits_for`       |
+| `update_ticket`                              | Changes fields, `waits_for` included, never the status                                                                                   |
+| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again. Refused while it waits for others, unless sent `start_anyway`                     |
 | `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                          |
 | `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate). Needs an `approve` token, and Claude Code asks the person on every call. |
 
@@ -262,6 +262,12 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
 - **Artifacts:** `GET /v1/tickets/:id` and the `201` of a submit carry `artifacts`, the artifacts
   attached to the ticket without their content, the oldest attach first (`[]` when there are
   none). The list does not.
+- **Waits for:** `waits_for`, on submit and on `PATCH`, names up to 20 tickets that should be done first, by
+  key or ID, of any organization. On `PATCH` it replaces the whole list, and only in the backlog. The
+  ticket and the list show it, with `waited_for_by` for the other side. Starting the ticket while one of
+  them is not `done` is a `409` that lists them in `unfinished`, and saves nothing; `start_anyway: true`
+  starts it all the same. Trying a stopped ticket again never warns, and forge starts no ticket because
+  of a link.
 - **Read-only:** fields such as `key`, `pipeline`, `station` and `runs` are set by Forge;
   sending one is a `400`. `status` takes only `ready` and `in_progress` on submit, and `in_progress`
   and `cancelled` on `PATCH`.
@@ -479,7 +485,7 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   them; without one they stay as they are, and a build or review run's is not read. The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
-  `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
+  `413`. A lock or statement timeout, or a deadlock, answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
   documents, and a failed query is logged without its params.
 - **Response:** the `200` of a report, and of `GET /v1/tickets/:id/runs/:run_id`, is the run
@@ -1569,13 +1575,15 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                        |
 | `model_settings`   | One row per agent an admin saved a `model` or an `effort` for, with who saved it last (`modified_by`) and when                                                                                   | `agent` is the primary key: the agent's name in the pipeline. A row with neither value is deleted. See [Models and effort](#models-and-effort).                                                                                    |
 | `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                    |
+| `ticket_waits`     | One row per link between a ticket and one it waits for, and who set it                                                                                                                           | Primary key (`ticket_id`, `waits_for_id`). Both reference `tickets.id`, `ON DELETE CASCADE`. Indexed on `waits_for_id`. A CHECK refuses a ticket that waits for itself.                                                            |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                              |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
 Deleting a ticket is a hard delete of its row, under its lock; `gates.ticket_id`,
-`pull_requests.ticket_id` and `ticket_artifacts.ticket_id` are `ON DELETE CASCADE`, so its gate, pull
-request and link rows go in the same statement. Its `runs` rows stay, so the month's spend never drops:
+`pull_requests.ticket_id`, `ticket_artifacts.ticket_id` and both columns of `ticket_waits` are
+`ON DELETE CASCADE`, so its gate, pull request and link rows go in the same statement. Its `runs`
+rows stay, so the month's spend never drops:
 an open run ends `failed` and every run loses its `output` and `reason` first, then `runs.ticket_id` is
 `ON DELETE SET NULL` and `runs.ticket_key` keeps its key. A deleted ticket's key number is not reused.
 

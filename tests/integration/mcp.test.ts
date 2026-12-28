@@ -160,8 +160,12 @@ describe('MCP server', function () {
     );
 
     const { text }: any = messages[0].content;
+    const [, waiting]: string[] = contents[0].text.split('## Tickets that wait for others\n');
 
     expect(contents[0].text).toMatch(/^---\nname: forge\n/);
+    expect(waiting).toContain('start_anyway');
+    expect(waiting).toContain('ask');
+    expect(waiting).toContain('10 to 20 minutes');
     expect(text).toMatch(/^# Forge\n[^]*Show me ticket GM-1\.$/);
   });
 
@@ -292,6 +296,49 @@ describe('MCP server', function () {
     expect(JSON.parse(list.text).data).toEqual([
       expect.not.objectContaining({ description: expect.anything() }),
     ]);
+  });
+
+  it('should warn when a ticket is started too early, and start it anyway when told to', async function () {
+    const { headers }: SignedIn = await forge.signInWith('approver');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    const { title, description, dod }: CreateTicketInput = buildTicketInput();
+    const fields: object = { title, description, dod };
+    const waited: Ticket = JSON.parse((await call(token, 'create_ticket', fields)).text);
+
+    forge.track({ tickets: [waited.id] });
+
+    const created: ToolAnswer = await call(token, 'create_ticket', {
+      ...fields,
+      waits_for: [waited.key],
+    });
+
+    const { id, key }: Ticket = JSON.parse(created.text);
+
+    forge.track({ tickets: [id] });
+
+    const list: ToolAnswer = await call(token, 'list_tickets', { limit: 50 });
+    const listed: Ticket = JSON.parse(list.text).data.find((ticket: Ticket) => ticket.id === id);
+    const shown: ToolAnswer = await call(token, 'show_ticket', { ticket: key });
+    const refused: ToolAnswer = await call(token, 'start_ticket', { ticket: key });
+    const found: ToolAnswer = await call(token, 'get_ticket', { ticket: key });
+    const started: ToolAnswer = await call(token, 'start_ticket', {
+      ticket: key,
+      start_anyway: true,
+    });
+
+    expect(listed).toMatchObject({ waits_for: [{ key: waited.key }], waited_for_by: [] });
+    expect(shown.text).toContain(
+      `Next: in the backlog, it waits for others: ${waited.key} is not started yet`,
+    );
+
+    expect(refused).toEqual({
+      isError: true,
+      text: `The ticket was not started, as it waits for others: ${waited.key} is not started yet. ${Mcp.UNFINISHED}`,
+    });
+
+    expect(JSON.parse(found.text)).toMatchObject({ status: 'ready', runs: [] });
+    expect(started.isError).toBe(false);
+    expect(JSON.parse(started.text)).toMatchObject({ status: 'in_progress', station: 'plan' });
   });
 
   it('should list the organizations a ticket can belong to, and the default one', async function () {

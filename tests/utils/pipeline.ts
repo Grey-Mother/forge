@@ -160,6 +160,17 @@ export async function createBacklogTicket(
   return ticket;
 }
 
+// NOTE: a backlog ticket that waits for these, by key or id
+export async function createWaiting(waits_for: string[]): Promise<Types.Ticket> {
+  const input: Types.CreateTicketInput = { ...ticketInput, status: 'ready', waits_for };
+  const sent: Record<string, string> = headers();
+  const { status, data: ticket }: AxiosResponse<Types.Ticket> = await API.createTicket(input, sent);
+
+  if (!isCreated(status)) throw new Error(`Ticket not created: ${status}`);
+
+  return ticket;
+}
+
 export async function getTicket(id: string): Promise<Types.Ticket> {
   const { data: ticket }: AxiosResponse<Types.Ticket> = await API.getTicketById(id, headers());
 

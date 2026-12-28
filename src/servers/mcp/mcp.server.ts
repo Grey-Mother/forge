@@ -37,6 +37,8 @@ const ticketList = z.object({
         risk: true,
         priority: true,
         gate: true,
+        waits_for: true,
+        waited_for_by: true,
         user_id: true,
         modified: true,
       })
@@ -390,15 +392,16 @@ function registerStart(server: McpServer, forge: ForgeClient): void {
     'start_ticket',
     {
       description:
-        'Start a backlog ticket, or try a stopped one again (failed, or waiting with no open gate): agents begin at once, which costs money, unless a gate opens for a person to decide first. A ticket at risk R0 has no gates: it is also merged with nobody asked. Only when the user asked to start it.',
-      inputSchema: Inputs.ticketInput,
+        'Start a backlog ticket, or try a stopped one again (failed, or waiting with no open gate): agents begin at once, which costs money, unless a gate opens for a person to decide first. A ticket at risk R0 has no gates: it is also merged with nobody asked. Only when the user asked to start it. It is refused while a ticket it waits for is not done: show the user which, and ask whether to start it anyway or to wait.',
+      inputSchema: Inputs.startTicketInput,
       annotations: WRITES,
       _meta: Mcp.ASK_PERSON,
     },
-    ({ ticket }) =>
+    ({ ticket, ...options }) =>
       answer(forge, async () => {
         const id: string = await forge.toTicketId(ticket);
         const started: unknown = await forge.request('PATCH', `/v1/tickets/${id}`, {
+          ...options,
           status: 'in_progress',
         });
 

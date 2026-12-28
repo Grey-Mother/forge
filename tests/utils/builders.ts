@@ -225,6 +225,8 @@ export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket
     gates: [],
     pull_requests: [],
     artifacts: [],
+    waits_for: [],
+    waited_for_by: [],
     auto_approve: false,
     rank: -Date.parse(now),
     cost_usd: 0,
@@ -232,6 +234,20 @@ export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket
     modified: now,
     ...overrides,
   };
+}
+
+// NOTE: a ticket another one waits for, as the ticket shows it
+export function buildLinkedTicket(overrides: Partial<Types.LinkedTicket> = {}): Types.LinkedTicket {
+  const linked: Types.LinkedTicket = {
+    id: randomUUID(),
+    key: 'GM-6',
+    title: 'Add the new checkout',
+    station: 'intake',
+    status: 'ready',
+    ...overrides,
+  };
+
+  return linked;
 }
 
 // NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
@@ -243,6 +259,8 @@ export function buildPipelineTicket(
     gates: _gates,
     pull_requests: _pulls,
     artifacts: _artifacts,
+    waits_for: _waitsFor,
+    waited_for_by: _waitedForBy,
     cost_usd: _cost,
     ...ticket
   } = buildTicket();

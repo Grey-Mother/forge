@@ -33,8 +33,15 @@
     {
       "idx": 4,
       "version": "7",
-      "when": 1798482945223,
-      "tag": "0004_model_settings",
+      "when": 1798482687346,
+      "tag": "0004_ticket_waits",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798494057974,
+      "tag": "0005_model_settings",
       "breakpoints": true
     }
   ]

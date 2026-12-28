@@ -245,6 +245,27 @@ export const ticketArtifacts = pgTable(
   ],
 );
 
+// NOTE: ticket_id waits for waits_for_id; user_id is who set the link
+export const ticketWaits = pgTable(
+  'ticket_waits',
+  {
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    waits_for_id: uuid('waits_for_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    user_id: text('user_id').notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ticket_id, table.waits_for_id] }),
+    index('ticket_waits_waits_for_id_idx').on(table.waits_for_id),
+    // NOTE: the database refuses a ticket that waits for itself, whatever writes it
+    check('ticket_waits_self_check', sql`${table.ticket_id} <> ${table.waits_for_id}`),
+  ],
+);
+
 // NOTE: an invite is a row with status invited; subject is the provider's id, set at the first sign-in
 export const users = pgTable(
   'users',

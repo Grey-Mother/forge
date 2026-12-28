@@ -9,12 +9,13 @@ import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipel
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
+import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
-import { StationValues, RunValues } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { IncomingMessage, ServerResponse } from 'http';
+import { WAIT_TEXTS, Tickets } from './constants';
 import HttpStatusCodes from 'http-status-codes';
 
 export function exit(code: number): void {
@@ -307,6 +308,14 @@ function toSkillBlocks(agents: PipelineAgent[]): string {
   );
 
   const text: string = blocks.join(Prompts.SEPARATOR);
+
+  return text;
+}
+
+// NOTE: such as "GM-6 is not started yet, GM-8 failed", in the API's warning and in what the MCP tools draw
+export function toWaitText(tickets: LinkedTicket[]): string {
+  const texts: string[] = tickets.map(({ key, status }) => `${key} ${WAIT_TEXTS[status]}`);
+  const text: string = texts.join(Tickets.WAIT_SEPARATOR);
 
   return text;
 }

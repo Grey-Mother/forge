@@ -11,7 +11,7 @@ function statusOf(err: unknown): number {
   if (err instanceof AppError) return err.statusCode;
 
   const code: string = databaseErrorCode(err) ?? Common.EMPTY_STRING;
-  // NOTE: a lock or statement timeout passes, so the caller may retry
+  // NOTE: a lock or statement timeout passes, and so does a deadlock, so the caller may retry
   const isRetryable: boolean = RETRYABLE_DATABASE_ERRORS.includes(code);
 
   if (isRetryable) return HttpStatusCodes.SERVICE_UNAVAILABLE;
@@ -23,6 +23,12 @@ function statusOf(err: unknown): number {
   }
 
   return HttpStatusCodes.INTERNAL_SERVER_ERROR;
+}
+
+function fieldsOf(err: unknown): Record<string, unknown> | undefined {
+  if (!(err instanceof AppError)) return undefined;
+
+  return err.fields;
 }
 
 // NOTE: the body is client-safe: never the stack or the detail
@@ -38,10 +44,14 @@ function respondWithError(ctx: Context, err: unknown): void {
   const responseStatus: number = statusOf(err);
   const isServer: boolean = isServerError(responseStatus);
   const clientMessage: string = err instanceof Error ? err.message : String(err);
+  const fields: Record<string, unknown> | undefined = isServer ? undefined : fieldsOf(err);
 
   ctx.status = responseStatus;
-  // NOTE: a 5xx message is replaced by its reason phrase, so internals never leak
-  ctx.body = { description: isServer ? getReasonPhrase(responseStatus) : clientMessage };
+  // NOTE: a 5xx message is replaced by its reason phrase, and its fields are left out, so internals never leak
+  ctx.body = {
+    ...fields,
+    description: isServer ? getReasonPhrase(responseStatus) : clientMessage,
+  };
 
   // NOTE: pino's err serializer logs the stack, statusCode and detail, for a 5xx only
   if (isServer) logger.error({ err: toLoggable(err), context: ctx.context }, SERVER_ERROR_TEXT);
