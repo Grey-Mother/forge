@@ -103,6 +103,12 @@ describe('MCP servers', function () {
     return server;
   }
 
+  function isPatch(method: string): boolean {
+    const patch: boolean = method === 'patch';
+
+    return patch;
+  }
+
   async function list(headers: Record<string, string> = admin): Promise<Answer> {
     const response: AxiosResponse = await forge.client.get(url, { headers });
     const answer: Answer = answerOf(response);
@@ -468,6 +474,7 @@ describe('MCP servers', function () {
         auth_type: 'header',
         auth_header: 'X-Key',
       });
+
       const changed: AxiosResponse = await forge.updateMcpServer(server.id, {
         auth_type: 'bearer',
       });
@@ -483,6 +490,7 @@ describe('MCP servers', function () {
         auth_type: 'header',
         auth_header: 'X-Key',
       });
+
       const changed: AxiosResponse = await forge.updateMcpServer(id, { auth_header: 'X-Other' });
 
       expect(answerOf(changed)).toEqual({
@@ -537,6 +545,7 @@ describe('MCP servers', function () {
         auth_type: 'header',
         auth_header: 'X-Key',
       });
+
       const [toBearer, toOther]: AxiosResponse[] = await Promise.all([
         forge.updateMcpServer(id, { auth_type: 'bearer' }),
         forge.updateMcpServer(id, { auth_header: 'X-Other' }),
@@ -561,6 +570,7 @@ describe('MCP servers', function () {
         auth_type: 'header',
         auth_header: 'X-Key',
       });
+
       const [toBearer, toHeader]: AxiosResponse[] = await Promise.all([
         forge.updateMcpServer(id, { auth_type: 'bearer' }),
         forge.updateMcpServer(id, { auth_type: 'header' }),
@@ -710,7 +720,7 @@ describe('MCP servers', function () {
       'should not repeat a token sent as a form with $method',
       async function ({ method }) {
         const { id }: McpServer = await forge.addMcpServer({ name: 'other' });
-        const path: string = method === 'patch' ? `${url}/${id}` : url;
+        const path: string = isPatch(method) ? `${url}/${id}` : url;
         const response: AxiosResponse = await forge.client.request({
           method,
           url: path,
