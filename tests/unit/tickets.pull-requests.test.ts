@@ -1,4 +1,6 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -82,6 +84,7 @@ describe('TicketsPullRequests', function () {
       buildPipeline(),
       {} as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      new McpServersService({} as McpServersModel),
       buildModelsService(buildPipeline()),
     );
 

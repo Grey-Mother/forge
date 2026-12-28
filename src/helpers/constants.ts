@@ -22,6 +22,7 @@ export const Headers = {
   X_GITHUB_EVENT: 'x-github-event',
   X_HUB_SIGNATURE_256: 'x-hub-signature-256',
   X_RUN_CODE: 'x-run-code',
+  X_MCP_CODE: 'x-mcp-code',
 };
 
 export const Common = {
@@ -68,6 +69,7 @@ export const Common = {
     // NOTE: the tokens of MCP servers
     '/v1/mcp-servers',
     '/v1/mcp-servers/:id',
+    '/v1/tickets/:id/runs/:run_id/mcp-servers',
     // NOTE: whole tickets and artifacts; the API requests behind a call are logged as any other
     '/mcp',
   ],
@@ -156,6 +158,8 @@ export const Logs = {
     'request.headers["x-hub-signature-256"]',
     // NOTE: opens the AI plan token of its run
     'request.headers["x-run-code"]',
+    // NOTE: opens the MCP servers of its run, with their tokens
+    'request.headers["x-mcp-code"]',
     // NOTE: the signed-in person's email; the request context has their id
     'request.headers["x-user-id"]',
     'response.headers["set-cookie"]',

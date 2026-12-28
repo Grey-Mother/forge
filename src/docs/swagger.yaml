@@ -39,8 +39,8 @@ info:
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
     Three callers have no session. The agent pod's `GET .../instructions`, `PATCH` and
-    `POST .../events` of a run (`/v1/tickets/{id}/runs/...`) take none, and its `GET .../ai-credentials/{provider}` takes the
-    run's code (`X-Run-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
+    `POST .../events` of a run (`/v1/tickets/{id}/runs/...`) take none. Its `GET .../ai-credentials/{provider}` and
+    `GET .../mcp-servers` take a code of the run (`X-Run-Code` and `X-Mcp-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
     `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
     network policy limits who reaches these, so a proxy for browsers must not pass them on.
@@ -756,6 +756,38 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/RunAiCredential'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/RunCodeRefused'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/runs/{run_id}/mcp-servers:
+    get:
+      operationId: getRunMcpServers
+      summary: Get the MCP servers of a run
+      description: >-
+        Called by the agent pod before it reports its run running, for a run whose request came with an
+        `mcp_code`: the enabled MCP servers for the organization of its ticket and for its station, each
+        with its token, by name. The code opens only its own run, and only while that run is requested;
+        403 for any other code and once the run started. 404 when the ticket does not exist, was cancelled
+        or is done, or the run is not this ticket's. A server whose token Forge cannot read is in
+        `unavailable`, and the run goes on without it.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/McpCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunMcpServers'
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
@@ -2033,6 +2065,15 @@ components:
         pattern: '^[0-9a-f]{64}$'
       description: The `run_code` of the message that requested the run
 
+    McpCode:
+      in: header
+      name: X-Mcp-Code
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      description: The `mcp_code` of the message that requested the run
+
     McpServerId:
       in: path
       name: id
@@ -2724,6 +2765,13 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/McpServerList'
+
+    RunMcpServers:
+      description: The MCP servers of the run, with their tokens
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunMcpServers'
 
     McpServersOff:
       description: Forge has no MCP servers, as `AI_CREDENTIALS_KEY` is not set
@@ -5559,6 +5607,64 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/McpServer'
+      additionalProperties: false
+
+    RunMcpServers:
+      type: object
+      description: Both lists are always there, and empty when nothing is in them
+      required:
+        - servers
+        - unavailable
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunMcpServer'
+        unavailable:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnavailableMcpServer'
+      additionalProperties: false
+
+    RunMcpServer:
+      type: object
+      description: 'How to call the server: with the header `<header>: <prefix><token>`'
+      required:
+        - name
+        - url
+        - header
+        - prefix
+        - token
+      properties:
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        url:
+          $ref: '#/components/schemas/McpServerUrl'
+        header:
+          type: string
+          example: Authorization
+        prefix:
+          type: string
+          description: What goes in front of the token, with its space; empty when nothing does
+          example: 'Bearer '
+        token:
+          type: string
+          example: acme-0123456789
+      additionalProperties: false
+
+    UnavailableMcpServer:
+      type: object
+      description: A server the run should have, but whose token Forge cannot read
+      required:
+        - name
+        - reason
+      properties:
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        reason:
+          type: string
+          description: For people to read, not to compare
+          example: 'Forge cannot read its token: an admin has to save it again'
       additionalProperties: false
 
     Payer:

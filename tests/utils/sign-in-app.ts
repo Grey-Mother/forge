@@ -99,6 +99,7 @@ export async function buildSignInServices(
     pipeline,
     budgetService,
     aiCredentialsService,
+    mcpServersService,
     modelsService,
   );
 

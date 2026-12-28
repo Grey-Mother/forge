@@ -47,6 +47,11 @@ class DB {
       .where(eq(tickets.id, ticketId));
   }
 
+  // NOTE: ends a ticket and leaves its run requested, which no API does: it ends at a merge on GitHub
+  async finishTicket(ticketId: string): Promise<void> {
+    await this.db.update(tickets).set({ status: 'done' }).where(eq(tickets.id, ticketId));
+  }
+
   // NOTE: no API writes a ticket's pipeline copy: forge stamps it once at submit
   async setTicketPipeline(ticketId: string, pipeline: Pipeline): Promise<void> {
     await this.db.update(tickets).set({ pipeline }).where(eq(tickets.id, ticketId));

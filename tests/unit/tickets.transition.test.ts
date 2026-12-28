@@ -1,4 +1,6 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import {
   PipelineTicket,
@@ -41,6 +43,7 @@ const service: TicketsService = new TicketsService(
   buildPipeline(),
   {} as BudgetService,
   new AiCredentialsService({} as AiCredentialsModel),
+  new McpServersService({} as McpServersModel),
   buildModelsService(buildPipeline()),
 );
 const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>

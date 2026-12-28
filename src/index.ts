@@ -138,6 +138,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     pipeline,
     budgetService,
     aiCredentialsService,
+    mcpServersService,
     modelsService,
     slack,
   );

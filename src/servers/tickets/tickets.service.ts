@@ -16,10 +16,12 @@ import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { toMergedMessage } from '../../integrations/slack/slack.message';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { McpServersService } from '../mcp-servers/mcp-servers.service';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
 import { SlackMessage } from '../../integrations/slack/slack.types';
 import { GitHubApps } from '../../integrations/github/github.apps';
+import { RunMcpServers } from '../mcp-servers/mcp-servers.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
@@ -72,6 +74,7 @@ export class TicketsService {
     private readonly pipeline: Pipeline,
     private readonly budgetService: BudgetService,
     private readonly aiCredentialsService: AiCredentialsService,
+    private readonly mcpServersService: McpServersService,
     private readonly modelsService: ModelsService,
     // NOTE: undefined while SLACK_CHANNEL is unset: a merged ticket is then done at once
     private readonly slack?: SlackClient,
@@ -151,8 +154,27 @@ export class TicketsService {
     return { provider, token };
   }
 
+  // NOTE: as for the token of the AI plan, the code is checked before anything is read
+  async getRunMcpServers(ctx: Context): Promise<RunMcpServers> {
+    const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
+    const code: string = ctx.get(Constants.Headers.X_MCP_CODE);
+    const opensRun: boolean =
+      this.mcpServersService.isOn() && this.mcpServersService.isCode(runId, code);
+
+    if (!opensRun) throw new ForbiddenError('This code does not open this run');
+
+    const { ticket, run }: Types.OpenedRun = await this.checkRequested(ticketId, runId);
+    const servers: RunMcpServers = await this.mcpServersService.listForRun(
+      ctx.context,
+      ticket.organization,
+      run.station,
+    );
+
+    return servers;
+  }
+
   // NOTE: the ticket before the run: a cancel ends the run too, and must answer 404
-  private async checkRequested(ticketId: string, runId: string): Promise<void> {
+  private async checkRequested(ticketId: string, runId: string): Promise<Types.OpenedRun> {
     const ticket: Types.Ticket | undefined = await this.ticketsModel.getById(ticketId);
 
     if (!ticket) throw new NotFoundError(`Ticket '${ticketId}' does not exist`);
@@ -162,6 +184,8 @@ export class TicketsService {
     this.checkOpen(ticket);
 
     if (!this.isRequested(run)) throw this.notRequested(runId);
+
+    return { ticket, run };
   }
 
   private notRequested(runId: string): ForbiddenError {
@@ -2704,9 +2728,12 @@ export class TicketsService {
           attempt: run.attempt,
           repositories: ticket.repositories,
           organization: ticket.organization,
-          // NOTE: made here and never stored
+          // NOTE: both codes are made here and never stored
           ...(this.isPaidByPlan(run) && {
             run_code: this.aiCredentialsService.createRunCode(run.id),
+          }),
+          ...(this.mcpServersService.isOn() && {
+            mcp_code: this.mcpServersService.createCode(run.id),
           }),
         });
       } catch {
