@@ -10,16 +10,22 @@ import {
   gates,
   runs,
 } from '../../integrations/postgres/postgres.definitions';
+import {
+  NewPullRequestRow,
+  TicketArtifactRow,
+  PullRequestRow,
+  NewTicketRow,
+  RunEventRow,
+  TicketRow,
+  GateRow,
+  RunRow,
+} from '../../integrations/postgres/postgres.types';
 import { arrayContains, isNotNull, notExists, inArray, isNull, exists, desc } from 'drizzle-orm';
-import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, ne, or } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
-import { TicketArtifactRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
-import { RunEventRow } from '../../integrations/postgres/postgres.types';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';

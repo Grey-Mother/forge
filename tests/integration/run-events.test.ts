@@ -1,7 +1,7 @@
 import { RunSummary, RunResource } from '../../src/servers/tickets/tickets.types';
 import { RunEventList, RunEvent } from '../../src/servers/tickets/tickets.types';
-import { createTicket, succeed, fail } from '../utils/pipeline';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { createTicket, succeed, fail } from '../utils/pipeline';
 import { Runs, Time } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
@@ -66,13 +66,15 @@ describe('The events of a run', function () {
   }
 
   async function send(events: unknown[]): Promise<Answer> {
-    const answer: Answer = answerOf(await API.sendRunEvents(ticket.id, run.id, { events }));
+    const response: AxiosResponse = await API.sendRunEvents(ticket.id, run.id, { events });
+    const answer: Answer = answerOf(response);
 
     return answer;
   }
 
   async function read(after?: number): Promise<Answer> {
-    const answer: Answer = answerOf(await API.getRunEvents(ticket.id, run.id, { after }));
+    const response: AxiosResponse = await API.getRunEvents(ticket.id, run.id, { after });
+    const answer: Answer = answerOf(response);
 
     return answer;
   }
@@ -189,43 +191,53 @@ describe('The events of a run', function () {
     it.each([
       {
         name: 'a seq of 0',
-        build: () => [buildEvent(0)],
+        build: (): unknown[] => [buildEvent(0)],
         problem: 'body/events[0].seq should be >= 1',
       },
       {
         name: 'a seq over 5000',
-        build: () => [buildEvent(5_001)],
+        build: (): unknown[] => [buildEvent(5_001)],
         problem: 'body/events[0].seq should be <= 5000',
       },
       {
         name: 'more than 500 events',
-        build: () => buildEvents(1, 501),
+        build: (): unknown[] => buildEvents(1, 501),
         problem: 'body/events should NOT have more than 500 items',
       },
       {
         name: 'no events',
-        build: () => [],
+        build: (): unknown[] => [],
         problem: 'body/events should NOT have fewer than 1 items',
       },
       {
         name: 'a text of 301 characters',
-        build: () => [buildEvent(1, { text: 'a'.repeat(301) })],
+        build: (): unknown[] => [buildEvent(1, { text: 'a'.repeat(301) })],
         problem: 'body/events[0].text should NOT be longer than 300 characters',
       },
       {
         name: 'an empty text',
-        build: () => [buildEvent(1, { text: '' })],
+        build: (): unknown[] => [buildEvent(1, { text: '' })],
         problem: 'body/events[0].text should NOT be shorter than 1 characters',
       },
       {
         name: 'an unknown type',
-        build: () => [{ ...buildEvent(1), type: 'thinking' }],
+        build: (): unknown[] => [{ ...buildEvent(1), type: 'thinking' }],
         problem:
           'body/events[0].type should be equal to one of the allowed values [step,tool,error]',
       },
       {
+        name: 'a time that is no date-time',
+        build: (): unknown[] => [buildEvent(1, { time: 'yesterday' })],
+        problem: 'body/events[0].time should match format "date-time"',
+      },
+      {
+        name: 'no text',
+        build: (): unknown[] => [buildEvent(1, { text: undefined })],
+        problem: "body/events[0] should have required property 'text'",
+      },
+      {
         name: 'a field the contract does not have',
-        build: () => [{ ...buildEvent(1), output: 'secret' }],
+        build: (): unknown[] => [{ ...buildEvent(1), output: 'secret' }],
         problem: "body/events[0] should NOT have additional properties 'output'",
       },
     ])('should refuse $name with 400, and save nothing', async function ({ build, problem }) {
@@ -313,12 +325,12 @@ describe('The events of a run', function () {
     it.each([
       {
         name: 'a running run',
-        move: async () => {
+        move: async (): Promise<void> => {
           await API.reportRun(ticket.id, run.id, { status: 'running' });
         },
       },
-      { name: 'a succeeded run', move: () => succeed(ticket, 'plan') },
-      { name: 'a failed run', move: () => fail(ticket, 'plan') },
+      { name: 'a succeeded run', move: (): Promise<Ticket> => succeed(ticket, 'plan') },
+      { name: 'a failed run', move: (): Promise<Ticket> => fail(ticket, 'plan') },
     ])('should delete those of $name and keep the newer ones', async function ({ move }) {
       const [old, recent]: RunEvent[] = buildOldAndNew();
 
