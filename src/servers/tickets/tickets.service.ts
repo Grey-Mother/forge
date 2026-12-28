@@ -9,6 +9,7 @@ import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.
 import { PullRequestChecks, PullState } from '../../integrations/github/github.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
+import { toSystemPrompt, toWaitText, isNumber, fill } from '../../helpers/utils';
 import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
@@ -17,7 +18,6 @@ import { toMergedMessage } from '../../integrations/slack/slack.message';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
-import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
 import { SlackMessage } from '../../integrations/slack/slack.types';
 import { GitHubApps } from '../../integrations/github/github.apps';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
@@ -3622,7 +3622,7 @@ export class TicketsService {
     userId: string,
   ): Promise<Types.Applied> {
     // NOTE: the links are rows of their own, so the ticket's row is made without them
-    const { waits_for, ...fields }: Types.CreateTicketInput = input;
+    const { waits_for, start_anyway, ...fields }: Types.CreateTicketInput = input;
     const { status = 'in_progress' }: Types.CreateTicketInput = fields;
     const created: Types.PipelineTicket = await model.create(fields, userId, this.pipeline);
     const waitsFor: Types.LinkedTicket[] = waits_for
@@ -3634,6 +3634,8 @@ export class TicketsService {
 
       return saved;
     }
+
+    if (!start_anyway) this.checkWaits(waitsFor);
 
     const started: Types.Applied = await this.apply(model, context, created, { type: 'created' });
 
@@ -3692,13 +3694,16 @@ export class TicketsService {
     const context: RequestContext = ctx.context;
     const ticketId: string = ctx.params.id;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
-    const { status, waits_for, ...edit }: Types.UpdateTicketInput = input;
+    const { status, waits_for, start_anyway, ...edit }: Types.UpdateTicketInput = input;
     const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
     this.checkEdit(ticket, edit);
     this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
 
     if (waits_for) await this.updateWaits(model, ticket, waits_for, userId);
+
+    // NOTE: after the links, so a start sent with new ones is judged by those
+    if (!start_anyway) await this.checkStart(model, ticket, status);
 
     // NOTE: written first, so a start's run and its station.requested read the edits
     const written: Types.Ticket = await model.update(ticketId, edit);
@@ -3730,6 +3735,33 @@ export class TicketsService {
     }
 
     await this.saveWaits(model, ticket.id, refs, userId);
+  }
+
+  // NOTE: only of a backlog ticket: trying a stopped one again never warns
+  private async checkStart(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    status?: Types.SettableStatus,
+  ): Promise<void> {
+    const starts: boolean = !!status && this.isInProgress(status) && this.isBacklog(ticket);
+
+    if (!starts) return;
+
+    const waitsFor: Types.LinkedTicket[] = await model.listWaitsFor(ticket.id);
+
+    this.checkWaits(waitsFor);
+  }
+
+  // NOTE: the tickets are read without a lock: at worst the warning shows once too often
+  private checkWaits(waitsFor: Types.LinkedTicket[]): void {
+    const unfinished: Types.LinkedTicket[] = waitsFor.filter((ticket) => !this.isDone(ticket));
+
+    if (isEmpty(unfinished)) return;
+
+    const text: string = toWaitText(unfinished);
+    const message: string = `The ticket was not started, as it waits for others: ${text}`;
+
+    throw new ConflictError(message, undefined, { unfinished });
   }
 
   // NOTE: replaces the whole list, and answers it in key order

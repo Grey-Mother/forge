@@ -1,5 +1,5 @@
 import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.types';
-import type { ReviewVerdict } from '../servers/tickets/tickets.types';
+import type { ReviewVerdict, TicketStatus } from '../servers/tickets/tickets.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 
@@ -403,6 +403,8 @@ export const Tickets = {
   SECTION_SEPARATOR: '\n\n',
   NEWLINE: '\n',
   TAG_SEPARATOR: ', ',
+  // NOTE: joins the tickets another one waits for, in what forge tells a person
+  WAIT_SEPARATOR: ', ',
   // NOTE: what an empty text or list fills in as, so a heading never ends in nothing
   NONE: '(none)',
   // NOTE: a decision in {comments}: LIST_ITEM_PREFIX, its comment or NO_COMMENT, then who decided and when between these
@@ -411,6 +413,17 @@ export const Tickets = {
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
   DECIDED_CLOSE: ')',
+};
+
+// NOTE: how a ticket that another one waits for is doing, as it follows its key
+export const WAIT_TEXTS: Record<TicketStatus, string> = {
+  ready: 'is not started yet',
+  in_progress: 'is not done yet',
+  waiting: 'is not done yet',
+  done: 'is done',
+  failed: 'failed',
+  cancelled: 'was cancelled',
+  rolled_back: 'was rolled back',
 };
 
 export const Artifacts = {

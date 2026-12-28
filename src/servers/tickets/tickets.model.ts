@@ -574,6 +574,18 @@ export class TicketsModel {
     return rows;
   }
 
+  async listWaitsFor(ticketId: string): Promise<Types.LinkedTicket[]> {
+    const rows: Types.LinkRow[] = await this.listLinked(
+      ticketWaits.ticket_id,
+      ticketWaits.waits_for_id,
+      [ticketId],
+    );
+
+    const waitsFor: Types.LinkedTicket[] = this.linkedOf(ticketId, rows);
+
+    return waitsFor;
+  }
+
   // NOTE: by key, in either case, or by id; one that does not exist is left out, and one named twice is there once
   async findLinked(refs: string[]): Promise<Types.LinkedTicket[]> {
     const names: string[] = refs.map((ref) => ref.toUpperCase());

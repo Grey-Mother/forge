@@ -218,6 +218,20 @@ export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket
   };
 }
 
+// NOTE: a ticket another one waits for, as the ticket shows it
+export function buildLinkedTicket(overrides: Partial<Types.LinkedTicket> = {}): Types.LinkedTicket {
+  const linked: Types.LinkedTicket = {
+    id: randomUUID(),
+    key: 'GM-6',
+    title: 'Add the new checkout',
+    station: 'intake',
+    status: 'ready',
+    ...overrides,
+  };
+
+  return linked;
+}
+
 // NOTE: a ticket as the orchestrator reads it inside its transaction, its runs with their times
 export function buildPipelineTicket(
   overrides: Partial<Types.PipelineTicket> = {},

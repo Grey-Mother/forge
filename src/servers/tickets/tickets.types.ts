@@ -284,6 +284,7 @@ export const createTicketSchema = ticketSchema
   .extend({
     status: z.enum(CREATE_STATUSES).optional(),
     waits_for: z.array(z.string()).optional(),
+    start_anyway: z.boolean().optional(),
   });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
@@ -305,6 +306,7 @@ export const updateTicketSchema = ticketSchema
   .extend({
     status: z.enum(SETTABLE_STATUSES).optional(),
     waits_for: z.array(z.string()).optional(),
+    start_anyway: z.boolean().optional(),
   });
 
 export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
@@ -312,7 +314,7 @@ export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
 export type SettableStatus = (typeof SETTABLE_STATUSES)[number];
 
 // NOTE: the fields a PATCH writes on the ticket's row, without the status change it asks for and the links
-export type TicketEdit = Omit<UpdateTicketInput, 'status' | 'waits_for'>;
+export type TicketEdit = Omit<UpdateTicketInput, 'status' | 'waits_for' | 'start_anyway'>;
 
 // NOTE: `applied` is the status change, when the PATCH asked for one
 export interface UpdatedTicket {

@@ -223,8 +223,10 @@ paths:
         `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH. A `risk`
         whose tickets open no gate needs an approver, else 403; so does leaving it out, when R3 opens none.
         An `organization` forge has no GitHub App for is 400, and so is a repository of another
-        organization than the ticket's. A ticket in `waits_for` that does not exist is 400 too. 503
-        when a ticket it names stays locked; the request can be sent again.
+        organization than the ticket's. A ticket in `waits_for` that does not exist is 400 too. A
+        ticket that would start while one it waits for is not done is 409 and not saved, unless
+        `start_anyway` is true. 503 when a ticket it names stays locked; the request can be sent
+        again.
       tags:
         - Tickets
       parameters:
@@ -249,6 +251,8 @@ paths:
           $ref: '#/components/responses/SignInNeeded'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/TicketConflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -303,7 +307,9 @@ paths:
           not exist is 400, and so is the ticket itself. On a ticket that is not in the backlog it is
           409: `Ticket '<id>' is <status>; what it waits for can change only in the backlog`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
-          with one requested run, as after `POST /v1/tickets`. On a stopped ticket (failed, or
+          with one requested run, as after `POST /v1/tickets`. While a ticket it waits for is not
+          done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
+          again never is. On a stopped ticket (failed, or
           waiting with no open `gate`) it tries again: one new run of the station it stopped at.
           If that run fails too, the ticket stops again. One whose review did not approve gets no
           new run: a `code_review` gate opens, where a person asks for a fix or approves. Over the
@@ -351,7 +357,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/TicketConflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -1897,6 +1903,34 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
+    TicketConflict:
+      description: >-
+        The ticket's state cannot take this change, or the ticket would start while one it waits
+        for is not done; only then `unfinished` names those
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - description
+            properties:
+              description:
+                type: string
+              unfinished:
+                type: array
+                description: The tickets it waits for that are not done, in key order
+                items:
+                  $ref: '#/components/schemas/LinkedTicket'
+            additionalProperties: false
+          example:
+            description: 'The ticket was not started, as it waits for others: GM-006 is not started yet'
+            unfinished:
+              - id: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+                key: GM-006
+                title: Remove the legacy checkout flag
+                station: intake
+                status: ready
+
     UpdatedTicket:
       description: The ticket after the change, with its runs, its gates and its artifacts
       content:
@@ -2577,6 +2611,12 @@ components:
             type: string
             pattern: '^([A-Za-z]{2,10}-[0-9]+|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
           example: [GM-042]
+        start_anyway:
+          type: boolean
+          description: >-
+            Starts the ticket although a ticket it waits for is not done. Ignored when the request
+            does not start a backlog ticket.
+          example: false
       additionalProperties: false
 
     UpdateTicket:
@@ -2644,6 +2684,12 @@ components:
             type: string
             pattern: '^([A-Za-z]{2,10}-[0-9]+|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
           example: [GM-042]
+        start_anyway:
+          type: boolean
+          description: >-
+            Starts the ticket although a ticket it waits for is not done. Ignored when the request
+            does not start a backlog ticket.
+          example: false
       additionalProperties: false
 
     TicketType:
