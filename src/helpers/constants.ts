@@ -370,6 +370,7 @@ export const Database = {
   ERROR_CODES: {
     LOCK_NOT_AVAILABLE: '55P03',
     QUERY_CANCELED: '57014',
+    DEADLOCK_DETECTED: '40P01',
   },
 };
 

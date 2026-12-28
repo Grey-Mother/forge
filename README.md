@@ -476,7 +476,7 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   them; without one they stay as they are, and a build or review run's is not read. The agent's `error` is stored as the
   reason of a run that did not succeed, cut to 2,000 characters. U+0000 is dropped from the output
   document and the reason, since Postgres cannot store it. The body may be up to 10 MB; a larger one is
-  `413`. A lock or statement timeout answers `503`, so the pod can send the report again.
+  `413`. A lock or statement timeout, or a deadlock, answers `503`, so the pod can send the report again.
   Requests and responses on these routes are logged without their bodies, which hold whole output
   documents, and a failed query is logged without its params.
 - **Response:** the `200` of a report, and of `GET /v1/tickets/:id/runs/:run_id`, is the run

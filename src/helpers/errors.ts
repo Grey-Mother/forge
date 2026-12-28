@@ -2,12 +2,13 @@ import HttpStatusCodes from 'http-status-codes';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { isObject, isString } from './utils';
 
-// NOTE: message goes in the response body; detail only reaches the logs, never the client
+// NOTE: message goes in the response body, and so do fields, next to it and only for a 4xx; detail only reaches the logs, never the client
 export class AppError extends Error {
   constructor(
     readonly statusCode: number,
     message: string,
     readonly detail?: string,
+    readonly fields?: Record<string, unknown>,
   ) {
     super(message);
     this.name = new.target.name;
@@ -45,8 +46,8 @@ export class BadRequestError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(message: string, detail?: string) {
-    super(HttpStatusCodes.CONFLICT, message, detail);
+  constructor(message: string, detail?: string, fields?: Record<string, unknown>) {
+    super(HttpStatusCodes.CONFLICT, message, detail, fields);
   }
 }
 

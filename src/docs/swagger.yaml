@@ -2333,7 +2333,7 @@ components:
                 modified: '2026-12-08T10:15:00.000Z'
 
     ServiceUnavailable:
-      description: A lock or statement timeout; the request can be sent again
+      description: A lock or statement timeout, or a deadlock; the request can be sent again
       content:
         application/json:
           schema:

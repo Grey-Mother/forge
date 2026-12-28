@@ -1,5 +1,6 @@
 import { errorHandler } from '../../src/middlewares/error-handler';
 import { RequestContext } from '../../src/middlewares/context';
+import { ConflictError, AppError } from '../../src/helpers/errors';
 import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import HttpStatusCodes from 'http-status-codes';
@@ -81,6 +82,7 @@ describe('When a request fails', function () {
       code: '57014',
       message: 'canceling statement due to statement timeout',
     },
+    { name: 'a deadlock', code: '40P01', message: 'deadlock detected' },
   ])('should answer $name with 503', async function ({ code, message }) {
     const err: DrizzleQueryError = new DrizzleQueryError(query, [], databaseError(code, message));
     const expected: Response = {
@@ -92,6 +94,29 @@ describe('When a request fails', function () {
 
     expect(response).toEqual(expected);
     expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('should answer a 4xx with its fields next to the description', async function () {
+    const fields: Record<string, unknown> = { unfinished: [{ key: 'GM-6' }] };
+    const err: ConflictError = new ConflictError('It waits for others', undefined, fields);
+    const expected: Response = {
+      status: HttpStatusCodes.CONFLICT,
+      body: { description: 'It waits for others', ...fields },
+    };
+
+    const response: Response = await respond(err);
+
+    expect(response).toEqual(expected);
+  });
+
+  it('should leave the fields of a 5xx out of the answer', async function () {
+    const status: number = HttpStatusCodes.INTERNAL_SERVER_ERROR;
+    const err: AppError = new AppError(status, 'It broke', undefined, { secret: randomUUID() });
+    const expected: Response = { status, body: { description: 'Internal Server Error' } };
+
+    const response: Response = await respond(err);
+
+    expect(response).toEqual(expected);
   });
 
   it('should answer another database error with 500', async function () {
