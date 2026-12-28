@@ -3,6 +3,8 @@ import { aiCredentialsRouter } from './servers/ai-credentials/ai-credentials.rou
 import { organizationsRouter } from './servers/organizations/organizations.routes';
 import { interactionsRouter, oauthRouter } from './servers/oauth/oauth.routes';
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
+import { McpServersService } from './servers/mcp-servers/mcp-servers.service';
+import { mcpServersRouter } from './servers/mcp-servers/mcp-servers.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
@@ -95,6 +97,7 @@ async function createApplication(
   authService: AuthService,
   tokensService: TokensService,
   aiCredentialsService: AiCredentialsService,
+  mcpServersService: McpServersService,
   github: GitHubApps,
   oauthService?: OauthService,
 ): Promise<Koa> {
@@ -128,6 +131,7 @@ async function createApplication(
   app.use(modelsRouter(modelsService));
   app.use(statsRouter(statsService));
   app.use(organizationsRouter(github));
+  app.use(mcpServersRouter(mcpServersService));
   app.use(mcpRouter(skills));
 
   return app;

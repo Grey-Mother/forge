@@ -1,5 +1,7 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { createOauthProvider } from '../../src/integrations/oauth/oauth.provider';
 import { AuthService } from '../../src/servers/auth/auth.service';
 import { AuthModel } from '../../src/servers/auth/auth.model';
@@ -65,7 +67,11 @@ export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Ko
 }
 
 // NOTE: forge on the real database, with nothing sent to Kafka or GitHub
-export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promise<SignInServices> {
+export async function buildSignInServices(
+  pool: Pool,
+  pipeline: Pipeline,
+  organizations?: string[],
+): Promise<SignInServices> {
   const db: Postgres = drizzle(pool);
   const usersModel: UsersModel = new UsersModel(db);
   const oauthModel: OauthModel = new OauthModel(db);
@@ -76,7 +82,8 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
     new AiCredentialsModel(db),
   );
-  const github: GitHubApps = buildGitHubApps();
+  const mcpServersService: McpServersService = new McpServersService(new McpServersModel(db));
+  const github: GitHubApps = buildGitHubApps(organizations);
 
   const modelsService: ModelsService = new ModelsService(
     new ModelsModel(db),
@@ -108,6 +115,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     authService,
     new TokensService(new TokensModel(db), oauthModel),
     aiCredentialsService,
+    mcpServersService,
     github,
     new OauthService(createOauthProvider(oauthModel, usersModel), oauthModel, authService),
   );

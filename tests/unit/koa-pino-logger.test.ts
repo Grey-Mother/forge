@@ -80,6 +80,12 @@ describe('When logging an inbound request', function () {
       path: '/v1/tickets/1/runs/2/ai-credentials/claude',
       route: '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
     },
+    { name: 'a new MCP server', path: '/v1/mcp-servers', route: '/v1/mcp-servers' },
+    {
+      name: 'a changed MCP server',
+      path: '/v1/mcp-servers/1',
+      route: '/v1/mcp-servers/:id',
+    },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',

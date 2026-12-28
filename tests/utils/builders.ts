@@ -1,4 +1,5 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { CreateMcpServerInput } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
@@ -9,19 +10,25 @@ import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { randomBytes, randomUUID } from 'crypto';
 
-// NOTE: the organization of the tickets the builders make, and the only one buildGitHubApps is connected to
+// NOTE: the organization of the tickets the builders make, and the default one of buildGitHubApps
 export const ORGANIZATION: string = 'grey-mother';
 
-// NOTE: forge's GitHub Apps for a test that calls GitHub for nothing: one organization, the default
-export function buildGitHubApps(): GitHubApps {
+// NOTE: forge's GitHub Apps for a test that calls GitHub for nothing; the first organization is the default
+export function buildGitHubApps(organizations: string[] = [ORGANIZATION]): GitHubApps {
+  const [defaultOrganization]: string[] = organizations;
   const apps: Pick<
     GitHubApps,
     'defaultOrganization' | 'has' | 'describe' | 'list' | 'webhookSecrets'
   > = {
-    defaultOrganization: ORGANIZATION,
-    has: (organization: string): boolean => organization.toLowerCase() === ORGANIZATION,
-    describe: (): string => ORGANIZATION,
-    list: () => [{ login: ORGANIZATION, name: 'Grey-Mother', default: true }],
+    defaultOrganization,
+    has: (organization: string): boolean => organizations.includes(organization.toLowerCase()),
+    describe: (): string => organizations.join(', '),
+    list: () =>
+      organizations.map((login) => ({
+        login,
+        name: login === ORGANIZATION ? 'Grey-Mother' : login,
+        default: login === defaultOrganization,
+      })),
     webhookSecrets: () => [],
   };
 
@@ -361,6 +368,29 @@ export function buildAiToken(): string {
   const token: string = `sk-ant-oat01-${randomUUID()}`;
 
   return token;
+}
+
+export function buildMcpToken(): string {
+  const token: string = `mcp-${randomUUID()}`;
+
+  return token;
+}
+
+// NOTE: a server of auth_type bearer for every run of ORGANIZATION
+export function buildMcpServerInput(
+  overrides: Partial<CreateMcpServerInput> = {},
+): CreateMcpServerInput {
+  const input: CreateMcpServerInput = {
+    name: 'acme-docs',
+    url: 'https://mcp.acme.example/mcp',
+    auth_type: 'bearer',
+    token: buildMcpToken(),
+    organizations: [ORGANIZATION],
+    stations: ['plan', 'build', 'review'],
+    ...overrides,
+  };
+
+  return input;
 }
 
 export function buildTicketInput(): Types.CreateTicketInput {

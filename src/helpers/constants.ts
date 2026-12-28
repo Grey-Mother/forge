@@ -1,5 +1,6 @@
 import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.types';
 import type { ReviewVerdict, TicketStatus } from '../servers/tickets/tickets.types';
+import type { AuthType } from '../servers/mcp-servers/mcp-servers.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import type { ModelEfforts } from '../servers/models/models.types';
@@ -64,6 +65,9 @@ export const Common = {
     // NOTE: the token of a person's AI plan
     '/v1/users/me/ai-credentials/:provider',
     '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
+    // NOTE: the tokens of MCP servers
+    '/v1/mcp-servers',
+    '/v1/mcp-servers/:id',
     // NOTE: whole tickets and artifacts; the API requests behind a call are logged as any other
     '/mcp',
   ],
@@ -306,6 +310,35 @@ export const AiCredentials = {
   RUN_CODE_PURPOSE: 'forge run codes',
   SEPARATOR: ':',
 } as const;
+
+// NOTE: typed, so a new way to sign in to an MCP server fails type-check until it has a prefix
+const TOKEN_PREFIXES: Record<AuthType, string> = { bearer: 'Bearer ', header: '' };
+
+// NOTE: the MCP servers the agents use; Mcp is forge's own
+export const McpServers = {
+  SECRET_PURPOSE: 'forge mcp servers',
+  CODE_PURPOSE: 'forge mcp codes',
+  // NOTE: with the server's id, the owner of its secret
+  OWNER_PREFIX: 'mcp-server:',
+  // NOTE: what people paste in front of a token by mistake
+  TYPED_SCHEME: /^bearer /i,
+  TOKEN: /^[\x21-\x7E]{8,4096}$/,
+  // NOTE: what a pod puts in front of the token in its header
+  TOKEN_PREFIXES,
+  // NOTE: they belong to the connection or the MCP protocol; in lower case, as a header's name has no case
+  REFUSED_HEADERS: [
+    'host',
+    'cookie',
+    'content-length',
+    'content-type',
+    'transfer-encoding',
+    'connection',
+    'accept',
+    'mcp-session-id',
+    'mcp-protocol-version',
+  ],
+  UNREADABLE: 'Forge cannot read its token: an admin has to save it again',
+};
 
 // NOTE: how forge says how long something took
 export const Time = {
