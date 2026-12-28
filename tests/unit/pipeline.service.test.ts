@@ -1273,6 +1273,38 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(file.briefs.work).toContain('Your task is in the first message.');
   });
 
+  it('should have the builder push before the checks, and open pull requests only at the end', function () {
+    const { system_prompt: prompt }: PipelineFile['agents'][string] = file.agents.builder;
+
+    expect(prompt).toContain('Push twice, and open the pull requests only at the end:');
+    expect(prompt).toContain(
+      "before you start the build, the tests and this run's checks: push\n  your branch.",
+    );
+    expect(prompt).toContain("Don't push after every commit");
+    expect(prompt).not.toContain('nothing needs to be pushed');
+  });
+
+  it("should have the builder keep the status and the checks' results in its commits", function () {
+    const { system_prompt: prompt }: PipelineFile['agents'][string] = file.agents.builder;
+    const start: number = prompt.indexOf('## Keep the status in your commits');
+    const end: number = prompt.indexOf('## Publishing');
+    const section: string = prompt.slice(start, end);
+    const texts: string[] = [
+      'Done: ',
+      'Left: ',
+      '`git commit --allow-empty -F <file>`',
+      'Checked: ',
+      'Passed: ',
+      'Open:\n',
+      'Every status repeats the full current status',
+      'Only you write the status.',
+      'a status is no reason to push',
+    ];
+
+    expect(start).toBeGreaterThan(-1);
+    expect(texts.filter((text) => !section.includes(text))).toEqual([]);
+  });
+
   it('should have the reviewer post one summary comment, without inline comments', function () {
     const [reviewer]: PipelineAgent[] = agents().filter(isReviewer);
 
