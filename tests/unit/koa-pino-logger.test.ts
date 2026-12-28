@@ -58,6 +58,11 @@ describe('When logging an inbound request', function () {
       route: '/v1/tickets/:id/runs/:run_id/instructions',
     },
     {
+      name: 'the events of a run',
+      path: '/v1/tickets/1/runs/2/events',
+      route: '/v1/tickets/:id/runs/:run_id/events',
+    },
+    {
       name: 'a run report in other letters',
       path: '/V1/TICKETS/1/RUNS/2',
       route: '/v1/tickets/:id/runs/:run_id',

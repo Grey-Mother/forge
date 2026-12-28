@@ -104,6 +104,7 @@ describe('Signing in and roles', function () {
     // NOTE: it asks for the run's code instead of a session
     'GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
     'PATCH /v1/tickets/:id/runs/:run_id',
+    'POST /v1/tickets/:id/runs/:run_id/events',
     'GET /v1/budget',
   ];
 
@@ -517,6 +518,34 @@ describe('Signing in and roles', function () {
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Ticket '${id}' does not exist` },
       });
+    });
+
+    it('should let an agent pod send what a run did, and a viewer read it', async function () {
+      const { headers }: SignedIn = await forge.signInWith('viewer');
+      const { data: ticket }: AxiosResponse<Ticket> = await forge.createTicket(buildTicketInput());
+      const url: string = `v1/tickets/${ticket.id}/runs/${ticket.runs[0].id}/events`;
+      const event: object = {
+        seq: 1,
+        time: '2026-12-28T14:02:10.000Z',
+        type: 'step',
+        text: 'Reading how forge stores model settings',
+      };
+
+      const sent: AxiosResponse = await forge.client.post(
+        url,
+        { events: [event] },
+        { headers: { 'x-request-id': randomUUID() } },
+      );
+
+      const read: AxiosResponse = await forge.client.get(url, { headers });
+
+      expect([sent, read].map(answerOf)).toEqual([
+        { status: HttpStatusCodes.NO_CONTENT, body: '' },
+        {
+          status: HttpStatusCodes.OK,
+          body: { data: [event], has_events: true, kept_days: expect.any(Number) },
+        },
+      ]);
     });
 
     it('should let the runner controller read the budget', async function () {

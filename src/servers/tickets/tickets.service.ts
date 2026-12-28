@@ -3951,6 +3951,16 @@ export class TicketsService {
     await this.ticketsModel.insertRunEvents(rows);
   }
 
+  // NOTE: `has_events` with no data is a log the sweep deleted; without it the run never had one
+  async getRunEvents(ctx: Context, { after }: Types.RunEventFilters): Promise<Types.RunEventList> {
+    const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
+    const { has_events }: Types.RunLog = await this.getRunLog(ticketId, runId);
+    const data: Types.RunEvent[] = await this.ticketsModel.listRunEvents(runId, after);
+    const list: Types.RunEventList = { data, has_events, kept_days: env.RUN_EVENTS_TTL_DAYS };
+
+    return list;
+  }
+
   private async getRunLog(ticketId: string, runId: string): Promise<Types.RunLog> {
     const log: Types.RunLog | undefined = await this.ticketsModel.getRunLog(ticketId, runId);
 
@@ -3978,13 +3988,17 @@ export class TicketsService {
     return row;
   }
 
-  // NOTE: fails overdue runs as if their pod reported failed, so the retry rules apply; safe on replicas
+  // NOTE: fails overdue runs as if their pod reported failed, so the retry rules apply, and deletes old run events;
+  // safe on replicas
   async sweep(): Promise<void> {
     const now: number = Date.now();
     const mergeCutoff: number = now - env.RUN_MERGE_TIMEOUT;
+    const eventsCutoff: number = now - env.RUN_EVENTS_TTL_DAYS * Constants.Time.DAY_MS;
 
     await this.sweepRuns(now);
     await this.sweepMerges(mergeCutoff);
+    // NOTE: last, so a delete that fails never holds up overdue runs or merges
+    await this.ticketsModel.deleteRunEvents(eventsCutoff);
   }
 
   private async sweepRuns(now: number): Promise<void> {

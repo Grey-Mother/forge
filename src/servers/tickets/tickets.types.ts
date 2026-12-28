@@ -779,6 +779,18 @@ export const runEventBatchSchema = z.object({ events: z.array(runEventSchema) })
 
 export type RunEventBatch = z.infer<typeof runEventBatchSchema>;
 
+// NOTE: the query of GET /v1/tickets/{id}/runs/{run_id}/events, which swagger.yaml validated
+export const runEventFiltersSchema = z.object({ after: z.coerce.number().default(0) });
+
+export type RunEventFilters = z.infer<typeof runEventFiltersSchema>;
+
+// NOTE: not paged, as a run has at most 5000; kept_days is RUN_EVENTS_TTL_DAYS
+export interface RunEventList {
+  data: RunEvent[];
+  has_events: boolean;
+  kept_days: number;
+}
+
 // NOTE: what a run's row tells of its log; has_events stays true after the sweep deleted them
 export type RunLog = Pick<RunRow, 'finished' | 'has_events'>;
 

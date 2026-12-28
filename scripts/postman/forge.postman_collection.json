@@ -1498,6 +1498,80 @@
           }
         },
         {
+          "name": "Plan: send events",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 204', () => pm.response.to.have.status(204));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/events",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"seq\": 1,\n      \"time\": \"2026-12-28T14:02:10.000Z\",\n      \"type\": \"step\",\n      \"text\": \"Reading how forge stores model settings\"\n    },\n    {\n      \"seq\": 2,\n      \"time\": \"2026-12-28T14:02:14.000Z\",\n      \"type\": \"tool\",\n      \"text\": \"read src/helpers/env.ts\"\n    },\n    {\n      \"seq\": 3,\n      \"time\": \"2026-12-28T14:14:02.000Z\",\n      \"type\": \"error\",\n      \"text\": \"shell pnpm test (exit code 1)\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Plan: read events",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('answers 200', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "{{user_id}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}/events?after=0",
+              "host": ["{{base_url}}"],
+              "path": ["v1", "tickets", "{{ticket_id}}", "runs", "{{run_id}}", "events"],
+              "query": [
+                {
+                  "key": "after",
+                  "value": "0",
+                  "description": "Only the events with a higher seq"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
           "name": "Plan: create the plan artifact (agent)",
           "event": [
             {

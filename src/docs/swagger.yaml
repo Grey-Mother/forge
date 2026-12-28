@@ -639,6 +639,41 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/runs/{run_id}/events:
+    get:
+      operationId: listRunEvents
+      summary: List what a run's agent did
+      description: >-
+        The run's events with a `seq` higher than `after`, in `seq` order, so a page that follows a
+        run asks only for what is new. Not paged: a run has at most 5000. Forge deletes an event
+        `kept_days` days after it happened, however its run ended. `has_events` stays true then, which
+        tells a deleted log from a run that never had one. 404 when the ticket does not exist or the
+        run is not this ticket's.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+        - in: query
+          name: after
+          description: Only the events with a higher `seq`; 0, all of them, when left out
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/RunEventList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
     post:
       operationId: saveRunEvents
       summary: Save what a run's agent did
@@ -1901,6 +1936,32 @@ components:
                 type: array
                 items:
                   $ref: '#/components/schemas/RunSummary'
+            additionalProperties: false
+
+    RunEventList:
+      description: The run's events after the one asked for, in order
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - data
+              - has_events
+              - kept_days
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunEvent'
+              has_events:
+                type: boolean
+                description: Whether the run ever sent an event, also once they are deleted
+              kept_days:
+                type: integer
+                minimum: 1
+                maximum: 365
+                description: How many days Forge keeps an event
+                example: 7
             additionalProperties: false
 
     RunEventsSaved:
