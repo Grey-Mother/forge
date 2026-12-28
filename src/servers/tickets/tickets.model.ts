@@ -14,6 +14,7 @@ import {
   NewPullRequestRow,
   TicketArtifactRow,
   PullRequestRow,
+  TicketWaitRow,
   NewTicketRow,
   RunEventRow,
   TicketRow,
@@ -571,6 +572,38 @@ export class TicketsModel {
       .where(where);
 
     return rows;
+  }
+
+  // NOTE: by key, in either case, or by id; one that does not exist is left out, and one named twice is there once
+  async findLinked(refs: string[]): Promise<Types.LinkedTicket[]> {
+    const names: string[] = refs.map((ref) => ref.toUpperCase());
+    const keys: string[] = names.filter((name) => Types.TICKET_KEY.test(name));
+    const ids: string[] = names.filter((name) => !Types.TICKET_KEY.test(name));
+    const where: SQL | undefined = or(inArray(tickets.key, keys), inArray(tickets.id, ids));
+
+    const rows: Types.ArtifactTicketRow[] = await this.db
+      .select(artifactTicketColumns)
+      .from(tickets)
+      .where(where);
+
+    const found: Types.LinkedTicket[] = this.toLinked(rows);
+
+    return found;
+  }
+
+  // NOTE: the ticket then waits for these alone
+  async replaceWaits(ticketId: string, waitsForIds: string[], user_id: string): Promise<void> {
+    const created: number = Date.now();
+    const rows: TicketWaitRow[] = waitsForIds.map((waits_for_id) => ({
+      ticket_id: ticketId,
+      waits_for_id,
+      user_id,
+      created,
+    }));
+
+    await this.db.delete(ticketWaits).where(eq(ticketWaits.ticket_id, ticketId));
+
+    if (!isEmpty(rows)) await this.db.insert(ticketWaits).values(rows);
   }
 
   private toLinked(rows: Types.ArtifactTicketRow[]): Types.LinkedTicket[] {

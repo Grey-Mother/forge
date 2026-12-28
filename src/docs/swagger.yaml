@@ -223,7 +223,8 @@ paths:
         `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH. A `risk`
         whose tickets open no gate needs an approver, else 403; so does leaving it out, when R3 opens none.
         An `organization` forge has no GitHub App for is 400, and so is a repository of another
-        organization than the ticket's.
+        organization than the ticket's. A ticket in `waits_for` that does not exist is 400 too. 503
+        when a ticket it names stays locked; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -250,6 +251,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}:
     get:
@@ -296,6 +299,9 @@ paths:
           Send the midpoint of the two neighbours it was dropped between. A ticket that changes
           station, by the pipeline or by this request, lands at the top of its new column, unless
           this request also sends `rank`.
+        - `waits_for` replaces the tickets this one waits for, and [] clears them. A ticket that does
+          not exist is 400, and so is the ticket itself. On a ticket that is not in the backlog it is
+          409: `Ticket '<id>' is <status>; what it waits for can change only in the backlog`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
           with one requested run, as after `POST /v1/tickets`. On a stopped ticket (failed, or
           waiting with no open `gate`) it tries again: one new run of the station it stopped at.
@@ -356,8 +362,8 @@ paths:
       summary: Delete a ticket by ID
       description: >-
         Hard delete. The ticket's station and gate records are deleted with it, and so are its pull
-        requests and its links to artifacts. The artifacts themselves are kept, and so are its runs'
-        cost records, so their cost still counts.
+        requests and its links to artifacts and to other tickets. The artifacts themselves are kept,
+        and so are its runs' cost records, so their cost still counts.
       tags:
         - Tickets
       parameters:
@@ -2561,6 +2567,16 @@ components:
             in_progress starts the pipeline now; ready saves the ticket to the backlog, ready at
             intake with no run.
           example: in_progress
+        waits_for:
+          type: array
+          maxItems: 20
+          description: >-
+            The tickets this one waits for, by key or ID, of any organization. One named twice counts
+            once.
+          items:
+            type: string
+            pattern: '^([A-Za-z]{2,10}-[0-9]+|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
+          example: [GM-042]
       additionalProperties: false
 
     UpdateTicket:
@@ -2618,6 +2634,16 @@ components:
           enum: [in_progress, cancelled]
           description: in_progress starts a backlog ticket or tries a stopped one again; cancelled cancels the ticket
           example: cancelled
+        waits_for:
+          type: array
+          maxItems: 20
+          description: >-
+            The tickets this one waits for, by key or ID, of any organization. It replaces the whole
+            list, and [] clears it. One named twice counts once. Only on a ticket in the backlog.
+          items:
+            type: string
+            pattern: '^([A-Za-z]{2,10}-[0-9]+|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
+          example: [GM-042]
       additionalProperties: false
 
     TicketType:

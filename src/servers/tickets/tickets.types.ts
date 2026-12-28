@@ -281,7 +281,10 @@ export const createTicketSchema = ticketSchema
   })
   .partial()
   .required({ title: true, description: true, origin: true, dod: true })
-  .extend({ status: z.enum(CREATE_STATUSES).optional() });
+  .extend({
+    status: z.enum(CREATE_STATUSES).optional(),
+    waits_for: z.array(z.string()).optional(),
+  });
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 
@@ -299,14 +302,17 @@ export const updateTicketSchema = ticketSchema
     rank: true,
   })
   .partial()
-  .extend({ status: z.enum(SETTABLE_STATUSES).optional() });
+  .extend({
+    status: z.enum(SETTABLE_STATUSES).optional(),
+    waits_for: z.array(z.string()).optional(),
+  });
 
 export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
 
 export type SettableStatus = (typeof SETTABLE_STATUSES)[number];
 
-// NOTE: the fields a PATCH writes, without the status change it asks for
-export type TicketEdit = Omit<UpdateTicketInput, 'status'>;
+// NOTE: the fields a PATCH writes on the ticket's row, without the status change it asks for and the links
+export type TicketEdit = Omit<UpdateTicketInput, 'status' | 'waits_for'>;
 
 // NOTE: `applied` is the status change, when the PATCH asked for one
 export interface UpdatedTicket {
