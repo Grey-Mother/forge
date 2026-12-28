@@ -443,14 +443,20 @@ describe('Models and effort', function () {
         save('planner', { effort: 'max' }),
       ]);
 
-      const statuses: number[] = answers.map(({ status }) => status).toSorted();
+      const refusals: Answer[] = answers.filter(({ status }) => status !== HttpStatusCodes.OK);
       const { model, effort }: Partial<PipelineAgent> = await valuesOf('planner');
       const pairs: object[] = [
         { model: 'claude-opus-4-5', effort: undefined },
         { model: 'claude-opus-5-6', effort: 'max' },
       ];
 
-      expect(statuses).toEqual([HttpStatusCodes.OK, HttpStatusCodes.BAD_REQUEST]);
+      // NOTE: the text is the same whichever of the two is saved first
+      expect(refusals).toEqual([
+        refused(
+          HttpStatusCodes.BAD_REQUEST,
+          "Model 'claude-opus-4-5' does not support the effort 'max'. Use one of: low, medium, high",
+        ),
+      ]);
       expect(pairs).toContainEqual({ model, effort });
     });
   });
