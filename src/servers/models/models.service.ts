@@ -161,7 +161,7 @@ export class ModelsService {
   }
 
   private tableEffortsOf(model: string): Types.Effort[] {
-    const row: (typeof Models.EFFORTS)[number] | undefined = Models.EFFORTS.find(({ models }) =>
+    const row: Types.ModelEfforts | undefined = Models.EFFORTS.find(({ models }) =>
       models.test(model),
     );
 

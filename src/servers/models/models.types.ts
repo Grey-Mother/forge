@@ -11,6 +11,12 @@ export interface Model {
   efforts: Effort[];
 }
 
+// NOTE: a row of the effort table; the names its pattern matches take these levels
+export interface ModelEfforts {
+  models: RegExp;
+  efforts: Effort[];
+}
+
 export interface ModelList {
   metadata: {
     source: 'gateway';

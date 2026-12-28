@@ -2,7 +2,7 @@ import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.ty
 import type { ReviewVerdict, TicketStatus } from '../servers/tickets/tickets.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
-import type { Effort } from '../servers/models/models.types';
+import type { ModelEfforts } from '../servers/models/models.types';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -651,7 +651,7 @@ export const Slack = {
 } as const;
 
 // NOTE: typed, so a level that does not exist fails type-check
-const MODEL_EFFORTS: { models: RegExp; efforts: Effort[] }[] = [
+const MODEL_EFFORTS: ModelEfforts[] = [
   { models: /claude-(2|3|instant)/, efforts: [] },
   { models: /(opus|sonnet)-4(?![-.][5-9](?!\d))/, efforts: [] },
   { models: /(sonnet|haiku)-4[-.]5(?!\d)/, efforts: [] },
