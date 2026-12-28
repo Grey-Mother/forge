@@ -457,6 +457,7 @@ describe('Models and effort', function () {
           "Model 'claude-opus-4-5' does not support the effort 'max'. Use one of: low, medium, high",
         ),
       ]);
+
       expect(pairs).toContainEqual({ model, effort });
     });
   });
