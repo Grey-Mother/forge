@@ -1,14 +1,11 @@
-import {
-  PipelineStation,
-  PipelineAgent,
-  Pipeline,
-} from '../../src/servers/pipeline/pipeline.types';
+import { PipelineStation, PipelineAgent } from '../../src/servers/pipeline/pipeline.types';
 import { buildSignInServices, signInSettings, SignInServices } from '../utils/sign-in-app';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
 import { RunInstructions, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AgentSettings, Effort } from '../../src/servers/models/models.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { LlmGatewayFake, ServedForge, Answer } from '../utils/models';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { SignInForge, SignedIn, bearer } from '../utils/sign-in';
 import { Role } from '../../src/servers/users/users.types';
