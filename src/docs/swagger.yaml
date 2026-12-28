@@ -191,6 +191,13 @@ paths:
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
                     pull_requests: []
+                    waits_for:
+                      - id: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+                        key: GM-042
+                        title: Remove the legacy checkout flag
+                        station: deploy
+                        status: done
+                    waited_for_by: []
                     auto_approve: false
                     rank: -1796724900000
                     created: '2026-12-08T10:15:00.000Z'
@@ -2685,6 +2692,8 @@ components:
         - user_id
         - station
         - pull_requests
+        - waits_for
+        - waited_for_by
         - auto_approve
         - rank
         - cost_usd
@@ -2773,6 +2782,19 @@ components:
             repository, then number.
           items:
             $ref: '#/components/schemas/PullRequest'
+        waits_for:
+          type: array
+          maxItems: 20
+          description: >-
+            The tickets this one waits for, in key order. Information and a warning at the start:
+            Forge never starts a ticket because of a link.
+          items:
+            $ref: '#/components/schemas/LinkedTicket'
+        waited_for_by:
+          type: array
+          description: The tickets that wait for this one, in key order
+          items:
+            $ref: '#/components/schemas/LinkedTicket'
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person
@@ -3125,6 +3147,32 @@ components:
           description: The tickets that have the artifact, in the order it was attached to them
           items:
             $ref: '#/components/schemas/ArtifactTicket'
+      additionalProperties: false
+
+    LinkedTicket:
+      type: object
+      description: A ticket at the other end of a link, as it is now
+      required:
+        - id
+        - key
+        - title
+        - station
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+        key:
+          type: string
+          example: GM-042
+        title:
+          type: string
+          example: Remove the legacy checkout flag
+        station:
+          $ref: '#/components/schemas/Station'
+        status:
+          $ref: '#/components/schemas/TicketStatus'
       additionalProperties: false
 
     ArtifactTicket:

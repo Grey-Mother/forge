@@ -27,7 +27,7 @@ import { UNSET_RISK } from '../../helpers/constants';
 import { PgColumn } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'crypto';
 
-const artifactTicketColumns = {
+export const artifactTicketColumns = {
   id: tickets.id,
   key: tickets.key,
   title: tickets.title,

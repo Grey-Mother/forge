@@ -450,6 +450,8 @@ describe('TicketsOrchestrator', function () {
         gates: [],
         pull_requests: [],
         artifacts: [],
+        waits_for: [],
+        waited_for_by: [],
         cost_usd: 0,
       });
       expect(model.create).toHaveBeenCalledExactlyOnceWith(

@@ -156,6 +156,19 @@ export const ticketPipelineSchema = z
 
 export type TicketPipeline = z.infer<typeof ticketPipelineSchema>;
 
+// NOTE: a ticket as another one names it: one it waits for, or one that waits for it
+export const linkedTicketSchema = z
+  .object({
+    id: z.uuid(),
+    key: z.string().regex(TICKET_KEY),
+    title: z.string().min(1).max(300),
+    station: z.enum(STATIONS),
+    status: z.enum(TICKET_STATUSES),
+  })
+  .strict();
+
+export type LinkedTicket = z.infer<typeof linkedTicketSchema>;
+
 // NOTE: not typed as ZodObject, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
@@ -182,6 +195,8 @@ export const ticketSchema = z
     artifacts: z.array(artifactSummarySchema),
     gate: openGateSchema.optional(),
     gates: z.array(gateSchema),
+    waits_for: z.array(linkedTicketSchema),
+    waited_for_by: z.array(linkedTicketSchema),
     auto_approve: z.boolean(),
     rank: z.number(),
     cost_usd: z.number(),
@@ -202,13 +217,7 @@ export const ticketSummarySchema = ticketSchema.omit({
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
 // NOTE: a ticket that has an artifact, as GET /v1/artifacts/:id shows it
-export const artifactTicketSchema = ticketSchema.pick({
-  id: true,
-  key: true,
-  title: true,
-  station: true,
-  status: true,
-});
+export const artifactTicketSchema = linkedTicketSchema;
 
 export type ArtifactTicket = z.infer<typeof artifactTicketSchema>;
 
@@ -220,6 +229,8 @@ export const ticketFieldsSchema = ticketSchema.omit({
   gates: true,
   pull_requests: true,
   artifacts: true,
+  waits_for: true,
+  waited_for_by: true,
   cost_usd: true,
 });
 
@@ -871,6 +882,18 @@ export interface JoinedArtifact {
 // NOTE: a pull request row of a join with tickets
 export interface JoinedPullRequest {
   pull_requests: PullRequestRow;
+}
+
+// NOTE: a ticket at the other end of a link, with the id of the ticket whose link it is
+export interface LinkRow {
+  ticket_id: string;
+  linked: ArtifactTicketRow;
+}
+
+// NOTE: the links of a page of tickets, both ways
+export interface TicketLinks {
+  waits_for: LinkRow[];
+  waited_for_by: LinkRow[];
 }
 
 // NOTE: the id of a webhook delivery an insert saved

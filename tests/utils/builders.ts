@@ -207,6 +207,8 @@ export function buildTicket(overrides: Partial<Types.Ticket> = {}): Types.Ticket
     gates: [],
     pull_requests: [],
     artifacts: [],
+    waits_for: [],
+    waited_for_by: [],
     auto_approve: false,
     rank: -Date.parse(now),
     cost_usd: 0,
@@ -225,6 +227,8 @@ export function buildPipelineTicket(
     gates: _gates,
     pull_requests: _pulls,
     artifacts: _artifacts,
+    waits_for: _waitsFor,
+    waited_for_by: _waitedForBy,
     cost_usd: _cost,
     ...ticket
   } = buildTicket();

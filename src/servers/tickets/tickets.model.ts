@@ -24,9 +24,11 @@ import { arrayContains, isNotNull, notExists, inArray, isNull, exists, desc } fr
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, ne, or } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
+import { ticketWaits } from '../../integrations/postgres/postgres.definitions';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
+import { artifactTicketColumns } from '../artifacts/artifacts.model';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
@@ -79,6 +81,13 @@ export function toTopRank(epochMs: number): number {
   const rank: number = -epochMs;
 
   return rank;
+}
+
+// NOTE: by the number in the key, so GM-9 comes before GM-10
+function byKey(first: Types.LinkedTicket, second: Types.LinkedTicket): number {
+  const order: number = first.key.localeCompare(second.key, 'en', { numeric: true });
+
+  return order;
 }
 
 export class TicketsModel {
@@ -371,7 +380,8 @@ export class TicketsModel {
 
     const ids: string[] = rows.map(({ ticket }) => ticket.id);
     const pulls: PullRequestRow[] = await this.listPullRequestsOf(ids);
-    const data: Types.TicketSummary[] = rows.map((row) => this.toSummary(row, pulls));
+    const links: Types.TicketLinks = await this.listLinks(ids);
+    const data: Types.TicketSummary[] = rows.map((row) => this.toSummary(row, pulls, links));
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
 
@@ -518,11 +528,68 @@ export class TicketsModel {
     const gate: GateRow | null = this.openGateIn(gateRows);
     const pulls: PullRequestRow[] = await this.listPullRequests(row.id);
     const attached: ArtifactSummary[] = await this.listArtifacts(row.id);
+    const links: Types.TicketLinks = await this.listLinks([row.id]);
     const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
-    const ticket: Types.Ticket = this.toTicket(costed, runs, gateRows, pulls, attached);
+    const ticket: Types.Ticket = this.toTicket(costed, runs, gateRows, pulls, attached, links);
 
     return ticket;
+  }
+
+  // NOTE: two queries for any number of tickets, one per direction
+  private async listLinks(ticketIds: string[]): Promise<Types.TicketLinks> {
+    if (isEmpty(ticketIds)) return { waits_for: [], waited_for_by: [] };
+
+    const waits_for: Types.LinkRow[] = await this.listLinked(
+      ticketWaits.ticket_id,
+      ticketWaits.waits_for_id,
+      ticketIds,
+    );
+
+    const waited_for_by: Types.LinkRow[] = await this.listLinked(
+      ticketWaits.waits_for_id,
+      ticketWaits.ticket_id,
+      ticketIds,
+    );
+
+    return { waits_for, waited_for_by };
+  }
+
+  // NOTE: the tickets in the column `to` of the links that have one of the ids in the column `from`
+  private async listLinked(
+    from: typeof ticketWaits.ticket_id | typeof ticketWaits.waits_for_id,
+    to: PgColumn,
+    ticketIds: string[],
+  ): Promise<Types.LinkRow[]> {
+    const on: SQL = eq(tickets.id, to);
+    const where: SQL = inArray(from, ticketIds);
+
+    const rows: Types.LinkRow[] = await this.db
+      .select({ ticket_id: from, linked: artifactTicketColumns })
+      .from(ticketWaits)
+      .innerJoin(tickets, on)
+      .where(where);
+
+    return rows;
+  }
+
+  private toLinked(rows: Types.ArtifactTicketRow[]): Types.LinkedTicket[] {
+    const linked: Types.LinkedTicket[] = rows
+      .map((row) => Types.linkedTicketSchema.parse(row))
+      .toSorted(byKey);
+
+    return linked;
+  }
+
+  // NOTE: `rows` may hold other tickets' links too, as the list reads them all at once
+  private linkedOf(ticketId: string, rows: Types.LinkRow[]): Types.LinkedTicket[] {
+    const own: Types.ArtifactTicketRow[] = rows
+      .filter(({ ticket_id }) => ticket_id === ticketId)
+      .map((row) => row.linked);
+
+    const linked: Types.LinkedTicket[] = this.toLinked(own);
+
+    return linked;
   }
 
   async hasArtifact(ticketId: string, artifactId: string): Promise<boolean> {
@@ -1312,9 +1379,10 @@ export class TicketsModel {
     gateRows: GateRow[],
     pulls: PullRequestRow[],
     attached: ArtifactSummary[],
+    links: Types.TicketLinks,
   ): Types.Ticket {
     const summaries: Types.RunSummary[] = runs.map((run) => this.toRunSummary(run));
-    const summary: Types.TicketSummary = this.toSummary(row, pulls);
+    const summary: Types.TicketSummary = this.toSummary(row, pulls, links);
 
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
@@ -1326,8 +1394,12 @@ export class TicketsModel {
     return ticket;
   }
 
-  // NOTE: `pulls` may hold other tickets' pull requests too, as the list reads them all at once
-  private toSummary(row: Types.CostedTicket, pulls: PullRequestRow[]): Types.TicketSummary {
+  // NOTE: `pulls` and `links` may hold those of other tickets too, as the list reads them all at once
+  private toSummary(
+    row: Types.CostedTicket,
+    pulls: PullRequestRow[],
+    links: Types.TicketLinks,
+  ): Types.TicketSummary {
     const ticketId: string = row.ticket.id;
     const own: PullRequestRow[] = pulls.filter(({ ticket_id }) => ticket_id === ticketId);
     const pull_requests: Types.TicketPullRequest[] = own.map((pull) =>
@@ -1336,6 +1408,8 @@ export class TicketsModel {
     const summary: Types.TicketSummary = {
       ...this.toFields(row),
       pull_requests,
+      waits_for: this.linkedOf(ticketId, links.waits_for),
+      waited_for_by: this.linkedOf(ticketId, links.waited_for_by),
       cost_usd: row.cost_usd,
     };
 

@@ -3635,6 +3635,8 @@ export class TicketsService {
       gates: [],
       pull_requests: [],
       artifacts: [],
+      waits_for: [],
+      waited_for_by: [],
       cost_usd: 0,
     };
 
