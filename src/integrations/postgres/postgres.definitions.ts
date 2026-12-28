@@ -6,6 +6,7 @@ import { ChecksStatus, FailedCheck } from '../github/github.types';
 import { RunEventType } from '../../servers/tickets/tickets.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { TokenAccess } from '../../servers/tokens/tokens.types';
+import { Effort } from '../../servers/models/models.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
 import { numeric, check } from 'drizzle-orm/pg-core';
 import { Database } from '../../helpers/constants';
@@ -345,6 +346,16 @@ export const oauthRecords = pgTable(
     index('oauth_records_expires_idx').on(table.expires),
   ],
 );
+
+// NOTE: what an admin saved for an agent of the pipeline; a row has a model, an effort or both
+export const modelSettings = pgTable('model_settings', {
+  agent: text('agent').primaryKey(),
+  model: text('model'),
+  effort: text('effort').$type<Effort>(),
+  modified: bigint('modified', { mode: 'number' }).notNull(),
+  // NOTE: the admin's email, as decided_by
+  modified_by: text('modified_by').notNull(),
+});
 
 // NOTE: secret is the token of a person's AI plan, encrypted; problem is why a run last could not use it
 export const aiCredentials = pgTable(

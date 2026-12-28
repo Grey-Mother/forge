@@ -10,7 +10,7 @@ import {
   Kafka,
   Auth,
 } from './constants';
-import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
+import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num, url } from 'envalid';
 import { RUN_EVENTS_TTL_LIMIT, CHECKS_ROUNDS_LIMIT } from './constants';
 import { isHttps, isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
@@ -257,6 +257,11 @@ const env = cleanEnv(process.env, {
   // NOTE: optional, but needed with SLACK_CHANNEL
   SLACK_BOT_TOKEN: str({ default: undefined }),
   SLACK_API_URL: secureUrl({ default: EnvDefaults.SLACK_API_URL }),
+  // NOTE: the LLM gateway of the agents; plain http is fine, as it runs in the cluster
+  LLM_BASE_URL: url({ default: EnvDefaults.LLM_BASE_URL }),
+  // NOTE: optional: unset, GET /v1/models says so and no model can be saved for an agent
+  LLM_API_KEY: str({ default: undefined }),
+  LLM_TIMEOUT: bounded('LLM_TIMEOUT'),
   // NOTE: the pipeline file, read once at boot; the chart mounts it from a ConfigMap
   PIPELINE_CONFIG_PATH: str(),
   PUBLIC_URL: publicUrl(forSignIn(Common.EMPTY_STRING)),

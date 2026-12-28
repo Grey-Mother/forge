@@ -51,6 +51,12 @@ export class ConflictError extends AppError {
   }
 }
 
+export class ServiceUnavailableError extends AppError {
+  constructor(message: string, detail?: string) {
+    super(HttpStatusCodes.SERVICE_UNAVAILABLE, message, detail);
+  }
+}
+
 // NOTE: an answer of forge's own API to an MCP tool that is not a success; its message is safe to show the caller
 export class ForgeRefusal extends Error {}
 

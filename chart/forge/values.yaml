@@ -130,6 +130,19 @@ aiCredentials:
     name: ''
     key: ai-credentials-key
 
+# The LLM gateway the agents use (LiteLLM). Forge reads from it which Claude models there are, so an
+# admin can pick one for each agent. The defaults are the agent chart's. A NetworkPolicy of the
+# gateway that lets in only the agent pods has to let Forge's pods in too.
+llm:
+  baseUrl: http://litellm.litellm.svc:4000/v1
+  # Secret, in the release's namespace, with a key of the gateway. Optional: without it Forge starts,
+  # and no model can be saved for an agent.
+  keySecret:
+    name: litellm-agent-key
+    key: LLM_API_KEY
+  # How long Forge waits for the gateway's answer. At least 1000.
+  timeoutMs: 10000
+
 # The GitHub App Forge merges and closes pull requests with: the one the agents already use.
 github:
   # Secret, in the release's namespace, of the App: the agent chart's github-app, with keys

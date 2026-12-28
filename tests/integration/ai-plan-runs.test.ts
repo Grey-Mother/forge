@@ -57,6 +57,8 @@ describe('Runs on an AI plan', function () {
   const pod: Record<string, string> = { 'x-request-id': randomUUID() };
   let producer: SignInServices['producer'];
   let ticketsService: TicketsService;
+  // NOTE: the one the app loaded; beforeEach puts its models back
+  const pipeline: Pipeline = pipelineOn('claude-opus-5-5');
 
   interface Answer {
     status: number;
@@ -168,7 +170,7 @@ describe('Runs on an AI plan', function () {
   beforeAll(async function () {
     Object.assign(signIn, await signInSettings(provider, forge));
 
-    const services: SignInServices = await buildSignInServices(pool, pipelineOn('claude-opus-5-5'));
+    const services: SignInServices = await buildSignInServices(pool, pipeline);
 
     ({ producer, ticketsService } = services);
 
@@ -178,6 +180,7 @@ describe('Runs on an AI plan', function () {
   });
 
   beforeEach(function () {
+    pipeline.stations = pipelineOn('claude-opus-5-5').stations;
     signIn.AUTH_DISABLED = false;
     signIn.AI_CREDENTIALS_KEY = 'a1'.repeat(32);
     signIn.BUDGET_TICKET_CAP_USD = cap;
@@ -260,8 +263,8 @@ describe('Runs on an AI plan', function () {
         const person: SignedIn = await forge.signInWithPlan();
         const saved: Ticket = await forge.createTicketOf(person, { status: 'ready' });
 
-        // NOTE: no API sets a station's model on one ticket
-        await DB.setTicketPipeline(saved.id, pipelineOn(model));
+        // NOTE: the pipeline forge loaded decides, not the ticket's copy
+        pipeline.stations = pipelineOn(model).stations;
 
         const started: Ticket = await updateTicket(saved, { status: 'in_progress' }, person);
         const [message]: StationRequested[] = messagesOf(saved.id);

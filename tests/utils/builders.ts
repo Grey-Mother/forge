@@ -146,6 +146,22 @@ export function buildRunContext(ticket: Types.Ticket): Types.RunContext {
   return context;
 }
 
+// NOTE: the checks and advisors a run of this station has on, with what each runs on
+export function buildSubagents({
+  checks = [],
+  advisors = [],
+}: PipelineStation): Types.RunSubagent[] {
+  const subagents: Types.RunSubagent[] = [...checks, ...advisors]
+    .filter(({ enabled }) => enabled)
+    .map(({ name, model, effort }) => ({
+      name,
+      ...(model && { model }),
+      ...(effort && { effort }),
+    }));
+
+  return subagents;
+}
+
 // NOTE: the layout is the service's own, pinned by its unit tests; only the ticket's values, its latest plan's content and the decisions are mirrored here
 export function buildInstructions(
   pipeline: Pipeline,
@@ -156,7 +172,7 @@ export function buildInstructions(
 ): Types.RunInstructions {
   const [station]: PipelineStation[] = pipeline.stations.filter((item) => item.key === key);
   const { task, changes }: PipelineTask = pipeline.tasks[key];
-  const { model }: PipelineAgent = station.work;
+  const { model, effort }: PipelineAgent = station.work;
   const asked: boolean = !isEmpty(decisions) && isString(changes);
   const wording: string = asked ? `${task}\n\n${changes}` : task;
   const values: Record<string, string> = {
@@ -177,9 +193,11 @@ export function buildInstructions(
 
   const instructions: Types.RunInstructions = {
     ...(model && { model }),
+    ...(effort && { effort }),
     context: buildRunContext(ticket),
     task: fill(wording, values),
     system_prompt: toSystemPrompt(pipeline.briefs, station),
+    subagents: buildSubagents(station),
   };
 
   return instructions;

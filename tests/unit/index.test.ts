@@ -10,6 +10,7 @@ const server = { on: vi.fn(), listen: vi.fn() };
 const orchestrator = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
 const pipelineService = { load: vi.fn() };
 const budgetService = { getBudget: vi.fn(), isHeld: vi.fn() };
+const modelsService = { listModels: vi.fn() };
 const github = { defaultOrganization: 'grey-mother' };
 const ticketsModel = { fillOrganization: vi.fn() };
 
@@ -44,6 +45,13 @@ vi.mock('../../src/servers/tickets/tickets.service', () => ({
 vi.mock('../../src/servers/pipeline/pipeline.service', () => ({
   PipelineService: vi.fn(function () {
     return pipelineService;
+  }),
+}));
+vi.mock('../../src/servers/models/models.model', () => ({ ModelsModel: vi.fn() }));
+vi.mock('../../src/integrations/llm/llm.client', () => ({ LlmClient: vi.fn() }));
+vi.mock('../../src/servers/models/models.service', () => ({
+  ModelsService: vi.fn(function () {
+    return modelsService;
   }),
 }));
 vi.mock('../../src/app', () => ({ createApplication: vi.fn(() => ({ callback: vi.fn() })) }));
@@ -86,7 +94,7 @@ describe('When booting the server', function () {
       expect.anything(),
       orchestrator,
       expect.anything(),
-      pipelineService,
+      modelsService,
       budgetService,
       expect.anything(),
       expect.anything(),

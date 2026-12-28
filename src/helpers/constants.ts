@@ -2,6 +2,7 @@ import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.ty
 import type { ReviewVerdict, TicketStatus } from '../servers/tickets/tickets.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
+import type { ModelEfforts } from '../servers/models/models.types';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -120,10 +121,12 @@ export const EnvDefaults = {
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
   SLACK_API_URL: 'https://slack.com/api',
+  LLM_BASE_URL: 'http://litellm.litellm.svc:4000/v1',
+  LLM_TIMEOUT: 10_000,
   AUTH_DISABLED: false,
 };
 
-// NOTE: the lowest value of each run and checks setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
+// NOTE: the lowest value of each run, checks and LLM setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
 export const EnvBounds = {
   RUN_SWEEP_INTERVAL: 1_000,
   RUN_REQUESTED_TIMEOUT: 60_000,
@@ -133,6 +136,7 @@ export const EnvBounds = {
   CHECKS_MAX_ROUNDS: 0,
   CHECKS_TIMEOUT: 60_000,
   CHECKS_GRACE: 0,
+  LLM_TIMEOUT: 1_000,
 };
 
 // NOTE: each round is a build run that costs money
@@ -155,9 +159,10 @@ export const Logs = {
     'request.query.user_id',
     // NOTE: forge-ui's address can hold such a filter too
     'request.headers.referer',
-    // NOTE: the fields of tickets, gates and artifacts that hold a person's email
+    // NOTE: the fields of tickets, gates, artifacts and model settings that hold a person's email
     'response.body.user_id',
     'response.body.decided_by',
+    'response.body.modified_by',
     'response.body.data[*].user_id',
     'response.body.artifacts[*].user_id',
     'response.body.gates[*].decided_by',
@@ -585,8 +590,9 @@ export const Prompts = {
   TAG_CLOSE: '>',
   // NOTE: a check, an advisor and a skill carry their name; an agent's block names the skills it uses
   NAME_OPEN: ' name="',
-  // NOTE: on a check's or an advisor's tag only: the worker's model is the answer's
+  // NOTE: on a check's or an advisor's tag only: the worker's model and effort are the answer's
   MODEL_OPEN: ' model="',
+  EFFORT_OPEN: ' effort="',
   SKILLS_OPEN: ' skills="',
   ATTRIBUTE_CLOSE: '"',
   SKILL_SEPARATOR: ', ',
@@ -643,6 +649,40 @@ export const Slack = {
   TICKETS_PATH: '/tickets/',
   NEWLINE: '\n',
 } as const;
+
+// NOTE: typed, so a level that does not exist fails type-check
+const MODEL_EFFORTS: ModelEfforts[] = [
+  { models: /claude-(2|3|instant)/, efforts: [] },
+  { models: /(opus|sonnet)-4(?![-.][5-9](?!\d))/, efforts: [] },
+  { models: /(sonnet|haiku)-4[-.]5(?!\d)/, efforts: [] },
+  { models: /opus-4[-.]5(?!\d)/, efforts: ['low', 'medium', 'high'] },
+  { models: /(opus|sonnet)-4[-.]6(?!\d)/, efforts: ['low', 'medium', 'high', 'max'] },
+  {
+    models: /(opus|sonnet|haiku|fable|mythos)/,
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+];
+
+export const Models = {
+  // NOTE: how long a list is served before the gateway is asked again
+  CACHE_MS: 60_000,
+  SEPARATOR: ', ',
+  // NOTE: from Anthropic's documentation (README, Models and effort): the first row that matches wins, so the exceptions come before every later model of a family
+  EFFORTS: MODEL_EFFORTS,
+};
+
+// NOTE: the LLM gateway forge reads the list of models from
+export const Llm = {
+  AUTH_SCHEME: 'Bearer',
+  MODELS_PATH: '/models',
+  // NOTE: the gateway also has models of other makers
+  MODEL_NAME: 'claude',
+  // NOTE: the code of a request whose AbortSignal ended it
+  TIMEOUT_CODE: 'ERR_CANCELED',
+  // NOTE: these texts reach people, so none names the address or the key
+  NO_KEY: 'LLM_API_KEY is not set',
+  NO_LIST: 'The LLM gateway answered no model list',
+};
 
 export const GitHub = {
   API_VERSION: '2022-11-28',

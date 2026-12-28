@@ -234,6 +234,15 @@ not the code's defaults, are what runs.
 - { name: SLACK_BOT_TOKEN, value: "" }
 {{- end }}
 - { name: SLACK_API_URL, value: "https://slack.com/api" }
+- { name: LLM_BASE_URL, value: {{ required "llm.baseUrl is required" .Values.llm.baseUrl | quote }} }
+{{- /* Optional, so an upgrade without the Secret still starts; GET /v1/models then says the key is not set. */}}
+- name: LLM_API_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "llm.keySecret.name is required" .Values.llm.keySecret.name }}
+      key: {{ required "llm.keySecret.key is required" .Values.llm.keySecret.key }}
+      optional: true
+- { name: LLM_TIMEOUT, value: {{ int64 .Values.llm.timeoutMs | quote }} }
 - { name: PIPELINE_CONFIG_PATH, value: {{ include "forge.pipelinePath" . | quote }} }
 {{- $auth := .Values.auth }}
 {{- /* A list, or an already comma-separated string. */}}

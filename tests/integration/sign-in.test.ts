@@ -79,6 +79,7 @@ describe('Signing in and roles', function () {
     'tickets:delete',
     'artifacts:delete',
     'users:manage',
+    'models:manage',
   ];
 
   const signedOut: Answer = {
@@ -584,6 +585,7 @@ describe('Signing in and roles', function () {
       { route: 'DELETE /v1/artifacts/:id', roles: admins },
       { route: 'POST /v1/users', roles: admins },
       { route: 'PATCH /v1/users/:id', roles: admins },
+      { route: 'PUT /v1/pipeline/agents/:name/settings', roles: admins },
       { route: 'PATCH /v1/users/me', roles: [...ROLES] },
       { route: 'POST /v1/users/me/tokens', roles: [...ROLES] },
       { route: 'DELETE /v1/users/me/tokens/:id', roles: [...ROLES] },

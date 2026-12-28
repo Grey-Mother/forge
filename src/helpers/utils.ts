@@ -232,9 +232,9 @@ function hasRework(maxRounds: number): boolean {
   return rework;
 }
 
-// NOTE: a block's tag carries its name, its model and the skills its agent uses, when it has them
+// NOTE: a block's tag carries its name, its model, its effort and the skills its agent uses, when it has them
 function toBlock(tag: string, text: string, attributes: BlockAttributes = {}): string {
-  const { name, model, skills = [] }: BlockAttributes = attributes;
+  const { name, model, effort, skills = [] }: BlockAttributes = attributes;
   const named: string = name
     ? `${Prompts.NAME_OPEN}${name}${Prompts.ATTRIBUTE_CLOSE}`
     : Common.EMPTY_STRING;
@@ -243,18 +243,23 @@ function toBlock(tag: string, text: string, attributes: BlockAttributes = {}): s
     ? `${Prompts.MODEL_OPEN}${model}${Prompts.ATTRIBUTE_CLOSE}`
     : Common.EMPTY_STRING;
 
+  const levelled: string = effort
+    ? `${Prompts.EFFORT_OPEN}${effort}${Prompts.ATTRIBUTE_CLOSE}`
+    : Common.EMPTY_STRING;
+
   const skilled: string = isEmpty(skills)
     ? Common.EMPTY_STRING
     : `${Prompts.SKILLS_OPEN}${skills.join(Prompts.SKILL_SEPARATOR)}${Prompts.ATTRIBUTE_CLOSE}`;
 
-  const open: string = `${Prompts.TAG_OPEN}${tag}${named}${modelled}${skilled}${Prompts.TAG_CLOSE}`;
+  const written: string = [named, modelled, levelled, skilled].join(Common.EMPTY_STRING);
+  const open: string = `${Prompts.TAG_OPEN}${tag}${written}${Prompts.TAG_CLOSE}`;
   const close: string = `${Prompts.TAG_END}${tag}${Prompts.TAG_CLOSE}`;
   const block: string = [open, text, close].join(Prompts.NEWLINE);
 
   return block;
 }
 
-// NOTE: the agent's own system prompt, then its role's briefs; the worker's block has no name and no model, which is the answer's
+// NOTE: the agent's own system prompt, then its role's briefs; the worker's block has no name, and no model and effort, which are the answer's
 function toAgentBlock(
   tag: string,
   agent: PipelineAgent,
@@ -270,16 +275,19 @@ function toAgentBlock(
   return block;
 }
 
-// NOTE: one block per agent, each a prompt a subagent gets whole, its tag naming the model it runs on; an empty text when none is on
+// NOTE: one block per agent, each a prompt a subagent gets whole, its tag naming the model and effort it runs on; an empty text when none is on
 function toAgentBlocks(
   tag: string,
   agents: PipelineCheck[],
   brief: string,
   run: RunValues,
 ): string {
-  const blocks: string[] = agents.map((agent) =>
-    toAgentBlock(tag, agent, [brief], run, { name: agent.name, model: agent.model }),
-  );
+  const blocks: string[] = agents.map((agent) => {
+    const { name, model, effort }: PipelineCheck = agent;
+    const block: string = toAgentBlock(tag, agent, [brief], run, { name, model, effort });
+
+    return block;
+  });
 
   const text: string = blocks.join(Prompts.SEPARATOR);
 

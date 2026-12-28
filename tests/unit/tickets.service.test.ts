@@ -30,6 +30,7 @@ import { buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Gate, Checks, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
+import { buildModelsService } from '../utils/models';
 import { logger } from '../../src/helpers/logger';
 import * as Utils from '../../src/helpers/utils';
 import { env } from '../../src/helpers/env';
@@ -68,6 +69,7 @@ describe('When publishing station.requested', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(buildPipeline()),
   );
 
   let requestId: string;
@@ -158,10 +160,13 @@ describe('When publishing station.requested', function () {
 });
 
 describe('When getting the instructions of a run', function () {
+  // NOTE: what admins saved; nothing unless a test says so
+  const settingsModel = { list: vi.fn() };
   const model = {
     getPipeline: vi.fn(),
     listGates: vi.fn(),
     getRunOutcome: vi.fn(),
+    settings: () => settingsModel,
   };
 
   const artifactsModel = { getById: vi.fn() };
@@ -176,6 +181,7 @@ describe('When getting the instructions of a run', function () {
     loaded,
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(loaded),
   );
 
   const context: RequestContext = { [Headers.X_REQUEST_ID]: randomUUID() };
@@ -264,6 +270,7 @@ describe('When getting the instructions of a run', function () {
     vi.resetAllMocks();
     model.getPipeline.mockResolvedValue(loaded);
     model.listGates.mockResolvedValue([]);
+    settingsModel.list.mockResolvedValue([]);
   });
 
   it("should give a plan run its station's brief filled as its system prompt, its task filled from the ticket and a context of the ticket alone, with no model", async function () {
@@ -281,12 +288,13 @@ describe('When getting the instructions of a run', function () {
       },
       system_prompt: planPrompt,
       task: 'Plan GM-042: Remove the legacy checkout flag',
+      subagents: [{ name: 'dod_scope_checker' }, { name: 'cost_estimator' }],
     };
 
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
-    expect(Object.keys(instructions)).toEqual(['context', 'task', 'system_prompt']);
+    expect(Object.keys(instructions)).toEqual(['context', 'task', 'system_prompt', 'subagents']);
     expect(model.getPipeline).toHaveBeenCalledWith(ticket.id);
     expect(artifactsModel.getById).not.toHaveBeenCalled();
   });
@@ -629,20 +637,21 @@ describe('When getting the instructions of a run', function () {
     );
   });
 
-  it("should give the model of the station's worker, first in the answer", async function () {
+  it("should give the worker's model and effort of today first in the answer, not the model of the ticket's copy", async function () {
     const run: RunSummary = buildRunSummary({ station: 'deploy' });
     const copy: Pipeline = buildPipeline({
       stations: [
         {
           key: 'deploy',
           max_rounds: 2,
-          work: buildPipelineAgent('promoter', { model: 'claude-sonnet-5-5' }),
+          work: buildPipelineAgent('promoter', { model: 'claude-haiku-5-5' }),
         },
       ],
     });
 
     const expected: RunInstructions = {
       model: 'claude-sonnet-5-5',
+      effort: 'high',
       context: {
         ticket: {
           id: ticket.id,
@@ -663,14 +672,25 @@ describe('When getting the instructions of a run', function () {
         '</worker>',
       ].join('\n'),
       task: 'Promote GM-042.',
+      subagents: [],
     };
 
     model.getPipeline.mockResolvedValue(copy);
+    settingsModel.list.mockResolvedValue([
+      { name: 'promoter', model: 'claude-sonnet-5-5', effort: 'high' },
+    ]);
 
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
-    expect(Object.keys(instructions)).toEqual(['model', 'context', 'task', 'system_prompt']);
+    expect(Object.keys(instructions)).toEqual([
+      'model',
+      'effort',
+      'context',
+      'task',
+      'system_prompt',
+      'subagents',
+    ]);
   });
 
   it("should build both from the ticket's copy, not the loaded pipeline, without the agents that are off", async function () {
@@ -726,6 +746,7 @@ describe('When getting the instructions of a run', function () {
         '</advisor>',
       ].join('\n'),
       task: 'Ship GM-042',
+      subagents: [{ name: 'standards' }, { name: 'cost_estimator' }],
     };
 
     model.getPipeline.mockResolvedValue(copy);
@@ -733,6 +754,35 @@ describe('When getting the instructions of a run', function () {
     const instructions: RunInstructions = await instructionsOf(run);
 
     expect(instructions).toStrictEqual(expected);
+  });
+
+  it("should give each check and advisor its own model and effort, in the prompt's tags and in subagents", async function () {
+    const run: RunSummary = buildRunSummary({ station: 'plan' });
+
+    settingsModel.list.mockResolvedValue([
+      { name: 'dod_scope_checker', model: 'claude-haiku-5-5', effort: 'low' },
+      { name: 'cost_estimator', model: 'claude-sonnet-5-6' },
+    ]);
+
+    const { system_prompt, subagents, ...rest }: RunInstructions = await instructionsOf(run);
+
+    expect(rest).not.toHaveProperty('model');
+    expect(system_prompt).toBe(
+      planPrompt
+        .replace(
+          '<check name="dod_scope_checker">',
+          '<check name="dod_scope_checker" model="claude-haiku-5-5" effort="low">',
+        )
+        .replace(
+          '<advisor name="cost_estimator">',
+          '<advisor name="cost_estimator" model="claude-sonnet-5-6">',
+        ),
+    );
+
+    expect(subagents).toEqual([
+      { name: 'dod_scope_checker', model: 'claude-haiku-5-5', effort: 'low' },
+      { name: 'cost_estimator', model: 'claude-sonnet-5-6' },
+    ]);
   });
 
   it.each([
@@ -1024,7 +1074,12 @@ describe('When filling a station brief', function () {
 
 describe("When getting the instructions of a run from the chart's pipeline.yaml", function () {
   const seedPath: string = join(__dirname, '../../chart/forge/pipeline.yaml');
-  const model = { getPipeline: vi.fn(), listGates: vi.fn() };
+  const model = {
+    getPipeline: vi.fn(),
+    listGates: vi.fn(),
+    settings: () => ({ list: async () => [] }),
+  };
+
   const artifactsModel = { getById: vi.fn() };
   const plan: Artifact = buildArtifact({
     type: 'plan',
@@ -1074,6 +1129,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       seed,
       {} as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      buildModelsService(seed),
     );
   });
 
@@ -1135,6 +1191,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
         '</worker>',
       ].join('\n'),
       task: 'Promote GM-042.',
+      subagents: [],
     };
 
     const instructions: RunInstructions = await instructionsOf('deploy');
@@ -1265,6 +1322,7 @@ describe('When listing tickets', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(buildPipeline()),
   );
 
   let pagination: Pagination;
@@ -1331,6 +1389,7 @@ describe('When deleting a ticket', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(buildPipeline()),
   );
 
   let ticket: PipelineTicket;
@@ -1408,6 +1467,7 @@ describe('When attaching an artifact to a ticket', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(buildPipeline()),
   );
 
   let ticket: PipelineTicket;
@@ -1524,6 +1584,7 @@ describe('When removing an artifact from a ticket', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(buildPipeline()),
   );
 
   let artifactId: string;
@@ -1592,6 +1653,7 @@ describe('When saving the artifacts of a run report', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    buildModelsService(buildPipeline()),
   );
 
   let artifact: Artifact;

@@ -1,4 +1,5 @@
 import { RISK_LEVELS, RiskLevel } from '../tickets/tickets.types';
+import { EFFORTS, Effort } from '../models/models.types';
 import { Pipelines } from '../../helpers/constants';
 import { z } from 'zod';
 
@@ -15,6 +16,7 @@ export type BriefKey = (typeof BRIEF_KEYS)[number];
 // NOTE: no OpenAPI contract covers the file, so its rules are here; every object is strict
 const nameSchema = z.string().regex(Pipelines.NAME, 'is not snake_case');
 const modelSchema = z.string().regex(Pipelines.MODEL, 'is not a model name');
+const effortSchema = z.enum(EFFORTS);
 const limitSchema = z.number().int().min(Pipelines.MIN_LIMIT).max(Pipelines.MAX_LIMIT);
 
 const fileAgentSchema = z
@@ -22,6 +24,7 @@ const fileAgentSchema = z
     title: z.string().min(1),
     description: z.string(),
     model: modelSchema.optional(),
+    effort: effortSchema.optional(),
     skills: z.array(z.string()).optional(),
     system_prompt: z.string(),
   })
@@ -69,7 +72,12 @@ const taskSchema = z
   .strict();
 
 const defaultsSchema = z
-  .object({ max_attempts: limitSchema, max_rounds: limitSchema, model: modelSchema.optional() })
+  .object({
+    max_attempts: limitSchema,
+    max_rounds: limitSchema,
+    model: modelSchema.optional(),
+    effort: effortSchema.optional(),
+  })
   .strict();
 
 // NOTE: pipeline.yaml as it is written; its texts and what its names point at are checked after it parses
@@ -102,12 +110,22 @@ export interface PipelineSkill {
   content: string;
 }
 
-// NOTE: an agent in the resolved form: its skills whole, its model resolved
-export interface PipelineAgent {
+// NOTE: where an agent's model or effort comes from: its own, saved or in the file, or the file's defaults
+export type ValueSource = 'agent' | 'default';
+
+// NOTE: each value has its _from, and none is there without the other
+export interface AgentValues {
+  model?: string;
+  model_from?: ValueSource;
+  effort?: Effort;
+  effort_from?: ValueSource;
+}
+
+// NOTE: an agent in the resolved form: its skills whole, its model and effort resolved
+export interface PipelineAgent extends AgentValues {
   name: string;
   title: string;
   description: string;
-  model?: string;
   system_prompt: string;
   skills: PipelineSkill[];
 }
@@ -121,6 +139,7 @@ export interface PipelineCheck extends PipelineAgent {
 export interface BlockAttributes {
   name?: string;
   model?: string;
+  effort?: Effort;
   skills?: string[];
 }
 

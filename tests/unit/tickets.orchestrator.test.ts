@@ -48,6 +48,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { PullRequestChecks } from '../../src/integrations/github/github.types';
+import { buildModelsService } from '../utils/models';
 import { logger } from '../../src/helpers/logger';
 import { randomUUID } from 'crypto';
 import { AxiosError } from 'axios';
@@ -203,6 +204,7 @@ describe('TicketsOrchestrator', function () {
       loaded,
       budget as unknown as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      buildModelsService(loaded),
       slack,
     );
 

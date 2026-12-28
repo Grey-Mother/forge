@@ -5,15 +5,16 @@ import { interactionsRouter, oauthRouter } from './servers/oauth/oauth.routes';
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
-import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { pipelineRouter } from './servers/pipeline/pipeline.routes';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
+import { ModelsService } from './servers/models/models.service';
 import { BudgetService } from './servers/budget/budget.service';
 import { TokensService } from './servers/tokens/tokens.service';
 import { GitHubApps } from './integrations/github/github.apps';
 import { TicketsModel } from './servers/tickets/tickets.model';
+import { modelsRouter } from './servers/models/models.routes';
 import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
 import { budgetRouter } from './servers/budget/budget.routes';
@@ -79,7 +80,7 @@ async function createApplication(
   ticketsModel: TicketsModel,
   ticketsService: TicketsService,
   artifactsModel: ArtifactsModel,
-  pipelineService: PipelineService,
+  modelsService: ModelsService,
   budgetService: BudgetService,
   statsService: StatsService,
   usersModel: UsersModel,
@@ -115,7 +116,8 @@ async function createApplication(
   app.use(ticketsRouter(ticketsModel, ticketsService));
   app.use(gatesRouter(ticketsModel, ticketsService));
   app.use(artifactsRouter(artifactsModel));
-  app.use(pipelineRouter(pipelineService));
+  app.use(pipelineRouter(modelsService));
+  app.use(modelsRouter(modelsService));
   app.use(statsRouter(statsService));
   app.use(organizationsRouter(github));
   app.use(mcpRouter(skills));

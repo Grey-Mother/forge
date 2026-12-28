@@ -13,7 +13,9 @@ info:
     The pipeline is what runs at each station and where a person decides: the agents with their
     prompts and skills, the checks and advisors of every station, and the gates each risk level
     opens. Forge loads it from one file at startup and never changes it. A ticket keeps the pipeline
-    it was created under.
+    it was created under. Only the model and effort of each agent can be saved here, over the file's
+    (`PUT /v1/pipeline/agents/{name}/settings`): they count from the next run, also of a ticket that
+    exists already.
 
     People sign in with their work account (`GET /v1/auth/login`), and only those an admin invited
     get in. Every request for a ticket, gate, artifact, the pipeline or a person needs the session
@@ -24,7 +26,8 @@ info:
       artifacts.
     - approver: also decide gates, set a risk whose tickets open no gate (R0), and change what such a
       ticket asks for, the artifacts attached to it and their content included.
-    - admin: also delete tickets and artifacts, and invite people, change their role and remove them.
+    - admin: also delete tickets and artifacts, invite people, change their role and remove them, and
+      save the model and effort of each agent.
 
     A client that is not the UI sends a token instead of the cookie, as
     `Authorization: Bearer <token>`: a personal one (`POST /v1/users/me/tokens`), or the one an AI
@@ -515,8 +518,10 @@ paths:
         is what to do in this run: the station's entry of the pipeline's `tasks`, filled from the
         ticket as it is now, followed by its `changes` once a person decided the station's gate
         changes_requested (plan_approval for a plan run, code_review for a build or a review run),
-        with every such decision, oldest first. `model` is the model of the station's worker, or the
-        pipeline's default, and is left out when neither is set. `context` is what the run reads
+        with every such decision, oldest first. `model` and `effort` are those of the station's worker
+        and `subagents` has those of each check and advisor that is on: what an admin saved, else the
+        loaded pipeline file's, so a change also reaches a ticket that exists already. A value that is
+        not set, or an effort the model does not support, is left out. `context` is what the run reads
         besides its task, read when asked (see RunInstructions): the ticket with its pull requests and
         its artifacts without their content. A context
         larger than a prompt may be is logged, not cut. 404 for a run that has ended or a run of a done or cancelled ticket,
@@ -768,8 +773,11 @@ paths:
       summary: Get the pipeline
       description: >-
         The pipeline Forge loaded at startup, resolved: the stations in the order a ticket goes
-        through them, each with its worker, checks and advisors, and the gates between them. Read
-        only: the pipeline changes through its file and a rollout. New tickets are created under it.
+        through them, each with its worker, checks and advisors, and the gates between them. It
+        changes through its file and a rollout, except each agent's `model` and `effort`, which an
+        admin can save (`PUT /v1/pipeline/agents/{name}/settings`): they are the ones the agent's next
+        run gets, and `model_from` and `effort_from` say where each comes from. New tickets are
+        created under it.
       tags:
         - Pipeline
       parameters:
@@ -778,6 +786,70 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/Pipeline'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/pipeline/agents/{name}/settings:
+    put:
+      operationId: saveAgentSettings
+      summary: Save an agent's model and effort
+      description: >-
+        For admins. Saves which model and effort a worker, check or advisor of the pipeline runs on,
+        from its next run on, also of tickets that exist already. A field left out keeps its saved
+        value and `null` clears it; the agent then takes the pipeline file's again. Answers what is
+        now saved, not what the file adds to it (see `GET /v1/pipeline`): only `name` once nothing is.
+        400 for a model that is not in `GET /v1/models`, and for an effort the resulting model does not
+        support, also when only the model changes; both name the values it can be. 404 when no agent of
+        the loaded pipeline has this name; one that is off counts. 503 when a model is sent and Forge
+        never got a list of models to check it against.
+      tags:
+        - Pipeline
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/AgentName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveAgentSettings'
+      responses:
+        '200':
+          $ref: '#/components/responses/AgentSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ModelsUnavailable'
+
+  /v1/models:
+    get:
+      operationId: listModels
+      summary: List the available models
+      description: >-
+        The Claude models of the LLM gateway, by name, each with the effort levels it supports. Forge
+        asks the gateway when this is read, at most about once a minute. 200 also when the gateway does
+        not answer: `available` is then false, `error` says why, and `data` is the last list Forge got.
+      tags:
+        - Models
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          $ref: '#/components/responses/ModelList'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1772,6 +1844,14 @@ components:
         format: uuid
       description: Run ID
 
+    AgentName:
+      in: path
+      name: name
+      required: true
+      description: The name of a worker, a check or an advisor of the pipeline
+      schema:
+        type: string
+        example: planner
     GateId:
       in: path
       name: id
@@ -2084,13 +2164,18 @@ components:
                   ## Your place in this run
                   You advise the plan station.
                   </advisor>
+                subagents:
+                  - name: dod_scope_checker
+                  - name: cost_estimator
             buildRunWithChanges:
               summary: >-
                 A build run after a code_review asked for changes twice: the build task, then its
                 `changes` with both decisions, oldest first. The second left no comment. The
-                pipeline's default model is set, so `model` is sent
+                pipeline's default model is set, so `model` is sent; an admin saved an effort for each
+                agent
               value:
                 model: claude-opus-5-5
+                effort: high
                 context:
                   ticket:
                     id: 5d1c7a2e-3f4b-4e8a-9c6d-2b7e1f0a8c93
@@ -2152,7 +2237,7 @@ components:
                   Checks review your work, for up to 2 rounds in all.
                   </worker>
 
-                  <check name="standards" model="claude-opus-5-5" skills="team_standards">
+                  <check name="standards" model="claude-opus-5-5" effort="low" skills="team_standards">
                   You check the diff against the team standards in your team_standards skill.
 
                   ## Your place in this run
@@ -2164,6 +2249,10 @@ components:
 
                   They apply to new and changed lines only.
                   </skill>
+                subagents:
+                  - name: standards
+                    model: claude-opus-5-5
+                    effort: low
 
     Pipeline:
       description: The pipeline, resolved
@@ -2385,6 +2474,29 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    ModelsUnavailable:
+      description: >-
+        Forge never got a list of models to check the model against (`GET /v1/models` says why), or a
+        lock or statement timeout; the request can be sent again
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    ModelList:
+      description: The Claude models of the LLM gateway, and whether the latest read of them worked
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ModelList'
+
+    AgentSettings:
+      description: What is now saved for the agent
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AgentSettings'
 
     OrganizationList:
       description: The GitHub organizations Forge has a GitHub App for
@@ -3458,6 +3570,7 @@ components:
               - artifacts:write
               - artifacts:delete
               - users:manage
+              - models:manage
           example: [tickets:write, artifacts:write]
       additionalProperties: false
 
@@ -4221,13 +4334,21 @@ components:
         - context
         - task
         - system_prompt
+        - subagents
       properties:
         model:
           type: string
           description: >-
-            The model of the station's worker in the ticket's pipeline, or the pipeline's default.
-            Left out when neither is set: the run keeps the model of its deployment
+            The model of the station's worker: the one an admin saved, else the one of the loaded
+            pipeline file, not of the ticket's copy. Left out when none is set: the run keeps the model
+            of its deployment
           example: claude-opus-5-5
+        effort:
+          allOf:
+            - $ref: '#/components/schemas/Effort'
+          description: >-
+            The effort of the station's worker, found as its `model` is. Left out when none is set or
+            the model does not support it
         context:
           $ref: '#/components/schemas/RunContext'
         task:
@@ -4256,10 +4377,33 @@ components:
             leaves no gap. `{skills}` is one
             `<skill name>` block per skill those agents name, each once, in name order. A block's tag
             also names the skills its agent uses (`skills="team_standards"`), and a check's or an
-            advisor's tag the model it runs on, when it has one (`model="claude-opus-5-5"`); the
-            worker's model is the answer's `model`. It holds no ticket
+            advisor's tag the model and effort it runs on, when it has them (`model="claude-opus-5-5"
+            effort="high"`); the worker's are the answer's `model` and `effort`. It holds no ticket
             text, so it is the same for every ticket at that station
           example: "# The deploy station\n\n<worker>\nYou are the deploy agent.\n</worker>"
+        subagents:
+          type: array
+          description: >-
+            The station's checks that are on, then its advisors that are on, in the order of the
+            pipeline, each with the model and effort it runs on. Empty when there are none
+          items:
+            $ref: '#/components/schemas/RunSubagent'
+      additionalProperties: false
+
+    RunSubagent:
+      type: object
+      description: A check or an advisor of the run. `model` and `effort` are left out when none is set.
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          example: standards
+        model:
+          type: string
+          example: claude-haiku-5-5
+        effort:
+          $ref: '#/components/schemas/Effort'
       additionalProperties: false
 
     RunContext:
@@ -4443,6 +4587,10 @@ components:
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
           description: The model of an agent that names none; left out, the deployment's default runs
           example: claude-sonnet-5-5
+        effort:
+          allOf:
+            - $ref: '#/components/schemas/Effort'
+          description: The effort of an agent that names none
       additionalProperties: false
 
     PipelineStationKey:
@@ -4578,9 +4726,20 @@ components:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
           description: >-
-            The agent's model, or the pipeline's default; left out when neither is set, and the
-            deployment's default runs
+            The model the agent's next run gets: the one an admin saved, else the agent's own in the
+            pipeline file, else the file's default. Left out when none is set, and the deployment's
+            default runs
           example: claude-haiku-5-5
+        model_from:
+          $ref: '#/components/schemas/ValueSource'
+        effort:
+          allOf:
+            - $ref: '#/components/schemas/Effort'
+          description: >-
+            The effort the agent's next run gets, in the same order as `model`. Left out when none is
+            set, and when the agent's model does not support it
+        effort_from:
+          $ref: '#/components/schemas/ValueSource'
         system_prompt:
           type: string
           example: You check the diff against the team standards, and nothing else.
@@ -4617,9 +4776,20 @@ components:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
           description: >-
-            The agent's model, or the pipeline's default; left out when neither is set, and the
-            deployment's default runs
+            The model the agent's next run gets: the one an admin saved, else the agent's own in the
+            pipeline file, else the file's default. Left out when none is set, and the deployment's
+            default runs
           example: claude-haiku-5-5
+        model_from:
+          $ref: '#/components/schemas/ValueSource'
+        effort:
+          allOf:
+            - $ref: '#/components/schemas/Effort'
+          description: >-
+            The effort the agent's next run gets, in the same order as `model`. Left out when none is
+            set, and when the agent's model does not support it
+        effort_from:
+          $ref: '#/components/schemas/ValueSource'
         system_prompt:
           type: string
           example: You check the diff against the team standards, and nothing else.
@@ -4633,6 +4803,14 @@ components:
           description: false when the station switched it off; it keeps its place and does not run
           example: true
       additionalProperties: false
+
+    ValueSource:
+      type: string
+      enum: [agent, default]
+      description: >-
+        Where the value comes from: `agent`, saved for the agent or its own in the pipeline file, or
+        `default`, the file's default. There exactly when the value is.
+      example: default
 
     PipelineSkill:
       type: object
@@ -4814,6 +4992,107 @@ components:
             The spend allowed on one ticket (`BUDGET_TICKET_CAP_USD`); past it, its next run waits
             at a budget gate. Left out when it is not set
           example: 25
+      additionalProperties: false
+
+    Effort:
+      type: string
+      enum: [low, medium, high, xhigh, max]
+      description: How hard the model works on an answer, the lowest first
+      example: high
+
+    Model:
+      type: object
+      required:
+        - id
+        - efforts
+      properties:
+        id:
+          type: string
+          example: claude-opus-5-6
+        efforts:
+          type: array
+          description: The effort levels the model supports, the lowest first; empty when it takes none
+          items:
+            $ref: '#/components/schemas/Effort'
+          example: [low, medium, high, xhigh, max]
+      additionalProperties: false
+
+    ModelList:
+      type: object
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          type: object
+          required:
+            - source
+            - available
+          properties:
+            source:
+              type: string
+              enum: [gateway]
+              description: Where the list comes from, the LLM gateway
+            available:
+              type: boolean
+              description: Whether the latest read of the list worked
+              example: true
+            fetched:
+              type: string
+              format: date-time
+              description: When `data` was read; left out when Forge never got a list, and `data` is then empty
+              example: '2026-12-28T10:00:00.000Z'
+            error:
+              type: string
+              description: Why the latest read failed; only while `available` is false
+              example: The LLM gateway did not answer in 10000 ms
+          additionalProperties: false
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Model'
+      additionalProperties: false
+
+    SaveAgentSettings:
+      type: object
+      description: A field left out keeps its saved value; null clears it
+      minProperties: 1
+      properties:
+        model:
+          type: string
+          nullable: true
+          description: The `id` of a model of `GET /v1/models`
+          example: claude-sonnet-5-6
+        effort:
+          type: string
+          nullable: true
+          enum: [low, medium, high, xhigh, max, null]
+          description: One the resulting model supports
+          example: high
+      additionalProperties: false
+
+    AgentSettings:
+      type: object
+      description: What an admin saved for an agent; only its `name` when nothing is saved
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          example: planner
+        model:
+          type: string
+          example: claude-sonnet-5-6
+        effort:
+          $ref: '#/components/schemas/Effort'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-28T10:00:00.000Z'
+        modified_by:
+          type: string
+          description: The email of the admin who saved it last
+          example: maya@example.com
       additionalProperties: false
 
     AiProvider:

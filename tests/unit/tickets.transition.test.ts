@@ -19,6 +19,7 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { buildModelsService } from '../utils/models';
 import { Mock, vi } from 'vitest';
 
 // NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
@@ -40,6 +41,7 @@ const service: TicketsService = new TicketsService(
   buildPipeline(),
   {} as BudgetService,
   new AiCredentialsService({} as AiCredentialsModel),
+  buildModelsService(buildPipeline()),
 );
 const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>
   service['transition'](state, input);
