@@ -14,10 +14,10 @@ export interface SlackPermalink extends SlackAnswer {
   permalink?: string;
 }
 
-// NOTE: a message forge posted: channel_id and ts are what Slack takes to update it or to reply in its thread
+// NOTE: a message forge posted: channel_id and ts are what Slack takes to update it or to reply in its thread; none when its ok came without them
 export interface SlackMessage {
   channel: string;
-  channel_id: string;
-  ts: string;
+  channel_id?: string;
+  ts?: string;
   permalink?: string;
 }

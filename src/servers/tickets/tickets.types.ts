@@ -796,6 +796,8 @@ export interface Cutoffs {
   requested: number | undefined;
   requestedOnPlan: number;
   running: number;
+  // NOTE: of forge's own posts to Slack, which take seconds
+  posting: number;
 }
 
 // NOTE: a run's row as the model reads it: its documents only where they are needed

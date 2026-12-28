@@ -206,6 +206,7 @@ describe('When the model maps a row to a run', function () {
 describe('When the model lists overdue runs', function () {
   const REQUESTED_BEFORE: number = 1_000;
   const RUNNING_BEFORE: number = 2_000;
+  const POSTING_BEFORE: number = 4_000;
   const PLAN_BEFORE: number = 3_000;
   // NOTE: the calls listOverdueRuns makes on the database, each answering the chain
   interface Chain {
@@ -252,12 +253,20 @@ describe('When the model lists overdue runs', function () {
       requested: REQUESTED_BEFORE,
       requestedOnPlan: PLAN_BEFORE,
       running: RUNNING_BEFORE,
+      posting: POSTING_BEFORE,
     });
 
     const params: unknown[] = paramsOf(where);
 
     expect(params).toEqual(
-      expect.arrayContaining(['requested', REQUESTED_BEFORE, 'running', RUNNING_BEFORE]),
+      expect.arrayContaining([
+        'requested',
+        REQUESTED_BEFORE,
+        'running',
+        RUNNING_BEFORE,
+        'deploy',
+        POSTING_BEFORE,
+      ]),
     );
   });
 
@@ -267,6 +276,7 @@ describe('When the model lists overdue runs', function () {
       requested: undefined,
       requestedOnPlan: PLAN_BEFORE,
       running: RUNNING_BEFORE,
+      posting: POSTING_BEFORE,
     });
 
     const params: unknown[] = paramsOf(where);

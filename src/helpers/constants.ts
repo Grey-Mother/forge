@@ -599,8 +599,17 @@ export const Slack = {
   AUTH_SCHEME: 'Bearer',
   POST_PATH: '/chat.postMessage',
   PERMALINK_PATH: '/chat.getPermalink',
-  // NOTE: a shutdown waits for the post, so it gets less than HTTP_TIMEOUT
+  // NOTE: a shutdown waits for a post: two calls and its saves, which must fit in the chart's terminationGracePeriodSeconds
   TIMEOUT_MS: 10_000,
+  SAVE_TRIES: 5,
+  SAVE_DELAY_MS: 2_000,
+  // NOTE: longer than any post takes, so the sweep never ends one that is still going
+  POST_OVERDUE_MS: 120_000,
+  // NOTE: Slack surely posted nothing: it turned the call away, or was never reached
+  DOWN_STATUSES: [429, 503],
+  DOWN_CODES: ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'],
+  TIMEOUT_CODES: ['ECONNABORTED', 'ETIMEDOUT'],
+  TIMEOUT_ERROR: 'Slack did not answer in time, so the message may be posted',
   CHANNEL_ID: /^[CG][A-Z0-9]{8,}$/,
   CHANNEL_PREFIX: '#',
   // NOTE: no model writes the post; a cost of 0, not none, so no total counts it as missing

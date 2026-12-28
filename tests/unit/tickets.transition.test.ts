@@ -402,10 +402,10 @@ describe('When moving a ticket through the pipeline', function () {
         expected: done(slack(at('deploy', 'R1'))),
       },
       {
-        name: 'a first failed post is tried again',
+        name: 'a post that failed is not tried again, and does not hold the ticket',
         state: slack(at('deploy', 'R1')),
         input: ran('failed', 1),
-        expected: posting(slack(at('deploy', 'R1'))),
+        expected: done(slack(at('deploy', 'R1'))),
       },
       {
         name: 'a post cut short is tried again',
@@ -414,9 +414,9 @@ describe('When moving a ticket through the pipeline', function () {
         expected: posting(slack(at('deploy', 'R1'))),
       },
       {
-        name: 'a second failed post does not hold the ticket',
+        name: 'a second post cut short does not hold the ticket',
         state: slack(at('deploy', 'R1')),
-        input: ran('failed', 2),
+        input: ran('incomplete', 2),
         expected: done(slack(at('deploy', 'R1'))),
       },
     ])('$name', function ({ state, input, expected }) {

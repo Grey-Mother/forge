@@ -523,7 +523,8 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
 `RUN_REQUESTED_TIMEOUT` ms after they were created, or still `running` `RUN_RUNNING_TIMEOUT` ms after
-they started, with reason `timeout`, and the normal retry follows. A timeout counts as `incomplete`
+they started, with reason `timeout`, and the normal retry follows. A post to [Slack](#slack) gets two
+minutes instead. A timeout counts as `incomplete`
 for the retry rules, so it never fails the ticket. This covers pods killed before they could report
 and `station.requested` events that never reached Kafka. It looks only at runs of the station an
 `in_progress` ticket is at. It locks each ticket with `SKIP LOCKED`, so a ticket a live report holds
@@ -694,7 +695,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
 With `SLACK_CHANNEL` and `SLACK_BOT_TOKEN` set, a ticket whose pull requests are all merged goes to the
 `deploy` station and forge posts it to that channel: its key and title, its risk and its pull requests. The
-ticket is done once the message is posted, or failed twice. Without a channel it is done at once. Releasing,
+ticket is done once the message is posted or has failed. Without a channel it is done at once. Releasing,
 rolling out and monitoring come later; forge does not deploy anything yet.
 
 - **Setup.** Create a Slack app with the bot scope `chat:write`, install it, invite it to the channel and
@@ -702,12 +703,13 @@ rolling out and monitoring come later; forge does not deploy anything yet.
 - **The run.** Each post is a run of `deploy` that forge itself makes: no agent, no pod, no cost, and no
   budget holds it. Its `result` has `channel`, `channel_id`, `ts` and `permalink`; `channel_id` and `ts` are
   what Slack needs to update the message later.
-- **A post that fails** is tried again until the pipeline's `max_attempts` (2 as shipped), then the ticket is
-  done without it: its code is merged already.
-  Slack's answer is the run's `error`, such as `Slack refused it: not_in_channel`. Forge does not post that
-  ticket again.
-- **Posted twice, rarely.** A pod that stops between Slack's answer and saving it leaves the run open. The
-  sweep fails it after `RUN_RUNNING_TIMEOUT` and posts again.
+- **A post that fails** does not hold the ticket: it is done without it, as its code is merged already. The
+  run's `error` says why, such as `Slack refused it: not_in_channel`, and forge does not post that ticket again.
+- **When Slack is down**, answers `429` or `503`, or cannot be reached, the run stays open and the sweep posts
+  again about two minutes later, up to the pipeline's `max_attempts` (2 as shipped). No answer within 10 seconds
+  is a failure instead, as Slack may have the message.
+- **Posted twice, rarely.** When forge is killed between Slack's answer and saving it, or cannot reach its
+  database for about 10 seconds then, the run stays open too, so the sweep posts again.
 
 ## Budget
 

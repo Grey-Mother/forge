@@ -43,7 +43,8 @@ export class SlackClient {
 
     const { channel: channel_id, ts }: SlackPosted = checked(data);
 
-    if (!channel_id || !ts) throw new Error('Slack did not say where it posted the message');
+    // NOTE: an ok is a posted message, so it never fails here: a failed post tells people it is not there
+    if (!channel_id || !ts) return { channel: this.channel };
 
     const permalink: string | undefined = await this.findPermalink(channel_id, ts);
     const message: SlackMessage = {
@@ -85,7 +86,25 @@ function checked<T extends SlackAnswer>(answer: T): T {
 
 // NOTE: the message alone: an axios error also carries the token
 export function toSlackError(err: unknown): string {
+  if (hasCode(err, Slack.TIMEOUT_CODES)) return Slack.TIMEOUT_ERROR;
+
   const error: string = err instanceof Error ? err.message : String(err);
 
   return error;
+}
+
+// NOTE: only when nothing was posted for sure, so posting again later cannot post it twice
+export function isSlackDown(err: unknown): boolean {
+  const status: number | undefined = axios.isAxiosError(err) ? err.response?.status : undefined;
+  const isTurnedAway: boolean = Slack.DOWN_STATUSES.some((down) => down === status);
+  const isDown: boolean = isTurnedAway || hasCode(err, Slack.DOWN_CODES);
+
+  return isDown;
+}
+
+function hasCode(err: unknown, codes: readonly string[]): boolean {
+  const code: string | undefined = axios.isAxiosError(err) ? err.code : undefined;
+  const has: boolean = code !== undefined && codes.includes(code);
+
+  return has;
 }
