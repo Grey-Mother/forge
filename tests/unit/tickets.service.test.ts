@@ -1103,7 +1103,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
 
   it('should give a deploy run the whole station brief around its worker, with nothing for the blocks it does not have', async function () {
     const expected: RunInstructions = {
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       context: {
         ticket: {
           id: ticket.id,
@@ -1244,7 +1244,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       expect(countOf(prompt, '\n<worker')).toBe(1);
       expect(countOf(prompt, '\n<check name="')).toBe(checks);
       expect(countOf(prompt, '\n<advisor name="')).toBe(advisors);
-      expect(countOf(prompt, ' model="claude-opus-5-5"')).toBe(checks + advisors);
+      expect(countOf(prompt, ' model="claude-opus-5-6"')).toBe(checks + advisors);
       expect(named).toEqual(skills);
       expect(prompt.includes('## When checks ask for changes')).toBe(rework);
       expect(prompt.match(/\{[A-Za-z0-9_]+\}/g)).toBeNull();
