@@ -120,12 +120,14 @@ budget:
   # gate; approving the gate allows one more cap's worth.
   ticketCapUsd: null
 
-# Lets people add their own Claude plan, which then pays for the runs of the tickets they create.
+# Lets people add their own Claude plan, which then pays for the runs of the tickets they create, and
+# admins add MCP servers for the agents.
 aiCredentials:
   # Secret, in the release's namespace, with AI_CREDENTIALS_KEY: 64 hex characters, as
-  # `openssl rand -hex 32` prints. It encrypts the saved tokens; with another key, everyone has to
-  # add their plan again. Without a name nobody can add one, and LiteLLM pays for every run. Turn
-  # networkPolicy on first: the agent pods read a token from a route with no login.
+  # `openssl rand -hex 32` prints. It encrypts the saved tokens of both; with another key, everyone
+  # has to add their plan again, and an admin the token of every MCP server. Without a name nobody can
+  # add either, and LiteLLM pays for every run. Turn networkPolicy on first: the agent pods read these
+  # tokens from routes with no login.
   keySecret:
     name: ''
     key: ai-credentials-key
