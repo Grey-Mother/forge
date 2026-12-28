@@ -34,12 +34,12 @@ import {
 import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
+import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
+import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
-import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
-import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
@@ -760,6 +760,21 @@ describe('TicketsOrchestrator', function () {
         expect(model.createRun).not.toHaveBeenCalled();
       },
     );
+
+    it('should name every unfinished ticket it waits for in one warning', async function () {
+      const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+      const waited: LinkedTicket = buildLinkedTicket({ key: 'GM-6' });
+      const done: LinkedTicket = buildLinkedTicket({ key: 'GM-7', status: 'done' });
+      const failed: LinkedTicket = buildLinkedTicket({ key: 'GM-8', status: 'failed' });
+
+      model.listWaitsFor.mockResolvedValue([waited, done, failed]);
+
+      await expect(update(ticket, { status: 'in_progress' })).rejects.toMatchObject({
+        message:
+          'The ticket was not started, as it waits for others: GM-6 is not started yet, GM-8 failed',
+        fields: { unfinished: [waited, failed] },
+      });
+    });
 
     it('should refuse with 400 a ticket to wait for that is deleted while it is linked', async function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });

@@ -4,9 +4,9 @@ import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
 import { Headers, Common, Mcp } from '../../helpers/constants';
 import { ShownPage, ShownRun, Caller } from './mcp.types';
 import { withoutImages, plain } from './mcp.drawing';
+import { ZodSafeParseResult, z } from 'zod';
 import { env } from '../../helpers/env';
 import * as Shown from './mcp.types';
-import { z } from 'zod';
 
 const identified = z.object({ id: z.string() });
 const readable = z.looseObject({ content: z.string() });
@@ -20,7 +20,7 @@ type BoardAnswers = [ShownPage, ShownPage, ShownPage, ShownPage, ShownPage, unkn
 
 // NOTE: a start refused over unfinished tickets also says what to ask the user
 function toRefusal(answer: unknown, statusText: string): ForgeRefusal {
-  const { data } = refusal.safeParse(answer);
+  const { data }: ZodSafeParseResult<z.infer<typeof refusal>> = refusal.safeParse(answer);
   const description: string = data?.description ?? statusText;
   const message: string = data?.unfinished ? `${description}. ${Mcp.UNFINISHED}` : description;
   const refused: ForgeRefusal = new ForgeRefusal(message);

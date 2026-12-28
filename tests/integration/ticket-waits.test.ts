@@ -31,14 +31,6 @@ describe('Tickets that wait for others', function () {
   let first: Types.Ticket;
   let second: Types.Ticket;
 
-  // NOTE: a backlog ticket that waits for these, by key or id
-  async function createWaiting(waits_for: string[]): Promise<Types.Ticket> {
-    const input: Types.CreateTicketInput = { ...Pipeline.ticketInput, status: 'ready', waits_for };
-    const { data: ticket }: AxiosResponse<Types.Ticket> = await API.createTicket(input, headers);
-
-    return ticket;
-  }
-
   function linkOf({ id, key, title, station, status }: Types.Ticket): Types.LinkedTicket {
     const link: Types.LinkedTicket = { id, key, title, station, status };
 
@@ -62,6 +54,7 @@ describe('Tickets that wait for others', function () {
   }
 
   beforeAll(async function () {
+    // NOTE: no API shows the station.requested events, so they are read from the topic
     await listener.start();
   });
 
@@ -80,7 +73,7 @@ describe('Tickets that wait for others', function () {
   describe('When setting what a ticket waits for', function () {
     it('should show the links on both sides, on the ticket and in the list, in key order', async function () {
       const refs: string[] = [second.id, first.key.toLowerCase(), first.id];
-      const ticket: Types.Ticket = await createWaiting(refs);
+      const ticket: Types.Ticket = await Pipeline.createWaiting(refs);
       const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
       const other: Types.Ticket = await Pipeline.getTicket(first.id);
       const { data: page }: AxiosResponse<Types.TicketList> = await API.listTickets(
@@ -93,6 +86,7 @@ describe('Tickets that wait for others', function () {
         headers,
       );
 
+      const otherLinks: Links[] = otherPage.data.map(linksOf);
       const expected: Links = { waits_for: [linkOf(first), linkOf(second)], waited_for_by: [] };
       const expectedOther: Links = { waits_for: [], waited_for_by: [linkOf(ticket)] };
 
@@ -100,28 +94,29 @@ describe('Tickets that wait for others', function () {
       expect(stored).toEqual(ticket);
       expect(page.data).toEqual([Pipeline.summaryOf(ticket)]);
       expect(linksOf(other)).toEqual(expectedOther);
-      expect(otherPage.data.map(linksOf)).toEqual([expectedOther]);
+      expect(otherLinks).toEqual([expectedOther]);
     });
 
     it('should replace the whole list, and clear it with an empty one', async function () {
-      const ticket: Types.Ticket = await createWaiting([first.key]);
+      const ticket: Types.Ticket = await Pipeline.createWaiting([first.key]);
       const { status, data: replaced }: AxiosResponse<Types.Ticket> = await API.updateTicket(
         ticket.id,
         { waits_for: [second.key] },
         headers,
       );
 
-      const { data: cleared }: AxiosResponse<Types.Ticket> = await API.updateTicket(
-        ticket.id,
-        { waits_for: [] },
-        headers,
-      );
+      const { status: clearedStatus, data: cleared }: AxiosResponse<Types.Ticket> =
+        await API.updateTicket(ticket.id, { waits_for: [] }, headers);
 
       expect({ status, body: replaced }).toEqual({
         status: HttpStatusCodes.OK,
         body: { ...ticket, waits_for: [linkOf(second)], modified: expect.any(String) },
       });
-      expect(cleared.waits_for).toEqual([]);
+
+      expect({ status: clearedStatus, body: cleared }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...ticket, waits_for: [], modified: expect.any(String) },
+      });
     });
 
     it('should refuse a ticket that does not exist with 400, and save nothing', async function () {
@@ -138,11 +133,12 @@ describe('Tickets that wait for others', function () {
         status: HttpStatusCodes.BAD_REQUEST,
         body: { description: `Ticket '${missing}' does not exist` },
       });
+
       expect(stored).toEqual(first);
     });
 
     it('should not create a ticket that waits for one that does not exist', async function () {
-      const missing: string = randomUUID();
+      const missing: string = 'GM-999999999';
       const { status, data: body }: AxiosResponse<unknown> = await API.createTicket(
         { ...Pipeline.ticketInput, waits_for: [missing] },
         headers,
@@ -174,6 +170,7 @@ describe('Tickets that wait for others', function () {
           status: HttpStatusCodes.BAD_REQUEST,
           body: { description: 'A ticket cannot wait for itself' },
         });
+
         expect(stored).toEqual(first);
       },
     );
@@ -209,7 +206,7 @@ describe('Tickets that wait for others', function () {
     });
 
     it('should lose a link when the ticket on either end is deleted', async function () {
-      const ticket: Types.Ticket = await createWaiting([first.key, second.key]);
+      const ticket: Types.Ticket = await Pipeline.createWaiting([first.key, second.key]);
 
       await API.deleteTicketById(first.id, headers);
 
@@ -226,7 +223,7 @@ describe('Tickets that wait for others', function () {
 
   describe('When starting a ticket that waits', function () {
     it('should start nothing and save nothing with 409, and start it with start_anyway', async function () {
-      const ticket: Types.Ticket = await createWaiting([first.key]);
+      const ticket: Types.Ticket = await Pipeline.createWaiting([first.key]);
       const change: Types.UpdateTicketInput = { title: 'New title', status: 'in_progress' };
       const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
         ticket.id,
@@ -245,17 +242,19 @@ describe('Tickets that wait for others', function () {
         status: HttpStatusCodes.CONFLICT,
         body: refusalOf(first),
       });
+
       expect(stored).toEqual(ticket);
       expect(events).toEqual([]);
       expect({ status: startedStatus, body: started }).toEqual({
         status: HttpStatusCodes.OK,
         body: { ...Pipeline.startedOf(ticket, 'plan'), title: 'New title' },
       });
+
       expect(startedEvents).toHaveLength(1);
     });
 
     it('should judge a start by the links sent with it', async function () {
-      const ticket: Types.Ticket = await createWaiting([first.key]);
+      const ticket: Types.Ticket = await Pipeline.createWaiting([first.key]);
       const refused: AxiosResponse<unknown> = await API.updateTicket(
         ticket.id,
         { waits_for: [second.key], status: 'in_progress' },
@@ -263,7 +262,7 @@ describe('Tickets that wait for others', function () {
       );
 
       const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
-      const { status }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+      const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
         ticket.id,
         { waits_for: [], status: 'in_progress' },
         headers,
@@ -273,12 +272,21 @@ describe('Tickets that wait for others', function () {
         status: HttpStatusCodes.CONFLICT,
         body: refusalOf(second),
       });
+
       expect(stored).toEqual(ticket);
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...Pipeline.startedOf(ticket, 'plan'), waits_for: [] },
+      });
     });
 
     it('should not save a ticket created already started, unless with start_anyway', async function () {
-      const input: Types.CreateTicketInput = { ...Pipeline.ticketInput, waits_for: [first.key] };
+      const input: Types.CreateTicketInput = {
+        ...Pipeline.ticketInput,
+        risk: { level: 'R1' },
+        waits_for: [first.key],
+      };
+
       const refused: AxiosResponse<unknown> = await API.createTicket(input, headers);
       const { data: page }: AxiosResponse<Types.TicketList> = await API.listTickets(
         { user_id: headers['x-user-id'] },
@@ -294,12 +302,17 @@ describe('Tickets that wait for others', function () {
         status: HttpStatusCodes.CONFLICT,
         body: refusalOf(first),
       });
+
       expect(page.data).toEqual([]);
-      expect({ status, body: started }).toMatchObject({
+      expect({ status, body: started }).toEqual({
         status: HttpStatusCodes.CREATED,
         body: {
-          status: 'in_progress',
-          runs: [{ station: 'plan', status: 'requested', attempt: 1 }],
+          ...Pipeline.startedOf(first, 'plan'),
+          id: expect.any(String),
+          key: expect.any(String),
+          pipeline: { ...first.pipeline, id: expect.any(String) },
+          user_id: headers['x-user-id'],
+          created: expect.any(String),
           waits_for: [linkOf(first)],
         },
       });
@@ -307,14 +320,15 @@ describe('Tickets that wait for others', function () {
 
     it('should stay in the backlog once the other is done, and then start with no warning', async function () {
       const reviewed: Types.Ticket = await Pipeline.atCodeReview();
-      const ticket: Types.Ticket = await createWaiting([reviewed.key]);
+      const ticket: Types.Ticket = await Pipeline.createWaiting([reviewed.key]);
+      const { id: gateId }: Types.OpenGate = Pipeline.openGateOf(reviewed);
 
-      await API.decideGate(Pipeline.openGateOf(reviewed).id, { status: 'approved' }, headers);
+      await API.decideGate(gateId, { status: 'approved' }, headers);
 
       const done: Types.Ticket = await Pipeline.getTicket(reviewed.id);
       const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
       const events: Types.StationRequested[] = await listener.settled(ticket.id);
-      const { status }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+      const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
         ticket.id,
         { status: 'in_progress' },
         headers,
@@ -323,7 +337,10 @@ describe('Tickets that wait for others', function () {
       expect(done.status).toBe('done');
       expect(stored).toEqual({ ...ticket, waits_for: [linkOf(done)] });
       expect(events).toEqual([]);
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: Pipeline.startedOf(stored, 'plan'),
+      });
     });
 
     it('should try a failed ticket again with no warning', async function () {
@@ -343,9 +360,23 @@ describe('Tickets that wait for others', function () {
       );
 
       expect(failed.status).toBe('failed');
-      expect({ status, body: again }).toMatchObject({
+      expect({ status, body: again }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { status: 'in_progress', waits_for: [linkOf(first)] },
+        body: {
+          ...failed,
+          status: 'in_progress',
+          runs: [
+            ...failed.runs,
+            {
+              id: expect.any(String),
+              station: 'plan',
+              status: 'requested',
+              attempt: 3,
+              created: expect.any(String),
+            },
+          ],
+          modified: expect.any(String),
+        },
       });
     });
 
@@ -355,25 +386,53 @@ describe('Tickets that wait for others', function () {
       await API.updateTicket(first.id, { waits_for: [second.key] }, headers);
       await API.updateTicket(second.id, { waits_for: [first.key] }, headers);
 
-      const refused: AxiosResponse<unknown>[] = [
-        await API.updateTicket(first.id, start, headers),
-        await API.updateTicket(second.id, start, headers),
-      ];
+      const refusedFirst: AxiosResponse<unknown> = await API.updateTicket(first.id, start, headers);
+      const refusedSecond: AxiosResponse<unknown> = await API.updateTicket(
+        second.id,
+        start,
+        headers,
+      );
 
-      const started: AxiosResponse<unknown>[] = [
-        await API.updateTicket(first.id, { ...start, start_anyway: true }, headers),
-        await API.updateTicket(second.id, { ...start, start_anyway: true }, headers),
-      ];
+      const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        first.id,
+        { ...start, start_anyway: true },
+        headers,
+      );
+
+      const { status: otherStatus, data: other }: AxiosResponse<Types.Ticket> =
+        await API.updateTicket(second.id, { ...start, start_anyway: true }, headers);
 
       // NOTE: one after the other, as the shared cleanup deletes in parallel and two linked both ways could deadlock
       await API.deleteTicketById(first.id, headers);
       await API.deleteTicketById(second.id, headers);
 
-      expect(refused.map(({ status, data: body }) => ({ status, body }))).toEqual([
-        { status: HttpStatusCodes.CONFLICT, body: refusalOf(second) },
-        { status: HttpStatusCodes.CONFLICT, body: refusalOf(first) },
-      ]);
-      expect(started.map(({ status }) => status)).toEqual([HttpStatusCodes.OK, HttpStatusCodes.OK]);
+      expect({ status: refusedFirst.status, body: refusedFirst.data }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: refusalOf(second),
+      });
+
+      expect({ status: refusedSecond.status, body: refusedSecond.data }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: refusalOf(first),
+      });
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...Pipeline.startedOf(first, 'plan'),
+          waits_for: [linkOf(second)],
+          waited_for_by: [linkOf(second)],
+        },
+      });
+
+      expect({ status: otherStatus, body: other }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          ...Pipeline.startedOf(second, 'plan'),
+          waits_for: [linkOf(body)],
+          waited_for_by: [linkOf(body)],
+        },
+      });
     });
   });
 });

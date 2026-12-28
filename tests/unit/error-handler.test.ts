@@ -1,6 +1,6 @@
 import { errorHandler } from '../../src/middlewares/error-handler';
-import { RequestContext } from '../../src/middlewares/context';
 import { ConflictError, AppError } from '../../src/helpers/errors';
+import { RequestContext } from '../../src/middlewares/context';
 import { Headers } from '../../src/helpers/constants';
 import { logger } from '../../src/helpers/logger';
 import HttpStatusCodes from 'http-status-codes';

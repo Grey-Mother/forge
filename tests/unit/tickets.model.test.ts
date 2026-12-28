@@ -3,8 +3,8 @@ import { RunColumns, RunSummary, Run } from '../../src/servers/tickets/tickets.t
 import { LinkedTicket, LinkRow } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
-import { Runs } from '../../src/helpers/constants';
 import { buildLinkedTicket } from '../utils/builders';
+import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { Query, SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';

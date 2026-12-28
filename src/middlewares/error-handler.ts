@@ -44,7 +44,6 @@ function respondWithError(ctx: Context, err: unknown): void {
   const responseStatus: number = statusOf(err);
   const isServer: boolean = isServerError(responseStatus);
   const clientMessage: string = err instanceof Error ? err.message : String(err);
-
   const fields: Record<string, unknown> | undefined = isServer ? undefined : fieldsOf(err);
 
   ctx.status = responseStatus;
