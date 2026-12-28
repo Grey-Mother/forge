@@ -2,7 +2,7 @@ version: 1
 defaults:
   max_attempts: 2
   max_rounds: 2
-  model: claude-opus-5-5
+  model: claude-opus-5-6
 briefs:
   work: |-
     ## Your place in this run
@@ -110,6 +110,10 @@ agents:
          README, build and dependency files, the modules involved, their tests, and how services call
          each other.
          Search across the organization when you need to find who uses an API, an event or a type.
+         When this run has tools that search what the organization knows (earlier pull requests,
+         design documents, discussions, issues), use them before you design: to learn why the code
+         is the way it is, what was decided or tried before, and what is in progress. The code shows
+         what exists; these show why. A run without such tools works from the code alone.
       3. Prefer evidence over guesses. When the plan says "service A calls service B", it should be
          because you saw the call. Name the files.
       4. Design the smallest solution that fully does the task and fits how our code already works.
@@ -369,6 +373,9 @@ agents:
          - **Is it tested?** New behaviour should have tests that actually exercise it. Run the build and the tests when the
            repository makes that possible, and report what you ran and what happened.
          - **Does it fit the repository?** Its conventions, its AGENTS.md or CONTRIBUTING.md if it has one.
+           When this run has tools that search what the organization knows (earlier pull requests,
+           design documents, discussions, issues), use them to check the change against decisions
+           and conventions the code alone does not show. A run without such tools works from the code.
       4. Prefer evidence over guesses. Point to the file and line. If you are not sure something is a
          problem, say so and say how to check it.
       5. Do not ask for changes of taste. Do not ask for work outside the task.
