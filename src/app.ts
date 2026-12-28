@@ -1,6 +1,7 @@
 import { AiCredentialsService } from './servers/ai-credentials/ai-credentials.service';
 import { aiCredentialsRouter } from './servers/ai-credentials/ai-credentials.routes';
 import { organizationsRouter } from './servers/organizations/organizations.routes';
+import { interactionsRouter, oauthRouter } from './servers/oauth/oauth.routes';
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
@@ -17,6 +18,7 @@ import { koaPinoLogger } from './middlewares/koa-pino-logger';
 import { healthRouter } from './servers/health/health.routes';
 import { budgetRouter } from './servers/budget/budget.routes';
 import { tokensRouter } from './servers/tokens/tokens.routes';
+import { OauthService } from './servers/oauth/oauth.service';
 import { StatsService } from './servers/stats/stats.service';
 import { statsRouter } from './servers/stats/stats.routes';
 import { usersRouter } from './servers/users/users.routes';
@@ -28,6 +30,7 @@ import { UsersModel } from './servers/users/users.model';
 import { authRouter } from './servers/auth/auth.routes';
 import { mcpRouter } from './servers/mcp/mcp.routes';
 import Koa, { Middleware, Context, Next } from 'koa';
+import { challenge } from './middlewares/challenge';
 import { loadSkill } from './servers/mcp/mcp.skill';
 import { Common, Runs } from './helpers/constants';
 import { identity } from './middlewares/identity';
@@ -58,12 +61,16 @@ function endMetrics(): Middleware {
   };
 }
 
-function useCommon(app: Koa): void {
+function useCommon(app: Koa, oauthService?: OauthService): void {
   app.use(koaPinoLogger());
+  app.use(challenge());
   app.use(errorHandler());
   app.use(metrics());
   app.use(endMetrics());
   app.use(context());
+
+  if (oauthService) app.use(oauthRouter(oauthService));
+
   // NOTE: the limit is the run report's, the largest body forge accepts
   app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
 }
@@ -80,6 +87,7 @@ async function createApplication(
   tokensService: TokensService,
   aiCredentialsService: AiCredentialsService,
   github: GitHubApps,
+  oauthService?: OauthService,
 ): Promise<Koa> {
   logger.info('Starting application...');
 
@@ -87,7 +95,7 @@ async function createApplication(
   // NOTE: awaited here, so a skill that clients would refuse stops forge at its start
   const skills: SkillCatalog = await loadSkill();
 
-  useCommon(app);
+  useCommon(app, oauthService);
 
   app.use(healthRouter());
   app.use(hooksRouter(ticketsService, github));
@@ -98,6 +106,8 @@ async function createApplication(
 
   // NOTE: every router below needs a signed-in person; one above it is open to anyone who reaches forge
   app.use(identity(authService, tokensService));
+
+  if (oauthService) app.use(interactionsRouter(oauthService));
 
   app.use(tokensRouter(tokensService));
   app.use(aiCredentialsRouter(aiCredentialsService));

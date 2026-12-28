@@ -1,5 +1,6 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { createOauthProvider } from '../../src/integrations/oauth/oauth.provider';
 import { AuthService } from '../../src/servers/auth/auth.service';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { BudgetService } from '../../src/servers/budget/budget.service';
@@ -12,7 +13,9 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { TokensService } from '../../src/servers/tokens/tokens.service';
+import { OauthService } from '../../src/servers/oauth/oauth.service';
 import { TokensModel } from '../../src/servers/tokens/tokens.model';
+import { OauthModel } from '../../src/servers/oauth/oauth.model';
 import { UsersModel } from '../../src/servers/users/users.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { GitHubApps } from '../../src/integrations/github/github.apps';
@@ -63,6 +66,7 @@ export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Ko
 export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promise<SignInServices> {
   const db: Postgres = drizzle(pool);
   const usersModel: UsersModel = new UsersModel(db);
+  const oauthModel: OauthModel = new OauthModel(db);
   const ticketsModel: TicketsModel = new TicketsModel(db);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
   const producer: SignInServices['producer'] = { send: vi.fn() };
@@ -96,9 +100,10 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     new StatsService(new StatsModel(db)),
     usersModel,
     authService,
-    new TokensService(new TokensModel(db)),
+    new TokensService(new TokensModel(db), oauthModel),
     aiCredentialsService,
     github,
+    new OauthService(createOauthProvider(oauthModel, usersModel), oauthModel, authService),
   );
 
   const services: SignInServices = { app, producer, ticketsService };

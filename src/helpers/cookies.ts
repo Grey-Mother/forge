@@ -8,7 +8,7 @@ function isSecure(): boolean {
   return secure;
 }
 
-function toName(name: string): string {
+export function toName(name: string): string {
   const prefixed: string = isSecure() ? `${Auth.SECURE_PREFIX}${name}` : name;
 
   return prefixed;

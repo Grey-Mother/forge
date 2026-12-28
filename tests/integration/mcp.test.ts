@@ -233,7 +233,7 @@ describe('MCP server', function () {
 
     expect(answerOf(response)).toEqual({
       status: HttpStatusCodes.UNAUTHORIZED,
-      body: { description: 'Send a personal token: create one in Settings' },
+      body: { description: 'Sign in from your AI client, or send a personal token' },
     });
   });
 

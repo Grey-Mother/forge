@@ -9,8 +9,8 @@ import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipel
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
+import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
 import { StationValues, RunValues } from '../servers/tickets/tickets.types';
-import { Pipelines, Prompts, Common, GitHub, Names } from './constants';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
@@ -301,4 +301,10 @@ function toSkillBlocks(agents: PipelineAgent[]): string {
   const text: string = blocks.join(Prompts.SEPARATOR);
 
   return text;
+}
+
+export function isPersonalToken(token: string): boolean {
+  const isPersonal: boolean = token.startsWith(Tokens.PREFIX);
+
+  return isPersonal;
 }

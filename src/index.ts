@@ -1,6 +1,7 @@
 import { AiCredentialsService } from './servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from './servers/ai-credentials/ai-credentials.model';
 import { closeClients, register, Client } from './helpers/graceful-shutdown';
+import { createOauthProvider } from './integrations/oauth/oauth.provider';
 import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
@@ -12,9 +13,11 @@ import { TicketsModel } from './servers/tickets/tickets.model';
 import { StatsService } from './servers/stats/stats.service';
 import { OidcClient } from './integrations/oidc/oidc.client';
 import { Pipeline } from './servers/pipeline/pipeline.types';
+import { OauthService } from './servers/oauth/oauth.service';
 import { BudgetModel } from './servers/budget/budget.model';
 import { TokensModel } from './servers/tokens/tokens.model';
 import { AuthService } from './servers/auth/auth.service';
+import { OauthModel } from './servers/oauth/oauth.model';
 import { StatsModel } from './servers/stats/stats.model';
 import { UsersModel } from './servers/users/users.model';
 import { Postgres, Pg } from './integrations/postgres';
@@ -23,6 +26,7 @@ import { Callback, exit } from './helpers/utils';
 import { Common } from './helpers/constants';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';
+import Provider from 'oidc-provider';
 import { env } from './helpers/env';
 import http, { Server } from 'http';
 import Koa from 'koa';
@@ -37,6 +41,7 @@ interface Wired {
   usersModel: UsersModel;
   authService: AuthService;
   tokensService: TokensService;
+  oauthService?: OauthService;
   aiCredentialsService: AiCredentialsService;
   github: GitHubApps;
 }
@@ -53,6 +58,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   const { ticketsModel, artifactsModel, ticketsService, budgetService, statsService }: Wired =
     wired;
   const { usersModel, authService, tokensService, aiCredentialsService, github }: Wired = wired;
+  const { oauthService }: Wired = wired;
 
   await fillOrganization(ticketsModel, github);
 
@@ -68,6 +74,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     tokensService,
     aiCredentialsService,
     github,
+    oauthService,
   );
 
   const server: Server = serve(app.callback());
@@ -85,6 +92,20 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   server.listen(env.PORT);
 
   logger.info(`Server listening on port: ${env.PORT}`);
+}
+
+// NOTE: none with AUTH_DISABLED, as then nobody signs in
+function wireOauth(
+  oauthModel: OauthModel,
+  usersModel: UsersModel,
+  authService: AuthService,
+): OauthService | undefined {
+  if (env.AUTH_DISABLED) return undefined;
+
+  const provider: Provider = createOauthProvider(oauthModel, usersModel);
+  const oauthService: OauthService = new OauthService(provider, oauthModel, authService);
+
+  return oauthService;
 }
 
 function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired {
@@ -111,7 +132,9 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const usersModel: UsersModel = new UsersModel(pg);
   const authService: AuthService = wireAuth(pg, usersModel);
   const tokensModel: TokensModel = new TokensModel(pg);
-  const tokensService: TokensService = new TokensService(tokensModel);
+  const oauthModel: OauthModel = new OauthModel(pg);
+  const tokensService: TokensService = new TokensService(tokensModel, oauthModel);
+  const oauthService: OauthService | undefined = wireOauth(oauthModel, usersModel, authService);
 
   return {
     ticketsModel,
@@ -122,6 +145,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     usersModel,
     authService,
     tokensService,
+    oauthService,
     aiCredentialsService,
     github,
   };

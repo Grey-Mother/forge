@@ -15,7 +15,7 @@ export class McpController {
   async serve(ctx: Context): Promise<void> {
     // NOTE: not a UI session: the tools pass the token on, and a cookie would act with the person's full role
     if (!ctx.state.token && !env.AUTH_DISABLED)
-      throw new UnauthorizedError('Send a personal token: create one in Settings');
+      throw new UnauthorizedError('Sign in from your AI client, or send a personal token');
 
     // NOTE: one small batch could ask for a hundred boards or artifacts at once
     if (Array.isArray(ctx.request.body)) throw new BadRequestError('Send one message per request');

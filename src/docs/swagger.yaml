@@ -26,8 +26,9 @@ info:
       ticket asks for, the artifacts attached to it and their content included.
     - admin: also delete tickets and artifacts, and invite people, change their role and remove them.
 
-    A client that is not the UI sends a personal token instead of the cookie, as
-    `Authorization: Bearer <token>` (`POST /v1/users/me/tokens`). It acts as its owner, up to the
+    A client that is not the UI sends a token instead of the cookie, as
+    `Authorization: Bearer <token>`: a personal one (`POST /v1/users/me/tokens`), or the one an AI
+    client got when its person allowed it in the browser (OAuth). It acts as its owner, up to the
     token's `access`. `POST /mcp`, the MCP server for AI clients, takes only such a token; the README
     describes it.
 
@@ -1197,9 +1198,10 @@ paths:
   /v1/users/me/tokens:
     get:
       operationId: listTokens
-      summary: List your personal tokens
+      summary: List your personal tokens and connected apps
       description: >-
-        The newest first, expired ones included, never with the token itself. 403 when asked with a
+        The newest first, expired tokens included, never with the token itself. An app that signed in
+        to `/mcp` by itself has a `host`; its `expires` is when the person has to allow it again, or sooner after 30 days without use. 403 when asked with a
         token, 409 with `AUTH_DISABLED=true`.
       tags:
         - Users
@@ -1263,7 +1265,7 @@ paths:
   /v1/users/me/tokens/{id}:
     delete:
       operationId: revokeToken
-      summary: Revoke a personal token
+      summary: Revoke a personal token or a connected app
       description: >-
         Your own only, else 404. It stops working at once. 403 when asked with a token, 409 with
         `AUTH_DISABLED=true`.
@@ -1291,6 +1293,76 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/SignInOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/oauth/interactions/{uid}:
+    get:
+      operationId: getOauthInteraction
+      summary: What an AI client that signs in asks for
+      description: >-
+        For the page where a person allows an app to use `/mcp` as them. The browser must have the
+        cookie that `/oauth/authorize` set for this sign-in, else 404. 403 when asked with a token.
+        With `AUTH_DISABLED=true` there is no such route.
+      tags:
+        - OAuth
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/InteractionUid'
+      responses:
+        '200':
+          description: The app, and what the person may allow it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OauthInteraction'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AppUnreachable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      operationId: answerOauthInteraction
+      summary: Allow or refuse an AI client
+      description: >-
+        `access` is needed with `allow`, and must be one of those offered, else 400. The browser then
+        goes to `url`, which leads back to the app. 403 when asked with a token.
+      tags:
+        - OAuth
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/InteractionUid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerOauthInteraction'
+      responses:
+        '200':
+          description: Where the browser goes next
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OauthNextStep'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AppUnreachable'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1539,6 +1611,15 @@ components:
         minLength: 1
       description: Correlation ID for request tracing
 
+    InteractionUid:
+      in: path
+      name: uid
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: The sign-in, as in the address of the page that asks
+
     UserId:
       in: header
       name: X-User-Id
@@ -1663,6 +1744,13 @@ components:
   responses:
     Redirect:
       description: To the sign-in provider, or to `PUBLIC_URL`, as the operation says
+
+    AppUnreachable:
+      description: The website of the app does not answer, so forge cannot say who asks
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
     SignInOff:
       description: There is no sign-in, as `AUTH_DISABLED` is `true`
@@ -3192,6 +3280,10 @@ components:
         name:
           type: string
           example: my laptop
+        host:
+          type: string
+          description: Who published the app, on one that signed in by itself. Left out on a personal token.
+          example: claude.ai
         access:
           type: string
           enum: [read, write, approve]
@@ -3230,6 +3322,72 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Token'
+      additionalProperties: false
+
+    OauthInteraction:
+      type: object
+      required:
+        - client
+        - access
+      properties:
+        client:
+          type: object
+          required:
+            - name
+            - host
+            - known
+            - redirect_host
+          properties:
+            name:
+              type: string
+              description: What the app calls itself, or its `host` when it has no name that can be shown
+              example: Claude Code
+            host:
+              type: string
+              description: Who published the app
+              example: claude.ai
+            known:
+              type: boolean
+              description: False when the page has to warn about the app
+              example: true
+            redirect_host:
+              type: string
+              description: Where the answer goes. `localhost` is the person's own computer, and a scheme such as `cursor:` is the program there that opens such addresses
+              example: localhost
+          additionalProperties: false
+        access:
+          type: array
+          description: Every level up to the highest one the app asked for and the person's role allows
+          items:
+            type: string
+            enum: [read, write, approve]
+          example: [read, write]
+      additionalProperties: false
+
+    AnswerOauthInteraction:
+      type: object
+      required:
+        - decision
+      properties:
+        decision:
+          type: string
+          enum: [allow, refuse]
+          example: allow
+        access:
+          type: string
+          enum: [read, write, approve]
+          example: write
+      additionalProperties: false
+
+    OauthNextStep:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://forge.example.com/oauth/authorize/V1StGXR8_Z5jdHi6B-myT
       additionalProperties: false
 
     CreateUser:

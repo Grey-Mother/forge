@@ -1,6 +1,7 @@
 import { TokensService } from '../../src/servers/tokens/tokens.service';
 import { TokensModel } from '../../src/servers/tokens/tokens.model';
 import { TokenOwner } from '../../src/servers/tokens/tokens.types';
+import { OauthModel } from '../../src/servers/oauth/oauth.model';
 import { randomUUID } from 'crypto';
 import { Mock, vi } from 'vitest';
 import { Context } from 'koa';
@@ -14,7 +15,11 @@ describe('TokensService', function () {
     touch: vi.fn(),
   };
 
-  const service: TokensService = new TokensService(model as unknown as TokensModel);
+  const service: TokensService = new TokensService(
+    model as unknown as TokensModel,
+    {} as OauthModel,
+  );
+
   const owner: TokenOwner = {
     id: randomUUID(),
     email: 'maya@example.com',

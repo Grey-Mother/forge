@@ -21,6 +21,8 @@ export const tokenSchema = z
     id: z.uuid(),
     name: z.string(),
     access: z.enum(TOKEN_ACCESS),
+    // NOTE: who published the app, on one that signed in by itself; a personal token has none
+    host: z.string().optional(),
     expires: z.iso.datetime(),
     last_used: z.iso.datetime().optional(),
     created: z.iso.datetime(),

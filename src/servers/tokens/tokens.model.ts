@@ -1,8 +1,8 @@
 import { CreateTokenInput, CreatedToken, tokenSchema, TokenOwner, Token } from './tokens.types';
 import { apiTokens, users } from '../../integrations/postgres/postgres.definitions';
 import { TokenRow } from '../../integrations/postgres/postgres.types';
-import { isNull, desc, and, SQL, eq, gt, lt, or } from 'drizzle-orm';
 import { createSecret, hashSecret } from '../../helpers/secrets';
+import { isNull, and, SQL, eq, gt, lt, or } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
 import { lockActive } from '../users/users.model';
 import { Tokens } from '../../helpers/constants';
@@ -51,13 +51,7 @@ export class TokensModel {
   // NOTE: expired ones too, so a client that stopped working is easy to explain
   async list(userId: string): Promise<Token[]> {
     const where: SQL = eq(apiTokens.user_id, userId);
-    const newestFirst: SQL = desc(apiTokens.created);
-    const rows: TokenRow[] = await this.db
-      .select()
-      .from(apiTokens)
-      .where(where)
-      .orderBy(newestFirst);
-
+    const rows: TokenRow[] = await this.db.select().from(apiTokens).where(where);
     const tokens: Token[] = rows.map((row) => this.toToken(row));
 
     return tokens;
