@@ -331,7 +331,6 @@ describe('When loading the pipeline file', function () {
       const pipeline: Pipeline = await pipelineService.load(path);
 
       expect(pipeline).toEqual(expected);
-      expect(pipelineService.getPipeline()).toBe(pipeline);
     });
 
     it('should keep every key the resolved pipeline had, and add only tasks and briefs.station', async function () {
@@ -442,6 +441,70 @@ describe('When loading the pipeline file', function () {
       ]);
     });
 
+    it.each([
+      {
+        name: 'in the agent',
+        own: 'low',
+        fallback: undefined,
+        expected: { effort: 'low', effort_from: 'agent' },
+      },
+      {
+        name: 'in defaults',
+        own: undefined,
+        fallback: 'high',
+        expected: { effort: 'high', effort_from: 'default' },
+      },
+      {
+        name: 'in both',
+        own: 'low',
+        fallback: 'high',
+        expected: { effort: 'low', effort_from: 'agent' },
+      },
+      { name: 'in neither', own: undefined, fallback: undefined, expected: {} },
+    ])('should resolve an effort set $name', async function ({ own, fallback, expected }) {
+      const file: unknown = {
+        ...valid,
+        defaults: { ...valid.defaults, ...(fallback && { effort: fallback }) },
+        agents: {
+          ...valid.agents,
+          planner: { ...valid.agents.planner, ...(own && { effort: own }) },
+        },
+      };
+
+      const path: string = await write(file);
+      const pipeline: Pipeline = await pipelineService.load(path);
+
+      expect(stationOf(pipeline, 'plan').work).toStrictEqual({
+        name: 'planner',
+        title: 'Plan agent',
+        description: 'Plans',
+        ...expected,
+        system_prompt: 'Plan it.',
+        skills: [],
+      });
+    });
+
+    it("should say whether an agent's model is its own or the default", async function () {
+      const file: unknown = {
+        ...valid,
+        defaults: { ...valid.defaults, model: 'claude-sonnet-5-5' },
+        agents: {
+          ...valid.agents,
+          standards: { ...valid.agents.standards, model: 'claude-haiku-5-5' },
+        },
+      };
+
+      const path: string = await write(file);
+      const pipeline: Pipeline = await pipelineService.load(path);
+      const { work, checks = [] }: PipelineStation = stationOf(pipeline, 'build');
+
+      expect([work, ...checks].map(({ name, model_from }) => ({ name, model_from }))).toEqual([
+        { name: 'builder', model_from: 'default' },
+        { name: 'simplifier', model_from: 'default' },
+        { name: 'standards', model_from: 'agent' },
+      ]);
+    });
+
     it('should accept a skill of exactly 64 KB', async function () {
       const content: string = 'x'.repeat(Pipelines.MAX_SKILL_BYTES);
       const file: unknown = withSkill(valid, 'team_standards', { content });
@@ -502,15 +565,6 @@ describe('When loading the pipeline file', function () {
       const expected: Error = invalid(path, ['Invalid input: expected object, received array']);
 
       await expect(pipelineService.load(path)).rejects.toEqual(expected);
-    });
-
-    it('should not keep a pipeline it refused', async function () {
-      const path: string = await write({ ...valid, version: 2 });
-      const expected: Error = invalid(path, ['version: Invalid input: expected 1']);
-
-      await expect(pipelineService.load(path)).rejects.toEqual(expected);
-
-      expect(() => pipelineService.getPipeline()).toThrow(new Error('The pipeline is not loaded'));
     });
 
     it.each<InvalidRow>([
@@ -869,6 +923,18 @@ describe('When loading the pipeline file', function () {
         name: 'a default model outside the model rule',
         file: (valid) => withDefaults(valid, { model: '' }),
         problem: 'defaults.model: is not a model name',
+      },
+      {
+        name: 'an effort of an agent that is no level',
+        file: (valid) => withAgent(valid, 'planner', { effort: 'extreme' }),
+        problem:
+          'agents.planner.effort: Invalid option: expected one of "low"|"medium"|"high"|"xhigh"|"max"',
+      },
+      {
+        name: 'a default effort that is no level',
+        file: (valid) => withDefaults(valid, { effort: 'none' }),
+        problem:
+          'defaults.effort: Invalid option: expected one of "low"|"medium"|"high"|"xhigh"|"max"',
       },
       {
         name: 'max_attempts under 1',

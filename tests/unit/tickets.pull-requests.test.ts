@@ -9,6 +9,7 @@ import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPullRequest, buildPipeline, buildGate } from '../utils/builders';
+import { buildModelsService } from '../utils/models';
 import { logger } from '../../src/helpers/logger';
 import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
 import { checkRun, review } from '../utils/github';
@@ -81,6 +82,7 @@ describe('TicketsPullRequests', function () {
       buildPipeline(),
       {} as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      buildModelsService(buildPipeline()),
     );
 
     pullRequests = {

@@ -29,6 +29,13 @@
       "when": 1798479293806,
       "tag": "0003_run_events",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798482945223,
+      "tag": "0004_model_settings",
+      "breakpoints": true
     }
   ]
 }

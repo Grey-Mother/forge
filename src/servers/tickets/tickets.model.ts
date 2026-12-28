@@ -33,6 +33,7 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
+import { ModelsModel } from '../models/models.model';
 import { lte, gt, lt } from 'drizzle-orm';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
@@ -100,6 +101,13 @@ export class TicketsModel {
   // NOTE: on this model's connection, so inside `transaction` it reads and writes in the transaction
   artifacts(): ArtifactsModel {
     const model: ArtifactsModel = new ArtifactsModel(this.db);
+
+    return model;
+  }
+
+  // NOTE: as artifacts(), for what admins saved for the agents
+  settings(): ModelsModel {
+    const model: ModelsModel = new ModelsModel(this.db);
 
     return model;
   }

@@ -9,6 +9,7 @@ import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import type { Pipelines } from '../../helpers/constants';
 import { Pipeline } from '../pipeline/pipeline.types';
+import { Effort } from '../models/models.types';
 import { z } from 'zod';
 
 export const TICKET_TYPES = ['feature', 'bug', 'chore', 'triage'] as const;
@@ -480,12 +481,21 @@ export type RunValues = Record<(typeof Pipelines.RUN_PLACEHOLDERS)[number], stri
 export type StationValues = RunValues &
   Record<(typeof Pipelines.BLOCK_PLACEHOLDERS)[number], string>;
 
-// NOTE: who the agent is and what to do in this run; model is left out when the pipeline sets none
+// NOTE: a check or an advisor of a run, and what it runs on; a value nothing sets is left out
+export interface RunSubagent {
+  name: string;
+  model?: string;
+  effort?: Effort;
+}
+
+// NOTE: who the agent is and what to do in this run; model and effort are the worker's, left out when nothing sets them
 export interface RunInstructions {
   model?: string;
+  effort?: Effort;
   context: RunContext;
   task: string;
   system_prompt: string;
+  subagents: RunSubagent[];
 }
 
 // NOTE: what a run reads besides its task; a field with nothing is left out

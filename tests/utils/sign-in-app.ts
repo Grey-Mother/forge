@@ -7,7 +7,9 @@ import { BudgetService } from '../../src/servers/budget/budget.service';
 import { BudgetModel } from '../../src/servers/budget/budget.model';
 import { StatsService } from '../../src/servers/stats/stats.service';
 import { StatsModel } from '../../src/servers/stats/stats.model';
-import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
+import { ModelsService } from '../../src/servers/models/models.service';
+import { ModelsModel } from '../../src/servers/models/models.model';
+import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -71,13 +73,16 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
   const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
   const producer: SignInServices['producer'] = { send: vi.fn() };
   const budgetService: BudgetService = new BudgetService(new BudgetModel(db));
-  const pipelineService: PipelineService = new PipelineService();
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
     new AiCredentialsModel(db),
   );
   const github: GitHubApps = buildGitHubApps();
 
-  await pipelineService.load('chart/forge/pipeline.yaml');
+  const modelsService: ModelsService = new ModelsService(
+    new ModelsModel(db),
+    new LlmClient(),
+    pipeline,
+  );
 
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
@@ -87,6 +92,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     pipeline,
     budgetService,
     aiCredentialsService,
+    modelsService,
   );
 
   const authService: AuthService = new AuthService(new AuthModel(db), usersModel, new OidcClient());
@@ -95,7 +101,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     ticketsModel,
     ticketsService,
     artifactsModel,
-    pipelineService,
+    modelsService,
     budgetService,
     new StatsService(new StatsModel(db)),
     usersModel,

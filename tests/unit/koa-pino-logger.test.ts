@@ -170,4 +170,19 @@ describe('When logging an inbound request', function () {
 
     expect(JSON.parse(lines[0]).response.body).toEqual(expected);
   });
+
+  it("should log an agent's saved settings without the admin's email", function () {
+    const lines: string[] = [];
+    const redacting: Logger = pino(
+      { redact: { paths: Logs.REDACT_PATHS, censor: Logs.CENSOR } },
+      { write: (line: string) => void lines.push(line) },
+    );
+
+    redacting.info({ response: { body: { name: 'planner', modified_by: 'maya@example.com' } } });
+
+    expect(JSON.parse(lines[0]).response.body).toEqual({
+      name: 'planner',
+      modified_by: Logs.CENSOR,
+    });
+  });
 });

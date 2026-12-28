@@ -7,10 +7,8 @@ import { readFile } from 'fs/promises';
 import { createHash } from 'crypto';
 import { load } from 'js-yaml';
 
-// NOTE: the pipeline is config as code: read once at boot, kept in memory and never written
+// NOTE: the pipeline is config as code: read once at boot and never written
 export class PipelineService {
-  private pipeline?: Types.Pipeline;
-
   constructor(private readonly slackChannel?: string) {}
 
   // NOTE: throws one error that names every problem of the file, so forge does not start on a bad one
@@ -32,15 +30,7 @@ export class PipelineService {
 
     if (!isEmpty(tooLong)) this.fail(path, tooLong);
 
-    this.pipeline = pipeline;
-
     return pipeline;
-  }
-
-  getPipeline(): Types.Pipeline {
-    if (!this.pipeline) throw new Error('The pipeline is not loaded');
-
-    return this.pipeline;
   }
 
   private async read(path: string): Promise<string> {
@@ -336,20 +326,29 @@ export class PipelineService {
     return check;
   }
 
-  // NOTE: an agent without a model takes the pipeline's default; with neither, the field is left out
+  // NOTE: an agent without a model or an effort takes the pipeline's default; with neither, the field is left out
   private resolveAgent(file: Types.PipelineFile, name: string): Types.PipelineAgent {
     const { title, description, system_prompt, skills = [] }: Types.FileAgent = file.agents[name];
-    const { model = file.defaults.model }: Types.FileAgent = file.agents[name];
+    const { model = file.defaults.model, effort = file.defaults.effort }: Types.FileAgent =
+      file.agents[name];
+
     const agent: Types.PipelineAgent = {
       name,
       title,
       description,
-      ...(model && { model }),
+      ...(model && { model, model_from: this.sourceOf(file.agents[name].model) }),
+      ...(effort && { effort, effort_from: this.sourceOf(file.agents[name].effort) }),
       system_prompt,
       skills: skills.map((skill) => this.resolveSkill(file, skill)),
     };
 
     return agent;
+  }
+
+  private sourceOf(own?: string): Types.ValueSource {
+    const source: Types.ValueSource = own ? 'agent' : 'default';
+
+    return source;
   }
 
   private resolveSkill(file: Types.PipelineFile, name: string): Types.PipelineSkill {

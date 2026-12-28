@@ -24,7 +24,9 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
 import { BudgetService } from '../budget/budget.service';
+import { ModelsService } from '../models/models.service';
 import { Pagination } from '../../middlewares/paginate';
+import { AgentSettings } from '../models/models.types';
 import { ownerOf, toLogin } from '../../helpers/utils';
 import { ForbiddenError } from '../../helpers/errors';
 import { setTimeout as sleep } from 'timers/promises';
@@ -69,16 +71,17 @@ export class TicketsService {
     private readonly pipeline: Pipeline,
     private readonly budgetService: BudgetService,
     private readonly aiCredentialsService: AiCredentialsService,
+    private readonly modelsService: ModelsService,
     // NOTE: undefined while SLACK_CHANNEL is unset: a merged ticket is then done at once
     private readonly slack?: SlackClient,
   ) {}
 
-  // NOTE: who the agent is, from the ticket's pipeline alone, and what to do in this run, from its task wording and the ticket
+  // NOTE: who the agent is, from the ticket's pipeline with today's models and efforts, and what to do in this run, from its task wording and the ticket
   async getRunInstructions(ctx: Context): Promise<Types.RunInstructions> {
     const ticket: Types.Ticket = ctx.state.ticket;
     const run: Types.RunSummary = this.getOpenRun(ticket, ctx.params.run_id);
     const pipeline: Pipeline = await this.getTicketPipeline(ticket.id);
-    const station: PipelineStation = this.getRunStation(pipeline, run);
+    const station: PipelineStation = await this.getRunStation(pipeline, run);
     const entry: PipelineTask = this.getStationTask(
       ctx.context,
       ticket,
@@ -87,21 +90,36 @@ export class TicketsService {
       station.key,
     );
 
-    const { model }: PipelineAgent = station.work;
+    const { model, effort }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
     const task: string = await this.getTask(ticket, station.key, entry);
     const context: Types.RunContext = this.getContext(ticket);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
+      ...(effort && { effort }),
       context,
       task,
       system_prompt: systemPrompt,
+      subagents: this.toSubagents(station),
     };
 
     this.warnOversized(ctx.context, ticket, run, instructions);
     this.warnPlanless(ctx.context, ticket, run);
 
     return instructions;
+  }
+
+  // NOTE: those that are on, as the system prompt has a block for each
+  private toSubagents({ checks = [], advisors = [] }: PipelineStation): Types.RunSubagent[] {
+    const subagents: Types.RunSubagent[] = [...checks, ...advisors]
+      .filter(({ enabled }) => enabled)
+      .map(({ name, model, effort }) => ({
+        name,
+        ...(model && { model }),
+        ...(effort && { effort }),
+      }));
+
+    return subagents;
   }
 
   // NOTE: the code is checked before anything is read, so a pod learns nothing of a run that is not its own
@@ -429,14 +447,18 @@ export class TicketsService {
     return isFull;
   }
 
-  private getRunStation(pipeline: Pipeline, run: Types.RunSummary): PipelineStation {
+  // NOTE: from the ticket's copy, but each agent's model and effort are today's
+  private async getRunStation(pipeline: Pipeline, run: Types.RunSummary): Promise<PipelineStation> {
     const found: PipelineStation | undefined = pipeline.stations.find(
       ({ key }) => key === run.station,
     );
 
     if (!found) throw new NotFoundError(`Run '${run.id}' has no station in the pipeline`);
 
-    return found;
+    const settings: AgentSettings[] = await this.ticketsModel.settings().list();
+    const station: PipelineStation = this.modelsService.resolveStation(found, settings);
+
+    return station;
   }
 
   // NOTE: a ticket stamped before pipelines had tasks has none for the run's station: no wording is made up for it, and the 404 is logged since this route's body is not
@@ -1424,10 +1446,11 @@ export class TicketsService {
     );
 
     const hasToken: boolean = Boolean(token);
+    const settings: AgentSettings[] = await model.settings().list();
     const payers: Types.StationPayers = {
-      plan: this.choosePayer(ticket, 'plan', hasToken),
-      build: this.choosePayer(ticket, 'build', hasToken),
-      review: this.choosePayer(ticket, 'review', hasToken),
+      plan: this.choosePayer(ticket, 'plan', hasToken, settings),
+      build: this.choosePayer(ticket, 'build', hasToken, settings),
+      review: this.choosePayer(ticket, 'review', hasToken, settings),
     };
 
     return payers;
@@ -1452,8 +1475,9 @@ export class TicketsService {
     ticket: Types.PipelineTicket,
     station: Types.AgentStation,
     hasToken: boolean,
+    settings: AgentSettings[],
   ): Types.StationPayer {
-    if (!this.isCovered(ticket.copy, station)) return { paid_by: 'gateway' };
+    if (!this.isCovered(ticket.copy, station, settings)) return { paid_by: 'gateway' };
 
     const problem: FallbackReason | undefined = this.findPlanProblem(ticket.runs, station);
 
@@ -1464,8 +1488,18 @@ export class TicketsService {
     return { paid_by: 'plan' };
   }
 
-  private isCovered({ stations }: Pipeline, station: Types.AgentStation): boolean {
-    const model: string | undefined = stations.find(({ key }) => key === station)?.work.model;
+  // NOTE: by the model the run gets, which its instructions resolve the same way
+  private isCovered(
+    { stations }: Pipeline,
+    station: Types.AgentStation,
+    settings: AgentSettings[],
+  ): boolean {
+    const stamped: PipelineStation | undefined = stations.find(({ key }) => key === station);
+
+    if (!stamped) return false;
+
+    const { work }: PipelineStation = this.modelsService.resolveStation(stamped, settings);
+    const { model }: PipelineAgent = work;
 
     if (!model) return false;
 

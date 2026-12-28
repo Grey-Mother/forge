@@ -15,7 +15,8 @@ export type Permission =
   | 'risks:ungate'
   | 'artifacts:write'
   | 'artifacts:delete'
-  | 'users:manage';
+  | 'users:manage'
+  | 'models:manage';
 
 const MEMBER_PERMISSIONS: Permission[] = ['tickets:write', 'artifacts:write'];
 
@@ -26,7 +27,13 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   viewer: [],
   member: MEMBER_PERMISSIONS,
   approver: APPROVER_PERMISSIONS,
-  admin: [...APPROVER_PERMISSIONS, 'tickets:delete', 'artifacts:delete', 'users:manage'],
+  admin: [
+    ...APPROVER_PERMISSIONS,
+    'tickets:delete',
+    'artifacts:delete',
+    'users:manage',
+    'models:manage',
+  ],
 };
 
 export const userSchema = z

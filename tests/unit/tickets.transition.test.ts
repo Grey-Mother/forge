@@ -15,6 +15,7 @@ import { Pipeline, PipelineRisk } from '../../src/servers/pipeline/pipeline.type
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { buildGitHubApps } from '../utils/builders';
+import { buildModelsService } from '../utils/models';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { buildPipeline, buildPipelineTicket } from '../utils/builders';
@@ -40,6 +41,7 @@ const service: TicketsService = new TicketsService(
   buildPipeline(),
   {} as BudgetService,
   new AiCredentialsService({} as AiCredentialsModel),
+  buildModelsService(buildPipeline()),
 );
 const transition = (state: PipelineState, input: PipelineInput): Transition | undefined =>
   service['transition'](state, input);

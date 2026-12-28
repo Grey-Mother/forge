@@ -43,6 +43,7 @@ import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
+import { buildModelsService } from '../utils/models';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { RequestContext } from '../../src/middlewares/context';
@@ -199,6 +200,7 @@ describe('TicketsOrchestrator', function () {
       loaded,
       budget as unknown as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      buildModelsService(loaded),
       slack,
     );
 

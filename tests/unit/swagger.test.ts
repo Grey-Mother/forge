@@ -41,14 +41,22 @@ describe('The swagger contract of the run routes', function () {
     return schema;
   }
 
-  it('should answer run instructions as a required context, system_prompt and task and an optional model, never null', function () {
+  it('should answer run instructions as a required context, system_prompt, task and subagents and an optional model and effort, never null', function () {
     const schema: string = schemaOf('RunInstructions');
 
     expect(schema).toContain(
-      '      required:\n        - context\n        - task\n        - system_prompt\n      properties:\n',
+      '      required:\n        - context\n        - task\n        - system_prompt\n        - subagents\n      properties:\n',
     );
 
     expect(schema).toContain('        model:\n          type: string\n');
+    expect(schema).toContain(
+      "        effort:\n          allOf:\n            - $ref: '#/components/schemas/Effort'\n",
+    );
+
+    expect(schema).toContain(
+      "          items:\n            $ref: '#/components/schemas/RunSubagent'\n",
+    );
+
     expect(schema).toContain('        system_prompt:\n          type: string\n');
     expect(schema).toContain('        task:\n          type: string\n');
     expect(schema).toContain(

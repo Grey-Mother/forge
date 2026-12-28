@@ -1,7 +1,7 @@
 import { ticketArtifacts, aiCredentials, apiTokens, users } from './postgres.definitions';
 import { pullRequests, artifacts, tickets, gates, runs } from './postgres.definitions';
+import { modelSettings, oauthRecords, runEvents } from './postgres.definitions';
 import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
-import { oauthRecords, runEvents } from './postgres.definitions';
 import { PgDatabase } from 'drizzle-orm/pg-core';
 import type { migrateEnv } from './migrate.env';
 import type { SQL } from 'drizzle-orm';
@@ -20,6 +20,7 @@ export type PullRequestRow = typeof pullRequests.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type TokenRow = typeof apiTokens.$inferSelect;
 export type OauthRow = typeof oauthRecords.$inferSelect;
+export type ModelSettingsRow = typeof modelSettings.$inferSelect;
 export type AiCredentialRow = typeof aiCredentials.$inferSelect;
 export type NewPullRequestRow = typeof pullRequests.$inferInsert;
 // NOTE: inferred, so it keeps LOG_LEVEL's union of pino's levels
