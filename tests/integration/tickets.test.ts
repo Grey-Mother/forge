@@ -300,6 +300,20 @@ describe('POST /v1/tickets', function () {
       });
     });
 
+    // NOTE: a Buffer, as axios would turn a text that is not JSON into a JSON string
+    it.each([
+      { name: 'a value without quotes', text: '{"title":supersecretoken}' },
+      { name: 'an object that never ends', text: '{"title":"supersecretoken"' },
+      { name: 'a text that is no object', text: 'supersecretoken' },
+    ])('should reject $name with 400, without repeating it', async function ({ text }) {
+      const { status, data: body } = await API.createTicket(Buffer.from(text), headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.BAD_REQUEST,
+        body: { description: 'The body is not valid JSON' },
+      });
+    });
+
     it.each([
       {
         name: 'an empty title',
