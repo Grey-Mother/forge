@@ -9,10 +9,11 @@ import {
   State,
 } from './mcp.types';
 import { TicketSummary, GateStatus, GateKind, Station, Ticket } from '../tickets/tickets.types';
-import { GATE_STATIONS, UNSET_RISK, Time, Mcp } from '../../helpers/constants';
+import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
-import { isEmpty } from '../../helpers/utils';
+import { toWaitText, isEmpty } from '../../helpers/utils';
+import { LinkedTicket } from '../tickets/tickets.types';
 
 // NOTE: a stop on the ticket's way: a station, or the gate after it
 interface Step {
@@ -58,7 +59,13 @@ export function toTicketCard(view: TicketView): TicketCard {
   const card: TicketCard = {
     key: ticket.key,
     title: short(ticket.title),
-    facts: [ticket.status.replaceAll('_', ' '), riskOf(ticket), money(ticket.cost_usd)],
+    facts: [
+      ticket.status.replaceAll('_', ' '),
+      riskOf(ticket),
+      money(ticket.cost_usd),
+      ...linkFact('waits for', ticket.waits_for),
+      ...linkFact('waited for by', ticket.waited_for_by),
+    ],
     steps: steps
       .map((step, index) => ({ step, offset: index - current }))
       .filter(({ step, offset }) => offset >= 0 || wasReached(ticket, step))
@@ -352,10 +359,41 @@ function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
   ];
 }
 
-function toNext({ status, gate, station }: Ticket): string {
+// NOTE: such as "waits for GM-6, GM-8"; none without links
+function linkFact(name: string, tickets: LinkedTicket[]): string[] {
+  if (isEmpty(tickets)) return [];
+
+  const keys: string = tickets.map(({ key }) => key).join(Tickets.WAIT_SEPARATOR);
+
+  return [`${name} ${keys}`];
+}
+
+function isDone({ status }: LinkedTicket): boolean {
+  const done: boolean = status === 'done';
+
+  return done;
+}
+
+function toStart(waitsFor: LinkedTicket[]): string {
+  if (isEmpty(waitsFor)) return 'Next: in the backlog, start it when it is ready';
+
+  const unfinished: LinkedTicket[] = waitsFor.filter((ticket) => !isDone(ticket));
+
+  if (isEmpty(unfinished)) return 'Next: ready to start, every ticket it waits for is done';
+
+  const text: string = toWaitText(unfinished);
+  const next: string = `Next: in the backlog, it waits for others: ${text}`;
+
+  return next;
+}
+
+function toNext({ status, gate, station, waits_for }: Ticket): string {
   switch (status) {
-    case 'ready':
-      return 'Next: in the backlog, start it when it is ready';
+    case 'ready': {
+      const next: string = toStart(waits_for);
+
+      return next;
+    }
     case 'in_progress':
       return `Next: nothing to do, forge is working at ${station}`;
     case 'waiting':

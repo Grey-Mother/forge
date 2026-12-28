@@ -105,6 +105,23 @@ describe('ForgeClient', function () {
     );
   });
 
+  it('should say to ask the user when a start is refused over unfinished tickets', async function () {
+    const description: string = 'It waits for others: GM-6 failed';
+
+    answerWith({
+      'PATCH /v1/tickets/1': { status: 409, body: { description, unfinished: [{ key: 'GM-6' }] } },
+      'PATCH /v1/tickets/2': { status: 409, body: { description } },
+    });
+
+    await expect(client.request('PATCH', '/v1/tickets/1', {})).rejects.toEqual(
+      new ForgeRefusal(`${description}. ${Mcp.UNFINISHED}`),
+    );
+
+    await expect(client.request('PATCH', '/v1/tickets/2', {})).rejects.toEqual(
+      new ForgeRefusal(description),
+    );
+  });
+
   it('should tell a write that nobody answered from one that failed, and a read from both', async function () {
     answerWith({ 'POST /v1/tickets': timedOut, 'GET /v1/tickets': timedOut });
 

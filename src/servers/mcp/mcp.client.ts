@@ -11,9 +11,22 @@ import { z } from 'zod';
 const identified = z.object({ id: z.string() });
 const readable = z.looseObject({ content: z.string() });
 const listed = z.object({ data: z.array(identified) });
-const refusal = z.object({ description: z.string() });
+const refusal = z.object({
+  description: z.string(),
+  unfinished: z.array(z.unknown()).optional(),
+});
 
 type BoardAnswers = [ShownPage, ShownPage, ShownPage, ShownPage, ShownPage, unknown];
+
+// NOTE: a start refused over unfinished tickets also says what to ask the user
+function toRefusal(answer: unknown, statusText: string): ForgeRefusal {
+  const { data } = refusal.safeParse(answer);
+  const description: string = data?.description ?? statusText;
+  const message: string = data?.unfinished ? `${description}. ${Mcp.UNFINISHED}` : description;
+  const refused: ForgeRefusal = new ForgeRefusal(message);
+
+  return refused;
+}
 
 // NOTE: forge's own API over loopback, with the caller's token, so every rule, role and log line of it applies
 export class ForgeClient {
@@ -38,9 +51,7 @@ export class ForgeClient {
 
       if (response.ok) return answer;
 
-      const { data } = refusal.safeParse(answer);
-
-      throw new ForgeRefusal(data?.description ?? response.statusText);
+      throw toRefusal(answer, response.statusText);
     } catch (err: unknown) {
       if (err instanceof ForgeRefusal || method === 'GET') throw err;
 
