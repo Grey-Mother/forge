@@ -38,6 +38,20 @@ A ticket belongs to one GitHub organization, and that cannot be changed later. B
 call `list_organizations`. With several, name the organization in the draft; ask when the user did not
 say which. A ticket that names none gets the default one for good.
 
+## Tickets that wait for others
+
+A ticket can wait for other tickets. Forge shows it, and warns when the ticket is started too early. It
+is only information: the user decides, and always starts the ticket.
+
+- Set the links with `waits_for`, in `create_ticket` or `update_ticket`, when the user names them. Do not
+  work them out yourself.
+- When `start_ticket` is refused over unfinished tickets, show which they are and ask the user: start it
+  anyway, or wait. Send `start_anyway` only after a yes for this ticket.
+- When the user asks to wait, check those tickets with `show_ticket` every 10 to 20 minutes, and start the
+  ticket once all are done.
+- Stop and tell the user if one of them failed, was cancelled or was rolled back.
+- Forge does nothing for the waiting: it lasts only as long as this client runs. Say so.
+
 ## Gates
 
 A gate is a person's decision. You carry it out; you never make it.

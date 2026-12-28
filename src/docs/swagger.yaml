@@ -191,6 +191,13 @@ paths:
                     user_id: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
                     station: plan
                     pull_requests: []
+                    waits_for:
+                      - id: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+                        key: GM-042
+                        title: Remove the legacy checkout flag
+                        station: deploy
+                        status: done
+                    waited_for_by: []
                     auto_approve: false
                     rank: -1796724900000
                     created: '2026-12-08T10:15:00.000Z'
@@ -216,7 +223,10 @@ paths:
         `risk.reason` is 1 to 500 characters and not only whitespace, here as in the PATCH. A `risk`
         whose tickets open no gate needs an approver, else 403; so does leaving it out, when R3 opens none.
         An `organization` forge has no GitHub App for is 400, and so is a repository of another
-        organization than the ticket's.
+        organization than the ticket's. A ticket in `waits_for` that does not exist is 400 too. A
+        ticket that would start while one it waits for is not done is 409 and not saved, unless
+        `start_anyway` is true. 503 when a ticket it names stays locked; the request can be sent
+        again.
       tags:
         - Tickets
       parameters:
@@ -241,8 +251,12 @@ paths:
           $ref: '#/components/responses/SignInNeeded'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/TicketConflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}:
     get:
@@ -289,8 +303,13 @@ paths:
           Send the midpoint of the two neighbours it was dropped between. A ticket that changes
           station, by the pipeline or by this request, lands at the top of its new column, unless
           this request also sends `rank`.
+        - `waits_for` replaces the tickets this one waits for, and [] clears them. A ticket that does
+          not exist is 400, and so is the ticket itself. On a ticket that is not in the backlog it is
+          409: `Ticket '<id>' is <status>; what it waits for can change only in the backlog`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
-          with one requested run, as after `POST /v1/tickets`. On a stopped ticket (failed, or
+          with one requested run, as after `POST /v1/tickets`. While a ticket it waits for is not
+          done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
+          again never is. On a stopped ticket (failed, or
           waiting with no open `gate`) it tries again: one new run of the station it stopped at.
           If that run fails too, the ticket stops again. One whose review did not approve gets no
           new run: a `code_review` gate opens, where a person asks for a fix or approves. Over the
@@ -338,7 +357,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/TicketConflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -349,8 +368,8 @@ paths:
       summary: Delete a ticket by ID
       description: >-
         Hard delete. The ticket's station and gate records are deleted with it, and so are its pull
-        requests and its links to artifacts. The artifacts themselves are kept, and so are its runs'
-        cost records, so their cost still counts.
+        requests and its links to artifacts and to other tickets. The artifacts themselves are kept,
+        and so are its runs' cost records, so their cost still counts.
       tags:
         - Tickets
       parameters:
@@ -1884,6 +1903,34 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
 
+    TicketConflict:
+      description: >-
+        The ticket's state cannot take this change, or the ticket would start while one it waits
+        for is not done; only then `unfinished` names those
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - description
+            properties:
+              description:
+                type: string
+              unfinished:
+                type: array
+                description: The tickets it waits for that are not done, in key order
+                items:
+                  $ref: '#/components/schemas/LinkedTicket'
+            additionalProperties: false
+          example:
+            description: 'The ticket was not started, as it waits for others: GM-006 is not started yet'
+            unfinished:
+              - id: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+                key: GM-006
+                title: Remove the legacy checkout flag
+                station: intake
+                status: ready
+
     UpdatedTicket:
       description: The ticket after the change, with its runs, its gates and its artifacts
       content:
@@ -2333,7 +2380,7 @@ components:
                 modified: '2026-12-08T10:15:00.000Z'
 
     ServiceUnavailable:
-      description: A lock or statement timeout; the request can be sent again
+      description: A lock or statement timeout, or a deadlock; the request can be sent again
       content:
         application/json:
           schema:
@@ -2554,6 +2601,22 @@ components:
             in_progress starts the pipeline now; ready saves the ticket to the backlog, ready at
             intake with no run.
           example: in_progress
+        waits_for:
+          type: array
+          maxItems: 20
+          description: >-
+            The tickets this one waits for, by key or ID, of any organization. One named twice counts
+            once.
+          items:
+            type: string
+            pattern: '^([A-Za-z]{2,10}-[0-9]+|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
+          example: [GM-042]
+        start_anyway:
+          type: boolean
+          description: >-
+            Starts the ticket although a ticket it waits for is not done. Ignored when the request
+            does not start a backlog ticket.
+          example: false
       additionalProperties: false
 
     UpdateTicket:
@@ -2611,6 +2674,22 @@ components:
           enum: [in_progress, cancelled]
           description: in_progress starts a backlog ticket or tries a stopped one again; cancelled cancels the ticket
           example: cancelled
+        waits_for:
+          type: array
+          maxItems: 20
+          description: >-
+            The tickets this one waits for, by key or ID, of any organization. It replaces the whole
+            list, and [] clears it. One named twice counts once. Only on a ticket in the backlog.
+          items:
+            type: string
+            pattern: '^([A-Za-z]{2,10}-[0-9]+|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$'
+          example: [GM-042]
+        start_anyway:
+          type: boolean
+          description: >-
+            Starts the ticket although a ticket it waits for is not done. Ignored when the request
+            does not start a backlog ticket.
+          example: false
       additionalProperties: false
 
     TicketType:
@@ -2685,6 +2764,8 @@ components:
         - user_id
         - station
         - pull_requests
+        - waits_for
+        - waited_for_by
         - auto_approve
         - rank
         - cost_usd
@@ -2773,6 +2854,19 @@ components:
             repository, then number.
           items:
             $ref: '#/components/schemas/PullRequest'
+        waits_for:
+          type: array
+          maxItems: 20
+          description: >-
+            The tickets this one waits for, in key order. Information and a warning at the start:
+            Forge never starts a ticket because of a link.
+          items:
+            $ref: '#/components/schemas/LinkedTicket'
+        waited_for_by:
+          type: array
+          description: The tickets that wait for this one, in key order
+          items:
+            $ref: '#/components/schemas/LinkedTicket'
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person
@@ -3125,6 +3219,32 @@ components:
           description: The tickets that have the artifact, in the order it was attached to them
           items:
             $ref: '#/components/schemas/ArtifactTicket'
+      additionalProperties: false
+
+    LinkedTicket:
+      type: object
+      description: A ticket at the other end of a link, as it is now
+      required:
+        - id
+        - key
+        - title
+        - station
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+        key:
+          type: string
+          example: GM-042
+        title:
+          type: string
+          example: Remove the legacy checkout flag
+        station:
+          $ref: '#/components/schemas/Station'
+        status:
+          $ref: '#/components/schemas/TicketStatus'
       additionalProperties: false
 
     ArtifactTicket:

@@ -8,6 +8,8 @@ import { PullRequestRow, RunEventRow } from '../../integrations/postgres/postgre
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
 import { PullRequestChecks, PullState } from '../../integrations/github/github.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
+import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
+import { toSystemPrompt, toWaitText, isNumber, fill } from '../../helpers/utils';
 import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
@@ -16,7 +18,6 @@ import { toMergedMessage } from '../../integrations/slack/slack.message';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
-import { toSystemPrompt, isNumber, fill } from '../../helpers/utils';
 import { SlackMessage } from '../../integrations/slack/slack.types';
 import { GitHubApps } from '../../integrations/github/github.apps';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
@@ -922,9 +923,7 @@ export class TicketsService {
   }
 
   private onCreated(state: Types.PipelineState): Types.Transition | undefined {
-    const isNew: boolean = this.isReady(state.status) && this.isIntake(state.station);
-
-    if (!isNew) return undefined;
+    if (!this.isBacklog(state)) return undefined;
 
     // NOTE: every ticket starts at plan, as only a plan names the build's repositories; a stored copy's old skip is ignored
     const next: Types.Transition = this.requestRun(state, 'plan');
@@ -3597,9 +3596,8 @@ export class TicketsService {
   async create(ctx: Context, input: Types.CreateTicketInput): Promise<Types.Ticket> {
     const context: RequestContext = ctx.context;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID) || Constants.Tickets.NO_USER_ID;
-    const { status = 'in_progress', risk }: Types.CreateTicketInput = input;
 
-    this.requireApprover(ctx, this.pipeline, 'set the risk to', risk);
+    this.requireApprover(ctx, this.pipeline, 'set the risk to', input.risk);
 
     const organization: string = this.toOrganization(input);
     const fields: Types.CreateTicketInput = { ...input, organization };
@@ -3607,17 +3605,9 @@ export class TicketsService {
     this.checkRepositories(organization, input.repositories);
 
     const applied: Types.Applied = await this.ticketsModel.transaction(async (model) => {
-      const created: Types.PipelineTicket = await model.create(fields, userId, this.pipeline);
+      const saved: Types.Applied = await this.saveNew(model, context, fields, userId);
 
-      if (this.isReady(status)) {
-        const saved: Types.Applied = this.toBacklog(context, created);
-
-        return saved;
-      }
-
-      const outcome: Types.Applied = await this.apply(model, context, created, { type: 'created' });
-
-      return outcome;
+      return saved;
     });
 
     await this.afterCommit(context, applied);
@@ -3625,8 +3615,39 @@ export class TicketsService {
     return applied.ticket;
   }
 
-  // NOTE: a ticket just saved has no runs, so no cost, gates, pull requests or artifacts, and nothing to call out to
-  private toBacklog(context: RequestContext, created: Types.PipelineTicket): Types.Applied {
+  private async saveNew(
+    model: TicketsModel,
+    context: RequestContext,
+    input: Types.CreateTicketInput,
+    userId: string,
+  ): Promise<Types.Applied> {
+    // NOTE: the links are rows of their own, so the ticket's row is made without them
+    const { waits_for, start_anyway, ...fields }: Types.CreateTicketInput = input;
+    const { status = 'in_progress' }: Types.CreateTicketInput = fields;
+    const created: Types.PipelineTicket = await model.create(fields, userId, this.pipeline);
+    const waitsFor: Types.LinkedTicket[] = waits_for
+      ? await this.saveWaits(model, created.id, waits_for, userId)
+      : [];
+
+    if (this.isReady(status)) {
+      const saved: Types.Applied = this.toBacklog(context, created, waitsFor);
+
+      return saved;
+    }
+
+    if (!start_anyway) this.checkWaits(waitsFor);
+
+    const started: Types.Applied = await this.apply(model, context, created, { type: 'created' });
+
+    return started;
+  }
+
+  // NOTE: a ticket just saved has no runs, so no cost, gates, pull requests or artifacts, no ticket waits for it, and nothing to call out to
+  private toBacklog(
+    context: RequestContext,
+    created: Types.PipelineTicket,
+    waitsFor: Types.LinkedTicket[],
+  ): Types.Applied {
     // NOTE: the pipeline copy stays in the database; the ticket shows only its reference
     const { copy: _copy, checks_rounds: _rounds, ...fields }: Types.PipelineTicket = created;
     const ticket: Types.Ticket = {
@@ -3635,6 +3656,8 @@ export class TicketsService {
       gates: [],
       pull_requests: [],
       artifacts: [],
+      waits_for: waitsFor,
+      waited_for_by: [],
       cost_usd: 0,
     };
 
@@ -3671,11 +3694,16 @@ export class TicketsService {
     const context: RequestContext = ctx.context;
     const ticketId: string = ctx.params.id;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
-    const { status, ...edit }: Types.UpdateTicketInput = input;
+    const { status, waits_for, start_anyway, ...edit }: Types.UpdateTicketInput = input;
     const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
     this.checkEdit(ticket, edit);
     this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
+
+    if (waits_for) await this.updateWaits(model, ticket, waits_for, userId);
+
+    // NOTE: after the links, so a start sent with new ones is judged by those
+    if (!start_anyway) await this.checkStart(model, ticket, status);
 
     // NOTE: written first, so a start's run and its station.requested read the edits
     const written: Types.Ticket = await model.update(ticketId, edit);
@@ -3692,6 +3720,96 @@ export class TicketsService {
     const result: Types.UpdatedTicket = { ticket: saved, applied, previous: ticket };
 
     return result;
+  }
+
+  private async updateWaits(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    refs: string[],
+    userId: string,
+  ): Promise<void> {
+    if (!this.isBacklog(ticket)) {
+      throw new ConflictError(
+        `Ticket '${ticket.id}' is ${ticket.status}; what it waits for can change only in the backlog`,
+      );
+    }
+
+    await this.saveWaits(model, ticket.id, refs, userId);
+  }
+
+  // NOTE: only of a backlog ticket: trying a stopped one again never warns
+  private async checkStart(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    status?: Types.SettableStatus,
+  ): Promise<void> {
+    const starts: boolean = !!status && this.isInProgress(status) && this.isBacklog(ticket);
+
+    if (!starts) return;
+
+    const waitsFor: Types.LinkedTicket[] = await model.listWaitsFor(ticket.id);
+
+    this.checkWaits(waitsFor);
+  }
+
+  // NOTE: the tickets are read without a lock: at worst the warning shows once too often
+  private checkWaits(waitsFor: Types.LinkedTicket[]): void {
+    const unfinished: Types.LinkedTicket[] = waitsFor.filter((ticket) => !this.isDone(ticket));
+
+    if (isEmpty(unfinished)) return;
+
+    const text: string = toWaitText(unfinished);
+    const message: string = `The ticket was not started, as it waits for others: ${text}`;
+
+    throw new ConflictError(message, undefined, { unfinished });
+  }
+
+  // NOTE: replaces the whole list, and answers it in key order
+  private async saveWaits(
+    model: TicketsModel,
+    ticketId: string,
+    refs: string[],
+    userId: string,
+  ): Promise<Types.LinkedTicket[]> {
+    const found: Types.LinkedTicket[] = await model.findLinked(refs);
+    const missing: string | undefined = refs.find(
+      (ref) => !found.some((ticket) => this.isNamed(ticket, ref)),
+    );
+
+    const ids: string[] = found.map(({ id }) => id);
+
+    if (missing) throw new BadRequestError(`Ticket '${missing}' does not exist`);
+
+    if (ids.includes(ticketId)) throw new BadRequestError('A ticket cannot wait for itself');
+
+    await this.replaceWaits(model, ticketId, ids, userId);
+
+    return found;
+  }
+
+  // NOTE: the foreign key makes Postgres refuse a ticket that was deleted since it was found
+  private async replaceWaits(
+    model: TicketsModel,
+    ticketId: string,
+    waitsForIds: string[],
+    userId: string,
+  ): Promise<void> {
+    try {
+      await model.replaceWaits(ticketId, waitsForIds, userId);
+    } catch (err: unknown) {
+      if (isForeignKeyViolation(err)) {
+        throw new BadRequestError('A ticket to wait for does not exist anymore');
+      }
+
+      throw err;
+    }
+  }
+
+  // NOTE: by its key or its id, in either case
+  private isNamed({ id, key }: Types.LinkedTicket, ref: string): boolean {
+    const named: boolean = key === ref.toUpperCase() || id === ref.toLowerCase();
+
+    return named;
   }
 
   // NOTE: who changed which fields; a changed risk with its old and new level, as lowering it skips gates
@@ -4834,6 +4952,13 @@ export class TicketsService {
     const build: boolean = station === 'build';
 
     return build;
+  }
+
+  // NOTE: saved and not started yet
+  private isBacklog({ status, station }: Types.TicketState): boolean {
+    const backlog: boolean = this.isReady(status) && this.isIntake(station);
+
+    return backlog;
   }
 
   private isIntake(station: Types.Station): boolean {

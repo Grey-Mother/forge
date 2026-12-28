@@ -23,6 +23,8 @@ const valid: Ticket = {
   gates: [],
   pull_requests: [],
   artifacts: [],
+  waits_for: [],
+  waited_for_by: [],
   auto_approve: false,
   rank: -1797256500000,
   cost_usd: 0,

@@ -1,7 +1,9 @@
 import { TicketColumns, TicketFields } from '../../src/servers/tickets/tickets.types';
 import { RunColumns, RunSummary, Run } from '../../src/servers/tickets/tickets.types';
+import { LinkedTicket, LinkRow } from '../../src/servers/tickets/tickets.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
+import { buildLinkedTicket } from '../utils/builders';
 import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { Query, SQL } from 'drizzle-orm';
@@ -58,6 +60,29 @@ describe('When the model maps a row to a ticket', function () {
 
   it('should answer GITHUB_ORG, in lower case, for a row an older pod saved without one', function () {
     expect(toFields(null).organization).toBe('grey-mother');
+  });
+});
+
+describe('When the model maps the links of a ticket', function () {
+  const model: TicketsModel = new TicketsModel({} as Postgres);
+
+  function rowOf(ticket_id: string, key: string): LinkRow {
+    const row: LinkRow = { ticket_id, linked: buildLinkedTicket({ key }) };
+
+    return row;
+  }
+
+  it('should answer its own links alone, by the number in the key', function () {
+    const ticketId: string = randomUUID();
+    const [tenth, other, ninth]: LinkRow[] = [
+      rowOf(ticketId, 'GM-10'),
+      rowOf(randomUUID(), 'GM-1'),
+      rowOf(ticketId, 'GM-9'),
+    ];
+
+    const linked: LinkedTicket[] = model['linkedOf'](ticketId, [tenth, other, ninth]);
+
+    expect(linked).toEqual([ninth.linked, tenth.linked]);
   });
 });
 
