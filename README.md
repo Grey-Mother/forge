@@ -32,6 +32,8 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id/runs`: List a ticket's runs, the oldest first, or one station's with `?station=build`; `200` with `{ data }`, not paged
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
 - `GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider`: The token of the creator's AI plan, for the agent pod that sends its run's `X-Run-Code`; see [AI plans](#ai-plans)
+- `POST /v1/tickets/:id/runs/:run_id/events`: What the agent of a run did since its last batch (agent pod); `204`, or `409` when the run ended more than 5 minutes ago
+- `GET /v1/tickets/:id/runs/:run_id/events`: What the agent of a run did, in order, or only what is newer than `?after=<seq>`; `200` with `{ data, has_events, kept_days }`, not paged
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, and the gates
 - `GET /v1/organizations`: The GitHub organizations forge has a GitHub App for, ordered by login, with the default one marked; see [GitHub organizations](#github-organizations)
@@ -137,7 +139,7 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
   overwrites the `X-User-Id` a caller sends with it.
 - **Changes from other sites:** a signed-in person's change, except signing out, must have
   `PUBLIC_URL` as its `Origin`, else it is `403`.
-- **Without a session:** the agent pods' run routes (`GET .../instructions` and `PATCH` of a run), and
+- **Without a session:** the agent pods' run routes (`GET .../instructions`, `PATCH` and `POST .../events` of a run), and
   `GET /v1/tickets/:id`, `POST /v1/artifacts` and `GET /v1/artifacts/:id` with `X-User-Id: *`, which
   forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Also
   `GET /v1/budget`, which the runner controller reads, and the token of a run's AI plan, which also takes the run's own
@@ -518,7 +520,15 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   artifacts are attached too. The rest of `result`, beyond
   `reviews`, `pull_requests` and `risk` (as above), never answers `400`, and a `result` that is
   not an object carries no artifacts. No Kafka event is sent for an artifact.
-- **Headers:** both run routes need a non-empty `X-Request-Id`, like the ticket, gate and artifact
+- **Events:** while its agent works, the pod sends `POST .../runs/:run_id/events` every few seconds with
+  what is new: 1 to 500 events of `seq`, `time`, `type` (`step`, `tool` or `error`) and `text` (up to 300
+  characters). `seq` counts up in the run from 1 to 5000, so a batch sent twice adds nothing and a run has at
+  most 5000 events. An event's `time` is stored as sent, but never later than forge's clock. It takes no lock on
+  the ticket and does not change the run's `modified`, which the timeout sweep reads. A run takes events until 5
+  minutes after its end (`409` later), as the pod sends its last ones while it reports. Anyone signed in reads
+  them with `GET .../runs/:run_id/events?after=<seq>`: `has_events` stays `true` after they are deleted, so a
+  deleted log can be told from a run that never had one, and `kept_days` is `RUN_EVENTS_TTL_DAYS`.
+- **Headers:** all these run routes need a non-empty `X-Request-Id`, like the ticket, gate and artifact
   routes; a call without it is a `400`.
 
 **Timeouts.** Every `RUN_SWEEP_INTERVAL` ms the sweep fails runs still `requested`
@@ -531,7 +541,8 @@ and `station.requested` events that never reached Kafka. It looks only at runs o
 waits for the next tick, and under that lock it skips a run that ended or started since it was
 listed, so several replicas can sweep at once. One sweep fails at most 100 runs; the next takes the
 rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
-between runs. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
+between runs. The same sweep ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
+their run ended. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
 cannot hold a request or the sweep for minutes. While the month's budget is used up the sweep does
 not fail LiteLLM runs still `requested`; those on an AI plan and running runs time out as before (see [Budget](#budget)). The
 bounds below are checked at startup.
@@ -1081,6 +1092,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `runs.requestedTimeoutMs`, `runs.runningTimeoutMs`  | `900000`, `3600000`              | `RUN_REQUESTED_TIMEOUT` and `RUN_RUNNING_TIMEOUT`.                          |
 | `runs.sweepIntervalMs`                              | `60000`                          | `RUN_SWEEP_INTERVAL`.                                                       |
 | `runs.mergeTimeoutMs`                               | `300000`                         | `RUN_MERGE_TIMEOUT`.                                                        |
+| `runs.eventsTtlDays`                                | `7`                              | `RUN_EVENTS_TTL_DAYS`.                                                      |
 | `checks.maxRounds`                                  | `2`                              | `CHECKS_MAX_ROUNDS`.                                                        |
 | `checks.timeoutMs`, `checks.graceMs`                | `3600000`, `120000`              | `CHECKS_TIMEOUT` and `CHECKS_GRACE`.                                        |
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                            | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
@@ -1265,6 +1277,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                      | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                                                                                   |
 | `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                     | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                                                                        |
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                      | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                                                                               |
+| `RUN_EVENTS_TTL_DAYS`           | optional | `7`                           | whole number, `1` to `365`                                     | The sweep deletes what an agent did in a run, its log, this many days after it happened.                                                                                                            |
 | `CHECKS_MAX_ROUNDS`             | optional | `2`                           | whole number, `0` to `10`                                      | How many build runs in a row may fix failed checks before a person decides. `0` turns them off.                                                                                                     |
 | `CHECKS_TIMEOUT`                | optional | `3600000`                     | whole number, `60000` to `2147483647`                          | Checks not finished this long after the build ended wait for a person (ms).                                                                                                                         |
 | `CHECKS_GRACE`                  | optional | `120000`                      | whole number, `0` to `2147483647`                              | Checks are first read this long after the build ended, as GitHub takes a moment to start them (ms).                                                                                                 |
@@ -1491,6 +1504,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tickets`          | One row per ticket                                                                                                                                                                               | `key` is unique. No foreign keys to projects yet. `organization` is a GitHub login in lower case (a CHECK), null only until forge's next start fills it. `pipeline` (jsonb) is the resolved pipeline the ticket was created under. |
 | `runs`             | One row per run (attempt of a station), its id the `run_id`: its `station`, `status`, `output`, `reason`, job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Unique on (`ticket_id`, `station`, `attempt`), and on `ticket_id` for open runs. Indexed on `finished`.                            |
+| `run_events`       | One row per thing a run's agent did: a `step`, a `tool` call or an `error`, with a short `text`                                                                                                  | Primary key (`run_id`, `seq`). `run_id` references `runs.id`, `ON DELETE CASCADE`. Indexed on `created`: the sweep deletes the old ones.                                                                                           |
 | `gates`            | One row per human decision point on a ticket                                                                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                                                   |
 | `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                                                        |
 | `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                               |

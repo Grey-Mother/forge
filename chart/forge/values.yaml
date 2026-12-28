@@ -97,6 +97,8 @@ runs:
   # A ticket whose merge was cut short (a pod stopped mid-merge) is merged again after this long.
   # At least 60000.
   mergeTimeoutMs: 300000
+  # The log of a run, what its agent did step by step, is deleted after this many days. 1 to 365.
+  eventsTtlDays: 7
 
 # The checks (CI) of a ticket's pull requests. Forge waits for them after a build, before the review.
 checks:

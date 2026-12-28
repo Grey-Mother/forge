@@ -4,11 +4,11 @@ import { PullRequestReviews, PullRequestReview } from '../../integrations/github
 import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
 import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
+import { PullRequestRow, RunEventRow } from '../../integrations/postgres/postgres.types';
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
 import { PullRequestChecks, PullState } from '../../integrations/github/github.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
-import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
@@ -3934,13 +3934,71 @@ export class TicketsService {
     return recorded;
   }
 
-  // NOTE: fails overdue runs as if their pod reported failed, so the retry rules apply; safe on replicas
+  // NOTE: without the ticket's lock or a transaction, so events never wait on a report. The flag goes first, so no
+  // event exists without it; when the insert then fails, the pod sends the batch again
+  async saveRunEvents(ctx: Context, { events }: Types.RunEventBatch): Promise<void> {
+    const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
+    const log: Types.RunLog = await this.getRunLog(ticketId, runId);
+    const now: number = Date.now();
+
+    if (this.isLogClosed(log, now))
+      throw new ConflictError(`Run '${runId}' ended too long ago to take events`);
+
+    const rows: RunEventRow[] = events.map((event) => this.toEventRow(runId, event, now));
+
+    if (!log.has_events) await this.ticketsModel.markHasEvents(runId);
+
+    await this.ticketsModel.insertRunEvents(rows);
+  }
+
+  // NOTE: `has_events` with no data is a log the sweep deleted; without it the run never had one
+  async getRunEvents(ctx: Context, { after }: Types.RunEventFilters): Promise<Types.RunEventList> {
+    const { id: ticketId, run_id: runId }: Record<string, string> = ctx.params;
+    const { has_events }: Types.RunLog = await this.getRunLog(ticketId, runId);
+    const data: Types.RunEvent[] = await this.ticketsModel.listRunEvents(runId, after);
+    const list: Types.RunEventList = { data, has_events, kept_days: env.RUN_EVENTS_TTL_DAYS };
+
+    return list;
+  }
+
+  private async getRunLog(ticketId: string, runId: string): Promise<Types.RunLog> {
+    const log: Types.RunLog | undefined = await this.ticketsModel.getRunLog(ticketId, runId);
+
+    if (!log) throw new NotFoundError(`Run '${runId}' does not exist`);
+
+    return log;
+  }
+
+  private isLogClosed({ finished }: Types.RunLog, now: number): boolean {
+    const isClosed: boolean = finished !== null && now - finished > Constants.Runs.EVENTS_GRACE_MS;
+
+    return isClosed;
+  }
+
+  // NOTE: never later than forge's clock, so a pod whose clock is ahead cannot keep an event past its days
+  private toEventRow(
+    runId: string,
+    { seq, time, type, text }: Types.RunEvent,
+    now: number,
+  ): RunEventRow {
+    const sent: number = Date.parse(time);
+    const created: number = Math.min(sent, now);
+    const row: RunEventRow = { run_id: runId, seq, type, text: stripNul(text), created };
+
+    return row;
+  }
+
+  // NOTE: fails overdue runs as if their pod reported failed, so the retry rules apply, and deletes old run events;
+  // safe on replicas
   async sweep(): Promise<void> {
     const now: number = Date.now();
     const mergeCutoff: number = now - env.RUN_MERGE_TIMEOUT;
+    const eventsCutoff: number = now - env.RUN_EVENTS_TTL_DAYS * Constants.Time.DAY_MS;
 
     await this.sweepRuns(now);
     await this.sweepMerges(mergeCutoff);
+    // NOTE: last, so a delete that fails never holds up overdue runs or merges
+    await this.ticketsModel.deleteRunEvents(eventsCutoff);
   }
 
   private async sweepRuns(now: number): Promise<void> {

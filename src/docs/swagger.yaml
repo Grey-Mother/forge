@@ -35,8 +35,8 @@ info:
     A signed-in person's change, except signing out, must come from a page of `PUBLIC_URL` (its
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
-    Three callers have no session. The agent pod's `GET .../instructions` and `PATCH` of a run
-    (`/v1/tickets/{id}/runs/...`) take none, and its `GET .../ai-credentials/{provider}` takes the
+    Three callers have no session. The agent pod's `GET .../instructions`, `PATCH` and
+    `POST .../events` of a run (`/v1/tickets/{id}/runs/...`) take none, and its `GET .../ai-credentials/{provider}` takes the
     run's code (`X-Run-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
     `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
@@ -633,6 +633,79 @@ paths:
           $ref: '#/components/responses/RunConflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/runs/{run_id}/events:
+    get:
+      operationId: listRunEvents
+      summary: List what a run's agent did
+      description: >-
+        The run's events with a `seq` higher than `after`, in `seq` order, so a page that follows a
+        run asks only for what is new. Not paged: a run has at most 5000. Forge deletes an event
+        `kept_days` days after it happened, however its run ended. `has_events` stays true then, which
+        tells a deleted log from a run that never had one. 404 when the ticket does not exist or the
+        run is not this ticket's.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+        - in: query
+          name: after
+          description: Only the events with a higher `seq`; 0, all of them, when left out
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/RunEventList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: saveRunEvents
+      summary: Save what a run's agent did
+      description: >-
+        Called by the agent pod every few seconds while its agent works, with what is new since the
+        last batch. `seq` counts up in the run and is the idempotency key: an event forge has already
+        stays as it is, so a batch can be sent again. It also caps a run at 5000 events. An event's
+        `time` is stored as sent, but never later than forge's clock, and U+0000 is dropped from its
+        `text`. The run itself does not change. 404 when the ticket does not exist or the run is not
+        this ticket's; 409 when the run ended more than 5 minutes ago. 503 when the database is too
+        slow; the batch can be sent again.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunEventBatch'
+      responses:
+        '204':
+          $ref: '#/components/responses/RunEventsSaved'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/RunLogClosed'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -1864,6 +1937,42 @@ components:
                 items:
                   $ref: '#/components/schemas/RunSummary'
             additionalProperties: false
+
+    RunEventList:
+      description: The run's events after the one asked for, in order
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - data
+              - has_events
+              - kept_days
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RunEvent'
+              has_events:
+                type: boolean
+                description: Whether the run ever sent an event, also once they are deleted
+              kept_days:
+                type: integer
+                minimum: 1
+                maximum: 365
+                description: How many days Forge keeps an event
+                example: 7
+            additionalProperties: false
+
+    RunEventsSaved:
+      description: Saved, or already there; no body
+
+    RunLogClosed:
+      description: The run ended more than 5 minutes ago, so it takes no more events
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
     RunInstructions:
       description: Who the agent is and what to do in this run
@@ -3726,6 +3835,55 @@ components:
       enum: [requested, running, succeeded, incomplete, failed]
       description: requested -> running -> succeeded | incomplete | failed
       example: succeeded
+
+    RunEvent:
+      type: object
+      description: One thing the agent of a run did
+      required:
+        - seq
+        - time
+        - type
+        - text
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          description: Counts up in the run, so it is also the most events a run can have
+          example: 2
+        time:
+          type: string
+          format: date-time
+          example: '2026-12-28T14:02:14.000Z'
+        type:
+          type: string
+          enum: [step, tool, error]
+          description: >-
+            step: a sentence by the agent, what it does next and why. tool: one tool call. error: a
+            call that failed, or an error of the run.
+          example: tool
+        text:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: >-
+            Of a tool, and of an error of a call, the first word is the tool's name. Never the
+            content of a file or the output of a command.
+          example: read src/helpers/env.ts
+      additionalProperties: false
+
+    RunEventBatch:
+      type: object
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/RunEvent'
+      additionalProperties: false
 
     RunReport:
       type: object

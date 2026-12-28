@@ -37,6 +37,7 @@ describe('When loading the environment', function () {
     RUN_REQUESTED_TIMEOUT: undefined,
     RUN_RUNNING_TIMEOUT: undefined,
     RUN_MERGE_TIMEOUT: undefined,
+    RUN_EVENTS_TTL_DAYS: undefined,
     CHECKS_MAX_ROUNDS: undefined,
     CHECKS_TIMEOUT: undefined,
     CHECKS_GRACE: undefined,
@@ -72,6 +73,7 @@ describe('When loading the environment', function () {
     RUN_REQUESTED_TIMEOUT: '900000',
     RUN_RUNNING_TIMEOUT: '3600000',
     RUN_MERGE_TIMEOUT: '300000',
+    RUN_EVENTS_TTL_DAYS: '7',
     CHECKS_MAX_ROUNDS: '2',
     CHECKS_TIMEOUT: '3600000',
     CHECKS_GRACE: '120000',
@@ -103,6 +105,7 @@ describe('When loading the environment', function () {
     RUN_REQUESTED_TIMEOUT: 900_000,
     RUN_RUNNING_TIMEOUT: 3_600_000,
     RUN_MERGE_TIMEOUT: 300_000,
+    RUN_EVENTS_TTL_DAYS: 7,
     CHECKS_MAX_ROUNDS: 2,
     CHECKS_TIMEOUT: 3_600_000,
     CHECKS_GRACE: 120_000,
@@ -380,6 +383,15 @@ describe('When loading the environment', function () {
     });
   });
 
+  it.each([{ days: 1 }, { days: 365 }])(
+    'should accept RUN_EVENTS_TTL_DAYS=$days',
+    async function ({ days }) {
+      await expect(loadEnv({ RUN_EVENTS_TTL_DAYS: String(days) })).resolves.toMatchObject({
+        RUN_EVENTS_TTL_DAYS: days,
+      });
+    },
+  );
+
   it.each([-1, 1])('should accept KAFKA_ACKS=%d', async function (acks) {
     await expect(loadEnv({ KAFKA_ACKS: String(acks) })).resolves.toMatchObject({
       KAFKA_ACKS: acks,
@@ -431,6 +443,9 @@ describe('When loading the environment', function () {
       name: 'a RUN_MERGE_TIMEOUT over the timer limit',
       overrides: { RUN_MERGE_TIMEOUT: '2147483648' },
     },
+    { name: 'a RUN_EVENTS_TTL_DAYS under a day', overrides: { RUN_EVENTS_TTL_DAYS: '0' } },
+    { name: 'a RUN_EVENTS_TTL_DAYS over a year', overrides: { RUN_EVENTS_TTL_DAYS: '366' } },
+    { name: 'a RUN_EVENTS_TTL_DAYS of half a day', overrides: { RUN_EVENTS_TTL_DAYS: '1.5' } },
     { name: 'more than 10 CHECKS_MAX_ROUNDS', overrides: { CHECKS_MAX_ROUNDS: '11' } },
     { name: 'an empty DATABASE_URL', overrides: { DATABASE_URL: '' } },
     { name: 'a GITHUB_ORG with a slash', overrides: { GITHUB_ORG: 'grey-mother/forge' } },

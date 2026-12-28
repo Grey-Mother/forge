@@ -46,6 +46,8 @@ export const Common = {
   UNLOGGED_BODY_ROUTES: [
     '/v1/tickets/:id/runs/:run_id',
     '/v1/tickets/:id/runs/:run_id/instructions',
+    // NOTE: every 5 seconds of every run, a batch of what its agent did
+    '/v1/tickets/:id/runs/:run_id/events',
     '/v1/hooks/github',
     // NOTE: a pipeline carries every prompt, tens of KB
     '/v1/pipeline',
@@ -111,6 +113,7 @@ export const EnvDefaults = {
   RUN_REQUESTED_TIMEOUT: 900_000,
   RUN_RUNNING_TIMEOUT: 3_600_000,
   RUN_MERGE_TIMEOUT: 300_000,
+  RUN_EVENTS_TTL_DAYS: 7,
   CHECKS_MAX_ROUNDS: 2,
   CHECKS_TIMEOUT: 3_600_000,
   CHECKS_GRACE: 120_000,
@@ -120,12 +123,13 @@ export const EnvDefaults = {
   AUTH_DISABLED: false,
 };
 
-// NOTE: the lowest value of each run and checks setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, or CHECKS_ROUNDS_LIMIT for rounds
+// NOTE: the lowest value of each run and checks setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
 export const EnvBounds = {
   RUN_SWEEP_INTERVAL: 1_000,
   RUN_REQUESTED_TIMEOUT: 60_000,
   RUN_RUNNING_TIMEOUT: 3_300_000,
   RUN_MERGE_TIMEOUT: 60_000,
+  RUN_EVENTS_TTL_DAYS: 1,
   CHECKS_MAX_ROUNDS: 0,
   CHECKS_TIMEOUT: 60_000,
   CHECKS_GRACE: 0,
@@ -133,6 +137,8 @@ export const EnvBounds = {
 
 // NOTE: each round is a build run that costs money
 export const CHECKS_ROUNDS_LIMIT: number = 10;
+
+export const RUN_EVENTS_TTL_LIMIT: number = 365;
 
 export const Logs = {
   // NOTE: where koa-pino-logger writes these headers
@@ -297,6 +303,7 @@ export const Time = {
   MINUTE_MS: 60_000,
   HOUR_MINUTES: 60,
   DAY_HOURS: 24,
+  DAY_MS: 86_400_000,
 };
 
 export const Mcp = {
@@ -454,6 +461,8 @@ export const Runs = {
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
   REPORT_BODY_LIMIT: '10mb',
+  // NOTE: how long after its end a run still takes events: the pod sends its last ones while it reports
+  EVENTS_GRACE_MS: 300_000,
   // NOTE: the bounds of a reported usage field; one outside them is skipped (cost_usd is numeric(12, 6))
   MAX_COST_USD: 999_999.999999,
   MAX_MODEL_LENGTH: 200,

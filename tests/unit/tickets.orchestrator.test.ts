@@ -39,12 +39,12 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import { buildGitHubApps, ORGANIZATION } from '../utils/builders';
+import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { OverdueRun } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { PullRequestChecks } from '../../src/integrations/github/github.types';
 import { logger } from '../../src/helpers/logger';
@@ -66,6 +66,7 @@ const env: Record<string, number | undefined> = vi.hoisted(() => ({
   RUN_REQUESTED_TIMEOUT: 900_000,
   RUN_RUNNING_TIMEOUT: 3_600_000,
   RUN_MERGE_TIMEOUT: 300_000,
+  RUN_EVENTS_TTL_DAYS: 7,
   CHECKS_MAX_ROUNDS: 2,
   CHECKS_TIMEOUT: 3_600_000,
   CHECKS_GRACE: 120_000,
@@ -119,6 +120,10 @@ describe('TicketsOrchestrator', function () {
     setChecks: vi.fn(),
     setChecksRounds: vi.fn(),
     clearPendingChecks: vi.fn(),
+    getRunLog: vi.fn(),
+    markHasEvents: vi.fn(),
+    insertRunEvents: vi.fn(),
+    deleteRunEvents: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -3506,6 +3511,100 @@ describe('TicketsOrchestrator', function () {
       expect(model.saveDelivery).toHaveBeenCalledExactlyOnceWith('github', merged.delivery_id);
       expect(model.getPullRequest).not.toHaveBeenCalled();
       expect(model.setMerged).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('When a pod sends the events of its run', function () {
+    const NOW: number = Date.parse('2026-12-28T14:02:20.000Z');
+    const GRACE: number = 300_000;
+    let runId: string;
+    let event: RunEvent;
+
+    function send(): Promise<void> {
+      return orchestrator.saveRunEvents(requestFor(randomUUID(), runId), { events: [event] });
+    }
+
+    beforeEach(function () {
+      vi.useFakeTimers({ now: NOW });
+      runId = randomUUID();
+      event = { seq: 1, time: '2026-12-28T14:02:10.000Z', type: 'tool', text: 'read README.md' };
+    });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it('should mark the run before it saves the first event, so none exists without the mark', async function () {
+      model.getRunLog.mockResolvedValue({ finished: null, has_events: false });
+
+      await send();
+
+      expect(model.markHasEvents).toHaveBeenCalledExactlyOnceWith(runId);
+      expect(model.insertRunEvents).toHaveBeenCalledExactlyOnceWith([
+        { run_id: runId, seq: 1, type: 'tool', text: 'read README.md', created: NOW - 10_000 },
+      ]);
+      expect(model.markHasEvents.mock.invocationCallOrder[0]).toBeLessThan(
+        model.insertRunEvents.mock.invocationCallOrder[0],
+      );
+      expect(model.transaction).not.toHaveBeenCalled();
+    });
+
+    it('should mark a run once', async function () {
+      model.getRunLog.mockResolvedValue({ finished: null, has_events: true });
+
+      await send();
+
+      expect(model.markHasEvents).not.toHaveBeenCalled();
+      expect(model.insertRunEvents).toHaveBeenCalledTimes(1);
+    });
+
+    it("should save a time ahead of forge's clock as now", async function () {
+      model.getRunLog.mockResolvedValue({ finished: null, has_events: true });
+      event = { ...event, time: '2027-12-28T14:02:10.000Z' };
+
+      await send();
+
+      expect(model.insertRunEvents).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ created: NOW }),
+      ]);
+    });
+
+    it('should take events until 5 minutes after the run ended, and none after', async function () {
+      model.getRunLog.mockResolvedValue({ finished: NOW - GRACE, has_events: true });
+
+      await send();
+
+      model.getRunLog.mockResolvedValue({ finished: NOW - GRACE - 1, has_events: true });
+
+      await expect(send()).rejects.toEqual(
+        new ConflictError(`Run '${runId}' ended too long ago to take events`),
+      );
+
+      expect(model.insertRunEvents).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('When sweeping the events of runs', function () {
+    const NOW: number = Date.parse('2026-12-28T14:02:20.000Z');
+    const WEEK: number = 604_800_000;
+
+    beforeEach(function () {
+      vi.useFakeTimers({ now: NOW });
+      model.listOverdueRuns.mockResolvedValue([]);
+    });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it('should delete those older than RUN_EVENTS_TTL_DAYS, after the overdue runs and the merges', async function () {
+      await orchestrator.sweep();
+
+      const [deleted]: number[] = model.deleteRunEvents.mock.invocationCallOrder;
+
+      expect(model.deleteRunEvents).toHaveBeenCalledExactlyOnceWith(NOW - WEEK);
+      expect(model.listOverdueRuns.mock.invocationCallOrder[0]).toBeLessThan(deleted);
+      expect(model.listMergePending.mock.invocationCallOrder[0]).toBeLessThan(deleted);
     });
   });
 

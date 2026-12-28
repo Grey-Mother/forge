@@ -19,6 +19,7 @@ export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const
 export const RUN_STATUSES = ['requested', 'running', 'succeeded', 'incomplete', 'failed'] as const;
 export const OPEN_RUN_STATUSES = ['requested', 'running'] as const;
 export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
+export const RUN_EVENT_TYPES = ['step', 'tool', 'error'] as const;
 export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
 export const GATE_KINDS = ['plan_approval', 'code_review', 'budget'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
@@ -53,6 +54,7 @@ export type Risk = z.infer<typeof riskSchema>;
 export type Station = (typeof STATIONS)[number];
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export type EndedRunStatus = (typeof ENDED_RUN_STATUSES)[number];
+export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 export type AgentType = (typeof AGENT_TYPES)[number];
 export type GateKind = (typeof GATE_KINDS)[number];
 export type GateStatus = (typeof GATE_STATUSES)[number];
@@ -762,6 +764,36 @@ export const runFiltersSchema = z.object({ station: z.enum(STATIONS).optional() 
 
 export type RunFilters = z.infer<typeof runFiltersSchema>;
 
+// NOTE: one thing a run's agent did; for a tool, and an error of a call, the first word of `text` is the tool's name
+export const runEventSchema = z.object({
+  seq: z.number(),
+  time: z.string(),
+  type: z.enum(RUN_EVENT_TYPES),
+  text: z.string(),
+});
+
+export type RunEvent = z.infer<typeof runEventSchema>;
+
+// NOTE: mirrors RunEventBatch in swagger.yaml, which already validated the body; parsing only narrows the type
+export const runEventBatchSchema = z.object({ events: z.array(runEventSchema) });
+
+export type RunEventBatch = z.infer<typeof runEventBatchSchema>;
+
+// NOTE: the query of GET /v1/tickets/{id}/runs/{run_id}/events, which swagger.yaml validated
+export const runEventFiltersSchema = z.object({ after: z.coerce.number().default(0) });
+
+export type RunEventFilters = z.infer<typeof runEventFiltersSchema>;
+
+// NOTE: not paged, as a run has at most 5000; kept_days is RUN_EVENTS_TTL_DAYS
+export interface RunEventList {
+  data: RunEvent[];
+  has_events: boolean;
+  kept_days: number;
+}
+
+// NOTE: what a run's row tells of its log; has_events stays true after the sweep deleted them
+export type RunLog = Pick<RunRow, 'finished' | 'has_events'>;
+
 export type RunReportedFields = Pick<RunResource, 'error' | 'result' | 'summary'>;
 
 export type RunTimeFields = Pick<RunResource, 'started' | 'finished'>;
@@ -801,7 +833,10 @@ export interface Cutoffs {
 }
 
 // NOTE: a run's row as the model reads it: its documents only where they are needed
-export type RunColumns = Omit<RunRow, 'ticket_id' | 'ticket_key' | 'output' | 'reason'>;
+export type RunColumns = Omit<
+  RunRow,
+  'ticket_id' | 'ticket_key' | 'output' | 'reason' | 'has_events'
+>;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {

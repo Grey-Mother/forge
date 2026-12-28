@@ -149,6 +149,31 @@ class API {
     return response;
   }
 
+  // NOTE: sends a new X-Request-Id, as the agent pod does, unless the test sets its own headers
+  async sendRunEvents(
+    id: string,
+    runId: string,
+    body: any,
+    headers: any = { 'x-request-id': randomUUID() },
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/runs/${runId}/events`;
+    const response: AxiosResponse<any> = await this.client.post(url, body, { headers });
+
+    return response;
+  }
+
+  async getRunEvents(
+    id: string,
+    runId: string,
+    params: any = {},
+    headers: any = { 'x-request-id': randomUUID() },
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/runs/${runId}/events`;
+    const response: AxiosResponse<any> = await this.client.get(url, { params, headers });
+
+    return response;
+  }
+
   async getGateById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get(`v1/gates/${id}`, { headers });
   }

@@ -2,10 +2,10 @@ import { tickets, webhookDeliveries } from '../../src/integrations/postgres/post
 import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
+import { runEvents, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { aiCredentials } from '../../src/integrations/postgres/postgres.definitions';
 import { oauthRecords } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { runs } from '../../src/integrations/postgres/postgres.definitions';
 import { OauthRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { GateKind } from '../../src/servers/tickets/tickets.types';
@@ -119,6 +119,13 @@ class DB {
     await this.db
       .delete(runs)
       .where(and(inArray(runs.ticket_key, ticketKeys), isNull(runs.ticket_id)));
+  }
+
+  // NOTE: also of a run whose ticket is deleted, which no API reads
+  async countRunEvents(runId: string): Promise<number> {
+    const count: number = await this.db.$count(runEvents, eq(runEvents.run_id, runId));
+
+    return count;
   }
 
   async listGates(ticketId: string): Promise<GateRow[]> {

@@ -4,17 +4,25 @@ import {
   ticketArtifacts,
   ticketsKeySeq,
   pullRequests,
+  runEvents,
   artifacts,
   tickets,
   gates,
   runs,
 } from '../../integrations/postgres/postgres.definitions';
+import {
+  NewPullRequestRow,
+  TicketArtifactRow,
+  PullRequestRow,
+  NewTicketRow,
+  RunEventRow,
+  TicketRow,
+  GateRow,
+  RunRow,
+} from '../../integrations/postgres/postgres.types';
 import { arrayContains, isNotNull, notExists, inArray, isNull, exists, desc } from 'drizzle-orm';
-import { NewPullRequestRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { NewTicketRow, TicketRow, GateRow } from '../../integrations/postgres/postgres.types';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, ne, or } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
-import { TicketArtifactRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
@@ -25,9 +33,9 @@ import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
+import { lte, gt, lt } from 'drizzle-orm';
 import * as Types from './tickets.types';
 import { env } from '../../helpers/env';
-import { lte, lt } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { QueryResult } from 'pg';
 
@@ -56,6 +64,7 @@ const {
   ticket_id: _ticketId,
   output: _output,
   reason: _reason,
+  has_events: _hasEvents,
   ...runColumns
 } = getTableColumns(runs);
 
@@ -672,6 +681,45 @@ export class TicketsModel {
     return filled;
   }
 
+  async getRunLog(ticketId: string, runId: string): Promise<Types.RunLog | undefined> {
+    const [log]: (Types.RunLog | undefined)[] = await this.db
+      .select({ finished: runs.finished, has_events: runs.has_events })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.ticket_id, ticketId)));
+
+    return log;
+  }
+
+  // NOTE: leaves modified alone: the timeout sweep keys on it
+  async markHasEvents(runId: string): Promise<void> {
+    await this.db.update(runs).set({ has_events: true }).where(eq(runs.id, runId));
+  }
+
+  // NOTE: an event already saved stays as it is, so a batch sent twice adds nothing
+  async insertRunEvents(rows: RunEventRow[]): Promise<void> {
+    await this.db
+      .insert(runEvents)
+      .values(rows)
+      .onConflictDoNothing({ target: [runEvents.run_id, runEvents.seq] });
+  }
+
+  async listRunEvents(runId: string, after: number): Promise<Types.RunEvent[]> {
+    const rows: RunEventRow[] = await this.db
+      .select()
+      .from(runEvents)
+      .where(and(eq(runEvents.run_id, runId), gt(runEvents.seq, after)))
+      .orderBy(asc(runEvents.seq));
+
+    const listed: Types.RunEvent[] = rows.map((row) => this.toRunEvent(row));
+
+    return listed;
+  }
+
+  // NOTE: of every run, however it ended
+  async deleteRunEvents(before: number): Promise<void> {
+    await this.db.delete(runEvents).where(lt(runEvents.created, before));
+  }
+
   // NOTE: before a ticket is deleted: its runs stay for their cost, so each gets an end and loses its documents
   async finishRuns(ticketId: string): Promise<void> {
     const now: number = Date.now();
@@ -1155,6 +1203,12 @@ export class TicketsModel {
     };
 
     return run;
+  }
+
+  private toRunEvent({ seq, created, type, text }: RunEventRow): Types.RunEvent {
+    const event: Types.RunEvent = { seq, time: new Date(created).toISOString(), type, text };
+
+    return event;
   }
 
   // NOTE: the report's names for the run's usage columns, each left out when it is null
