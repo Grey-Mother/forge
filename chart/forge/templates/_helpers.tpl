@@ -186,6 +186,7 @@ not the code's defaults, are what runs.
 - { name: RUN_REQUESTED_TIMEOUT, value: {{ int64 .Values.runs.requestedTimeoutMs | quote }} }
 - { name: RUN_RUNNING_TIMEOUT, value: {{ int64 .Values.runs.runningTimeoutMs | quote }} }
 - { name: RUN_MERGE_TIMEOUT, value: {{ int64 .Values.runs.mergeTimeoutMs | quote }} }
+- { name: RUN_EVENTS_TTL_DAYS, value: {{ int64 .Values.runs.eventsTtlDays | quote }} }
 - { name: CHECKS_MAX_ROUNDS, value: {{ int64 .Values.checks.maxRounds | quote }} }
 - { name: CHECKS_TIMEOUT, value: {{ int64 .Values.checks.timeoutMs | quote }} }
 - { name: CHECKS_GRACE, value: {{ int64 .Values.checks.graceMs | quote }} }

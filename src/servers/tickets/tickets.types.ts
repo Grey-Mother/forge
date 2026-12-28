@@ -19,6 +19,7 @@ export const STATIONS = ['intake', 'plan', 'build', 'review', 'deploy'] as const
 export const RUN_STATUSES = ['requested', 'running', 'succeeded', 'incomplete', 'failed'] as const;
 export const OPEN_RUN_STATUSES = ['requested', 'running'] as const;
 export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
+export const RUN_EVENT_TYPES = ['step', 'tool', 'error'] as const;
 export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
 export const GATE_KINDS = ['plan_approval', 'code_review', 'budget'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
@@ -53,6 +54,7 @@ export type Risk = z.infer<typeof riskSchema>;
 export type Station = (typeof STATIONS)[number];
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export type EndedRunStatus = (typeof ENDED_RUN_STATUSES)[number];
+export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 export type AgentType = (typeof AGENT_TYPES)[number];
 export type GateKind = (typeof GATE_KINDS)[number];
 export type GateStatus = (typeof GATE_STATUSES)[number];
@@ -801,7 +803,10 @@ export interface Cutoffs {
 }
 
 // NOTE: a run's row as the model reads it: its documents only where they are needed
-export type RunColumns = Omit<RunRow, 'ticket_id' | 'ticket_key' | 'output' | 'reason'>;
+export type RunColumns = Omit<
+  RunRow,
+  'ticket_id' | 'ticket_key' | 'output' | 'reason' | 'has_events'
+>;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {

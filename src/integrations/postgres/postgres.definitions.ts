@@ -3,6 +3,7 @@ import { FallbackReason, AiProvider } from '../../servers/ai-credentials/ai-cred
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.types';
 import { ChecksStatus, FailedCheck } from '../github/github.types';
+import { RunEventType } from '../../servers/tickets/tickets.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
@@ -89,6 +90,8 @@ export const runs = pgTable(
     fallback_reason: text('fallback_reason').$type<FallbackReason>(),
     // NOTE: when the run's pod first got the token of the plan; null while none did
     token_given: bigint('token_given', { mode: 'number' }),
+    // NOTE: whether the run ever sent an event; stays true after the sweep deleted them
+    has_events: boolean('has_events').notNull().default(false),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
@@ -107,6 +110,24 @@ export const runs = pgTable(
       'runs_tokens_check',
       sql`${table.input_tokens} >= 0 and ${table.output_tokens} >= 0 and ${table.reasoning_tokens} >= 0 and ${table.cache_read_tokens} >= 0 and ${table.cache_write_tokens} >= 0`,
     ),
+  ],
+);
+
+// NOTE: what a run's agent did, line by line; the sweep deletes those older than RUN_EVENTS_TTL_DAYS
+export const runEvents = pgTable(
+  'run_events',
+  {
+    run_id: uuid('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    type: text('type').$type<RunEventType>().notNull(),
+    text: text('text').notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.run_id, table.seq] }),
+    index('run_events_created_idx').on(table.created),
   ],
 );
 

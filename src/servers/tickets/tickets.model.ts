@@ -56,6 +56,7 @@ const {
   ticket_id: _ticketId,
   output: _output,
   reason: _reason,
+  has_events: _hasEvents,
   ...runColumns
 } = getTableColumns(runs);
 

@@ -11,8 +11,8 @@ import {
   Auth,
 } from './constants';
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num } from 'envalid';
+import { RUN_EVENTS_TTL_LIMIT, CHECKS_ROUNDS_LIMIT } from './constants';
 import { isHttps, isEmpty, isSent } from './utils';
-import { CHECKS_ROUNDS_LIMIT } from './constants';
 import dotenv from 'dotenv';
 
 dotenv.config({ path: `.env`, quiet: true });
@@ -229,6 +229,8 @@ const env = cleanEnv(process.env, {
   RUN_RUNNING_TIMEOUT: bounded('RUN_RUNNING_TIMEOUT'),
   // NOTE: at least a minute, so the sweep never merges again a ticket whose merge is still going
   RUN_MERGE_TIMEOUT: bounded('RUN_MERGE_TIMEOUT'),
+  // NOTE: the sweep deletes the events of a run once they are this old (days)
+  RUN_EVENTS_TTL_DAYS: bounded('RUN_EVENTS_TTL_DAYS', RUN_EVENTS_TTL_LIMIT),
   // NOTE: how many build runs in a row may fix failed checks before a person decides; 0 turns them off
   CHECKS_MAX_ROUNDS: bounded('CHECKS_MAX_ROUNDS', CHECKS_ROUNDS_LIMIT),
   // NOTE: checks not finished this long after the build ended wait for a person (ms)
