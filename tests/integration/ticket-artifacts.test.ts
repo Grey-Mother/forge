@@ -556,6 +556,39 @@ describe('When reading an artifact that tickets have', function () {
       body: { ...artifact, tickets },
     });
   });
+
+  it('should list the artifact with its tickets in the same order', async function () {
+    const { data: read }: AxiosResponse<any> = await API.getArtifactById(artifact.id, headers);
+    const { data: list }: AxiosResponse<any> = await API.listArtifacts(
+      { user_id: artifact.user_id },
+      headers,
+    );
+
+    const { content: _content, ...listed } = read;
+
+    expect(read.tickets).toHaveLength(2);
+    expect(list.data).toEqual([listed]);
+  });
+
+  it('should give each listed artifact its own tickets only', async function () {
+    const { data: other }: AxiosResponse<any> = await API.createArtifact(
+      buildArtifactInput(),
+      headers,
+    );
+
+    await API.attachArtifact(first.id, { id: other.id }, headers);
+
+    const { data: list }: AxiosResponse<any> = await API.listArtifacts(
+      { user_id: artifact.user_id },
+      headers,
+    );
+
+    const found: Record<string, string[]> = Object.fromEntries(
+      list.data.map(({ id, tickets }: any) => [id, tickets.map((ticket: any) => ticket.id)]),
+    );
+
+    expect(found).toEqual({ [artifact.id]: [second.id, first.id], [other.id]: [first.id] });
+  });
 });
 
 describe('When deleting an artifact that tickets have, or a ticket that has artifacts', function () {

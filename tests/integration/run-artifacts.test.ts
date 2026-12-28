@@ -52,7 +52,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
     const waiting: Ticket = {
       ...ticket,
       status: 'waiting',
-      runs: [{ ...run, status: 'succeeded' }],
+      runs: [{ ...run, status: 'succeeded', finished: expect.any(String) }],
       gate: { id: expect.any(String), kind: 'plan_approval', created: expect.any(String) },
       gates: [
         {
@@ -232,6 +232,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
           station: 'plan',
           status: 'requested',
           attempt: 2,
+          created: expect.any(String),
         };
 
         const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
@@ -247,7 +248,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
 
         await expectTicket({
           ...ticket,
-          runs: [{ ...run, status: reported }, retry],
+          runs: [{ ...run, status: reported, finished: expect.any(String) }, retry],
           artifacts: [artifact],
           modified: expect.any(String),
         });
@@ -615,6 +616,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
       station: 'review',
       status: 'requested',
       attempt: 1,
+      created: expect.any(String),
     };
 
     const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
@@ -627,7 +629,7 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(created.id, {
       ...created,
       station: 'review',
-      runs: [plan, { ...run, status: 'succeeded' }, review],
+      runs: [plan, { ...run, status: 'succeeded', finished: expect.any(String) }, review],
       pull_requests: [PipelineUtils.shownPullRequestOf(pull)],
       artifacts: [artifact],
       // NOTE: a ticket that changes station lands at the top of its new column
@@ -699,7 +701,10 @@ describe('When a run reports artifacts as the pipeline moves its ticket', functi
     await expectTicket(done.id, {
       ...done,
       status: 'done',
-      runs: [...done.runs.slice(0, -1), { ...run, status: 'succeeded' }],
+      runs: [
+        ...done.runs.slice(0, -1),
+        { ...run, status: 'succeeded', finished: expect.any(String) },
+      ],
       artifacts: [artifact],
     });
 

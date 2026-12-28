@@ -90,6 +90,7 @@ describe('POST /v1/tickets', function () {
             station: 'plan',
             status: 'requested',
             attempt: 1,
+            created: expect.any(String),
           },
         ],
         gates: [],

@@ -98,7 +98,13 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
 
       expect({ cost_usd: ticket.cost_usd, record: run }).toEqual({
         cost_usd: 0,
-        record: { id: run.id, station: 'plan', status: 'requested', attempt: 1 },
+        record: {
+          id: run.id,
+          station: 'plan',
+          status: 'requested',
+          attempt: 1,
+          created: expect.any(String),
+        },
       });
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: runOf(run) });
     });
@@ -132,7 +138,7 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       });
       expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 1.25,
-        runs: [{ ...run, status: 'succeeded', cost_usd: 1.25 }],
+        runs: [{ ...run, status: 'succeeded', cost_usd: 1.25, finished: expect.any(String) }],
       });
       expect(listed).toEqual(summaryOf(after));
     });
@@ -155,8 +161,8 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 1.25,
         runs: [
-          { ...run, status: 'failed', cost_usd: 0.5 },
-          { ...retry, status: 'succeeded', cost_usd: 0.75 },
+          { ...run, status: 'failed', cost_usd: 0.5, finished: expect.any(String) },
+          { ...retry, status: 'succeeded', cost_usd: 0.75, finished: expect.any(String) },
         ],
       });
       expect(listed).toEqual(summaryOf(after));
@@ -186,8 +192,8 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 0.5,
         runs: [
-          { ...run, status: 'failed', cost_usd: 0.5 },
-          { ...retry, status: 'succeeded' },
+          { ...run, status: 'failed', cost_usd: 0.5, finished: expect.any(String) },
+          { ...retry, status: 'succeeded', finished: expect.any(String) },
         ],
       });
     });
@@ -323,7 +329,14 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
           });
           expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
             cost_usd: cost ?? 0,
-            runs: [{ ...run, status: 'succeeded', ...(stored && { cost_usd: cost }) }],
+            runs: [
+              {
+                ...run,
+                status: 'succeeded',
+                ...(stored && { cost_usd: cost }),
+                finished: expect.any(String),
+              },
+            ],
           });
         },
       );

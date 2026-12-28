@@ -28,7 +28,7 @@ Then add at most two sentences: what needs the user, if anything.
 | Why it failed or is stuck                      | `get_ticket` for the run's ID, then `get_run`                      |
 | For a filtered list                            | `list_tickets`                                                     |
 | For new work                                   | `create_ticket`: draft it, show the draft, save it once they agree |
-| To start it                                    | `start_ticket`: it costs money, so only when they ask for it       |
+| To start it, or to try a stopped one again     | `start_ticket`: it costs money, so only when they ask for it       |
 
 After you change a ticket, call `show_ticket` and show where it is now.
 

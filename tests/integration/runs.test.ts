@@ -225,8 +225,20 @@ describe('When a ticket goes through its pipeline', function () {
 
     expect(atBuild).toMatchObject({ status: 'in_progress', station: 'build' });
     expect(atBuild.runs).toEqual([
-      { ...planRun, status: 'succeeded', cost_usd: REPORTED_COST },
-      { id: buildRun.id, station: 'build', status: 'requested', attempt: 1 },
+      {
+        ...planRun,
+        status: 'succeeded',
+        cost_usd: REPORTED_COST,
+        started: expect.any(String),
+        finished: expect.any(String),
+      },
+      {
+        id: buildRun.id,
+        station: 'build',
+        status: 'requested',
+        attempt: 1,
+        created: expect.any(String),
+      },
     ]);
     expect((await listener.waitFor(created.id, 2))[1]).toEqual(event(created, buildRun, 'build'));
 
@@ -259,6 +271,7 @@ describe('When a ticket goes through its pipeline', function () {
       station: 'review',
       status: 'requested',
       attempt: 1,
+      created: expect.any(String),
     });
     expect((await listener.waitFor(created.id, 3))[2]).toEqual(event(created, reviewRun, 'review'));
 
@@ -373,8 +386,14 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const after: Types.Ticket = await getTicket(ticket.id);
 
       expect(after.runs).toEqual([
-        { ...planRun, status: 'failed', cost_usd: REPORTED_COST },
-        { id: expect.any(String), station: 'plan', status: 'requested', attempt: 2 },
+        { ...planRun, status: 'failed', cost_usd: REPORTED_COST, finished: expect.any(String) },
+        {
+          id: expect.any(String),
+          station: 'plan',
+          status: 'requested',
+          attempt: 2,
+          created: expect.any(String),
+        },
       ]);
       expect(await DB.getRun(planRun.id)).toMatchObject({ reason: 'clone failed', output: failed });
       expect((await listener.waitFor(ticket.id, 2))[1]).toEqual(
@@ -1028,8 +1047,14 @@ describe('When runs time out', function () {
     const after: Types.Ticket = await waitForRuns(ticket.id, 2);
 
     expect(after.runs).toEqual([
-      { ...planRun, status: 'failed' },
-      { id: expect.any(String), station: 'plan', status: 'requested', attempt: 2 },
+      { ...planRun, status: 'failed', created: expect.any(String), finished: expect.any(String) },
+      {
+        id: expect.any(String),
+        station: 'plan',
+        status: 'requested',
+        attempt: 2,
+        created: expect.any(String),
+      },
     ]);
     expect(await DB.getRun(planRun.id)).toMatchObject({ reason: 'timeout', output: null });
     expect(await listener.waitFor(ticket.id, 2)).toEqual([
@@ -1062,7 +1087,16 @@ describe('When runs time out', function () {
     expect({ status: after.status, station: after.station, runs: after.runs }).toEqual({
       status: 'done',
       station: 'deploy',
-      runs: [{ ...reviewRun, status: 'failed' }, done.runs[0], done.runs[1]],
+      runs: [
+        {
+          ...reviewRun,
+          status: 'failed',
+          created: expect.any(String),
+          finished: expect.any(String),
+        },
+        done.runs[0],
+        done.runs[1],
+      ],
     });
     expect(await DB.getRun(reviewRun.id)).toMatchObject({ reason: 'timeout' });
   });

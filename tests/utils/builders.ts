@@ -240,6 +240,20 @@ export function buildPipelineTicket(
   return pipelineTicket;
 }
 
+// NOTE: a run as its ticket lists it
+export function buildRunSummary(overrides: Partial<Types.RunSummary> = {}): Types.RunSummary {
+  const run: Types.RunSummary = {
+    id: randomUUID(),
+    station: 'plan',
+    status: 'requested',
+    attempt: 1,
+    created: new Date().toISOString(),
+    ...overrides,
+  };
+
+  return run;
+}
+
 export function buildRun(overrides: Partial<Types.Run> = {}): Types.Run {
   const now: number = Date.now();
 

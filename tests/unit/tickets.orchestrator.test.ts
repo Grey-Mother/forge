@@ -202,8 +202,8 @@ describe('TicketsOrchestrator', function () {
     return wired;
   }
 
-  function toRecord({ id, station, status, attempt }: Run): RunSummary {
-    return { id, station, status, attempt };
+  function toRecord({ id, station, status, attempt, created }: Run): RunSummary {
+    return { id, station, status, attempt, created: new Date(created).toISOString() };
   }
 
   beforeEach(function () {
@@ -711,6 +711,44 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it.each([
+      { station: 'build', status: 'incomplete' },
+      { station: 'review', status: 'failed' },
+    ] as const)(
+      'should run $station again when it ended $status and the ticket waits with no gate',
+      async function ({ station, status }) {
+        const runs: Run[] = [buildRun({ station, status, attempt: 2 })];
+        const ticket: PipelineTicket = locks({ status: 'waiting', station, runs });
+
+        await update(ticket, { status: 'in_progress' });
+
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          ticket.key,
+          station,
+          3,
+          undefined,
+        );
+        expect(model.createGate).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should open a code review, and run nothing, when the review did not approve', async function () {
+      const runs: Run[] = [buildRun({ station: 'review', status: 'succeeded' })];
+      const ticket: PipelineTicket = locks({
+        status: 'waiting',
+        station: 'review',
+        risk: { level: 'R0' },
+        runs,
+      });
+
+      await update(ticket, { status: 'in_progress' });
+
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
     it('should save the edits, start the ticket with them, then save its rank again', async function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
       const risk: Risk = { level: 'R0', reason: 'Copy only' };
@@ -748,17 +786,23 @@ describe('TicketsOrchestrator', function () {
 
     it.each([
       { name: 'in progress', status: 'in_progress', station: 'plan' },
-      { name: 'waiting', status: 'waiting', station: 'plan' },
+      { name: 'waiting at a gate', status: 'waiting', station: 'plan' },
       { name: 'done', status: 'done', station: 'deploy' },
       { name: 'cancelled', status: 'cancelled', station: 'plan' },
     ] as const)(
       'should refuse to start a ticket $name, and save none of the edits',
       async function ({ status, station }) {
-        const ticket: PipelineTicket = locks({ status, station });
+        const { created }: Gate = buildGate();
+        const gate: OpenGate = { id: randomUUID(), kind: 'plan_approval', created };
+        const ticket: PipelineTicket = locks({
+          status,
+          station,
+          ...(status === 'waiting' && { gate }),
+        });
 
         await expect(update(ticket, { status: 'in_progress', rank: 2 })).rejects.toEqual(
           new ConflictError(
-            `Ticket '${ticket.id}' is ${status} at ${station}; only a backlog ticket can be started`,
+            `Ticket '${ticket.id}' is ${status} at ${station}; only a backlog or a stopped ticket can be started`,
           ),
         );
         expect(model.createRun).not.toHaveBeenCalled();
