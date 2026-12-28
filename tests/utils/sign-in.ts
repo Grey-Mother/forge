@@ -6,9 +6,9 @@ import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { TokenAccess, CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { buildArtifactInput, buildTicketInput, buildAiToken } from './builders';
-import { buildMcpServerInput } from './builders';
 import { Role, User } from '../../src/servers/users/users.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import { buildMcpServerInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { FakePerson, OidcFake } from './oidc';
 import { createServer, Server } from 'http';
@@ -238,6 +238,14 @@ export class SignInForge {
     if (this.isCreated(response.status)) this.mcpServers.push(response.data.id);
 
     return response;
+  }
+
+  async addMcpServer(overrides: Partial<CreateMcpServerInput> = {}): Promise<McpServer> {
+    const { status, data }: AxiosResponse<McpServer> = await this.createMcpServer(overrides);
+
+    expect(status).toBe(HttpStatusCodes.CREATED);
+
+    return data;
   }
 
   async updateMcpServer(id: string, change: object): Promise<AxiosResponse<McpServer>> {

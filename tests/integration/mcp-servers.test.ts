@@ -1,11 +1,11 @@
 import { CreateMcpServerInput, McpServer } from '../../src/servers/mcp-servers/mcp-servers.types';
-import { buildMcpToken, buildPipeline, ORGANIZATION } from '../utils/builders';
 import { TokenAccess, CreatedToken } from '../../src/servers/tokens/tokens.types';
+import { buildMcpToken, buildPipeline, ORGANIZATION } from '../utils/builders';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
-import { SignInForge, SignedIn, bearer } from '../utils/sign-in';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import Koa, { Middleware, Context, Next } from 'koa';
+import { SignInForge, SignedIn, bearer } from '../utils/sign-in';
 import { Role } from '../../src/servers/users/users.types';
+import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
 import { OidcFake } from '../utils/oidc';
 import { AxiosResponse } from 'axios';
@@ -44,6 +44,7 @@ describe('MCP servers', function () {
 
   const urlRefusal: string =
     'url must be an https address without a user, a password or a fragment';
+
   const tokenRefusal: string =
     'token must be 8 to 4096 visible ASCII characters, without spaces or line breaks';
 
@@ -80,7 +81,7 @@ describe('MCP servers', function () {
     return answer;
   }
 
-  // NOTE: what forge answers for a server of createServer
+  // NOTE: what forge answers for a server of addMcpServer
   function serverOf(fields: Partial<McpServer> = {}): McpServer {
     const server: McpServer = {
       id: expect.any(String),
@@ -107,14 +108,6 @@ describe('MCP servers', function () {
     const answer: Answer = answerOf(response);
 
     return answer;
-  }
-
-  async function createServer(overrides: Partial<CreateMcpServerInput> = {}): Promise<McpServer> {
-    const response: AxiosResponse<McpServer> = await forge.createMcpServer(overrides);
-
-    expect(response.status).toBe(HttpStatusCodes.CREATED);
-
-    return response.data;
   }
 
   // NOTE: the four routes, each with a request that a person who may do it would get through
@@ -185,15 +178,15 @@ describe('MCP servers', function () {
     });
 
     it('should list them by name', async function () {
-      const search: McpServer = await createServer({ name: 'search' });
-      const docs: McpServer = await createServer({ name: 'docs' });
+      const search: McpServer = await forge.addMcpServer({ name: 'search' });
+      const docs: McpServer = await forge.addMcpServer({ name: 'docs' });
       const listed: Answer = await list();
 
       expect(listed).toEqual(listOf([docs, search]));
     });
 
     it('should save every field sent, and the organizations in lower case and once each', async function () {
-      const server: McpServer = await createServer({
+      const server: McpServer = await forge.addMcpServer({
         auth_type: 'header',
         auth_header: 'X-Api-Key',
         enabled: false,
@@ -215,7 +208,7 @@ describe('MCP servers', function () {
     });
 
     it('should change only the fields sent', async function () {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
 
       await nextMs();
 
@@ -230,16 +223,19 @@ describe('MCP servers', function () {
     });
 
     it('should save the organizations of an edit in lower case', async function () {
-      const { id }: McpServer = await createServer();
-      const { data }: AxiosResponse<McpServer> = await forge.updateMcpServer(id, {
+      const { id }: McpServer = await forge.addMcpServer();
+      const changed: AxiosResponse = await forge.updateMcpServer(id, {
         organizations: ['ACME', 'acme'],
       });
 
-      expect(data.organizations).toEqual(['acme']);
+      expect(answerOf(changed)).toEqual({
+        status: HttpStatusCodes.OK,
+        body: serverOf({ organizations: ['acme'] }),
+      });
     });
 
     it('should remove one once', async function () {
-      const { id }: McpServer = await createServer();
+      const { id }: McpServer = await forge.addMcpServer();
       const removed: AxiosResponse = await forge.client.delete(`${url}/${id}`, { headers: admin });
       const again: AxiosResponse = await forge.client.delete(`${url}/${id}`, { headers: admin });
       const listed: Answer = await list();
@@ -266,7 +262,7 @@ describe('MCP servers', function () {
     });
 
     it('should list the same servers after a restart', async function () {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
       const app: Koa = await buildSignInApp(pool, pipeline);
 
       await forge.restart(app);
@@ -279,7 +275,7 @@ describe('MCP servers', function () {
     it('should work with AUTH_DISABLED, where every request is an admin', async function () {
       signIn.AUTH_DISABLED = true;
 
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
       const listed: Answer = await list({ 'x-request-id': randomUUID() });
 
       expect(listed).toEqual(listOf([server]));
@@ -290,7 +286,7 @@ describe('MCP servers', function () {
     let id: string;
 
     beforeEach(async function () {
-      ({ id } = await createServer());
+      ({ id } = await forge.addMcpServer());
     });
 
     it.each<{ role: Role }>([{ role: 'viewer' }, { role: 'member' }, { role: 'approver' }])(
@@ -355,54 +351,60 @@ describe('MCP servers', function () {
     });
 
     it('should keep the token of an edit without one, a rename too', async function () {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
       const before: string = await DB.getMcpSecret(server.id);
 
       await nextMs();
 
-      const { data: renamed }: AxiosResponse<McpServer> = await forge.updateMcpServer(server.id, {
+      const renamed: AxiosResponse = await forge.updateMcpServer(server.id, {
         name: 'renamed',
       });
 
       const after: string = await DB.getMcpSecret(server.id);
 
       expect(after).toBe(before);
-      expect(renamed).toEqual({ ...server, name: 'renamed', modified: expect.any(String) });
+      expect(answerOf(renamed)).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...server, name: 'renamed', modified: expect.any(String) },
+      });
     });
 
     it('should replace the token of an edit with one', async function () {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
       const before: string = await DB.getMcpSecret(server.id);
 
       await nextMs();
 
-      const { data: changed }: AxiosResponse<McpServer> = await forge.updateMcpServer(server.id, {
+      const changed: AxiosResponse<McpServer> = await forge.updateMcpServer(server.id, {
         token: buildMcpToken(),
       });
 
       const after: string = await DB.getMcpSecret(server.id);
 
       expect(after).not.toBe(before);
-      expect(changed.token_readable).toBe(true);
-      expect(Date.parse(changed.token_saved)).toBeGreaterThan(Date.parse(server.token_saved));
+      expect(answerOf(changed)).toEqual({ status: HttpStatusCodes.OK, body: serverOf() });
+      expect(Date.parse(changed.data.token_saved)).toBeGreaterThan(Date.parse(server.token_saved));
     });
 
     it('should say that it cannot read a token copied from another server', async function () {
-      const { id }: McpServer = await createServer();
-      const other: McpServer = await createServer({ name: 'other' });
+      const { id }: McpServer = await forge.addMcpServer();
+      const other: McpServer = await forge.addMcpServer({ name: 'other' });
       const secret: string = await DB.getMcpSecret(id);
 
       await DB.putMcpSecret(other.id, secret);
 
-      const { data }: AxiosResponse<McpServer> = await forge.updateMcpServer(other.id, {
+      const changed: AxiosResponse = await forge.updateMcpServer(other.id, {
         enabled: true,
       });
 
-      expect(data).toEqual({ ...other, token_readable: false, modified: expect.any(String) });
+      expect(answerOf(changed)).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...other, token_readable: false, modified: expect.any(String) },
+      });
     });
 
     it('should say that another key cannot read it, until the token is saved again', async function () {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
 
       signIn.AI_CREDENTIALS_KEY = otherKey;
 
@@ -416,7 +418,7 @@ describe('MCP servers', function () {
     });
 
     it('should answer 409 on every route without a key, and keep the servers', async function () {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
 
       signIn.AI_CREDENTIALS_KEY = undefined;
 
@@ -438,8 +440,8 @@ describe('MCP servers', function () {
     };
 
     it('should refuse to add or rename one to it', async function () {
-      const server: McpServer = await createServer();
-      const other: McpServer = await createServer({ name: 'other' });
+      const server: McpServer = await forge.addMcpServer();
+      const other: McpServer = await forge.addMcpServer({ name: 'other' });
       const added: AxiosResponse = await forge.createMcpServer();
       const renamed: AxiosResponse = await forge.updateMcpServer(other.id, { name: server.name });
       const listed: Answer = await list();
@@ -462,7 +464,10 @@ describe('MCP servers', function () {
 
   describe('When its header changes', function () {
     it('should clear the header of one that changes to bearer', async function () {
-      const server: McpServer = await createServer({ auth_type: 'header', auth_header: 'X-Key' });
+      const server: McpServer = await forge.addMcpServer({
+        auth_type: 'header',
+        auth_header: 'X-Key',
+      });
       const changed: AxiosResponse = await forge.updateMcpServer(server.id, {
         auth_type: 'bearer',
       });
@@ -474,7 +479,10 @@ describe('MCP servers', function () {
     });
 
     it('should change the header alone of one that has one', async function () {
-      const { id }: McpServer = await createServer({ auth_type: 'header', auth_header: 'X-Key' });
+      const { id }: McpServer = await forge.addMcpServer({
+        auth_type: 'header',
+        auth_header: 'X-Key',
+      });
       const changed: AxiosResponse = await forge.updateMcpServer(id, { auth_header: 'X-Other' });
 
       expect(answerOf(changed)).toEqual({
@@ -483,21 +491,76 @@ describe('MCP servers', function () {
       });
     });
 
+    it('should change bearer to header with an auth_header', async function () {
+      const { id }: McpServer = await forge.addMcpServer();
+      const auth: Partial<McpServer> = { auth_type: 'header', auth_header: 'X-Key' };
+      const changed: AxiosResponse = await forge.updateMcpServer(id, auth);
+
+      expect(answerOf(changed)).toEqual({ status: HttpStatusCodes.OK, body: serverOf(auth) });
+    });
+
+    it.each<{
+      name: string;
+      saved: Partial<CreateMcpServerInput>;
+      change: object;
+      description: string;
+    }>([
+      {
+        name: 'a header for a saved bearer',
+        saved: {},
+        change: { auth_header: 'X-Key' },
+        description: 'auth_header is only for a server whose auth_type is header',
+      },
+      {
+        name: 'bearer with a header',
+        saved: { auth_type: 'header', auth_header: 'X-Key' },
+        change: { auth_type: 'bearer', auth_header: 'X-Key' },
+        description: 'auth_header is only for a server whose auth_type is header',
+      },
+      {
+        name: 'a refused header',
+        saved: { auth_type: 'header', auth_header: 'X-Key' },
+        change: { auth_header: 'Host' },
+        description: 'auth_header cannot be Host: it belongs to the connection or the MCP protocol',
+      },
+    ])('should refuse $name in an edit', async function ({ saved, change, description }) {
+      const server: McpServer = await forge.addMcpServer(saved);
+      const changed: AxiosResponse = await forge.updateMcpServer(server.id, change);
+      const listed: Answer = await list();
+
+      expect(answerOf(changed)).toEqual(refusalOf(description));
+      expect(listed).toEqual(listOf([server]));
+    });
+
     it('should never leave bearer with a header after two edits at the same time', async function () {
-      const { id }: McpServer = await createServer({ auth_type: 'header', auth_header: 'X-Key' });
-      const [toBearer]: AxiosResponse[] = await Promise.all([
+      const { id }: McpServer = await forge.addMcpServer({
+        auth_type: 'header',
+        auth_header: 'X-Key',
+      });
+      const [toBearer, toOther]: AxiosResponse[] = await Promise.all([
         forge.updateMcpServer(id, { auth_type: 'bearer' }),
         forge.updateMcpServer(id, { auth_header: 'X-Other' }),
       ]);
 
       const listed: Answer = await list();
+      const possible: Answer[] = [
+        {
+          status: HttpStatusCodes.OK,
+          body: serverOf({ auth_type: 'header', auth_header: 'X-Other' }),
+        },
+        refusalOf('auth_header is only for a server whose auth_type is header'),
+      ];
 
       expect(answerOf(toBearer)).toEqual({ status: HttpStatusCodes.OK, body: serverOf() });
+      expect(possible).toContainEqual(answerOf(toOther));
       expect(listed).toEqual(listOf([serverOf({ id })]));
     });
 
     it('should never leave header without a header after two edits at the same time', async function () {
-      const { id }: McpServer = await createServer({ auth_type: 'header', auth_header: 'X-Key' });
+      const { id }: McpServer = await forge.addMcpServer({
+        auth_type: 'header',
+        auth_header: 'X-Key',
+      });
       const [toBearer, toHeader]: AxiosResponse[] = await Promise.all([
         forge.updateMcpServer(id, { auth_type: 'bearer' }),
         forge.updateMcpServer(id, { auth_type: 'header' }),
@@ -537,7 +600,7 @@ describe('MCP servers', function () {
         description: '["body/url should NOT be longer than 2048 characters"]',
       },
     ])('should refuse a url with $name', async function ({ sent, description }) {
-      const server: McpServer = await createServer({ name: 'other' });
+      const server: McpServer = await forge.addMcpServer({ name: 'other' });
       const added: AxiosResponse = await forge.createMcpServer({ url: sent });
       const changed: AxiosResponse = await forge.updateMcpServer(server.id, { url: sent });
       const listed: Answer = await list();
@@ -549,9 +612,12 @@ describe('MCP servers', function () {
 
     it('should take a url of 2048 characters, with a query and a scheme in capitals', async function () {
       const sent: string = 'HTTPS://mcp.acme.example/mcp?team=a'.padEnd(2_048, 'a');
-      const server: McpServer = await createServer({ url: sent });
+      const added: AxiosResponse = await forge.createMcpServer({ url: sent });
 
-      expect(server.url).toBe(sent);
+      expect(answerOf(added)).toEqual({
+        status: HttpStatusCodes.CREATED,
+        body: serverOf({ url: sent }),
+      });
     });
 
     it.each([
@@ -618,7 +684,7 @@ describe('MCP servers', function () {
       { name: 'a letter that is not ASCII', token: `${part}${part}é`, description: tokenRefusal },
     ])('should refuse a token of $name, and never repeat it', async function (row) {
       const { token, description }: typeof row = row;
-      const server: McpServer = await createServer({ name: 'other' });
+      const server: McpServer = await forge.addMcpServer({ name: 'other' });
       const added: AxiosResponse = await forge.createMcpServer({ token });
       const changed: AxiosResponse = await forge.updateMcpServer(server.id, { token });
       const listed: Answer = await list();
@@ -639,6 +705,39 @@ describe('MCP servers', function () {
 
       expect(answerOf(response)).toEqual(refusalOf('The body is not valid JSON'));
     });
+
+    it.each([{ method: 'post' }, { method: 'patch' }])(
+      'should not repeat a token sent as a form with $method',
+      async function ({ method }) {
+        const { id }: McpServer = await forge.addMcpServer({ name: 'other' });
+        const path: string = method === 'patch' ? `${url}/${id}` : url;
+        const response: AxiosResponse = await forge.client.request({
+          method,
+          url: path,
+          data: JSON.stringify({ token: `${part}${part}` }),
+          headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' },
+        });
+
+        expect(answerOf(response)).toEqual({
+          status: HttpStatusCodes.UNSUPPORTED_MEDIA_TYPE,
+          body: { description: 'The body must be application/json' },
+        });
+      },
+    );
+
+    it.each([{ method: 'patch' }, { method: 'delete' }])(
+      'should refuse an id that is no UUID to $method',
+      async function ({ method }) {
+        const response: AxiosResponse = await forge.client.request({
+          method,
+          url: `${url}/acme-docs`,
+          data: { enabled: false },
+          headers: admin,
+        });
+
+        expect(answerOf(response)).toEqual(refusalOf('["path/id should match format \\"uuid\\""]'));
+      },
+    );
 
     it.each([
       { name: '8 characters', token: `${part}12` },
@@ -694,7 +793,7 @@ describe('MCP servers', function () {
         description: '["body should NOT have additional properties \'token_set\'"]',
       },
     ])('should refuse $name in an edit', async function ({ change, description }) {
-      const server: McpServer = await createServer();
+      const server: McpServer = await forge.addMcpServer();
       const changed: AxiosResponse = await forge.updateMcpServer(server.id, change);
       const listed: Answer = await list();
 

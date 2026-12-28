@@ -33,7 +33,7 @@ export type UpdateMcpServerInput = z.infer<typeof updateMcpServerSchema>;
 // NOTE: the only shape a person gets: strict, so neither the token nor the stored secret can slip in
 export const mcpServerSchema = z
   .object({
-    id: z.uuid(),
+    id: z.string(),
     name: z.string(),
     url: z.string(),
     auth_type: z.enum(AUTH_TYPES),
@@ -45,9 +45,9 @@ export const mcpServerSchema = z
     token_set: z.boolean(),
     // NOTE: false when another AI_CREDENTIALS_KEY encrypted the token
     token_readable: z.boolean(),
-    token_saved: z.iso.datetime(),
-    created: z.iso.datetime(),
-    modified: z.iso.datetime(),
+    token_saved: z.string(),
+    created: z.string(),
+    modified: z.string(),
   })
   .strict();
 

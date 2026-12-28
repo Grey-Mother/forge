@@ -86,8 +86,11 @@ export class McpServersService {
     for (const row of rows) {
       const token: string | undefined = this.openToken(context, row);
 
-      if (token) servers.push(this.toRunMcpServer(row, token));
-      else unavailable.push({ name: row.name, reason: McpServers.UNREADABLE });
+      if (token) {
+        const server: Types.RunMcpServer = this.toRunMcpServer(row, token);
+
+        servers.push(server);
+      } else unavailable.push({ name: row.name, reason: McpServers.UNREADABLE });
     }
 
     const given: string[] = servers.map(({ name }) => name);
@@ -262,8 +265,9 @@ export class McpServersService {
   // NOTE: what swagger.yaml's pattern cannot tell; the answer leaves the URL out, as it may hold a password
   private assertUrl(url: string): void {
     const parsed: URL | null = URL.parse(url);
-    const isAllowed: boolean =
-      parsed !== null && isHttps(parsed.protocol) && !parsed.username && !parsed.password;
+    const isAllowed: boolean = Boolean(
+      parsed && isHttps(parsed.protocol) && !parsed.username && !parsed.password,
+    );
 
     if (!isAllowed)
       throw new BadRequestError(
@@ -310,9 +314,10 @@ export class McpServersService {
   }
 
   private toLogins(organizations: string[]): string[] {
-    const logins: Set<string> = new Set(organizations.map(toLogin));
+    const lowered: string[] = organizations.map(toLogin);
+    const logins: string[] = [...new Set(lowered)];
 
-    return [...logins];
+    return logins;
   }
 
   private assertKey(): void {

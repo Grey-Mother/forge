@@ -1,6 +1,7 @@
 import { McpServersController } from './mcp-servers.controller';
 import { McpServersService } from './mcp-servers.service';
 import { validate } from '../../middlewares/swagger';
+import { json } from '../../middlewares/json-body';
 import { allow } from '../../middlewares/allow';
 import { Middleware, Context } from 'koa';
 import Router from '@koa/router';
@@ -13,11 +14,12 @@ export function mcpServersRouter(mcpServersService: McpServersService): Middlewa
     controller.listMcpServers(ctx),
   );
 
-  router.post('/', allow('mcp-servers:manage'), validate, (ctx: Context): Promise<void> =>
+  // NOTE: JSON only: a form's text becomes a field name, which the refusal of an unknown field repeats, token and all
+  router.post('/', allow('mcp-servers:manage'), json, validate, (ctx: Context): Promise<void> =>
     controller.createMcpServer(ctx),
   );
 
-  router.patch('/:id', allow('mcp-servers:manage'), validate, (ctx: Context): Promise<void> =>
+  router.patch('/:id', allow('mcp-servers:manage'), json, validate, (ctx: Context): Promise<void> =>
     controller.updateMcpServer(ctx),
   );
 

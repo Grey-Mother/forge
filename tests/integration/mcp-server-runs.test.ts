@@ -1,8 +1,9 @@
-import { CreateMcpServerInput, McpServer } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { buildSignInServices, signInSettings, SignInServices } from '../utils/sign-in-app';
-import { RunMcpServers } from '../../src/servers/mcp-servers/mcp-servers.types';
-import { buildMcpToken, buildPipeline, ORGANIZATION } from '../utils/builders';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunMcpServers } from '../../src/servers/mcp-servers/mcp-servers.types';
+import { requestRun, RunSource, latestOf, textsOf } from '../utils/sign-in-app';
+import { buildMcpToken, buildPipeline, ORGANIZATION } from '../utils/builders';
+import { McpServer } from '../../src/servers/mcp-servers/mcp-servers.types';
 import type * as Constants from '../../src/helpers/constants';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import Koa, { Middleware, Context, Next } from 'koa';
@@ -60,7 +61,7 @@ describe('The MCP servers of a run', function () {
     body: { description: 'This code does not open this run' },
   };
 
-  let producer: SignInServices['producer'];
+  let source: RunSource;
   let person: SignedIn;
 
   interface Answer {
@@ -85,47 +86,6 @@ describe('The MCP servers of a run', function () {
     };
 
     return server;
-  }
-
-  async function createServer(overrides: Partial<CreateMcpServerInput>): Promise<McpServer> {
-    const { status, data }: AxiosResponse<McpServer> = await forge.createMcpServer(overrides);
-
-    expect(status).toBe(HttpStatusCodes.CREATED);
-
-    return data;
-  }
-
-  // NOTE: the texts of the station.requested messages forge sent for a ticket, in order
-  function textsOf(ticketId: string): string[] {
-    const texts: string[] = producer.send.mock.calls
-      .flatMap(([{ messages }]) => messages)
-      .map(({ value }) => String(value))
-      .filter((text) => text.includes(ticketId));
-
-    return texts;
-  }
-
-  function latestOf({ id }: Ticket): StationRequested {
-    const texts: string[] = textsOf(id);
-    const latest: StationRequested = JSON.parse(texts[texts.length - 1]);
-
-    return latest;
-  }
-
-  // NOTE: a ticket whose plan run is requested, or its build run on risk R0, as its message has it
-  async function requestRun(
-    organization: string = ORGANIZATION,
-    level: 'R0' | 'R1' = 'R1',
-  ): Promise<StationRequested> {
-    const ticket: Ticket = await forge.createTicketOf(person, {
-      organization,
-      repositories: [`${organization}/forge`],
-      risk: { level },
-    });
-
-    const message: StationRequested = latestOf(ticket);
-
-    return message;
   }
 
   // NOTE: as the agent pod does, with the code of its message
@@ -162,11 +122,10 @@ describe('The MCP servers of a run', function () {
 
     const app: Koa = services.app;
 
-    producer = services.producer;
-
     await forge.start(app);
 
     person = await forge.signInWith('approver');
+    source = { forge, person, producer: services.producer };
   });
 
   beforeEach(function () {
@@ -186,7 +145,7 @@ describe('The MCP servers of a run', function () {
 
   describe('When a run is requested', function () {
     it('should send a code of its own, also while there is no server and no AI plan', async function () {
-      const message: StationRequested = await requestRun();
+      const message: StationRequested = await requestRun(source);
 
       expect(message).toEqual({
         run_id: expect.any(String),
@@ -204,7 +163,7 @@ describe('The MCP servers of a run', function () {
     it('should send no code without a key, and request the run as always', async function () {
       signIn.AI_CREDENTIALS_KEY = undefined;
 
-      const message: StationRequested = await requestRun();
+      const message: StationRequested = await requestRun(source);
 
       expect(message).toEqual({
         run_id: expect.any(String),
@@ -226,19 +185,24 @@ describe('The MCP servers of a run', function () {
       const shared: string = buildMcpToken();
       const unused: string = buildMcpToken();
 
-      await createServer({ name: 'a-mine', token: mine, organizations: ['Grey-Mother'] });
-      await createServer({ name: 'b-theirs', token: theirs, organizations: [acme] });
-      await createServer({
+      await forge.addMcpServer({ name: 'a-mine', token: mine, organizations: ['Grey-Mother'] });
+      await forge.addMcpServer({ name: 'b-theirs', token: theirs, organizations: [acme] });
+      await forge.addMcpServer({
         name: 'c-shared',
         token: shared,
         all_organizations: true,
-        organizations: [],
+        organizations: [acme],
       });
 
-      await createServer({ name: 'd-off', token: unused, all_organizations: true, enabled: false });
+      await forge.addMcpServer({
+        name: 'd-off',
+        token: unused,
+        all_organizations: true,
+        enabled: false,
+      });
 
-      const myRun: StationRequested = await requestRun();
-      const theirRun: StationRequested = await requestRun(acme);
+      const myRun: StationRequested = await requestRun(source);
+      const theirRun: StationRequested = await requestRun(source, acme);
       const myAnswer: Answer = await askServers(myRun);
       const theirAnswer: Answer = await askServers(theirRun);
       const myText: string = JSON.stringify(myAnswer);
@@ -261,10 +225,10 @@ describe('The MCP servers of a run', function () {
     it('should give a server only to the runs of its stations', async function () {
       const token: string = buildMcpToken();
 
-      await createServer({ name: 'builds', token, stations: ['build'] });
+      await forge.addMcpServer({ name: 'builds', token, stations: ['build'] });
 
-      const planRun: StationRequested = await requestRun();
-      const buildRun: StationRequested = await requestRun(ORGANIZATION, 'R0');
+      const planRun: StationRequested = await requestRun(source);
+      const buildRun: StationRequested = await requestRun(source, ORGANIZATION, 'R0');
       const planAnswer: Answer = await askServers(planRun);
       const buildAnswer: Answer = await askServers(buildRun);
 
@@ -277,7 +241,7 @@ describe('The MCP servers of a run', function () {
       const first: string = buildMcpToken();
       const second: string = buildMcpToken();
 
-      await createServer({
+      await forge.addMcpServer({
         name: 'a-header',
         token: first,
         auth_type: 'header',
@@ -285,9 +249,9 @@ describe('The MCP servers of a run', function () {
       });
 
       // NOTE: typed with the scheme by mistake, which the pod must not send twice
-      await createServer({ name: 'b-bearer', token: `Bearer ${second}` });
+      await forge.addMcpServer({ name: 'b-bearer', token: `Bearer ${second}` });
 
-      const run: StationRequested = await requestRun();
+      const run: StationRequested = await requestRun(source);
       const answer: Answer = await askServers(run);
 
       expect(answer).toEqual(
@@ -305,9 +269,9 @@ describe('The MCP servers of a run', function () {
     });
 
     it('should answer two empty lists when no server matches', async function () {
-      await createServer({ organizations: [] });
+      await forge.addMcpServer({ organizations: [] });
 
-      const run: StationRequested = await requestRun();
+      const run: StationRequested = await requestRun(source);
       const answer: Answer = await askServers(run);
 
       expect(answer).toEqual(nothing);
@@ -315,19 +279,19 @@ describe('The MCP servers of a run', function () {
 
     it('should name the servers whose token it cannot read, and give the others', async function () {
       const token: string = buildMcpToken();
-      const good: McpServer = await createServer({ name: 'a-good', token });
-      const copied: McpServer = await createServer({ name: 'b-copied' });
+      const good: McpServer = await forge.addMcpServer({ name: 'a-good', token });
+      const copied: McpServer = await forge.addMcpServer({ name: 'b-copied' });
       const secret: string = await DB.getMcpSecret(good.id);
 
       await DB.putMcpSecret(copied.id, secret);
 
       signIn.AI_CREDENTIALS_KEY = otherKey;
 
-      await createServer({ name: 'c-other-key' });
+      await forge.addMcpServer({ name: 'c-other-key' });
 
       signIn.AI_CREDENTIALS_KEY = key;
 
-      const run: StationRequested = await requestRun();
+      const run: StationRequested = await requestRun(source);
       const answer: Answer = await askServers(run);
 
       expect(answer).toEqual({
@@ -345,9 +309,9 @@ describe('The MCP servers of a run', function () {
     it('should answer again until the run starts', async function () {
       const token: string = buildMcpToken();
 
-      await createServer({ name: 'docs', token });
+      await forge.addMcpServer({ name: 'docs', token });
 
-      const run: StationRequested = await requestRun();
+      const run: StationRequested = await requestRun(source);
       const first: Answer = await askServers(run);
       const second: Answer = await askServers(run);
 
@@ -365,8 +329,8 @@ describe('The MCP servers of a run', function () {
 
     it('should give a change to the next run, whose code is another', async function () {
       const token: string = buildMcpToken();
-      const { id }: McpServer = await createServer({ name: 'docs', token });
-      const first: StationRequested = await requestRun();
+      const { id }: McpServer = await forge.addMcpServer({ name: 'docs', token });
+      const first: StationRequested = await requestRun(source);
       const before: Answer = await askServers(first);
       const changed: string = buildMcpToken();
 
@@ -378,7 +342,7 @@ describe('The MCP servers of a run', function () {
         { headers: person.headers },
       );
 
-      const retry: StationRequested = latestOf(ticket);
+      const retry: StationRequested = latestOf(source, ticket);
       const after: Answer = await askServers(retry);
       const withOldCode: Answer = await askServers({ ...retry, mcp_code: first.mcp_code });
 
@@ -393,13 +357,13 @@ describe('The MCP servers of a run', function () {
     let run: StationRequested;
 
     beforeEach(async function () {
-      await createServer({ name: 'docs' });
+      await forge.addMcpServer({ name: 'docs' });
 
-      run = await requestRun();
+      run = await requestRun(source);
     });
 
     it("should refuse a made-up code and another run's", async function () {
-      const other: StationRequested = await requestRun();
+      const other: StationRequested = await requestRun(source);
       const madeUp: Answer = await askServers({ ...run, mcp_code: 'f'.repeat(64) });
       const others: Answer = await askServers({ ...run, mcp_code: other.mcp_code });
 
@@ -409,7 +373,7 @@ describe('The MCP servers of a run', function () {
     it("should refuse the run's code for the AI plan", async function () {
       const planPerson: SignedIn = await forge.signInWithPlan();
       const ticket: Ticket = await forge.createTicketOf(planPerson);
-      const message: StationRequested = latestOf(ticket);
+      const message: StationRequested = latestOf(source, ticket);
       const answer: Answer = await askServers({ ...message, mcp_code: message.run_code });
 
       expect(message.run_code).toEqual(expect.stringMatching(codePattern));
@@ -451,7 +415,7 @@ describe('The MCP servers of a run', function () {
     });
 
     it('should not find the run through another ticket, or an unknown one', async function () {
-      const other: StationRequested = await requestRun();
+      const other: StationRequested = await requestRun(source);
       const id: string = randomUUID();
       const throughOther: Answer = await askServers({ ...run, ticket_id: other.ticket_id });
       const throughUnknown: Answer = await askServers({ ...run, ticket_id: id });
@@ -501,8 +465,17 @@ describe('The MCP servers of a run', function () {
 
   it('should keep every token out of instructions, messages and logs, and every code out of logs', async function () {
     const token: string = buildMcpToken();
-    const { id, name }: McpServer = await createServer({ name: 'kept-secret', token });
-    const run: StationRequested = await requestRun();
+    const address: string = `https://${randomUUID()}.example.com`;
+    const header: string = `X-${randomUUID()}`;
+    const { id, name }: McpServer = await forge.addMcpServer({
+      name: 'kept-secret',
+      url: address,
+      auth_type: 'header',
+      auth_header: header,
+      token,
+    });
+
+    const run: StationRequested = await requestRun(source);
     const { ticket_id, run_id, mcp_code }: StationRequested = run;
     const { data: instructions }: AxiosResponse = await forge.client.get(
       `v1/tickets/${ticket_id}/runs/${run_id}/instructions`,
@@ -529,7 +502,7 @@ describe('The MCP servers of a run', function () {
     await forge.client.get('v1/mcp-servers', { headers: admin.headers });
 
     const log: string = logged.join('');
-    const sent: string = textsOf(ticket_id).join('');
+    const sent: string = textsOf(source, ticket_id).join('');
 
     expect(JSON.stringify(instructions)).not.toContain(token);
     expect(sent).toContain(mcp_code);
@@ -538,5 +511,7 @@ describe('The MCP servers of a run', function () {
     expect(log).toContain(name);
     expect(log).not.toContain(token);
     expect(log).not.toContain(mcp_code);
+    expect(log).not.toContain(address);
+    expect(log).not.toContain(header);
   });
 });

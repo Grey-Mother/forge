@@ -1,6 +1,4 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
-import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
-import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -13,6 +11,8 @@ import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPullRequest, buildPipeline, buildGate } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { buildModelsService } from '../utils/models';
 import { checkRun, review } from '../utils/github';
 import { Mock, vi } from 'vitest';

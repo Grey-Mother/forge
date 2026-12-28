@@ -1,3 +1,4 @@
+import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { QueryResult, QueryResultRow, Client } from 'pg';
 import { Common } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
@@ -56,6 +57,23 @@ export class ScratchDatabase {
       `INSERT INTO users (id, email, role, status, created, modified)
       VALUES ($1, $2, 'viewer', 'invited', 0, 0)`,
       [id, email],
+    );
+  }
+
+  // NOTE: the columns a check of mcp_servers reads; the others never matter to one
+  async insertMcpServer({
+    auth_type,
+    auth_header,
+    organizations,
+    stations,
+  }: McpServerChange): Promise<void> {
+    const id: string = randomUUID();
+
+    await this.query(
+      `INSERT INTO mcp_servers (id, name, url, auth_type, auth_header, secret, enabled,
+        all_organizations, organizations, stations, token_saved, created, modified)
+      VALUES ($1, $2, 'https://mcp.acme.example', $3, $4, 'sealed', true, false, $5, $6, 0, 0, 0)`,
+      [id, id, auth_type, auth_header, organizations, stations],
     );
   }
 
