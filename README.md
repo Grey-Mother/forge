@@ -453,7 +453,9 @@ plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) 
   nothing; the last two are logged at `warn`. The exception is a build run a cancel ended that
   reports `succeeded` late: its output is stored once, and forge closes the App's open pull requests
   it names in the ticket's repositories (see Cancel). A run of a done ticket (merged while it was still
-  going) is recorded and answers `200`; the ticket stays done. A run of another ticket is `404`.
+  going) is recorded and answers `200`; the ticket stays done. When forge has a Slack channel, the merge ends
+  that run as failed, and its later report does not change that. A run of `deploy` is forge's own post, so a
+  report on it is `409`. A run of another ticket is `404`.
   The shapes of `result.reviews` (each `repository`, a positive `number` and a `verdict` of `approve`,
   `request_changes` or `comment`), `result.pull_requests` (each `repository`, a positive `number` and an
   `https://` `url`), `result.risk` (`level` and `reason`) and `result.repositories` (one or more
@@ -700,7 +702,8 @@ rolling out and monitoring come later; forge does not deploy anything yet.
 - **The run.** Each post is a run of `deploy` that forge itself makes: no agent, no pod, no cost, and no
   budget holds it. Its `result` has `channel`, `channel_id`, `ts` and `permalink`; `channel_id` and `ts` are
   what Slack needs to update the message later.
-- **A post that fails** is tried once more, then the ticket is done without it: its code is merged already.
+- **A post that fails** is tried again until the pipeline's `max_attempts` (2 as shipped), then the ticket is
+  done without it: its code is merged already.
   Slack's answer is the run's `error`, such as `Slack refused it: not_in_channel`. Forge does not post that
   ticket again.
 - **Posted twice, rarely.** A pod that stops between Slack's answer and saving it leaves the run open. The
@@ -820,7 +823,7 @@ and each build waits `CHECKS_TIMEOUT` for a person: add them before upgrading.
 forge reads their checks (see [Waiting for checks](#waiting-for-checks)), then squash-merges each of
 its pull requests that is not merged yet, after the commit. The PR title is the commit title. One
 already merged is only recorded. When
-every one is merged, the ticket is done at `deploy`. When one fails (branch protection, a required
+every one is merged, the ticket is done at `deploy`, after its post to [Slack](#slack) when forge has a channel. When one fails (branch protection, a required
 check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
 `code_review` gate, `R0` too: approve it to retry the unmerged ones, reject it to cancel the ticket,
 or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once one of its pull
@@ -850,7 +853,8 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 
 **Merged by hand.** Every `RUN_SWEEP_INTERVAL` ms forge asks GitHub about each unmerged pull request
 of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and
-no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`,
+no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`, after
+its post to [Slack](#slack) when forge has a channel,
 and an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever
 merged.
 
@@ -909,7 +913,8 @@ after that gate opened.
 - `X-Request-Id` is not needed: `X-GitHub-Delivery` is the request id. Each delivery is applied once,
   in the same transaction as the move: a redelivery answers `200` and changes nothing.
 - Only a `pull_request` event `closed` with `merged` true counts. Once every pull request of the
-  ticket's latest build run is merged, the ticket is done at `deploy`, and an open `code_review` or
+  ticket's latest build run is merged, the ticket is done at `deploy`, after its post to [Slack](#slack) when
+  forge has a channel, and an open `code_review` or
   `budget` gate closes as approved, decided by `github:<login>` of whoever merged. Every other event, a pull request
   no run opened, and one of a done or cancelled ticket answer `200` and change nothing. One a fix run
   replaced is only recorded as merged.
@@ -1604,6 +1609,7 @@ src/
     kafka/               # Kafka producer
     oidc/                # OpenID Connect client for sign-in
     oauth/               # Forge as the sign-in server of AI clients (oidc-provider)
+    slack/               # Slack client and the message of a merged ticket
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), challenge (tells an AI client where to sign in), allow (role checks), ticket-by-id, paginate
   servers/
     health/              # /health

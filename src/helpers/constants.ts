@@ -599,7 +599,7 @@ export const Slack = {
   AUTH_SCHEME: 'Bearer',
   POST_PATH: '/chat.postMessage',
   PERMALINK_PATH: '/chat.getPermalink',
-  // NOTE: a person who approves waits for the post, so it gets less than HTTP_TIMEOUT
+  // NOTE: a shutdown waits for the post, so it gets less than HTTP_TIMEOUT
   TIMEOUT_MS: 10_000,
   CHANNEL_ID: /^[CG][A-Z0-9]{8,}$/,
   CHANNEL_PREFIX: '#',

@@ -39,8 +39,8 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import { buildGitHubApps, ORGANIZATION } from '../utils/builders';
-import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
@@ -1388,6 +1388,18 @@ describe('TicketsOrchestrator', function () {
       await expect(
         orchestrator.reportRun(requestFor(ticketId), { status: 'running' }),
       ).rejects.toEqual(new NotFoundError(`Ticket '${ticketId}' does not exist`));
+    });
+
+    it("should refuse a report on forge's own post to Slack", async function () {
+      const run: Run = buildRun({ station: 'deploy', status: 'running' });
+      const ticket: PipelineTicket = buildPipelineTicket({ station: 'deploy', runs: [run] });
+
+      reads(ticket);
+
+      await expect(
+        orchestrator.reportRun(requestFor(ticket.id, run.id), { status: 'failed' }),
+      ).rejects.toEqual(new ConflictError(`Run '${run.id}' is forge's own; it takes no report`));
+      expect(model.updateRun).not.toHaveBeenCalled();
     });
 
     it('should answer not found for a run the ticket does not have', async function () {

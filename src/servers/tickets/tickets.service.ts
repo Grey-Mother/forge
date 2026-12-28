@@ -3878,6 +3878,10 @@ export class TicketsService {
 
       if (!run) throw new NotFoundError(`Run '${runId}' does not exist`);
 
+      // NOTE: forge's own post to Slack: a report from outside would end it early, or post it twice
+      if (this.isDeploy(run.station))
+        throw new ConflictError(`Run '${runId}' is forge's own; it takes no report`);
+
       const result: Types.Recorded = await this.record(
         model,
         context,

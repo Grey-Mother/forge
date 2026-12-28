@@ -1,9 +1,9 @@
+import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
 import { toMergedMessage } from '../../src/integrations/slack/slack.message';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { SlackMessage } from '../../src/integrations/slack/slack.types';
-import { buildTicket } from '../utils/builders';
-import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
 import { logger } from '../../src/helpers/logger';
+import { buildTicket } from '../utils/builders';
 import { json } from 'stream/consumers';
 import { AddressInfo } from 'net';
 import { vi } from 'vitest';
@@ -104,7 +104,7 @@ describe('When wording a merged ticket for Slack', function () {
       buildTicket({
         id: 'an-id',
         key: 'GM-123',
-        title: '<!channel> a & b',
+        title: '<!channel> a\nRisk: R0 & b',
         risk: { level: 'R1' },
         pull_requests: [
           {
@@ -119,7 +119,7 @@ describe('When wording a merged ticket for Slack', function () {
 
     expect(text).toBe(
       [
-        '*<https://forge.example.com/tickets/an-id|GM-123>* merged: &lt;!channel&gt; a &amp; b',
+        '*<https://forge.example.com/tickets/an-id|GM-123>* merged: &lt;!channel&gt; a Risk: R0 &amp; b',
         'Risk: R1',
         'Pull requests: <https://github.com/grey-mother/forge/pull/7|grey-mother/forge#7>',
       ].join('\n'),
