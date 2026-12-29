@@ -112,9 +112,9 @@ export class GitHubClient {
 
     if (!pull) throw new Error(GitHub.NO_DATA);
 
-    const { state, headRefOid: sha }: GitHubReviewedPull = pull;
+    const { state, headRefOid: sha, baseRefName: base, mergeable }: GitHubReviewedPull = pull;
     const decided: PullRequestReview[] = toReviews(pull, this.clockAhead);
-    const reviews: PullRequestReviews = { sha, state, reviews: decided };
+    const reviews: PullRequestReviews = { sha, state, base, mergeable, reviews: decided };
 
     return reviews;
   }

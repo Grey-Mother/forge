@@ -134,7 +134,7 @@ describe('The migration of the plan comments', function () {
 
     await scratch.create();
     await scratch.migrate('0000_init');
-    await scratch.migrate('0008_plan_comments');
+    await scratch.migrate('0009_plan_comments');
   });
 
   beforeEach(function () {

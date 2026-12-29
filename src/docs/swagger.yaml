@@ -2646,6 +2646,7 @@ components:
               build:
                 task: "Implement ticket {key}. Follow its plan, when it has one.\n\n# {title}\n{description}\n\n## Plan\n{plan}\n\n## Repositories\n{repositories}"
                 changes: "## Changes requested at code review\n{comments}\n\nPush your fixes to the ticket's existing pull requests. Open no new pull request."
+                conflicts: "## Merge conflicts\n{conflicts}\n\nFor each pull request above, fetch its base branch and merge it into the pull request's branch."
                 failed_checks: "## Failed checks\n{failed_checks}\n\nRead each log with `gh run view --log-failed`. Fix the cause and push to the existing pull requests."
               review:
                 task: "Review the pull requests of ticket {key} against it.\n\n# {title}\n{description}"
@@ -3450,9 +3451,16 @@ components:
         merge_error:
           type: string
           description: >-
-            Why the last merge failed: GitHub's answer, or the checks that did not pass; left out
+            Why the last merge failed, or why Forge starts no run for a merge conflict: GitHub's
+            answer, the checks that did not pass, or the base branch it conflicts with; left out
             when there is none
           example: 'Pull Request is not mergeable'
+        conflicts_with:
+          type: string
+          description: >-
+            The base branch it conflicts with, as Forge last read it while the ticket waited at a
+            code_review gate; left out when it has no conflict, and once a build reports it again
+          example: main
         checks:
           $ref: '#/components/schemas/Checks'
 
@@ -3545,7 +3553,7 @@ components:
           $ref: '#/components/schemas/GateStatus'
         decided_by:
           type: string
-          description: The user who decided it, or `github:<login>` for a review or a merge on GitHub; left out while it is open
+          description: The user who decided it, or `github:<login>` for a review or a merge on GitHub, or `forge` for a merge conflict; left out while it is open
           example: 3b1f8a52-6c1d-4e0a-9f57-2c8d1e4b7a90
         decided:
           type: string
@@ -5364,10 +5372,17 @@ components:
             What follows `task` once a person decided the station's gate changes_requested. It also
             takes `{comments}`: every such decision, oldest first
           example: "## Changes people asked for on earlier plans\n{comments}"
+        conflicts:
+          type: string
+          description: >-
+            What a build run gets after `task` and `changes` while a pull request of the ticket
+            conflicts with its base branch. It takes only `{conflicts}`: one line per pull request,
+            with its base branch. Without it, a conflict waits for a person
+          example: "## Merge conflicts\n{conflicts}"
         failed_checks:
           type: string
           description: >-
-            What a build run gets after `task` and `changes` while a pull request of the ticket has
+            What a build run gets after `task`, `changes` and `conflicts` while a pull request of the ticket has
             failed checks. It takes only `{failed_checks}`: one line per check, with its link.
             Without it, failed checks wait for a person
           example: "## Failed checks\n{failed_checks}"

@@ -1,5 +1,5 @@
 {
-  "id": "16aba0d5-6611-4887-aed4-83e7128032ec",
+  "id": "5e4bb7bc-cb45-4335-be21-df349bd483e2",
   "prevId": "7b61ab1a-2894-4b05-9543-be6534be87b6",
   "version": "7",
   "dialect": "postgresql",
@@ -674,226 +674,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.plan_comments": {
-      "name": "plan_comments",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "ticket_id": {
-          "name": "ticket_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "artifact_id": {
-          "name": "artifact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "plan_version": {
-          "name": "plan_version",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "start_line": {
-          "name": "start_line",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "end_line": {
-          "name": "end_line",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "quote": {
-          "name": "quote",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "section": {
-          "name": "section",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "anchor": {
-          "name": "anchor",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sent": {
-          "name": "sent",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sent_gate_id": {
-          "name": "sent_gate_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created": {
-          "name": "created",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "modified": {
-          "name": "modified",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "plan_comments_ticket_created_idx": {
-          "name": "plan_comments_ticket_created_idx",
-          "columns": [
-            {
-              "expression": "ticket_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "plan_comments_unsent_idx": {
-          "name": "plan_comments_unsent_idx",
-          "columns": [
-            {
-              "expression": "ticket_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"plan_comments\".\"sent\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "plan_comments_artifact_id_idx": {
-          "name": "plan_comments_artifact_id_idx",
-          "columns": [
-            {
-              "expression": "artifact_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "plan_comments_sent_gate_id_idx": {
-          "name": "plan_comments_sent_gate_id_idx",
-          "columns": [
-            {
-              "expression": "sent_gate_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "plan_comments_ticket_id_tickets_id_fk": {
-          "name": "plan_comments_ticket_id_tickets_id_fk",
-          "tableFrom": "plan_comments",
-          "tableTo": "tickets",
-          "columnsFrom": [
-            "ticket_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "plan_comments_artifact_id_artifacts_id_fk": {
-          "name": "plan_comments_artifact_id_artifacts_id_fk",
-          "tableFrom": "plan_comments",
-          "tableTo": "artifacts",
-          "columnsFrom": [
-            "artifact_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "plan_comments_sent_gate_id_gates_id_fk": {
-          "name": "plan_comments_sent_gate_id_gates_id_fk",
-          "tableFrom": "plan_comments",
-          "tableTo": "gates",
-          "columnsFrom": [
-            "sent_gate_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "plan_comments_lines_check": {
-          "name": "plan_comments_lines_check",
-          "value": "\"plan_comments\".\"start_line\" >= 1 and \"plan_comments\".\"end_line\" >= \"plan_comments\".\"start_line\""
-        },
-        "plan_comments_sent_check": {
-          "name": "plan_comments_sent_check",
-          "value": "(\"plan_comments\".\"sent\" is null) = (\"plan_comments\".\"sent_gate_id\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.pull_requests": {
       "name": "pull_requests",
       "schema": "",
@@ -960,6 +740,12 @@
         },
         "approved_sha": {
           "name": "approved_sha",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "conflicts_with": {
+          "name": "conflicts_with",
           "type": "text",
           "primaryKey": false,
           "notNull": false

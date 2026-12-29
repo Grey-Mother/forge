@@ -74,6 +74,7 @@ const env: Record<string, number | undefined> = vi.hoisted(() => ({
   CHECKS_MAX_ROUNDS: 2,
   CHECKS_TIMEOUT: 3_600_000,
   CHECKS_GRACE: 120_000,
+  CONFLICTS_MAX_ROUNDS: 2,
 }));
 
 vi.mock('../../src/helpers/env', () => ({ env }));
@@ -123,6 +124,8 @@ describe('TicketsOrchestrator', function () {
     setApproved: vi.fn(),
     clearApproved: vi.fn(),
     setChecks: vi.fn(),
+    setConflict: vi.fn(),
+    clearConflict: vi.fn(),
     setChecksRounds: vi.fn(),
     clearPendingChecks: vi.fn(),
     getRunLog: vi.fn(),
@@ -4335,7 +4338,7 @@ describe('TicketsOrchestrator', function () {
       reviews: PullRequestReview[],
       state: PullRequestReviews['state'] = 'OPEN',
     ): PullRequestReviews {
-      return { sha: 'abc', state, reviews };
+      return { sha: 'abc', state, base: 'main', mergeable: 'MERGEABLE', reviews };
     }
 
     function answers(status: GateStatus, decided_by: string): void {
@@ -4567,6 +4570,387 @@ describe('TicketsOrchestrator', function () {
       await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
 
       expect(model.clearApproved).toHaveBeenCalledExactlyOnceWith(ticket.id);
+    });
+
+    describe('and one conflicts with its base branch', function () {
+      const PLAIN: string = 'it conflicts with its base branch main';
+      const SPENT: string = `${PLAIN}, which could not be fixed in 2 runs in a row: resolve it by hand, ask for changes, or approve to let forge try again`;
+      const byForge: Partial<Gate> = { status: 'changes_requested', decided_by: 'forge' };
+      const byPerson: Partial<Gate> = { status: 'changes_requested', decided_by: 'github:hubot' };
+
+      let build: Run;
+      let review: Run;
+      let conflicting: PullRequestReviews;
+
+      // NOTE: the ticket's code_review gates before the open one, oldest first
+      function decidedBefore(...before: Partial<Gate>[]): void {
+        const gates: Gate[] = [
+          ...before.map((one) => buildGate({ kind: 'code_review', ...one })),
+          gate,
+        ];
+
+        model.listGates.mockImplementation(
+          async (_ticketId: string, _kind: string, status?: GateStatus) =>
+            gates.filter((one) => status === undefined || one.status === status),
+        );
+      }
+
+      function waitsForPerson(): void {
+        expect(model.decideGate).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+      }
+
+      function startsFix(comment: string, decidedBy: string = 'forge'): void {
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          { status: 'changes_requested', comment },
+          decidedBy,
+        );
+        expect(model.createRun).toHaveBeenCalledOnce();
+        expect(model.createRun.mock.calls[0]).toContain('build');
+        expect(publishStationRequested).toHaveBeenCalledOnce();
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+      }
+
+      beforeEach(function () {
+        env.CONFLICTS_MAX_ROUNDS = 2;
+        build = buildRun({ station: 'build', status: 'succeeded' });
+        review = buildRun({ station: 'review', status: 'succeeded' });
+        ticket.runs = [build, review];
+        conflicting = { ...reviewed([]), mergeable: 'CONFLICTING' };
+        decidedBefore();
+      });
+
+      afterEach(function () {
+        env.BUDGET_TICKET_CAP_USD = undefined;
+      });
+
+      it('should close the gate as forge and request one build run that names only that one', async function () {
+        github.getReviews.mockResolvedValueOnce(reviewed([])).mockResolvedValueOnce(conflicting);
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#3 conflicts with its base branch main');
+        expect(model.setConflict.mock.calls).toEqual([[agent.id, 'main']]);
+        expect(model.clearConflict).not.toHaveBeenCalled();
+      });
+
+      it('should name each one that conflicts, with its own base branch', async function () {
+        github.getReviews
+          .mockResolvedValueOnce(conflicting)
+          .mockResolvedValueOnce({ ...conflicting, base: 'develop' });
+
+        await orchestrator.sweepReviews();
+
+        startsFix(
+          'Merge conflict: grey-mother/forge#7 conflicts with its base branch main\n' +
+            'Merge conflict: grey-mother/forge#3 conflicts with its base branch develop',
+        );
+      });
+
+      it('should start nothing while GitHub does not know yet, and ask again next sweep', async function () {
+        github.getReviews.mockResolvedValue({ ...conflicting, mergeable: 'UNKNOWN' });
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).not.toHaveBeenCalled();
+        expect(model.clearConflict).not.toHaveBeenCalled();
+
+        github.getReviews.mockResolvedValueOnce(reviewed([])).mockResolvedValueOnce(conflicting);
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#3 conflicts with its base branch main');
+      });
+
+      it('should start nothing for one that can be merged but has no review and unfinished checks', async function () {
+        github.getReviews.mockResolvedValue(reviewed([]));
+        github.getChecks.mockResolvedValue({ ...checks, status: 'pending' });
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.transaction).not.toHaveBeenCalled();
+      });
+
+      it('should start nothing when the other is closed', async function () {
+        github.getReviews
+          .mockResolvedValueOnce(conflicting)
+          .mockResolvedValueOnce(reviewed([], 'CLOSED'));
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).not.toHaveBeenCalled();
+      });
+
+      it('should start nothing when the other cannot be read', async function () {
+        github.getReviews
+          .mockResolvedValueOnce(conflicting)
+          .mockRejectedValueOnce(new Error('Bad gateway'));
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).not.toHaveBeenCalled();
+      });
+
+      it('should fix the conflict before an approval of the commit that conflicts', async function () {
+        github.getReviews
+          .mockResolvedValueOnce({ ...conflicting, reviews: [approval] })
+          .mockResolvedValueOnce(reviewed([approval]));
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch main');
+        expect(model.setApproved).not.toHaveBeenCalled();
+      });
+
+      it('should let an unanswered request for changes decide, and save the conflict for its run', async function () {
+        github.getReviews
+          .mockResolvedValueOnce({ ...conflicting, reviews: [request] })
+          .mockResolvedValueOnce(reviewed([]));
+
+        await orchestrator.sweepReviews();
+
+        startsFix('grey-mother/forge#7: Rename it', 'github:hubot');
+        expect(model.setConflict.mock.calls).toEqual([[forge.id, 'main']]);
+      });
+
+      it('should request one run when two replicas sweep at once', async function () {
+        let isLocked: boolean = false;
+
+        github.getReviews.mockResolvedValue(conflicting);
+        // NOTE: as SKIP LOCKED: whoever comes second finds the ticket locked
+        model.getByIdForUpdate.mockImplementation(async () => {
+          if (isLocked) return undefined;
+
+          isLocked = true;
+
+          return ticket;
+        });
+
+        await Promise.all([orchestrator.sweepReviews(), wire().sweepReviews()]);
+
+        expect(model.decideGate).toHaveBeenCalledOnce();
+        expect(model.createRun).toHaveBeenCalledOnce();
+        expect(publishStationRequested).toHaveBeenCalledOnce();
+      });
+
+      it('should leave out one that merged since GitHub was read', async function () {
+        github.getReviews.mockResolvedValue(conflicting);
+        model.listPullRequests
+          .mockResolvedValueOnce([forge, agent])
+          .mockResolvedValueOnce([{ ...forge, merged: OPENED }, agent]);
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#3 conflicts with its base branch main');
+        expect(model.setConflict.mock.calls).toEqual([[agent.id, 'main']]);
+      });
+
+      it.each<{ name: string; locked?: Partial<PipelineTicket> }>([
+        { name: 'that another transaction holds' },
+        { name: 'whose gate a person decided meanwhile', locked: { gate: undefined } },
+        {
+          name: 'a merge on GitHub finished meanwhile',
+          locked: { gate: undefined, status: 'done', station: 'deploy' },
+        },
+      ])('should start nothing for a ticket $name', async function ({ locked }) {
+        github.getReviews.mockResolvedValue(conflicting);
+        model.getByIdForUpdate.mockResolvedValue(locked && { ...ticket, ...locked });
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).not.toHaveBeenCalled();
+      });
+
+      it.each<{ name: string; before: Partial<Gate>[] }>([
+        { name: 'one run', before: [byPerson, byForge] },
+        { name: 'two runs, once a person asked for changes', before: [byForge, byForge, byPerson] },
+        {
+          name: 'two runs, once a person approved',
+          before: [byForge, byForge, { status: 'approved', decided_by: 'github:octocat' }],
+        },
+      ])('should still request a run after $name', async function ({ before }) {
+        github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        decidedBefore(...before);
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch main');
+      });
+
+      it('should leave the gate open after two runs in a row, say why, and write it once', async function () {
+        github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        decidedBefore(byPerson, byForge, byForge);
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).toHaveBeenLastCalledWith(forge.id, 'main', SPENT);
+
+        model.setConflict.mockClear();
+        model.listPullRequests.mockResolvedValue([
+          { ...forge, conflicts_with: 'main', merge_error: SPENT },
+          agent,
+        ]);
+        github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).not.toHaveBeenCalled();
+      });
+
+      it('should still take an approval on GitHub after the limit, whose merge then says it conflicts', async function () {
+        github.getReviews.mockResolvedValue({ ...conflicting, reviews: [approval] });
+        decidedBefore(byForge, byForge);
+
+        await orchestrator.sweepReviews();
+
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          { status: 'approved' },
+          'github:octocat',
+        );
+        expect(pullRequests.merge).toHaveBeenCalledOnce();
+      });
+
+      it('should only say that it conflicts when the runs are turned off', async function () {
+        env.CONFLICTS_MAX_ROUNDS = 0;
+        github.getReviews.mockResolvedValue(conflicting);
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).toHaveBeenLastCalledWith(agent.id, 'main', PLAIN);
+      });
+
+      it("should only say that it conflicts when the ticket's own copy has no wording", async function () {
+        github.getReviews.mockResolvedValue(conflicting);
+        ticket.copy = buildPipeline({
+          tasks: { ...ticket.copy.tasks, build: { task: 'Build {key}' } },
+        });
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).toHaveBeenLastCalledWith(agent.id, 'main', PLAIN);
+      });
+
+      it('should only say that it conflicts at a gate from before the review', async function () {
+        github.getReviews.mockResolvedValue(conflicting);
+        ticket.runs = [build];
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).toHaveBeenLastCalledWith(agent.id, 'main', PLAIN);
+      });
+
+      it('should request a run when a person approved such a gate and the merge was refused', async function () {
+        github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        ticket.runs = [build];
+        decidedBefore({ status: 'approved', decided_by: randomUUID() });
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch main');
+      });
+
+      it('should hold the run at a budget gate when the ticket is over its cap', async function () {
+        github.getReviews.mockResolvedValue(conflicting);
+        model.getCost.mockResolvedValue(100);
+        env.BUDGET_TICKET_CAP_USD = 25;
+
+        await orchestrator.sweepReviews();
+
+        expect(model.decideGate).toHaveBeenCalledOnce();
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'budget');
+        expect(model.createRun).not.toHaveBeenCalled();
+        // NOTE: still saved, so the run gets the conflict once the gate is approved
+        expect(model.setConflict).toHaveBeenCalledWith(forge.id, 'main');
+      });
+
+      it('should request the run while the monthly limit holds it, with no budget gate', async function () {
+        github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        budget.isHeld.mockResolvedValue(true);
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch main');
+        expect(model.createGate).not.toHaveBeenCalled();
+      });
+
+      it('should save the new base branch of one that conflicts with another now', async function () {
+        github.getReviews
+          .mockResolvedValueOnce({ ...conflicting, base: 'develop' })
+          .mockResolvedValueOnce(reviewed([]));
+        model.listPullRequests.mockResolvedValue([{ ...forge, conflicts_with: 'main' }, agent]);
+
+        await orchestrator.sweepReviews();
+
+        startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch develop');
+        expect(model.setConflict.mock.calls).toEqual([[forge.id, 'develop']]);
+      });
+
+      it('should start nothing when the only one that conflicts merged since', async function () {
+        github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        model.listPullRequests
+          .mockResolvedValueOnce([forge, agent])
+          .mockResolvedValueOnce([{ ...forge, merged: OPENED }, agent]);
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.setConflict).not.toHaveBeenCalled();
+      });
+
+      it('should clear a conflict that is gone, then take the approval of the same sweep', async function () {
+        github.getReviews.mockResolvedValue(reviewed([approval]));
+        model.listPullRequests.mockResolvedValue([{ ...forge, conflicts_with: 'main' }, agent]);
+
+        await orchestrator.sweepReviews();
+
+        expect(model.clearConflict).toHaveBeenCalledExactlyOnceWith(forge.id, false);
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          { status: 'approved' },
+          'github:octocat',
+        );
+        expect(pullRequests.merge).toHaveBeenCalledOnce();
+      });
+
+      it('should clear the merge error of a refused merge whose conflict is gone before it was saved', async function () {
+        github.getReviews.mockResolvedValue(reviewed([]));
+        model.listPullRequests.mockResolvedValue([{ ...forge, merge_error: PLAIN }, agent]);
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.clearConflict).toHaveBeenCalledExactlyOnceWith(forge.id, true);
+      });
+
+      it.each<{ name: string; merge_error: string | null; clears: boolean }>([
+        { name: 'and why no run started', merge_error: SPENT, clears: true },
+        { name: 'but not another merge error', merge_error: 'Bad gateway', clears: false },
+        { name: 'when it has no merge error', merge_error: null, clears: false },
+      ])('should clear a conflict that is gone $name', async function ({ merge_error, clears }) {
+        github.getReviews.mockResolvedValue(reviewed([]));
+        model.listPullRequests.mockResolvedValue([
+          { ...forge, conflicts_with: 'main', merge_error },
+          agent,
+        ]);
+
+        await orchestrator.sweepReviews();
+
+        waitsForPerson();
+        expect(model.clearConflict).toHaveBeenCalledExactlyOnceWith(forge.id, clears);
+      });
     });
   });
 

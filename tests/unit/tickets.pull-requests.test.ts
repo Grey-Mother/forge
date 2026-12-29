@@ -407,6 +407,58 @@ describe('TicketsPullRequests', function () {
       },
     );
 
+    it('should merge none when one conflicts with its base branch, and save which', async function () {
+      const clean: PullRequestRow = { ...red, checks_status: 'passed' };
+
+      lists(clean, green);
+      github.setPull(clean.repository, clean.number, { checks: { contexts: [checkRun('lint')] } });
+      github.setPull(green.repository, green.number, { base: 'develop', mergeable: 'CONFLICTING' });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests.filter(({ method }) => method === 'PUT')).toEqual([]);
+      expect(model.setChecks.mock.calls).toEqual([
+        [clean.id, expect.objectContaining({ status: 'passed' })],
+        [
+          green.id,
+          expect.objectContaining({ status: 'passed' }),
+          'it conflicts with its base branch develop',
+        ],
+      ]);
+    });
+
+    it('should name an open request for changes before a conflict', async function () {
+      lists(green);
+      github.setPull(green.repository, green.number, {
+        mergeable: 'CONFLICTING',
+        reviews: [review('CHANGES_REQUESTED')],
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(model.setChecks).toHaveBeenLastCalledWith(
+        green.id,
+        expect.objectContaining({ status: 'passed' }),
+        'changes were requested on GitHub',
+      );
+    });
+
+    it('should try the merge while GitHub does not know yet, and keep its answer', async function () {
+      lists(green);
+      github.setPull(green.repository, green.number, {
+        mergeable: 'UNKNOWN',
+        failMerge: { status: 405, message: 'Pull Request is not mergeable' },
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requestsTo('PUT', green.repository, green.number, '/merge')).toHaveLength(1);
+      expect(model.setMergeError).toHaveBeenCalledExactlyOnceWith(
+        green.id,
+        'Pull Request is not mergeable',
+      );
+    });
+
     it('should merge past a request for changes that a person then approved over in forge', async function () {
       const decided: string = new Date(Date.now() + 5_000).toISOString();
 

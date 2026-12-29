@@ -229,6 +229,8 @@ export const ticketPullRequestSchema = z
     url: z.string(),
     merged: z.iso.datetime().optional(),
     merge_error: z.string().optional(),
+    // NOTE: the base branch it conflicts with
+    conflicts_with: z.string().optional(),
     checks: checksSchema.optional(),
   })
   .strict();

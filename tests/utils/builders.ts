@@ -81,6 +81,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       build: {
         task: 'Build {key}',
         changes: 'Fix:\n{comments}',
+        conflicts: 'Merge:\n{conflicts}',
         failed_checks: 'Red:\n{failed_checks}',
       },
       review: { task: 'Review {key}', changes: 'After a fix:\n{comments}' },
@@ -373,6 +374,7 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     checks_status: 'passed',
     failed_checks: null,
     approved_sha: null,
+    conflicts_with: null,
     created: now,
     modified: now,
     ...overrides,
