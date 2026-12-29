@@ -157,6 +157,7 @@ setv RUN_MERGE_TIMEOUT=300000
 setv RUN_EVENTS_TTL_DAYS=7
 setv CHECKS_MAX_ROUNDS=2
 setv CHECKS_TIMEOUT=3600000
+setv CONFLICTS_MAX_ROUNDS=2
 
 echo
 echo "🎉  .env file created successfully for local development!"
