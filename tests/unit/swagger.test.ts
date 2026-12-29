@@ -23,6 +23,7 @@ describe('The swagger contract of the run routes', function () {
     { operationId: 'saveRunEvents' },
     { operationId: 'listRunEvents' },
     { operationId: 'getRunMcpServers' },
+    { operationId: 'listPlanComments' },
   ])(
     'should list $operationId under the tag Tickets, with the request id header',
     function ({ operationId }) {
@@ -117,6 +118,29 @@ describe('The swagger contract of the run routes', function () {
     expect(briefs).toContain(
       '      required:\n        - work\n        - rework\n        - check\n        - advise\n        - station\n',
     );
+  });
+
+  it.each([
+    { operationId: 'createPlanComment' },
+    { operationId: 'updatePlanComment' },
+    { operationId: 'deletePlanComment' },
+  ])('should declare the headers of $operationId', function ({ operationId }) {
+    const operation: string = operationOf(operationId);
+
+    expect(operation).toContain(`- $ref: '#/components/parameters/RequestId'\n`);
+    expect(operation).toContain(`- $ref: '#/components/parameters/UserId'\n`);
+    expect(operation).toContain(`- $ref: '#/components/parameters/TicketId'\n`);
+  });
+
+  it('should take only the text in an edit of a plan comment, and never null in a comment', function () {
+    const update: string = schemaOf('UpdatePlanComment');
+    const fields: string[] = [...update.matchAll(/^ {8}([a-z_]+):\n/gm)].map(([, name]) => name);
+
+    expect(fields).toEqual(['body']);
+    expect(schemaOf('CreatePlanComment')).toContain('\n      additionalProperties: false');
+    expect(schemaOf('CreatePlanComment')).not.toContain('        section:\n');
+    expect(schemaOf('PlanCommentList')).toContain('- metadata\n        - data\n');
+    expect(schemaOf('PlanComment')).not.toContain('nullable');
   });
 
   it('should have no tag Runs', function () {

@@ -14,7 +14,12 @@ import {
   buildTicket,
   buildGate,
 } from '../utils/builders';
-import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
+import {
+  ForbiddenError,
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+} from '../../src/helpers/errors';
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { RunInstructions, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { PipelineTask, StationKey } from '../../src/servers/pipeline/pipeline.types';
@@ -28,7 +33,7 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { buildArtifact, buildArtifactInput } from '../utils/builders';
+import { buildArtifactSummary, buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Gate, Checks, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
@@ -37,6 +42,9 @@ import { logger } from '../../src/helpers/logger';
 import * as Utils from '../../src/helpers/utils';
 import { env } from '../../src/helpers/env';
 import { randomUUID } from 'crypto';
+import { StoredPlanComment, PlanComment } from '../../src/servers/tickets/tickets.types';
+import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
+import { buildPlanComment } from '../utils/builders';
 import { Mock, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { Context } from 'koa';
@@ -168,6 +176,7 @@ describe('When getting the instructions of a run', function () {
   const model = {
     getPipeline: vi.fn(),
     listGates: vi.fn(),
+    listPlanComments: vi.fn(async (): Promise<StoredPlanComment[]> => []),
     getRunOutcome: vi.fn(),
     settings: () => settingsModel,
   };
@@ -274,6 +283,7 @@ describe('When getting the instructions of a run', function () {
     vi.resetAllMocks();
     model.getPipeline.mockResolvedValue(loaded);
     model.listGates.mockResolvedValue([]);
+    model.listPlanComments.mockResolvedValue([]);
     settingsModel.list.mockResolvedValue([]);
   });
 
@@ -393,6 +403,100 @@ describe('When getting the instructions of a run', function () {
       expect(first.task).toBe(task);
       expect(again.task).toBe(asked);
       expect(model.listGates).toHaveBeenCalledWith(ticket.id, kind, 'changes_requested');
+    },
+  );
+
+  it('should put the line comments that went with a decision under it, by their lines, and mark those on an earlier version', async function () {
+    const run: RunSummary = buildRunSummary({ station: 'plan' });
+    const [first, second]: Gate[] = decisions;
+    const shown: Pick<StoredPlanComment, 'artifact_id' | 'version'> = {
+      artifact_id: planArtifact.id,
+      version: planArtifact.modified,
+    };
+
+    // NOTE: the plan it is on was edited in place since
+    const edited: StoredPlanComment = buildPlanComment({
+      artifact_id: planArtifact.id,
+      version: '2026-12-01T00:00:00.000Z',
+      gate_id: first.id,
+      start_line: 12,
+      end_line: 14,
+      section: 'Data model',
+      quote: 'Add a column\nand backfill it',
+      body: 'Split this\ninto two migrations\n',
+    });
+
+    const replaced: StoredPlanComment = buildPlanComment({
+      version: planArtifact.modified,
+      gate_id: first.id,
+      start_line: 3,
+      end_line: 3,
+      quote: 'A flag',
+      body: 'Which one?',
+    });
+
+    const blank: StoredPlanComment = buildPlanComment({
+      ...shown,
+      gate_id: second.id,
+      start_line: 40,
+      end_line: 40,
+      section: 'Rollout',
+      quote: '',
+      body: 'Say when',
+    });
+
+    const quoted: StoredPlanComment = buildPlanComment({
+      ...shown,
+      gate_id: second.id,
+      start_line: 2,
+      end_line: 2,
+      quote: 'Goal',
+      body: 'Not needed',
+    });
+
+    model.listGates.mockResolvedValue(decisions);
+    model.listPlanComments.mockResolvedValue([edited, replaced, blank, quoted]);
+
+    const { task }: RunInstructions = await instructionsOf(run, {
+      artifacts: [buildArtifactSummary(planArtifact)],
+    });
+
+    expect(task).toBe(
+      [
+        'Plan GM-042: Remove the legacy checkout flag',
+        '',
+        'Asked:',
+        '- Keep the flag in the admin panel. (2026-12-16T09:30:00.000Z)',
+        '  - Line 3 (on an earlier version), quoting:',
+        '    > A flag',
+        '    Which one?',
+        '  - Lines 12-14 · Data model (on an earlier version), quoting:',
+        '    > Add a column',
+        '    > and backfill it',
+        '    Split this',
+        '    into two migrations',
+        '- (no comment) (2026-12-17T11:00:00.000Z)',
+        '  - Line 2, quoting:',
+        '    > Goal',
+        '    Not needed',
+        '  - Line 40 · Rollout:',
+        '    Say when',
+      ].join('\n'),
+    );
+
+    expect(model.listPlanComments).toHaveBeenCalledExactlyOnceWith(ticket.id, { sent: true });
+  });
+
+  it.each([{ station: 'build' }, { station: 'review' }] as const)(
+    'should not read the plan comments for a $station run sent back at code review',
+    async function ({ station }) {
+      const run: RunSummary = buildRunSummary({ station });
+
+      model.listGates.mockResolvedValue(decisions);
+
+      await instructionsOf(run);
+
+      expect(model.listPlanComments).not.toHaveBeenCalled();
     },
   );
 
@@ -1081,6 +1185,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
   const model = {
     getPipeline: vi.fn(),
     listGates: vi.fn(),
+    listPlanComments: vi.fn(async (): Promise<StoredPlanComment[]> => []),
     settings: () => ({ list: async () => [] }),
   };
 
@@ -1765,5 +1870,294 @@ describe('When saving the artifacts of a run report', function () {
     expect(saved).toEqual([]);
     expect(listSummariesByIds).not.toHaveBeenCalled();
     expect(attachArtifact).not.toHaveBeenCalled();
+  });
+});
+
+describe("When commenting on a ticket's plan", function () {
+  const content: string = [
+    'Before any heading',
+    '# The `plan_comments` table #',
+    'A column',
+    '',
+    '```md',
+    '## Not a heading',
+    '```',
+    '#### Too deep',
+    'The last line',
+    '',
+  ].join('\n');
+
+  const model = {
+    getByIdForUpdate: vi.fn(),
+    listArtifacts: vi.fn(),
+    listPlanComments: vi.fn(),
+    getPlanComment: vi.fn(),
+    createPlanComment: vi.fn(),
+    updatePlanComment: vi.fn(),
+    deletePlanComment: vi.fn(),
+    artifacts: () => artifactsModel,
+    transaction: (work: (bound: TicketsModel) => unknown) => work(model as unknown as TicketsModel),
+  };
+
+  const artifactsModel = { getById: vi.fn() };
+  const ticketsService: TicketsService = new TicketsService(
+    model as unknown as TicketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+    buildGitHubApps(),
+    buildPipeline(),
+    {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
+    buildModelsService(buildPipeline()),
+  );
+
+  let ticket: PipelineTicket;
+  let plan: Artifact;
+  let input: CreatePlanCommentInput;
+  let commentId: string;
+  let userId: string;
+  let ctx: Context;
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    userId = randomUUID();
+    commentId = randomUUID();
+    ticket = buildPipelineTicket({ gate: buildGate() });
+    plan = buildArtifact({ type: 'plan', name: 'Plan', content });
+    input = { artifact_id: plan.id, version: plan.modified, start_line: 3, body: 'Why?' };
+    ctx = {
+      params: { id: ticket.id, comment_id: commentId },
+      get: () => userId,
+      state: { ticket: buildTicket({ id: ticket.id, artifacts: [buildArtifactSummary(plan)] }) },
+    } as unknown as Context;
+
+    model.getByIdForUpdate.mockResolvedValue(ticket);
+    model.listArtifacts.mockResolvedValue([buildArtifactSummary(plan)]);
+    model.createPlanComment.mockImplementation(async (fields) => buildPlanComment(fields));
+    artifactsModel.getById.mockResolvedValue(plan);
+  });
+
+  it('should save a comment on one line with its text as the quote, its heading and who wrote it', async function () {
+    const saved: PlanComment = await ticketsService.createPlanComment(ctx, input);
+
+    expect(model.createPlanComment).toHaveBeenCalledExactlyOnceWith({
+      ticket_id: ticket.id,
+      artifact_id: plan.id,
+      version: plan.modified,
+      start_line: 3,
+      end_line: 3,
+      quote: 'A column',
+      section: 'The plan_comments table',
+      body: 'Why?',
+      user_id: userId,
+    });
+    expect(saved.current).toBe(true);
+  });
+
+  it.each([
+    { name: 'a line above every heading', lines: [1, 1], section: undefined, quote: /^Before/ },
+    { name: 'a heading itself', lines: [2, 2], section: 'The plan_comments table', quote: /^# T/ },
+    { name: 'blank lines', lines: [4, 4], section: 'The plan_comments table', quote: /^$/ },
+    {
+      name: 'a `#` in a code block',
+      lines: [6, 7],
+      section: 'The plan_comments table',
+      quote: /^## Not a heading\n```$/,
+    },
+    {
+      name: 'the last line',
+      lines: [9, 9],
+      section: 'The plan_comments table',
+      quote: /^The last/,
+    },
+  ])('should find the heading and the quote of $name', async function ({ lines, section, quote }) {
+    const [start_line, end_line]: number[] = lines;
+    const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
+      ...input,
+      start_line,
+      end_line,
+    });
+
+    expect(saved.section).toBe(section);
+    expect(saved.quote).toMatch(quote);
+  });
+
+  it('should keep the words a person picked and their place, without U+0000', async function () {
+    const anchor = { from: 1, start: 0, until: 1, end: 3 };
+    const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
+      ...input,
+      quote: 'col\u0000umn',
+      body: 'Wh\u0000y?',
+      anchor,
+    });
+
+    expect(saved).toMatchObject({ quote: 'column', body: 'Why?', anchor });
+  });
+
+  it('should cut the quote it takes from the lines to what a quote may be', async function () {
+    artifactsModel.getById.mockResolvedValue({ ...plan, content: 'x'.repeat(10_001) });
+
+    const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
+      ...input,
+      start_line: 1,
+    });
+
+    expect(saved.quote).toHaveLength(10_000);
+  });
+
+  it.each([
+    { name: 'a plan that ends without a newline', text: 'one\ntwo', count: 2 },
+    { name: 'a plan with Windows line ends', text: 'one\r\ntwo\r\n', count: 2 },
+    { name: 'a plan of one line', text: 'one', count: 1 },
+    { name: 'an empty plan', text: '', count: 1 },
+  ])('should refuse a line past the end of $name', async function ({ text, count }) {
+    const line: number = count + 1;
+
+    artifactsModel.getById.mockResolvedValue({ ...plan, content: text });
+
+    const saving: Promise<PlanComment> = ticketsService.createPlanComment(ctx, {
+      ...input,
+      start_line: line,
+    });
+
+    await expect(saving).rejects.toThrow(
+      new BadRequestError(`Lines ${line}-${line} are outside the plan, which has ${count} lines`),
+    );
+    expect(model.createPlanComment).not.toHaveBeenCalled();
+  });
+
+  it('should refuse lines the wrong way round', async function () {
+    const saving: Promise<PlanComment> = ticketsService.createPlanComment(ctx, {
+      ...input,
+      end_line: 2,
+    });
+
+    await expect(saving).rejects.toThrow(
+      new BadRequestError('Lines 3-2 are outside the plan, which has 9 lines'),
+    );
+  });
+
+  it.each([
+    { name: 'no open gate', gate: undefined },
+    { name: 'a code review', gate: buildGate({ kind: 'code_review' }) },
+  ])('should refuse a comment while the ticket has $name', async function ({ gate }) {
+    model.getByIdForUpdate.mockResolvedValue({ ...ticket, gate });
+
+    await expect(ticketsService.createPlanComment(ctx, input)).rejects.toThrow(
+      new ConflictError(
+        `${ticket.key} is not waiting for plan approval, so its plan takes no comments`,
+      ),
+    );
+    expect(model.createPlanComment).not.toHaveBeenCalled();
+  });
+
+  it('should refuse a comment on an unknown ticket', async function () {
+    model.getByIdForUpdate.mockResolvedValue(undefined);
+
+    await expect(ticketsService.createPlanComment(ctx, input)).rejects.toThrow(
+      new NotFoundError(`Ticket '${ticket.id}' does not exist`),
+    );
+  });
+
+  it("should refuse a comment on an artifact that is not the ticket's plan", async function () {
+    const design: Artifact = buildArtifact({ type: 'design', name: 'Design', content });
+
+    model.listArtifacts.mockResolvedValue([
+      buildArtifactSummary(design),
+      buildArtifactSummary(plan),
+    ]);
+
+    await expect(
+      ticketsService.createPlanComment(ctx, { ...input, artifact_id: design.id }),
+    ).rejects.toThrow(
+      new BadRequestError(`Artifact '${design.id}' is not a plan of ${ticket.key}`),
+    );
+  });
+
+  it.each([
+    { name: 'the plan was edited since', isEdited: true },
+    { name: 'a newer plan replaced it', isEdited: false },
+  ])('should name the latest version when $name', async function ({ isEdited }) {
+    const older: Artifact = buildArtifact({ type: 'plan', name: 'Older', content });
+    const version: string = '2026-12-01T00:00:00.000Z';
+    const stale: Partial<CreatePlanCommentInput> = isEdited
+      ? { version }
+      : { artifact_id: older.id, version: older.modified };
+
+    model.listArtifacts.mockResolvedValue([
+      buildArtifactSummary(older),
+      buildArtifactSummary(plan),
+    ]);
+
+    await expect(ticketsService.createPlanComment(ctx, { ...input, ...stale })).rejects.toThrow(
+      new ConflictError(
+        `This is not the latest version of ${ticket.key}'s plan; comment on artifact ${plan.id}, version ${plan.modified}`,
+      ),
+    );
+    expect(model.createPlanComment).not.toHaveBeenCalled();
+  });
+
+  it('should list the comments, and say which are on the latest version of the plan', async function () {
+    const current: StoredPlanComment = buildPlanComment({
+      artifact_id: plan.id,
+      version: plan.modified,
+    });
+
+    const earlier: StoredPlanComment = buildPlanComment({ artifact_id: plan.id, version: '2026' });
+
+    model.listPlanComments.mockResolvedValue([earlier, current]);
+
+    await expect(ticketsService.listPlanComments(ctx, { sent: false })).resolves.toEqual({
+      metadata: { total: 2 },
+      data: [
+        { ...earlier, current: false },
+        { ...current, current: true },
+      ],
+    });
+    expect(model.listPlanComments).toHaveBeenCalledExactlyOnceWith(ticket.id, { sent: false });
+  });
+
+  it('should change and delete a comment as its author', async function () {
+    const stored: StoredPlanComment = buildPlanComment({ artifact_id: plan.id });
+    const own = { id: commentId, ticket_id: ticket.id, user_id: userId };
+
+    model.updatePlanComment.mockResolvedValue(stored);
+    model.deletePlanComment.mockResolvedValue(true);
+
+    await expect(ticketsService.updatePlanComment(ctx, { body: 'Bett\u0000er' })).resolves.toEqual({
+      ...stored,
+      current: stored.version === plan.modified,
+    });
+    await expect(ticketsService.deletePlanComment(ctx)).resolves.toBeUndefined();
+
+    expect(model.updatePlanComment).toHaveBeenCalledExactlyOnceWith(own, 'Better');
+    expect(model.deletePlanComment).toHaveBeenCalledExactlyOnceWith(own);
+  });
+
+  it.each([
+    {
+      name: 'that does not exist',
+      found: () => undefined,
+      refusal: () => new NotFoundError(`Comment '${commentId}' does not exist`),
+    },
+    {
+      name: 'of someone else',
+      found: () => buildPlanComment(),
+      refusal: () => new ForbiddenError('Only its author can change a comment'),
+    },
+    {
+      name: 'that was sent',
+      found: () => buildPlanComment({ user_id: userId }),
+      refusal: () => new ConflictError(`Comment '${commentId}' was sent; it can no longer change`),
+    },
+  ])('should say why a comment $name cannot change', async function ({ found, refusal }) {
+    model.updatePlanComment.mockResolvedValue(undefined);
+    model.deletePlanComment.mockResolvedValue(false);
+    model.getPlanComment.mockResolvedValue(found());
+
+    await expect(ticketsService.updatePlanComment(ctx, { body: 'x' })).rejects.toThrow(refusal());
+    await expect(ticketsService.deletePlanComment(ctx)).rejects.toThrow(refusal());
   });
 });

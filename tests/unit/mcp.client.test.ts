@@ -2,8 +2,8 @@ import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../
 import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
-import { Ticket } from '../../src/servers/tickets/tickets.types';
-import { buildImageInput, IMAGE_DATA } from '../utils/builders';
+import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
+import { buildPlanComment, buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { randomUUID } from 'crypto';
 import { Mock, MockInstance, vi } from 'vitest';
 import { Mcp } from '../../src/helpers/constants';
@@ -48,29 +48,88 @@ describe('ForgeClient', function () {
   });
 
   it('should read the plan that was attached last, as the build does, also when it is the older one', async function () {
-    const plan: ArtifactSummary = buildArtifactSummary(
-      buildArtifact({ type: 'plan', name: 'The plan', content: '#' }),
-    );
-
-    const newer: ArtifactSummary = {
-      ...plan,
-      id: randomUUID(),
+    const newer: Artifact = {
+      ...buildArtifact({ type: 'plan', name: 'Plan', content: 'newer' }),
       created: '2026-12-02T00:00:00.000Z',
     };
 
-    const older: ArtifactSummary = {
-      ...plan,
-      id: randomUUID(),
+    const older: Artifact = {
+      ...buildArtifact({ type: 'plan', name: 'Plan', content: 'older' }),
       created: '2026-12-01T00:00:00.000Z',
     };
 
+    const artifacts: ArtifactSummary[] = [newer, older].map((plan) => buildArtifactSummary(plan));
+
     answerWith({
-      [`GET /v1/tickets/${ticket.id}`]: { body: { ...ticket, artifacts: [newer, older] } },
-      [`GET /v1/artifacts/${newer.id}`]: { body: { content: 'newer' } },
-      [`GET /v1/artifacts/${older.id}`]: { body: { content: 'older' } },
+      [`GET /v1/tickets/${ticket.id}`]: { body: { ...ticket, artifacts } },
+      [`GET /v1/artifacts/${newer.id}`]: { body: newer },
+      [`GET /v1/artifacts/${older.id}`]: { body: older },
     });
 
     await expect(client.getPlan(ticket.id)).resolves.toContain('older');
+  });
+
+  it('should number the lines of the plan, with each comment on that version under its last line', async function () {
+    const lines: string[] = ['# Goal', '', '![shot](x.png)', 'four', 'five', 'six', 'seven'];
+    const content: string = `${[...lines, 'eight', 'nine', 'ten'].join('\n')}\n`;
+    const plan: Artifact = buildArtifact({ type: 'plan', name: 'The plan', content });
+    const version: string = '2026-01-01T00:00:00.000Z';
+    const onPlan: Partial<PlanComment> = { artifact_id: plan.id, version: plan.modified };
+    const range: PlanComment = {
+      ...buildPlanComment({ ...onPlan, start_line: 4, end_line: 5, quote: 'four\nfive' }),
+      body: 'Split this\ninto two\n',
+      current: true,
+    };
+
+    const sent: PlanComment = {
+      ...buildPlanComment({ ...onPlan, start_line: 5, end_line: 5, quote: 'x'.repeat(201) }),
+      sent: version,
+      gate_id: randomUUID(),
+      current: true,
+    };
+
+    const earlier: PlanComment = {
+      ...buildPlanComment({ artifact_id: plan.id, version, body: 'Gone' }),
+      current: false,
+    };
+
+    answerWith({
+      [`GET /v1/tickets/${ticket.id}`]: {
+        body: { ...ticket, artifacts: [buildArtifactSummary(plan)] },
+      },
+      [`GET /v1/artifacts/${plan.id}`]: { body: plan },
+      [`GET /v1/tickets/${ticket.id}/plan-comments`]: {
+        body: { metadata: { total: 3 }, data: [earlier, range, sent] },
+      },
+    });
+
+    await expect(client.getNumberedPlan(ticket.id)).resolves.toEqual({
+      header: `Plan of ${ticket.key} · The plan · artifact_id ${plan.id} · version ${plan.modified} · 10 lines`,
+      text: [
+        ' 1 | # Goal',
+        ' 2 | ',
+        ' 3 | !\u200b[shot](x.png)',
+        ' 4 | four',
+        ' 5 | five',
+        `      ↳ comment ${range.id} by ana@example.com on lines 4-5: "four five" — Split this`,
+        '        into two',
+        `      ↳ comment ${sent.id} by ana@example.com on lines 5-5, sent: "${'x'.repeat(200)}" — Say why`,
+        ' 6 | six',
+        ' 7 | seven',
+        ' 8 | eight',
+        ' 9 | nine',
+        '10 | ten',
+      ].join('\n'),
+    });
+  });
+
+  it('should answer nothing for a 204, which has no body to read', async function () {
+    const path: string = `/v1/tickets/${ticket.id}/plan-comments/1`;
+
+    api.mockResolvedValue(new Response(null, { status: 204 }));
+
+    await expect(client.request('DELETE', path)).resolves.toBeUndefined();
+    expect(calls()).toEqual([`DELETE ${path}`]);
   });
 
   it.each(['', '.', '..', '../users/me', 'a ticket'])(

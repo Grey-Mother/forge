@@ -326,6 +326,29 @@ export function buildGate(overrides: Partial<Types.Gate> = {}): Types.Gate {
   };
 }
 
+// NOTE: a comment as the database has it: not sent, on one line of a plan
+export function buildPlanComment(
+  overrides: Partial<Types.StoredPlanComment> = {},
+): Types.StoredPlanComment {
+  const now: string = new Date().toISOString();
+  const comment: Types.StoredPlanComment = {
+    id: randomUUID(),
+    ticket_id: randomUUID(),
+    artifact_id: randomUUID(),
+    version: now,
+    start_line: 1,
+    end_line: 1,
+    quote: '# Plan',
+    body: 'Say why',
+    user_id: 'ana@example.com',
+    created: now,
+    modified: now,
+    ...overrides,
+  };
+
+  return comment;
+}
+
 // NOTE: content no other artifact has, so a test can tell its artifacts apart
 export function buildArtifactContent(): string {
   const content: string = `# Plan ${randomUUID()}\n\nRemove the checkout flag.`;
