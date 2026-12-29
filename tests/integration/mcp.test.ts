@@ -59,7 +59,6 @@ describe('MCP server', function () {
     await forge.stop();
     await provider.stop();
     await pool.end();
-    await DB.close();
   });
 
   interface ToolAnswer {
