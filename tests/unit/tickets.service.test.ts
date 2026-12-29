@@ -460,6 +460,26 @@ describe('When getting the instructions of a run', function () {
     expect(review.task).toBe(`Review GM-042\n\nAfter a fix:\n${comments}`);
   });
 
+  it.each([{ station: 'build' }, { station: 'review' }] as const)(
+    'should leave the gates forge closed for a conflict out of the changes of a $station run',
+    async function ({ station }) {
+      const run: RunSummary = buildRunSummary({ station });
+
+      model.listGates.mockResolvedValue(decisions);
+
+      const asked: RunInstructions = await instructionsOf(run);
+
+      model.listGates.mockResolvedValue([
+        ...decisions,
+        buildGate({ kind: 'code_review', status: 'changes_requested', decided_by: 'forge' }),
+      ]);
+
+      const again: RunInstructions = await instructionsOf(run);
+
+      expect(again.task).toBe(asked.task);
+    },
+  );
+
   it('should leave a conflict out for a ticket whose own copy has no wording for it', async function () {
     const url: string = 'https://github.com/grey-mother/forge/pull/7';
     const pull_requests: TicketPullRequest[] = [

@@ -467,6 +467,9 @@ export const Tickets = {
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
   DECIDED_CLOSE: ')',
+  // NOTE: decided_by of a code_review forge closed for a merge conflict, and what its comment starts with
+  DECIDED_BY_FORGE: 'forge',
+  CONFLICT_PREFIX: 'Merge conflict: ',
   // NOTE: follows a pull request, and is followed by its base branch
   CONFLICTS_WITH: ' conflicts with its base branch ',
 };
@@ -534,6 +537,10 @@ export const MergeRefusals = {
   APPROVAL_WITHDRAWN: 'its approval on GitHub no longer stands',
   // NOTE: followed by its base branch
   CONFLICT: 'it conflicts with its base branch ',
+  // NOTE: follows the base branch, with the limit between the two
+  CONFLICT_ROUNDS: ', which could not be fixed in ',
+  CONFLICT_ROUNDS_END:
+    ' runs in a row: resolve it by hand, ask for changes, or approve to let forge try again',
 } as const;
 
 export const Runs = {
