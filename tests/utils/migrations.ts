@@ -4,7 +4,7 @@ import { QueryResult, QueryResultRow, Client } from 'pg';
 import { Common } from '../../src/helpers/constants';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { randomBytes, randomUUID } from 'crypto';
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import dotenv from 'dotenv';
 
@@ -52,6 +52,20 @@ export class ScratchDatabase {
     }
   }
 
+  // NOTE: every migration in order, up to and with this one
+  async migrateThrough(tag: string): Promise<void> {
+    const tags: string[] = readdirSync(MIGRATIONS)
+      .filter((file) => file.endsWith('.sql'))
+      .map((file) => file.replace('.sql', Common.EMPTY_STRING))
+      .toSorted();
+
+    const last: number = tags.indexOf(tag);
+
+    for (const earlier of tags.slice(0, last + 1)) {
+      await this.migrate(earlier);
+    }
+  }
+
   async insertUser(email: string): Promise<void> {
     const id: string = randomUUID();
 
@@ -86,6 +100,38 @@ export class ScratchDatabase {
       VALUES ($1, 'plan', 'Plan', '# Plan', '*', 0, 0)`,
       [id],
     );
+  }
+
+  // NOTE: with the columns the first migration gave the table, as an older pod writes the row
+  async insertTicket(id: string): Promise<void> {
+    await this.query(
+      `INSERT INTO tickets (id, key, title, description, type, status, origin, repositories, tags,
+        dod, pipeline_id, user_id, station, auto_approve, pipeline, created, modified)
+      VALUES ($1, $2, 'Ticket', 'Text', 'triage', 'ready', 'api', '{}', '{}',
+        '{}', $1, '*', 'intake', false, '{}', 0, 0)`,
+      [id, id],
+    );
+  }
+
+  async setParent(id: string, parentId: string, partNumber: number): Promise<void> {
+    await this.query('UPDATE tickets SET parent_id = $2, part_number = $3 WHERE id = $1', [
+      id,
+      parentId,
+      partNumber,
+    ]);
+  }
+
+  async readTicket(id: string, columns: string[]): Promise<QueryResultRow[]> {
+    const { rows }: QueryResult = await this.query(
+      `SELECT ${columns.join(', ')} FROM tickets WHERE id = $1`,
+      [id],
+    );
+
+    return rows;
+  }
+
+  async deleteTicket(id: string): Promise<void> {
+    await this.query('DELETE FROM tickets WHERE id = $1', [id]);
   }
 
   // NOTE: forge's own model on this database

@@ -1521,6 +1521,17 @@ export class TicketsModel {
     return pull;
   }
 
+  // NOTE: the columns of an epic and its tasks, which the API shows only on those
+  private dropFamily({
+    parent_id: _parentId,
+    part_number: _partNumber,
+    start_by_hand: _startByHand,
+    parts_paused: _partsPaused,
+    ...own
+  }: Types.TicketColumns): Types.OwnTicketColumns {
+    return own;
+  }
+
   private toFields({ ticket, gate }: Types.TicketWithGate): Types.TicketFields {
     const {
       pipeline_version: _version,
@@ -1537,7 +1548,7 @@ export class TicketsModel {
       modified,
       created,
       ...rest
-    }: Types.TicketColumns = ticket;
+    }: Types.OwnTicketColumns = this.dropFamily(ticket);
 
     const openGate: Types.OpenGate | undefined = this.toOpenGate(gate);
     const pipeline: Types.TicketPipeline = this.toPipelineRef(ticket);

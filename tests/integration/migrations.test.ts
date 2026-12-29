@@ -123,3 +123,68 @@ describe('The migration of the images', function () {
     expect(page).toEqual({ data: [{ ...summary, tickets: [] }], total: 1 });
   });
 });
+
+// NOTE: straight to Postgres, as only an older pod writes a ticket without the columns of a task
+describe('The migration of the epics and their tasks', function () {
+  const FAMILY_COLUMNS: string[] = ['parent_id', 'part_number', 'start_by_hand', 'parts_paused'];
+
+  let scratch: ScratchDatabase;
+  let savedBefore: string;
+  let epicId: string;
+  let taskId: string;
+
+  beforeAll(async function () {
+    savedBefore = randomUUID();
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrateThrough('0008_pull_request_conflicts_with');
+    await scratch.insertTicket(savedBefore);
+    await scratch.migrate('0009_ticket_parts');
+  });
+
+  beforeEach(async function () {
+    epicId = randomUUID();
+    taskId = randomUUID();
+
+    await scratch.insertTicket(epicId);
+    await scratch.insertTicket(taskId);
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should make a ticket saved before it neither an epic nor a task', async function () {
+    const rows: object[] = await scratch.readTicket(savedBefore, FAMILY_COLUMNS);
+
+    expect(rows).toEqual([
+      { parent_id: null, part_number: null, start_by_hand: false, parts_paused: false },
+    ]);
+  });
+
+  it('should let an older pod insert and read a ticket without the new columns', async function () {
+    const old: object[] = await scratch.readTicket(taskId, ['id', 'title', 'status']);
+    const added: object[] = await scratch.readTicket(taskId, FAMILY_COLUMNS);
+
+    expect(old).toEqual([{ id: taskId, title: 'Ticket', status: 'ready' }]);
+    expect(added).toEqual([
+      { parent_id: null, part_number: null, start_by_hand: false, parts_paused: false },
+    ]);
+  });
+
+  it('should keep a task whose epic is deleted, without its parent', async function () {
+    await scratch.setParent(taskId, epicId, 3);
+    await scratch.deleteTicket(epicId);
+
+    const rows: object[] = await scratch.readTicket(taskId, ['id', 'parent_id', 'part_number']);
+
+    expect(rows).toEqual([{ id: taskId, parent_id: null, part_number: 3 }]);
+  });
+
+  it('should refuse a parent that does not exist', async function () {
+    await expect(scratch.setParent(taskId, randomUUID(), 1)).rejects.toThrow(
+      'tickets_parent_id_tickets_id_fk',
+    );
+  });
+});

@@ -883,6 +883,11 @@ export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
   pipeline_version: number;
 };
 
+// NOTE: the columns that make a ticket an epic or a task
+export type FamilyColumn = 'parent_id' | 'part_number' | 'start_by_hand' | 'parts_paused';
+
+export type OwnTicketColumns = Omit<TicketColumns, FamilyColumn>;
+
 // NOTE: a ticket's row as the locked read takes it, with its pipeline copy
 export type LockedTicketColumns = TicketColumns & Pick<TicketRow, 'pipeline'>;
 

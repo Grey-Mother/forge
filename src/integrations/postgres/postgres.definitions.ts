@@ -12,6 +12,7 @@ import { Effort } from '../../servers/models/models.types';
 import { doublePrecision } from 'drizzle-orm/pg-core';
 import { numeric, check } from 'drizzle-orm/pg-core';
 import { Database } from '../../helpers/constants';
+import { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { AdapterPayload } from 'oidc-provider';
 import { sql } from 'drizzle-orm';
 
@@ -49,6 +50,13 @@ export const tickets = pgTable(
     cost_cap_usd: numeric('cost_cap_usd', { ...Database.COST_USD, mode: 'number' }),
     // NOTE: the build runs in a row that were asked to fix failed checks; 0 again once the ticket changes station
     checks_rounds: integer('checks_rounds').notNull().default(0),
+    // NOTE: the epic the ticket is a task of; null again once the epic is deleted, while part_number stays
+    parent_id: uuid('parent_id').references((): AnyPgColumn => tickets.id, {
+      onDelete: 'set null',
+    }),
+    part_number: integer('part_number'),
+    start_by_hand: boolean('start_by_hand').notNull().default(false),
+    parts_paused: boolean('parts_paused').notNull().default(false),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
@@ -60,6 +68,7 @@ export const tickets = pgTable(
       'tickets_organization_lower_check',
       sql`${table.organization} = lower(${table.organization})`,
     ),
+    index('tickets_parent_id_idx').on(table.parent_id),
   ],
 );
 
