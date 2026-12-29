@@ -1309,6 +1309,12 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(prompt).not.toContain('nothing needs to be pushed');
   });
 
+  it('should have the builder finish without waiting for CI, as forge waits for it', function () {
+    const { system_prompt: prompt }: PipelineFile['agents'][string] = file.agents.builder;
+
+    expect(prompt).toContain("Don't wait for the checks (CI) of that push");
+  });
+
   it("should have the builder keep the status and the checks' results in its commits", function () {
     const { system_prompt: prompt }: PipelineFile['agents'][string] = file.agents.builder;
     const start: number = prompt.indexOf('## Keep the status in your commits');
