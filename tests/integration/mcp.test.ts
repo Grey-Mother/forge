@@ -1,11 +1,7 @@
 import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
-import { PlanComment } from '../../src/servers/tickets/tickets.types';
+import { CreateTicketInput, RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Mcp } from '../../src/helpers/constants';
-import {
-  CreateTicketInput,
-  RunInstructions,
-  Ticket,
-} from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
 import { buildImageInput, IMAGE_DATA } from '../utils/builders';
@@ -304,6 +300,20 @@ describe('MCP server', function () {
       ticket = JSON.parse(found.text);
       plan = JSON.parse(added.text);
       forge.track({ artifacts: [plan.id] });
+    });
+
+    it('should let a viewer list the comments over the API', async function () {
+      const viewer: SignedIn = await forge.signInWith('viewer');
+      const comment: PlanComment = await commentAs(approver, {});
+      const { status, data: body }: AxiosResponse<PlanCommentList> = await forge.client.get(
+        `v1/tickets/${ticket.id}/plan-comments`,
+        { headers: viewer.headers },
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { metadata: { total: 1 }, data: [comment] },
+      });
     });
 
     it('should number the plan, with a comment from the UI after its last line, and say in a part of its own that it is data', async function () {

@@ -10,10 +10,10 @@ import { toTicketCard, toBoardCard, drawTicket, drawBoard } from './mcp.drawing'
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { ticketSummarySchema, Ticket } from '../tickets/tickets.types';
 import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
+import { Common, Mcp } from '../../helpers/constants';
 import { isString } from '../../helpers/utils';
 import { CARD_PAGE, SKILL } from './mcp.skill';
 import { logger } from '../../helpers/logger';
-import { Mcp } from '../../helpers/constants';
 import { ForgeClient } from './mcp.client';
 import * as Inputs from './mcp.types';
 import { z } from 'zod';
@@ -61,8 +61,10 @@ export function createMcpServer(caller: Caller, skills: SkillCatalog): McpServer
   registerOrganizations(server, forge);
   registerRuns(server, forge);
   registerPlan(server, forge);
-  registerPlanComments(server, forge);
-  registerCommentWrites(server, forge);
+  registerListPlanComments(server, forge);
+  registerAddPlanComment(server, forge);
+  registerEditPlanComment(server, forge);
+  registerDeletePlanComment(server, forge);
   registerArtifacts(server, forge);
   registerWrites(server, forge);
   registerStart(server, forge);
@@ -273,7 +275,7 @@ function registerPlan(server: McpServer, forge: ForgeClient): void {
   );
 }
 
-function registerPlanComments(server: McpServer, forge: ForgeClient): void {
+function registerListPlanComments(server: McpServer, forge: ForgeClient): void {
   server.registerTool(
     'list_plan_comments',
     {
@@ -285,14 +287,16 @@ function registerPlanComments(server: McpServer, forge: ForgeClient): void {
     ({ ticket, unsent_only }) =>
       answer(forge, async () => {
         const id: string = await forge.toTicketId(ticket);
-        const query: string = unsent_only ? '?sent=false' : '';
+        const query: string = unsent_only ? Mcp.UNSENT_QUERY : Common.EMPTY_STRING;
         const list: unknown = await forge.request('GET', `/v1/tickets/${id}/plan-comments${query}`);
         const result: CallToolResult = toParts(JSON.stringify(list), Mcp.COMMENTS_NOTE);
 
         return result;
       }),
   );
+}
 
+function registerAddPlanComment(server: McpServer, forge: ForgeClient): void {
   server.registerTool(
     'add_plan_comment',
     {
@@ -316,7 +320,7 @@ function registerPlanComments(server: McpServer, forge: ForgeClient): void {
 }
 
 // NOTE: only on the caller's own comments, and only until they are sent, which the API checks
-function registerCommentWrites(server: McpServer, forge: ForgeClient): void {
+function registerEditPlanComment(server: McpServer, forge: ForgeClient): void {
   server.registerTool(
     'edit_plan_comment',
     {
@@ -337,7 +341,9 @@ function registerCommentWrites(server: McpServer, forge: ForgeClient): void {
         return edited;
       }),
   );
+}
 
+function registerDeletePlanComment(server: McpServer, forge: ForgeClient): void {
   server.registerTool(
     'delete_plan_comment',
     {

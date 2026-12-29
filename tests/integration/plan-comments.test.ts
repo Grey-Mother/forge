@@ -1,7 +1,7 @@
 import { PlanCommentList, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions, PlanComment } from '../../src/servers/tickets/tickets.types';
 import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
-import { StationRequested } from '../../src/servers/tickets/tickets.types';
+import { StationRequested, PlanAnchor } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -44,6 +44,27 @@ describe('/v1/tickets/:id/plan-comments', function () {
     return answer;
   }
 
+  function commentOf(change: Partial<PlanComment>): PlanComment {
+    const comment: PlanComment = {
+      id: expect.any(String),
+      ticket_id: ticket.id,
+      artifact_id: plan.id,
+      version: plan.modified,
+      current: true,
+      start_line: 3,
+      end_line: 3,
+      quote: 'No flag.',
+      section: 'Goal',
+      body: 'Which flag?',
+      user_id: headers[Headers.X_USER_ID],
+      created: expect.any(String),
+      modified: expect.any(String),
+      ...change,
+    };
+
+    return comment;
+  }
+
   async function list(params: object = {}): Promise<PlanCommentList> {
     const { data }: AxiosResponse<PlanCommentList> = await API.listPlanComments(
       ticket.id,
@@ -80,54 +101,45 @@ describe('/v1/tickets/:id/plan-comments', function () {
         headers,
       );
 
-      const expected: PlanComment = {
-        id: expect.any(String),
-        ticket_id: ticket.id,
-        artifact_id: plan.id,
-        version: plan.modified,
-        current: true,
-        start_line: 3,
-        end_line: 3,
-        quote: 'No flag.',
-        section: 'Goal',
-        body: 'Which flag?',
-        user_id: headers[Headers.X_USER_ID],
-        created: expect.any(String),
-        modified: expect.any(String),
-      };
-
-      expect(answerOf(created)).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+      expect(answerOf(created)).toEqual({ status: HttpStatusCodes.CREATED, body: commentOf({}) });
       await expect(list()).resolves.toEqual({ metadata: { total: 1 }, data: [created.data] });
     });
 
     it('should save a comment on a range with the words and the place a person picked', async function () {
-      const anchor = { from: 1, start: 0, until: 2, end: 4 };
-      const { data }: AxiosResponse<PlanComment> = await API.createPlanComment(
-        ticket.id,
-        { ...input, start_line: 7, end_line: lineCount, quote: 'Rollout One', anchor },
-        headers,
-      );
-
-      expect(data).toMatchObject({
+      const anchor: PlanAnchor = { from: 1, start: 0, until: 2, end: 4 };
+      const picked: Partial<PlanComment> = {
         start_line: 7,
         end_line: lineCount,
         quote: 'Rollout One',
-        section: 'Rollout',
         anchor,
+      };
+
+      const created: AxiosResponse<PlanComment> = await API.createPlanComment(
+        ticket.id,
+        { ...input, ...picked },
+        headers,
+      );
+
+      expect(answerOf(created)).toEqual({
+        status: HttpStatusCodes.CREATED,
+        body: commentOf({ ...picked, section: 'Rollout' }),
       });
     });
 
     it.each([
-      { name: 'above every heading', start_line: 1, section: undefined },
-      { name: 'in a code block', start_line: 5, section: 'Goal' },
-    ])('should name the heading of a line $name', async function ({ start_line, section }) {
-      const { data }: AxiosResponse<PlanComment> = await API.createPlanComment(
+      { name: 'above every heading', start_line: 1, quote: 'Intro', section: undefined },
+      { name: 'in a code block', start_line: 5, quote: '# not a heading', section: 'Goal' },
+    ])('should name the heading of a line $name', async function ({ start_line, quote, section }) {
+      const created: AxiosResponse<PlanComment> = await API.createPlanComment(
         ticket.id,
         { ...input, start_line },
         headers,
       );
 
-      expect(data.section).toBe(section);
+      expect(answerOf(created)).toEqual({
+        status: HttpStatusCodes.CREATED,
+        body: commentOf({ start_line, end_line: start_line, quote, section }),
+      });
     });
 
     it('should change only the text and the time of a comment, then delete it', async function () {
@@ -208,12 +220,17 @@ describe('/v1/tickets/:id/plan-comments', function () {
     });
 
     it('should no longer be current after the plan is edited in place', async function () {
-      await Pipeline.commentOn(ticket.id, plan, { start_line: 3, body: 'Early' });
+      const early: PlanComment = await Pipeline.commentOn(ticket.id, plan, {
+        start_line: 3,
+        body: 'Early',
+      });
+
       await API.updateArtifact(plan.id, { content: 'Other text' }, headers);
 
-      const { data }: PlanCommentList = await list();
-
-      expect(data).toEqual([expect.objectContaining({ current: false, quote: 'No flag.' })]);
+      await expect(list()).resolves.toEqual({
+        metadata: { total: 1 },
+        data: [{ ...early, current: false }],
+      });
     });
 
     it('should send a comment saved while the plan is sent back, or refuse it', async function () {
@@ -246,12 +263,13 @@ describe('/v1/tickets/:id/plan-comments', function () {
 
       const bodies: string[] = ['One', 'Two'];
 
-      await Promise.all(
+      const edits: AxiosResponse<PlanComment>[] = await Promise.all(
         bodies.map((body) => API.updatePlanComment(ticket.id, id, { body }, headers)),
       );
 
       const { data }: PlanCommentList = await list();
 
+      expect(edits.map(({ status }) => status)).toEqual([HttpStatusCodes.OK, HttpStatusCodes.OK]);
       expect(data).toHaveLength(1);
       expect(bodies).toContain(data[0].body);
     });
@@ -259,14 +277,45 @@ describe('/v1/tickets/:id/plan-comments', function () {
 
   describe('4xx', function () {
     it.each([
-      { name: 'line 0', change: { start_line: 0 } },
-      { name: 'an empty body', change: { body: '' } },
-      { name: 'a blank body', change: { body: ' \n ' } },
-      { name: 'a body over 10,000 characters', change: { body: 'x'.repeat(10_001) } },
-      { name: 'an empty quote', change: { quote: '' } },
-      { name: 'a section', change: { section: 'Goal' } },
-      { name: 'an author', change: { user_id: 'maya@example.com' } },
-    ])('should refuse a comment with $name, and save nothing', async function ({ change }) {
+      {
+        name: 'line 0',
+        change: { start_line: 0 },
+        errors: ['body/start_line should be >= 1'],
+      },
+      {
+        name: 'an empty body',
+        change: { body: '' },
+        errors: [
+          'body/body should NOT be shorter than 1 characters',
+          'body/body should match pattern "[^\\s\\u0000]"',
+        ],
+      },
+      {
+        name: 'a blank body',
+        change: { body: ' \n ' },
+        errors: ['body/body should match pattern "[^\\s\\u0000]"'],
+      },
+      {
+        name: 'a body over 10,000 characters',
+        change: { body: 'x'.repeat(10_001) },
+        errors: ['body/body should NOT be longer than 10000 characters'],
+      },
+      {
+        name: 'an empty quote',
+        change: { quote: '' },
+        errors: ['body/quote should NOT be shorter than 1 characters'],
+      },
+      {
+        name: 'a section',
+        change: { section: 'Goal' },
+        errors: ["body should NOT have additional properties 'section'"],
+      },
+      {
+        name: 'an author',
+        change: { user_id: 'maya@example.com' },
+        errors: ["body should NOT have additional properties 'user_id'"],
+      },
+    ])('should refuse a comment with $name, and save nothing', async function ({ change, errors }) {
       const response: AxiosResponse = await API.createPlanComment(
         ticket.id,
         { ...input, ...change },
@@ -275,7 +324,7 @@ describe('/v1/tickets/:id/plan-comments', function () {
 
       expect(answerOf(response)).toEqual({
         status: HttpStatusCodes.BAD_REQUEST,
-        body: { description: expect.any(String) },
+        body: { description: JSON.stringify(errors) },
       });
 
       await expect(list()).resolves.toEqual({ metadata: { total: 0 }, data: [] });

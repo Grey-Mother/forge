@@ -1191,12 +1191,15 @@ export class TicketsModel {
   // NOTE: every one, or only those sent or not sent yet, the oldest first
   async listPlanComments(
     ticketId: string,
-    { sent }: Types.PlanCommentFilters = {},
+    { sent }: Types.PlanCommentFilters,
   ): Promise<Types.StoredPlanComment[]> {
     const conditions: SQL[] = [eq(planComments.ticket_id, ticketId)];
 
-    if (sent !== undefined)
-      conditions.push(sent ? isNotNull(planComments.sent) : isNull(planComments.sent));
+    if (sent !== undefined) {
+      const bySent: SQL = sent ? isNotNull(planComments.sent) : isNull(planComments.sent);
+
+      conditions.push(bySent);
+    }
 
     const where: SQL | undefined = and(...conditions);
     const byCreated: SQL = asc(planComments.created);

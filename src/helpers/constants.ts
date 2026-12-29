@@ -362,6 +362,7 @@ export const Mcp = {
   // NOTE: forge itself: a tool is one or more requests to forge's own API, on the port that took the call
   LOOPBACK: 'http://127.0.0.1',
   LIST_LIMIT: 20,
+  UNSENT_QUERY: '?sent=false',
   SKILL_PATH: 'forge/SKILL.md',
   SKILL_FRONTMATTER: /^---\n.*?\n---\n/s,
   SEPARATOR: ' · ',
