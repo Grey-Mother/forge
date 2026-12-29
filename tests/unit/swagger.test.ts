@@ -99,6 +99,18 @@ describe('The swagger contract of the run routes', function () {
     expect(schemaOf('RunArtifact')).not.toContain('content:');
   });
 
+  it('should take and answer the pull requests of a gate as PullRequestKey, and set no minimum', function () {
+    const list: string =
+      "          items:\n            $ref: '#/components/schemas/PullRequestKey'\n";
+
+    expect(schemaOf('DecideGate')).toContain(list);
+    expect(schemaOf('DecideGate')).not.toContain('minItems');
+    expect(schemaOf('Gate')).toContain(list);
+    expect(schemaOf('PullRequestKey')).toContain(
+      '      required:\n        - repository\n        - number\n',
+    );
+  });
+
   it('should hold the instructions route and no prompt route, RunPrompt, FixRunPrompt or results field', function () {
     expect(swagger).toContain('\n  /v1/tickets/{id}/runs/{run_id}/instructions:\n');
     expect(swagger).not.toContain('/prompt:');

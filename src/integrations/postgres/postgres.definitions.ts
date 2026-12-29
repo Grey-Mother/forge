@@ -2,10 +2,10 @@ import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'driz
 import { FallbackReason, AiProvider } from '../../servers/ai-credentials/ai-credentials.types';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.types';
+import { PullRequestKey, RunEventType } from '../../servers/tickets/tickets.types';
 import { ArtifactImage } from '../../servers/artifacts/artifacts.types';
 import { AuthType } from '../../servers/mcp-servers/mcp-servers.types';
 import { ChecksStatus, FailedCheck } from '../github/github.types';
-import { RunEventType } from '../../servers/tickets/tickets.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { Effort } from '../../servers/models/models.types';
@@ -134,7 +134,8 @@ export const runEvents = pgTable(
   ],
 );
 
-// NOTE: decided_by, decided and comment stay null until the gate is decided
+// NOTE: decided_by, decided and comment stay null until the gate is decided. pull_requests is what an approved
+// code_review was for; null on an approval from before the column, which was for all
 export const gates = pgTable(
   'gates',
   {
@@ -147,6 +148,7 @@ export const gates = pgTable(
     decided_by: text('decided_by'),
     decided: bigint('decided', { mode: 'number' }),
     comment: text('comment'),
+    pull_requests: jsonb('pull_requests').$type<PullRequestKey[]>(),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },
