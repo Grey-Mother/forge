@@ -4669,6 +4669,26 @@ describe('TicketsOrchestrator', function () {
         expect(model.setConflict.mock.calls).toEqual([[forge.id, 'main']]);
       });
 
+      it('should request one run when two replicas sweep at once', async function () {
+        let isLocked: boolean = false;
+
+        github.getReviews.mockResolvedValue(conflicting);
+        // NOTE: as SKIP LOCKED: whoever comes second finds the ticket locked, or its gate closed
+        model.getByIdForUpdate.mockImplementation(async () => {
+          if (isLocked) return undefined;
+
+          isLocked = true;
+
+          return ticket;
+        });
+
+        await Promise.all([orchestrator.sweepReviews(), orchestrator.sweepReviews()]);
+
+        expect(model.decideGate).toHaveBeenCalledOnce();
+        expect(model.createRun).toHaveBeenCalledOnce();
+        expect(publishStationRequested).toHaveBeenCalledOnce();
+      });
+
       it('should leave out one that merged since GitHub was read', async function () {
         github.getReviews.mockResolvedValue(conflicting);
         model.listPullRequests
