@@ -70,6 +70,9 @@ export const Common = {
     '/v1/mcp-servers',
     '/v1/mcp-servers/:id',
     '/v1/tickets/:id/runs/:run_id/mcp-servers',
+    // NOTE: an artifact's content is up to 1 MB, and an image's is base64
+    '/v1/artifacts',
+    '/v1/artifacts/:id',
     // NOTE: whole tickets and artifacts; the API requests behind a call are logged as any other
     '/mcp',
   ],
