@@ -736,7 +736,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
 - **A run's model and effort** are looked up when its instructions are read, not in the ticket's copy
   (see [Models and effort](#models-and-effort)). The chart's pipeline sets
-  `defaults.model` to `claude-opus-5-6` and no effort, so without a saved setting every run gets that.
+  `defaults.model` to `claude-opus-5-6` and `defaults.effort` to `medium`, so without a saved setting every run gets both.
 
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the

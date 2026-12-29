@@ -523,7 +523,7 @@ describe('Models and effort', function () {
       expect(unsupported).toEqual(given(ticket, { planner: { model: 'claude-opus-4-5' } }));
     });
 
-    it("should give a run of the chart's pipeline claude-opus-5-6 and no effort while nothing is saved", async function () {
+    it("should give a run of the chart's pipeline claude-opus-5-6 and effort medium while nothing is saved", async function () {
       const chart: Pipeline = await new PipelineService().load('chart/forge/pipeline.yaml');
       const other: ServedForge = await serve(chart);
       const ticket: Ticket = await forge.createTicketOf(admin);
@@ -538,7 +538,14 @@ describe('Models and effort', function () {
 
       await other.stop();
 
-      expect(answer).toEqual(given(ticket, {}));
+      const medium: Partial<PipelineAgent> = { effort: 'medium' };
+      const expected: Answer = given(ticket, {
+        planner: medium,
+        dod_scope_checker: medium,
+        cost_estimator: medium,
+      });
+
+      expect(answer).toEqual(expected);
     });
 
     it('should never ask the gateway, nor to start or to read the pipeline', async function () {
