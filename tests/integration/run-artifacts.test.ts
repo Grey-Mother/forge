@@ -454,6 +454,19 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       await expectTicket(ticket);
     });
 
+    // NOTE: a number and not the constant, so it fails when swagger.yaml keeps the old limit of 20
+    it('should accept a report with 21 artifacts with 200 and attach them all', async function () {
+      const created: Artifact[] = await API.createArtifacts(21, headers);
+      const attached: ArtifactSummary[] = created.map(buildArtifactSummary);
+      const refs: AttachArtifactInput[] = attached.map(({ id }) => ({ id }));
+      const report: Record<string, unknown> = buildRunReport('succeeded', refs);
+      const { status }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, report);
+
+      expect(status).toBe(HttpStatusCodes.OK);
+
+      await expectTicket(waitingWith(attached));
+    });
+
     it('should reject more artifacts than the limit of a report with 400 and attach none', async function () {
       const count: number = Artifacts.MAX_PER_TICKET + 1;
       const artifacts: AttachArtifactInput[] = Array.from({ length: count }, () => ref);
