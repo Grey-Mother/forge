@@ -1,0 +1,298 @@
+import { buildReportedParts, buildReportedPart } from '../utils/builders';
+import * as Types from '../../src/servers/tickets/tickets.types';
+import * as Pipeline from '../utils/pipeline';
+import { tearDown } from '../utils/teardown';
+import githubFake from '../utils/github';
+import { AxiosResponse } from 'axios';
+import API from '../utils/api';
+import DB from '../utils/db';
+
+beforeAll(async function () {
+  await githubFake.serve();
+});
+
+afterAll(async function () {
+  await tearDown();
+});
+
+describe('Epics and their tasks', function () {
+  const FAMILY_FIELDS: string[] = [
+    'parent',
+    'part_number',
+    'start_by_hand',
+    'parts_paused',
+    'parts_progress',
+    'proposed_parts',
+    'parts',
+  ];
+
+  let epic: Types.Ticket;
+
+  // NOTE: straight to Postgres, as no API makes a ticket a task yet
+  async function addTask(
+    number: number,
+    {
+      waits_for = [],
+      start_by_hand = false,
+    }: { waits_for?: string[]; start_by_hand?: boolean } = {},
+    parent: Types.Ticket = epic,
+  ): Promise<Types.Ticket> {
+    const created: Types.Ticket = await Pipeline.createWaiting(waits_for);
+
+    await DB.setPart(created.id, { parent_id: parent.id, part_number: number, start_by_hand });
+
+    const task: Types.Ticket = await Pipeline.getTicket(created.id);
+
+    return task;
+  }
+
+  // NOTE: a ticket as the list shows it; each test ticket has a user of its own
+  async function listed({ id, user_id }: Types.Ticket): Promise<Types.TicketSummary | undefined> {
+    const { data: page }: AxiosResponse<Types.TicketList> = await API.listTickets(
+      { user_id },
+      Pipeline.headers(),
+    );
+
+    const found: Types.TicketSummary | undefined = page.data.find((ticket) => ticket.id === id);
+
+    return found;
+  }
+
+  async function cancel({ id }: Types.Ticket): Promise<void> {
+    await API.updateTicket(id, { status: 'cancelled' }, Pipeline.headers());
+  }
+
+  async function remove({ id }: Types.Ticket): Promise<number> {
+    const { status }: AxiosResponse<unknown> = await API.deleteTicketById(id, Pipeline.headers());
+
+    return status;
+  }
+
+  function partOf(ticket: Types.Ticket, fields: Partial<Types.TicketPart>): Types.TicketPart {
+    const { id, key, title, status, station, repositories }: Types.Ticket = ticket;
+    const part: Types.TicketPart = {
+      number: 1,
+      id,
+      key,
+      title,
+      status,
+      station,
+      repositories,
+      waits_for: [],
+      start_by_hand: false,
+      needs_person: false,
+      ...fields,
+    };
+
+    return part;
+  }
+
+  beforeEach(async function () {
+    githubFake.reset();
+
+    epic = await Pipeline.createBacklogTicket('R1');
+  });
+
+  describe('When reading them', function () {
+    it('should show the tasks in number order on the ticket, and the same progress in the list', async function () {
+      const third: Types.Ticket = await addTask(3, { start_by_hand: true });
+      const first: Types.Ticket = await addTask(1);
+      const second: Types.Ticket = await addTask(2, { waits_for: [third.key, first.key] });
+      const read: Types.Ticket = await Pipeline.getTicket(epic.id);
+      const summary: Types.TicketSummary | undefined = await listed(epic);
+
+      expect(read).toEqual({
+        ...epic,
+        parts_paused: false,
+        parts_progress: {
+          total: 3,
+          done: 0,
+          cancelled: 0,
+          running: 0,
+          needs_person: 1,
+          cost_usd: 0,
+        },
+        parts: [
+          partOf(first, {}),
+          partOf(second, { number: 2, waits_for: [1, 3] }),
+          partOf(third, { number: 3, start_by_hand: true, needs_person: true }),
+        ],
+      });
+      expect(summary).toEqual(Pipeline.summaryOf(read));
+      expect(summary).not.toHaveProperty('parts');
+    });
+
+    it('should show a task with its epic, the same in the list', async function () {
+      const byHand: Types.Ticket = await addTask(2, { start_by_hand: true });
+      const other: Types.Ticket = await addTask(1);
+      const summary: Types.TicketSummary | undefined = await listed(byHand);
+      const { id, key, title, status }: Types.Ticket = epic;
+
+      expect(byHand).toMatchObject({
+        parent: { id, key, title, status, parts_total: 2 },
+        part_number: 2,
+        start_by_hand: true,
+      });
+      expect(other).not.toHaveProperty('start_by_hand');
+      expect(summary).toEqual(Pipeline.summaryOf(byHand));
+    });
+
+    it('should show none of the fields on an ordinary ticket', async function () {
+      const summary: Types.TicketSummary | undefined = await listed(epic);
+      const shown: string[] = [...Object.keys(epic), ...Object.keys(summary ?? {})];
+
+      expect(summary).toBeDefined();
+      expect(shown.filter((field) => FAMILY_FIELDS.includes(field))).toEqual([]);
+    });
+
+    it('should keep the highest number as the total of a task when a lower one is deleted', async function () {
+      await addTask(1);
+      const second: Types.Ticket = await addTask(2);
+      await addTask(3);
+      const fourth: Types.Ticket = await addTask(4);
+
+      await remove(second);
+
+      const task: Types.Ticket = await Pipeline.getTicket(fourth.id);
+      const read: Types.Ticket = await Pipeline.getTicket(epic.id);
+
+      expect(task.parent?.parts_total).toBe(4);
+      expect(read.parts_progress?.total).toBe(3);
+    });
+
+    it('should add the cost of the tasks to that of the epic, to the cent fraction', async function () {
+      const costly: Types.Ticket = await Pipeline.succeedWithCost(0.5);
+      const first: Types.Ticket = await Pipeline.succeedWithCost(0.1);
+      const second: Types.Ticket = await Pipeline.succeedWithCost(0.2);
+
+      await DB.setPart(first.id, { parent_id: costly.id, part_number: 1 });
+      await DB.setPart(second.id, { parent_id: costly.id, part_number: 2 });
+
+      const read: Types.Ticket = await Pipeline.getTicket(costly.id);
+
+      expect(read.cost_usd).toBe(0.5);
+      expect(read.parts_progress?.cost_usd).toBe(0.8);
+    });
+
+    it('should give two epics on one page each their own tasks', async function () {
+      const other: Types.Ticket = await Pipeline.createBacklogTicket('R1');
+
+      await addTask(1);
+      await addTask(1, {}, other);
+      await addTask(2, {}, other);
+
+      // NOTE: the newest tickets of every user, so both epics are on it
+      const { data: page }: AxiosResponse<Types.TicketList> = await API.listTickets(
+        { limit: 50 },
+        Pipeline.headers(),
+      );
+
+      const totals: (number | undefined)[] = [epic, other].map(
+        ({ id }) => page.data.find((ticket) => ticket.id === id)?.parts_progress?.total,
+      );
+
+      expect(totals).toEqual([1, 2]);
+    });
+
+    it('should answer the tasks of a deleted epic as ordinary tickets', async function () {
+      const task: Types.Ticket = await addTask(1, { start_by_hand: true });
+
+      await remove(epic);
+
+      const read: Types.Ticket = await Pipeline.getTicket(task.id);
+
+      expect(Object.keys(read).filter((field) => FAMILY_FIELDS.includes(field))).toEqual([]);
+    });
+
+    it('should count for needs_person a cancelled ticket a task waits for, outside the epic too', async function () {
+      const outside: Types.Ticket = await Pipeline.createBacklogTicket('R1');
+      const first: Types.Ticket = await addTask(1);
+
+      await addTask(2, { waits_for: [first.key] });
+      await addTask(3, { waits_for: [outside.key] });
+      await addTask(4);
+      await cancel(first);
+      await cancel(outside);
+
+      const { parts = [], parts_progress }: Types.Ticket = await Pipeline.getTicket(epic.id);
+      const summary: Types.TicketSummary | undefined = await listed(epic);
+
+      expect(parts.map(({ needs_person }) => needs_person)).toEqual([false, true, true, false]);
+      expect(parts.map(({ waits_for }) => waits_for)).toEqual([[], [1], [], []]);
+      expect(parts_progress).toMatchObject({ total: 4, cancelled: 1, needs_person: 2 });
+      expect(summary?.parts_progress).toEqual(parts_progress);
+    });
+  });
+
+  describe('When a plan proposes parts', function () {
+    const repositories: string[] = ['Grey-Mother/forge'];
+
+    let planned: Types.Ticket;
+
+    async function decide(
+      ticket: Types.Ticket,
+      input: Types.DecideGateInput,
+    ): Promise<Types.Ticket> {
+      const { id }: Types.OpenGate = Pipeline.openGateOf(ticket);
+
+      await API.decideGate(id, input, Pipeline.headers());
+
+      const decided: Types.Ticket = await Pipeline.getTicket(ticket.id);
+
+      return decided;
+    }
+
+    beforeEach(async function () {
+      const created: Types.Ticket = await Pipeline.createTicket('R2');
+
+      planned = await Pipeline.succeed(created, 'plan', {
+        repositories,
+        parts: buildReportedParts(2),
+      });
+    });
+
+    it('should show them at the plan gate, the same in the list, and no more once approved', async function () {
+      const summary: Types.TicketSummary | undefined = await listed(planned);
+      const { title }: Record<string, unknown> = buildReportedPart();
+      const approved: Types.Ticket = await decide(planned, { status: 'approved' });
+
+      expect(planned.proposed_parts).toEqual([
+        { number: 1, title, repositories, waits_for: [], start_by_hand: false },
+        { number: 2, title, repositories, waits_for: [1], start_by_hand: false },
+      ]);
+      expect(summary).toEqual(Pipeline.summaryOf(planned));
+      expect(approved).not.toHaveProperty('proposed_parts');
+    });
+
+    it.each<{ name: string; result: Record<string, unknown>; expected?: number }>([
+      {
+        name: 'those of the new plan',
+        result: { repositories, parts: buildReportedParts(3) },
+        expected: 3,
+      },
+      { name: 'none when the new plan has none', result: { repositories } },
+    ])('should show $name after changes were asked for', async function ({ result, expected }) {
+      const asked: Types.Ticket = await decide(planned, {
+        status: 'changes_requested',
+        comment: 'Split it another way',
+      });
+
+      const replanned: Types.Ticket = await Pipeline.succeed(asked, 'plan', result);
+
+      expect(asked).not.toHaveProperty('proposed_parts');
+      expect(replanned.gate?.kind).toBe('plan_approval');
+      expect(replanned.proposed_parts?.length).toBe(expected);
+    });
+
+    it('should show none at a budget gate', async function () {
+      const created: Types.Ticket = await Pipeline.createTicket('R1');
+      const waiting: Types.Ticket = await Pipeline.succeedOverCap(created, 'plan', {
+        repositories,
+        parts: buildReportedParts(2),
+      });
+
+      expect(waiting.gate?.kind).toBe('budget');
+      expect(waiting).not.toHaveProperty('proposed_parts');
+    });
+  });
+});

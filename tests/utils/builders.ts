@@ -492,6 +492,48 @@ export function buildRunReport(
   return report;
 }
 
+// NOTE: a ticket's row as a read selects it: in the backlog, neither an epic nor a task
+export function buildTicketColumns(
+  overrides: Partial<Types.TicketColumns> = {},
+): Types.TicketColumns {
+  const now: number = Date.now();
+  const row: Types.TicketColumns = {
+    id: randomUUID(),
+    key: 'GM-123',
+    title: 'Remove the legacy checkout flag',
+    description: 'The flag has been fully rolled out since March.',
+    type: 'chore',
+    status: 'ready',
+    origin: 'api',
+    risk_level: null,
+    risk_reason: null,
+    organization: ORGANIZATION,
+    repositories: [],
+    tags: [],
+    priority: null,
+    dod: [],
+    project_id: null,
+    pipeline_id: randomUUID(),
+    user_id: 'maya@example.com',
+    station: 'intake',
+    auto_approve: false,
+    rank: -now,
+    cost_cap_usd: null,
+    checks_rounds: 0,
+    parent_id: null,
+    part_number: null,
+    start_by_hand: false,
+    parts_paused: false,
+    created: now,
+    modified: now,
+    pipeline_config: 'a'.repeat(64),
+    pipeline_version: 1,
+    ...overrides,
+  };
+
+  return row;
+}
+
 // NOTE: a part of a plan as a plan run reports it, with the two optional fields left out
 export function buildReportedPart(
   overrides: Record<string, unknown> = {},

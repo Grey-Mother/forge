@@ -39,6 +39,7 @@ const ticketList = z.object({
         gate: true,
         waits_for: true,
         waited_for_by: true,
+        parts_progress: true,
         user_id: true,
         modified: true,
       })

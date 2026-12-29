@@ -2,15 +2,23 @@ import {
   TicketPullRequest,
   TicketColumns,
   TicketFields,
+  TicketSummary,
+  CountedTicket,
   LinkedTicket,
+  TicketPage,
+  TicketPart,
   GateStatus,
+  ParentRow,
   RunColumns,
   RunSummary,
+  PartRow,
   LinkRow,
   Run,
 } from '../../src/servers/tickets/tickets.types';
-import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { buildLinkedTicket, buildPullRequest } from '../utils/builders';
+import { PullRequestRow, GateRow } from '../../src/integrations/postgres/postgres.types';
+import { buildLinkedTicket, buildPullRequest, buildTicketColumns } from '../utils/builders';
+import { Pagination } from '../../src/middlewares/paginate';
+import { buildReportedPart } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
 import { Runs } from '../../src/helpers/constants';
@@ -28,39 +36,7 @@ describe('When the model maps a row to a ticket', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);
 
   function toFields(organization: string | null): TicketFields {
-    const now: number = Date.now();
-    const row: TicketColumns = {
-      id: randomUUID(),
-      key: 'GM-123',
-      title: 'Remove the legacy checkout flag',
-      description: 'The flag has been fully rolled out since March.',
-      type: 'chore',
-      status: 'ready',
-      origin: 'api',
-      risk_level: null,
-      risk_reason: null,
-      organization,
-      repositories: [],
-      tags: [],
-      priority: null,
-      dod: [],
-      project_id: null,
-      pipeline_id: randomUUID(),
-      user_id: 'maya@example.com',
-      station: 'intake',
-      auto_approve: false,
-      rank: -now,
-      cost_cap_usd: null,
-      checks_rounds: 0,
-      parent_id: null,
-      part_number: null,
-      start_by_hand: false,
-      parts_paused: false,
-      created: now,
-      modified: now,
-      pipeline_config: 'a'.repeat(64),
-      pipeline_version: 1,
-    };
+    const row: TicketColumns = buildTicketColumns({ organization });
 
     const fields: TicketFields = model['toFields']({ ticket: row, gate: null });
 
@@ -73,6 +49,308 @@ describe('When the model maps a row to a ticket', function () {
 
   it('should answer GITHUB_ORG, in lower case, for a row an older pod saved without one', function () {
     expect(toFields(null).organization).toBe('grey-mother');
+  });
+});
+
+describe('When the model reads epics and their tasks', function () {
+  const dialect: PgDialect = new PgDialect();
+  const epicCost: number = 0.4;
+
+  let model: TicketsModel;
+  let selected: Record<string, SQL>;
+  let answers: unknown[][];
+
+  // NOTE: a query chain that answers the next of `answers` each time it is awaited, and keeps its last select
+  function chainOf(): Postgres {
+    const chain: Postgres = new Proxy({} as Postgres, {
+      get: (_target, method: string) => {
+        if (method === 'then') {
+          return (resolve: (rows: unknown[]) => void): void => resolve(answers.shift() ?? []);
+        }
+
+        return (fields: Record<string, SQL>): Postgres => {
+          if (method === 'select') selected = fields;
+
+          return chain;
+        };
+      },
+    });
+
+    return chain;
+  }
+
+  function countedOf(
+    ticket: Partial<TicketColumns> = {},
+    gate: Partial<GateRow> | null = null,
+  ): CountedTicket {
+    const row: CountedTicket = {
+      ticket: buildTicketColumns(ticket),
+      gate: gate && ({ id: randomUUID(), created: Date.now(), ...gate } as GateRow),
+      cost_usd: epicCost,
+      total: 1,
+    };
+
+    return row;
+  }
+
+  function partOf(parent_id: string, overrides: Partial<PartRow> = {}): PartRow {
+    const { id, key, title, status, station, repositories }: TicketColumns = buildTicketColumns();
+    const part: PartRow = {
+      id,
+      key,
+      title,
+      status,
+      station,
+      repositories,
+      parent_id,
+      part_number: 1,
+      start_by_hand: false,
+      cost_usd: 0,
+      waits: [],
+      ...overrides,
+    };
+
+    return part;
+  }
+
+  // NOTE: the answers of the page, its pull requests and the two sides of its links come before the family's
+  async function list(rows: CountedTicket[], ...family: unknown[][]): Promise<TicketSummary[]> {
+    answers = [rows, [], [], [], ...family];
+
+    const { data }: TicketPage = await model.list({}, {
+      limit: 25,
+      offset: 0,
+      sort: 'asc',
+      sortBy: 'created',
+    } as Pagination);
+
+    return data;
+  }
+
+  beforeEach(function () {
+    answers = [];
+    model = new TicketsModel(chainOf());
+  });
+
+  it('should show none of the fields on an ordinary ticket', async function () {
+    const [ticket]: TicketSummary[] = await list([countedOf()]);
+    const shown: string[] = Object.keys(ticket);
+
+    expect(shown).toEqual(
+      expect.not.arrayContaining([
+        'parent',
+        'part_number',
+        'start_by_hand',
+        'parts_paused',
+        'parts_progress',
+        'proposed_parts',
+        'parts',
+      ]),
+    );
+  });
+
+  it.each<{ name: string; epics: number }>([
+    { name: 'one epic', epics: 1 },
+    { name: 'five epics', epics: 5 },
+  ])(
+    'should read the tasks of a page with $name in one query, each with its own',
+    async function ({ epics }) {
+      const rows: CountedTicket[] = Array.from({ length: epics }, () => countedOf());
+      const parts: PartRow[] = rows.map(({ ticket }) => partOf(ticket.id));
+      const page: TicketSummary[] = await list(rows, parts, [{ unread: true }]);
+      const totals: (number | undefined)[] = page.map((ticket) => ticket.parts_progress?.total);
+
+      expect(totals).toEqual(rows.map(() => 1));
+      // NOTE: the family's second answer is left, so exactly one query followed the page's own four
+      expect(answers).toEqual([[{ unread: true }]]);
+    },
+  );
+
+  it('should count the tasks of an epic, and add their cost to its own', async function () {
+    const epic: CountedTicket = countedOf({ parts_paused: true });
+    const { id }: TicketColumns = epic.ticket;
+    const parts: PartRow[] = [
+      partOf(id, { status: 'done', station: 'deploy', cost_usd: 0.1 }),
+      partOf(id, { status: 'cancelled', cost_usd: 0.2 }),
+      partOf(id, { status: 'in_progress', station: 'build' }),
+      partOf(id, { status: 'failed', station: 'build' }),
+      partOf(randomUUID(), { status: 'failed', cost_usd: 5 }),
+    ];
+
+    const [ticket]: TicketSummary[] = await list([epic], parts);
+
+    expect(ticket).toMatchObject({
+      cost_usd: epicCost,
+      parts_paused: true,
+      parts_progress: {
+        total: 4,
+        done: 1,
+        cancelled: 1,
+        running: 1,
+        needs_person: 1,
+        cost_usd: 0.7,
+      },
+    });
+  });
+
+  it('should show a task with its epic, and start_by_hand only when it is', async function () {
+    const parent: ParentRow = {
+      id: randomUUID(),
+      key: 'GM-41',
+      title: 'Epic',
+      status: 'in_progress',
+      parts_total: 4,
+    };
+
+    const shared: Partial<TicketColumns> = { parent_id: parent.id };
+    const [byHand, alone]: TicketSummary[] = await list(
+      [
+        countedOf({ ...shared, part_number: 3, start_by_hand: true }),
+        countedOf({ ...shared, part_number: 4 }),
+      ],
+      [],
+      [parent],
+    );
+
+    expect(byHand).toMatchObject({ parent, part_number: 3, start_by_hand: true });
+    expect(alone).toMatchObject({ parent, part_number: 4 });
+    expect(alone).not.toHaveProperty('start_by_hand');
+  });
+
+  it('should answer a task whose epic was deleted as an ordinary ticket', async function () {
+    const [ticket]: TicketSummary[] = await list([
+      countedOf({ parent_id: null, part_number: 3, start_by_hand: true }),
+    ]);
+
+    expect(ticket).not.toHaveProperty('part_number');
+    expect(ticket).not.toHaveProperty('start_by_hand');
+  });
+
+  it('should show the parts of a plan at its gate, with the defaults and without other fields', async function () {
+    const row: CountedTicket = countedOf({}, { kind: 'plan_approval' });
+    const { id }: TicketColumns = row.ticket;
+    const parts: Record<string, unknown>[] = [
+      buildReportedPart({ size: 'small' }),
+      buildReportedPart({ waits_for: [1], start_by_hand: true }),
+    ];
+
+    const [ticket]: TicketSummary[] = await list([row], [], [{ ticket_id: id, parts }]);
+    const shown: object = { title: parts[0].title, repositories: ['Grey-Mother/forge'] };
+
+    expect(ticket.proposed_parts).toEqual([
+      { ...shown, number: 1, waits_for: [], start_by_hand: false },
+      { ...shown, number: 2, waits_for: [1], start_by_hand: true },
+    ]);
+  });
+
+  it.each<{ name: string; parts: unknown }>([
+    { name: 'none', parts: null },
+    { name: 'an empty list', parts: [] },
+    { name: 'a text', parts: 'two parts' },
+    { name: 'parts without a title', parts: [{ repositories: [] }] },
+    { name: 'a wait that is no whole number', parts: [buildReportedPart({ waits_for: [1.5] })] },
+  ])('should show no parts when the plan holds $name', async function ({ parts }) {
+    const row: CountedTicket = countedOf({}, { kind: 'plan_approval' });
+    const [ticket]: TicketSummary[] = await list([row], [], [{ ticket_id: row.ticket.id, parts }]);
+
+    expect(ticket).not.toHaveProperty('proposed_parts');
+  });
+
+  it('should read no plan of a ticket at another gate', async function () {
+    await list([countedOf({}, { kind: 'budget' })], [], [{ unread: true }]);
+
+    expect(answers).toEqual([[{ unread: true }]]);
+  });
+
+  it('should name every table in the waits of a task, as "id" alone would mean the inner one', async function () {
+    await model['listPartRows']([randomUUID()]);
+
+    const { sql: waits }: Query = dialect.sqlToQuery(selected.waits);
+
+    expect(waits).toContain('"ticket_waits"."ticket_id" = "tickets"."id"');
+    expect(waits).toContain('"waited"."parent_id" = "tickets"."parent_id"');
+  });
+
+  it.each<{ name: string; part: Partial<PartRow>; expected: boolean }>([
+    { name: 'failed', part: { status: 'failed', station: 'build' }, expected: true },
+    { name: 'waiting', part: { status: 'waiting', station: 'review' }, expected: true },
+    {
+      name: 'in the backlog, waiting for a cancelled one',
+      part: {
+        waits: [
+          { status: 'done', part_number: 1 },
+          { status: 'cancelled', part_number: 2 },
+        ],
+      },
+      expected: true,
+    },
+    {
+      name: 'started by hand, waiting for a cancelled one',
+      part: { start_by_hand: true, waits: [{ status: 'cancelled', part_number: 1 }] },
+      expected: true,
+    },
+    {
+      name: 'in the backlog, waiting for a cancelled one outside the epic',
+      part: { waits: [{ status: 'cancelled', part_number: null }] },
+      expected: true,
+    },
+    {
+      name: 'started by hand, with everything it waits for done',
+      part: { start_by_hand: true, waits: [{ status: 'done', part_number: 1 }] },
+      expected: true,
+    },
+    { name: 'started by hand, waiting for none', part: { start_by_hand: true }, expected: true },
+    {
+      name: 'started by hand, waiting for one that is not done',
+      part: {
+        start_by_hand: true,
+        waits: [
+          { status: 'done', part_number: 1 },
+          { status: 'in_progress', part_number: null },
+        ],
+      },
+      expected: false,
+    },
+    {
+      name: 'not started by hand, with everything it waits for done',
+      part: { waits: [{ status: 'done', part_number: 1 }] },
+      expected: false,
+    },
+    {
+      name: 'in progress',
+      part: {
+        status: 'in_progress',
+        station: 'build',
+        start_by_hand: true,
+        waits: [{ status: 'cancelled', part_number: 1 }],
+      },
+      expected: false,
+    },
+    {
+      name: 'done',
+      part: { status: 'done', station: 'deploy', start_by_hand: true },
+      expected: false,
+    },
+    { name: 'cancelled', part: { status: 'cancelled', start_by_hand: true }, expected: false },
+  ])(
+    'should say $expected for needs_person of a task that is $name',
+    function ({ part, expected }) {
+      const [{ needs_person }]: TicketPart[] = model['toParts']([partOf(randomUUID(), part)]);
+
+      expect(needs_person).toBe(expected);
+    },
+  );
+
+  it('should answer what a task waits for by number, without the tickets outside the epic', function () {
+    const waits: PartRow['waits'] = [
+      { status: 'done', part_number: 3 },
+      { status: 'done', part_number: null },
+      { status: 'done', part_number: 1 },
+    ];
+
+    const [{ waits_for }]: TicketPart[] = model['toParts']([partOf(randomUUID(), { waits })]);
+
+    expect(waits_for).toEqual([1, 3]);
   });
 });
 

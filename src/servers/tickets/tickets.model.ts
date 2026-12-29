@@ -39,6 +39,7 @@ import { Pipeline } from '../pipeline/pipeline.types';
 import { ModelsModel } from '../models/models.model';
 import { lte, gt, lt } from 'drizzle-orm';
 import * as Types from './tickets.types';
+import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { QueryResult } from 'pg';
@@ -77,6 +78,28 @@ const sumOfTicketRuns: string = `select sum("runs"."cost_usd") from "runs" where
 const ticketCost: SQL<number> = sql<number>`coalesce((${sql.raw(sumOfTicketRuns)}), 0)`.mapWith(
   Number,
 );
+
+// NOTE: plain SQL too; a wait for a ticket outside the task's epic has no number
+const waitsOfPart: string = `select json_agg(json_build_object('status', "waited"."status", 'part_number',
+    case when "waited"."parent_id" = "tickets"."parent_id" then "waited"."part_number" end))
+  from "ticket_waits" join "tickets" as "waited" on "waited"."id" = "ticket_waits"."waits_for_id"
+  where "ticket_waits"."ticket_id" = "tickets"."id"`;
+const partWaits: SQL<Types.PartWait[]> = sql<
+  Types.PartWait[]
+>`coalesce((${sql.raw(waitsOfPart)}), '[]'::json)`;
+
+const highestPart: string = `select max("part"."part_number") from "tickets" as "part" where "part"."parent_id" = "tickets"."id"`;
+const partsTotal: SQL<number> = sql<number>`(${sql.raw(highestPart)})`;
+
+// NOTE: a ticket is a task with both an epic and a number
+function isPartOf(epicIds: string[]): SQL | undefined {
+  const where: SQL | undefined = and(
+    inArray(tickets.parent_id, epicIds),
+    isNotNull(tickets.part_number),
+  );
+
+  return where;
+}
 
 // NOTE: the top of a board column now, as the SQL default too; midpoints collide after about 20 drops in one gap
 export function toTopRank(epochMs: number): number {
@@ -390,7 +413,10 @@ export class TicketsModel {
     const ids: string[] = rows.map(({ ticket }) => ticket.id);
     const pulls: PullRequestRow[] = await this.listPullRequestsOf(ids);
     const links: Types.TicketLinks = await this.listLinks(ids);
-    const data: Types.TicketSummary[] = rows.map((row) => this.toSummary(row, pulls, links));
+    const family: Types.TicketFamily = await this.listFamily(rows);
+    const data: Types.TicketSummary[] = rows.map((row) =>
+      this.toSummary(row, pulls, links, family),
+    );
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
 
@@ -540,9 +566,106 @@ export class TicketsModel {
     const links: Types.TicketLinks = await this.listLinks([row.id]);
     const cost_usd: number = await this.getCost(row.id);
     const costed: Types.CostedTicket = { ticket: row, gate, cost_usd };
-    const ticket: Types.Ticket = this.toTicket(costed, runs, gateRows, pulls, attached, links);
+    const family: Types.TicketFamily = await this.listFamily([costed]);
+    const ticket: Types.Ticket = this.toTicket(
+      costed,
+      runs,
+      gateRows,
+      pulls,
+      attached,
+      links,
+      family,
+    );
 
     return ticket;
+  }
+
+  // NOTE: at most three queries for any number of tickets, and one when none is a task or at its plan gate
+  private async listFamily(rows: Types.TicketWithGate[]): Promise<Types.TicketFamily> {
+    const ids: string[] = rows.map(({ ticket }) => ticket.id);
+    const parentIds: string[] = rows
+      .map(({ ticket }) => ticket.parent_id)
+      .filter((id) => id !== null);
+
+    const planned: string[] = rows
+      .filter(({ gate }) => this.isPlanGate(gate))
+      .map(({ ticket }) => ticket.id);
+
+    const parts: Types.PartRow[] = await this.listPartRows(ids);
+    const parents: Types.ParentRow[] = await this.listParentRows(parentIds);
+    const proposed: Types.ProposedRow[] = await this.listProposedRows(planned);
+    const family: Types.TicketFamily = { parts, parents, proposed };
+
+    return family;
+  }
+
+  private isPlanGate(gate: GateRow | null): boolean {
+    const isPlanGate: boolean = gate?.kind === 'plan_approval';
+
+    return isPlanGate;
+  }
+
+  // NOTE: every task of these epics, by number
+  private async listPartRows(epicIds: string[]): Promise<Types.PartRow[]> {
+    if (isEmpty(epicIds)) return [];
+
+    const { id, key, title, status, station }: typeof tickets = tickets;
+    const { repositories, parent_id, part_number, start_by_hand }: typeof tickets = tickets;
+
+    const rows: Types.PartRow[] = await this.db
+      .select({
+        id,
+        key,
+        title,
+        status,
+        station,
+        repositories,
+        parent_id,
+        part_number,
+        start_by_hand,
+        cost_usd: ticketCost,
+        waits: partWaits,
+      })
+      .from(tickets)
+      .where(isPartOf(epicIds))
+      .orderBy(asc(part_number), asc(id));
+
+    return rows;
+  }
+
+  private async listParentRows(parentIds: string[]): Promise<Types.ParentRow[]> {
+    if (isEmpty(parentIds)) return [];
+
+    const { id, key, title, status }: typeof tickets = tickets;
+
+    const rows: Types.ParentRow[] = await this.db
+      .select({ id, key, title, status, parts_total: partsTotal })
+      .from(tickets)
+      .where(inArray(id, parentIds));
+
+    return rows;
+  }
+
+  // NOTE: of the latest succeeded plan run, with parts or without, so an older plan's never show
+  private async listProposedRows(ticketIds: string[]): Promise<Types.ProposedRow[]> {
+    if (isEmpty(ticketIds)) return [];
+
+    const conditions: SQL[] = [
+      inArray(runs.ticket_id, ticketIds),
+      eq(runs.station, 'plan'),
+      eq(runs.status, 'succeeded'),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
+    const parts: SQL<unknown> = sql<unknown>`${runs.output}->'result'->'parts'`;
+
+    const rows: Types.ProposedRow[] = await this.db
+      .selectDistinctOn([runs.ticket_id], { ticket_id: runs.ticket_id, parts })
+      .from(runs)
+      .where(where)
+      .orderBy(runs.ticket_id, desc(runs.created), desc(runs.attempt));
+
+    return rows;
   }
 
   // NOTE: two queries for any number of tickets, one per direction
@@ -1462,25 +1585,29 @@ export class TicketsModel {
     pulls: PullRequestRow[],
     attached: ArtifactSummary[],
     links: Types.TicketLinks,
+    family: Types.TicketFamily,
   ): Types.Ticket {
     const summaries: Types.RunSummary[] = runs.map((run) => this.toRunSummary(run));
-    const summary: Types.TicketSummary = this.toSummary(row, pulls, links);
+    const summary: Types.TicketSummary = this.toSummary(row, pulls, links, family);
+    const parts: Types.TicketPart[] = this.toParts(family.parts);
 
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
       runs: summaries,
       gates: gateRows.map((gateRow) => this.toGate(gateRow)),
       artifacts: attached,
+      ...(!isEmpty(parts) && { parts }),
     });
 
     return ticket;
   }
 
-  // NOTE: `pulls` and `links` may hold those of other tickets too, as the list reads them all at once
+  // NOTE: `pulls`, `links` and `family` may hold those of other tickets too, as the list reads them all at once
   private toSummary(
     row: Types.CostedTicket,
     pulls: PullRequestRow[],
     links: Types.TicketLinks,
+    family: Types.TicketFamily,
   ): Types.TicketSummary {
     const ticketId: string = row.ticket.id;
     const own: PullRequestRow[] = pulls.filter(({ ticket_id }) => ticket_id === ticketId);
@@ -1492,10 +1619,150 @@ export class TicketsModel {
       pull_requests,
       waits_for: this.linkedOf(ticketId, links.waits_for),
       waited_for_by: this.linkedOf(ticketId, links.waited_for_by),
+      ...this.toTaskFields(row, family.parents),
+      ...this.toEpicFields(row, family.parts),
+      ...this.toProposedFields(row, family.proposed),
       cost_usd: row.cost_usd,
     };
 
     return summary;
+  }
+
+  // NOTE: a task whose epic was deleted has none here, so it answers as an ordinary ticket
+  private toTaskFields(
+    { ticket }: Types.CostedTicket,
+    parents: Types.ParentRow[],
+  ): Types.FamilyFields {
+    const { parent_id, part_number, start_by_hand }: Types.TicketColumns = ticket;
+    const row: Types.ParentRow | undefined = parents.find(({ id }) => id === parent_id);
+
+    if (!row || part_number === null) return {};
+
+    const parent: Types.TicketParent = Types.ticketParentSchema.parse(row);
+
+    return { parent, part_number, ...(start_by_hand && { start_by_hand }) };
+  }
+
+  private toEpicFields(
+    { ticket, cost_usd }: Types.CostedTicket,
+    rows: Types.PartRow[],
+  ): Types.FamilyFields {
+    const own: Types.PartRow[] = rows.filter(({ parent_id }) => parent_id === ticket.id);
+
+    if (isEmpty(own)) return {};
+
+    const parts_progress: Types.PartsProgress = this.toPartsProgress(own, cost_usd);
+
+    return { parts_paused: ticket.parts_paused, parts_progress };
+  }
+
+  // NOTE: needs_person is counted over the mapped parts, so the list and the ticket cannot differ
+  private toPartsProgress(rows: Types.PartRow[], ownCost: number): Types.PartsProgress {
+    const parts: Types.TicketPart[] = this.toParts(rows);
+    const cost: number = rows.reduce((sum, { cost_usd }) => sum + cost_usd, ownCost);
+    const countOf = (status: Types.TicketStatus): number => {
+      const count: number = parts.filter((part) => part.status === status).length;
+
+      return count;
+    };
+
+    const progress: Types.PartsProgress = {
+      total: parts.length,
+      done: countOf('done'),
+      cancelled: countOf('cancelled'),
+      running: countOf('in_progress'),
+      needs_person: parts.filter(({ needs_person }) => needs_person).length,
+      cost_usd: Number(cost.toFixed(Database.COST_USD.scale)),
+    };
+
+    return progress;
+  }
+
+  private toParts(rows: Types.PartRow[]): Types.TicketPart[] {
+    const parts: Types.TicketPart[] = rows.map((row) => {
+      const { id, key, title, status, station, repositories, start_by_hand }: Types.PartRow = row;
+      const waits_for: number[] = row.waits
+        .map(({ part_number }) => part_number)
+        .filter((number) => number !== null)
+        .toSorted((first, second) => first - second);
+
+      const part: Types.TicketPart = Types.ticketPartSchema.parse({
+        number: row.part_number,
+        id,
+        key,
+        title,
+        status,
+        station,
+        repositories,
+        waits_for,
+        start_by_hand,
+        needs_person: this.needsPerson(row),
+      });
+
+      return part;
+    });
+
+    return parts;
+  }
+
+  // NOTE: the one rule of when a task waits for a person: it stopped, or nothing but a person will start it
+  private needsPerson({ status, station, start_by_hand, waits }: Types.PartRow): boolean {
+    if (this.isStopped(status)) return true;
+
+    if (!this.isInBacklog(status, station)) return false;
+
+    const isBlocked: boolean = waits.some((wait) => this.isCancelled(wait));
+    const isReady: boolean = start_by_hand && waits.every((wait) => this.isDone(wait));
+    const needsPerson: boolean = isBlocked || isReady;
+
+    return needsPerson;
+  }
+
+  private isStopped(status: string): boolean {
+    const isStopped: boolean = status === 'failed' || status === 'waiting';
+
+    return isStopped;
+  }
+
+  private isInBacklog(status: string, station: string): boolean {
+    const isInBacklog: boolean = status === 'ready' && station === 'intake';
+
+    return isInBacklog;
+  }
+
+  private isCancelled({ status }: Types.PartWait): boolean {
+    const isCancelled: boolean = status === 'cancelled';
+
+    return isCancelled;
+  }
+
+  private isDone({ status }: Types.PartWait): boolean {
+    const isDone: boolean = status === 'done';
+
+    return isDone;
+  }
+
+  // NOTE: a stored value that does not fit shows nothing, so it never breaks the read
+  private toProposedFields(
+    { ticket }: Types.CostedTicket,
+    rows: Types.ProposedRow[],
+  ): Types.FamilyFields {
+    const row: Types.ProposedRow | undefined = rows.find(
+      ({ ticket_id }) => ticket_id === ticket.id,
+    );
+
+    const parsed: ZodSafeParseResult<Types.StoredParts> = Types.storedPartsSchema.safeParse(
+      row?.parts,
+    );
+
+    if (!parsed.success) return {};
+
+    const proposed_parts: Types.ProposedPart[] = parsed.data.map((part, index) => ({
+      number: index + 1,
+      ...part,
+    }));
+
+    return { proposed_parts };
   }
 
   private toTicketPullRequest({

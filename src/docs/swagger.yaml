@@ -3054,7 +3054,7 @@ components:
       example: ready
 
     Ticket:
-      description: A ticket with its runs, its gates and its artifacts
+      description: A ticket with its runs, its gates, its artifacts and, on an epic, its tasks
       allOf:
         - $ref: '#/components/schemas/TicketSummary'
         - type: object
@@ -3084,10 +3084,18 @@ components:
               description: The artifacts attached to the ticket, the oldest attach first, without their content
               items:
                 $ref: '#/components/schemas/ArtifactSummary'
+            parts:
+              type: array
+              description: The tasks of an epic, by number. Left out on a ticket that has none.
+              items:
+                $ref: '#/components/schemas/TicketPart'
 
     TicketSummary:
       type: object
-      description: A ticket without its runs, its gates and its artifacts, as the list returns it
+      description: >-
+        A ticket without its runs, its gates, its artifacts and its tasks, as the list returns it. A
+        ticket is an epic when others have it as `parent`, and those are its tasks. The fields of an
+        epic and of a task are left out on any other ticket.
       required:
         - id
         - key
@@ -3207,6 +3215,34 @@ components:
           description: The tickets that wait for this one, in key order
           items:
             $ref: '#/components/schemas/LinkedTicket'
+        parent:
+          allOf:
+            - $ref: '#/components/schemas/TicketParent'
+          description: The epic of a task. A task whose epic was deleted is an ordinary ticket.
+        part_number:
+          type: integer
+          minimum: 1
+          description: The number of a task in its epic. It never changes, also when another task is deleted.
+          example: 3
+        start_by_hand:
+          type: boolean
+          description: True on a task a person starts; left out otherwise
+          example: true
+        parts_paused:
+          type: boolean
+          description: Whether a person paused the epic. Set with `PATCH /v1/tickets/{id}`; on an epic alone.
+          example: false
+        parts_progress:
+          allOf:
+            - $ref: '#/components/schemas/PartsProgress'
+          description: How far the tasks of an epic are; on an epic alone
+        proposed_parts:
+          type: array
+          description: >-
+            The parts of the latest succeeded plan run, by number, while the ticket waits at its
+            `plan_approval` gate. Left out at any other time, and when that plan has none.
+          items:
+            $ref: '#/components/schemas/ProposedPart'
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person
@@ -3608,6 +3644,173 @@ components:
           description: The tickets that have the artifact, in the order it was attached to them
           items:
             $ref: '#/components/schemas/ArtifactTicket'
+      additionalProperties: false
+
+    TicketParent:
+      type: object
+      description: The epic of a task, as it is now
+      required:
+        - id
+        - key
+        - title
+        - status
+        - parts_total
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+        key:
+          type: string
+          example: GM-041
+        title:
+          type: string
+          example: Split large tickets into tasks
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        parts_total:
+          type: integer
+          minimum: 1
+          description: The highest number among the epic's tasks, so it stays when a lower one is deleted
+          example: 4
+      additionalProperties: false
+
+    PartsProgress:
+      type: object
+      description: The tasks an epic has now, counted
+      required:
+        - total
+        - done
+        - cancelled
+        - running
+        - needs_person
+        - cost_usd
+      properties:
+        total:
+          type: integer
+          minimum: 1
+          description: How many tasks the epic has now; a deleted one no longer counts
+          example: 4
+        done:
+          type: integer
+          minimum: 0
+          example: 2
+        cancelled:
+          type: integer
+          minimum: 0
+          example: 1
+        running:
+          type: integer
+          minimum: 0
+          description: The tasks that are in_progress
+          example: 1
+        needs_person:
+          type: integer
+          minimum: 0
+          description: The tasks whose `needs_person` is true (see TicketPart)
+          example: 1
+        cost_usd:
+          type: number
+          minimum: 0
+          description: >-
+            The cost of all its tasks plus the epic's own runs, in US dollars. The epic's own
+            `cost_usd` is its own runs alone.
+          example: 12.4
+      additionalProperties: false
+
+    ProposedPart:
+      type: object
+      description: A part of a plan that waits for its approval, before it is a task
+      required:
+        - number
+        - title
+        - repositories
+        - waits_for
+        - start_by_hand
+      properties:
+        number:
+          type: integer
+          minimum: 1
+          example: 2
+        title:
+          type: string
+          example: Store the parts of a ticket
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [Grey-Mother/forge]
+        waits_for:
+          type: array
+          description: The numbers of the parts it waits for
+          items:
+            type: integer
+            minimum: 1
+          example: [1]
+        start_by_hand:
+          type: boolean
+          description: Whether a person starts it, also once everything it waits for is done
+          example: false
+      additionalProperties: false
+
+    TicketPart:
+      type: object
+      description: A task as its epic shows it
+      required:
+        - number
+        - id
+        - key
+        - title
+        - status
+        - station
+        - repositories
+        - waits_for
+        - start_by_hand
+        - needs_person
+      properties:
+        number:
+          type: integer
+          minimum: 1
+          example: 2
+        id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        key:
+          type: string
+          example: GM-042
+        title:
+          type: string
+          example: Store the parts of a ticket
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        station:
+          $ref: '#/components/schemas/Station'
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [Grey-Mother/forge]
+        waits_for:
+          type: array
+          description: >-
+            The numbers of the epic's tasks it waits for, lowest first. A ticket outside the epic has
+            no number, so it is not here, but it counts for `needs_person`.
+          items:
+            type: integer
+            minimum: 1
+          example: [1]
+        start_by_hand:
+          type: boolean
+          description: Whether a person starts it, also once everything it waits for is done
+          example: false
+        needs_person:
+          type: boolean
+          description: >-
+            Whether the task waits for a person: it is failed or waiting, or it is in the backlog and
+            either a ticket it waits for is cancelled, or it is started by hand and everything it
+            waits for is done.
+          example: false
       additionalProperties: false
 
     LinkedTicket:

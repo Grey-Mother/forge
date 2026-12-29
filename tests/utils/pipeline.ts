@@ -481,7 +481,13 @@ export function gatesAfter({ gates }: Types.Ticket, status: Types.GateDecision):
 
 // NOTE: a ticket as the list answers it
 export function summaryOf(ticket: Types.Ticket): Types.TicketSummary {
-  const { runs: _runs, gates: _gates, artifacts: _artifacts, ...summary }: Types.Ticket = ticket;
+  const {
+    runs: _runs,
+    gates: _gates,
+    artifacts: _artifacts,
+    parts: _parts,
+    ...summary
+  }: Types.Ticket = ticket;
 
   return summary;
 }
