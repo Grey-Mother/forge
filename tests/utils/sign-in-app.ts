@@ -152,17 +152,15 @@ export function latestOf(source: RunSource, { id }: Ticket): StationRequested {
   return latest;
 }
 
-// NOTE: a ticket whose plan run is requested, or its build run on risk R0, as its message has it
+// NOTE: a ticket whose plan run is requested, as its message has it
 export async function requestRun(
   source: RunSource,
   organization: string = ORGANIZATION,
-  level: 'R0' | 'R1' = 'R1',
 ): Promise<StationRequested> {
   const { forge, person }: RunSource = source;
   const ticket: Ticket = await forge.createTicketOf(person, {
     organization,
     repositories: [`${organization}/forge`],
-    risk: { level },
   });
 
   const message: StationRequested = latestOf(source, ticket);

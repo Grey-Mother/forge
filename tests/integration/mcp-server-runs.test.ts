@@ -1,5 +1,6 @@
 import { buildSignInServices, signInSettings, SignInServices } from '../utils/sign-in-app';
 import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { RunMcpServers } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { requestRun, RunSource, latestOf, textsOf } from '../utils/sign-in-app';
 import { buildMcpToken, buildPipeline, ORGANIZATION } from '../utils/builders';
@@ -110,15 +111,27 @@ describe('The MCP servers of a run', function () {
     expect(status).toBe(HttpStatusCodes.OK);
   }
 
+  async function latestRun({ ticket_id }: StationRequested): Promise<StationRequested> {
+    const { data: ticket }: AxiosResponse<Ticket> = await forge.client.get(
+      `v1/tickets/${ticket_id}`,
+      { headers: person.headers },
+    );
+
+    const message: StationRequested = latestOf(source, ticket);
+
+    return message;
+  }
+
   beforeAll(async function () {
     Object.assign(signIn, await signInSettings(provider, forge), { AI_CREDENTIALS_KEY: key });
 
     const organizations: string[] = [ORGANIZATION, acme];
-    const services: SignInServices = await buildSignInServices(
-      pool,
-      buildPipeline(),
-      organizations,
-    );
+    const pipeline: Pipeline = buildPipeline();
+
+    // NOTE: a plan pays only for a Claude model, and a run paid by one has a run_code too
+    pipeline.stations[0].work.model = 'claude-opus-5-5';
+
+    const services: SignInServices = await buildSignInServices(pool, pipeline, organizations);
 
     const app: Koa = services.app;
 
@@ -228,8 +241,12 @@ describe('The MCP servers of a run', function () {
       await forge.addMcpServer({ name: 'builds', token, stations: ['build'] });
 
       const planRun: StationRequested = await requestRun(source);
-      const buildRun: StationRequested = await requestRun(source, ORGANIZATION, 'R0');
       const planAnswer: Answer = await askServers(planRun);
+
+      // NOTE: on R1 no gate follows the plan, so the build is requested at once
+      await report(planRun, { status: 'succeeded' });
+
+      const buildRun: StationRequested = await latestRun(planRun);
       const buildAnswer: Answer = await askServers(buildRun);
 
       expect([planRun.station, buildRun.station]).toEqual(['plan', 'build']);
@@ -337,12 +354,7 @@ describe('The MCP servers of a run', function () {
       await forge.updateMcpServer(id, { name: 'renamed', token: changed });
       await report(first, { status: 'failed', error: 'clone failed' });
 
-      const { data: ticket }: AxiosResponse<Ticket> = await forge.client.get(
-        `v1/tickets/${first.ticket_id}`,
-        { headers: person.headers },
-      );
-
-      const retry: StationRequested = latestOf(source, ticket);
+      const retry: StationRequested = await latestRun(first);
       const after: Answer = await askServers(retry);
       const withOldCode: Answer = await askServers({ ...retry, mcp_code: first.mcp_code });
 
