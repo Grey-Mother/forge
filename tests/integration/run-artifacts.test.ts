@@ -9,12 +9,12 @@ import {
   OpenGate,
   Ticket,
 } from '../../src/servers/tickets/tickets.types';
+import { CreateArtifactInput, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
-import { ArtifactList } from '../../src/servers/artifacts/artifacts.types';
+import { buildArtifactSummary, buildImageInput } from '../utils/builders';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { deliver, pullRequestEvent } from '../utils/hooks';
-import { buildArtifactSummary } from '../utils/builders';
 import * as PipelineUtils from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
@@ -115,11 +115,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
   }
 
   // NOTE: an artifact the agent made with POST /v1/artifacts before it reports
-  async function createArtifact(): Promise<ArtifactSummary> {
-    const { data: created }: AxiosResponse<Artifact> = await API.createArtifact(
-      buildArtifactInput(),
-      headers,
-    );
+  async function createArtifact(
+    input: CreateArtifactInput = buildArtifactInput(),
+  ): Promise<ArtifactSummary> {
+    const { data: created }: AxiosResponse<Artifact> = await API.createArtifact(input, headers);
 
     const summary: ArtifactSummary = buildArtifactSummary(created);
 
@@ -155,6 +154,25 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       const after: number = await countArtifacts();
 
       expect(after).toBe(before);
+    });
+
+    it('should attach an image like any other artifact, with what it shows on the ticket', async function () {
+      const image: ArtifactSummary = await createArtifact(buildImageInput());
+      const report: Record<string, unknown> = buildRunReport('succeeded', [{ id: image.id }]);
+      const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
+        ticket.id,
+        run.id,
+        report,
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: answered('succeeded', { artifacts: [itemOf(image)] }),
+      });
+
+      expect(image.image).toEqual({ stage: 'after', screen: 'Board', size: 'desktop' });
+
+      await expectTicket(waitingWith([image]));
     });
 
     it('should answer the same items when the run is read', async function () {

@@ -276,7 +276,7 @@ function registerArtifacts(server: McpServer, forge: ForgeClient): void {
     'list_artifacts',
     {
       description:
-        "List artifacts of every ticket, without their content: plans, designs, data and links, each with the tickets that have it. A ticket's own are in get_ticket.",
+        "List artifacts of every ticket, without their content: plans, designs, data, links and images, each with the tickets that have it. A ticket's own are in get_ticket.",
       inputSchema: Inputs.listArtifactsInput,
       annotations: READS,
     },
@@ -287,14 +287,17 @@ function registerArtifacts(server: McpServer, forge: ForgeClient): void {
     'get_artifact',
     {
       description:
-        'Get an artifact with its whole content, such as the plan of a ticket, and the tickets that have it.',
+        'Get an artifact with its whole content, such as the plan of a ticket, and the tickets that have it. An image, such as a screenshot of a page before or after the change, is answered as a picture.',
       inputSchema: Inputs.artifactInput,
       annotations: READS,
     },
     ({ artifact_id }) =>
       answer(forge, async () => {
-        const artifact: object = await forge.getArtifact(artifact_id);
-        const result: CallToolResult = toNoted(JSON.stringify(artifact), Mcp.ARTIFACT_NOTE);
+        const { artifact, image }: Inputs.ReadArtifact = await forge.getArtifact(artifact_id);
+        const { content }: CallToolResult = toNoted(JSON.stringify(artifact), Mcp.ARTIFACT_NOTE);
+        const result: CallToolResult = {
+          content: [...(image ? [{ type: 'image' as const, ...image }] : []), ...content],
+        };
 
         return result;
       }),

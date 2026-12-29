@@ -1,8 +1,9 @@
 import { RUN_STATUSES, TICKET_TYPES, GATE_KINDS, STATIONS } from '../tickets/tickets.types';
 import { TICKET_PRIORITIES, TICKET_STATUSES, RISK_LEVELS } from '../tickets/tickets.types';
 import { ticketSummarySchema, GATE_STATUSES, Ticket } from '../tickets/tickets.types';
+import { TEXT_ARTIFACT_TYPES, ARTIFACT_TYPES } from '../artifacts/artifacts.types';
 import { PipelineGate, PipelineRisk } from '../pipeline/pipeline.types';
-import { ARTIFACT_TYPES } from '../artifacts/artifacts.types';
+import { ImageContent } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { RunResource } from '../tickets/tickets.types';
 import { Common, Mcp } from '../../helpers/constants';
@@ -97,7 +98,8 @@ export const updateTicketInput = z.object(fields).partial().extend({ ticket });
 
 export const addArtifactInput = z.object({
   ticket,
-  type: z.enum(ARTIFACT_TYPES),
+  // NOTE: no image, as a model cannot write one out in base64
+  type: z.enum(TEXT_ARTIFACT_TYPES),
   name: z.string().describe('Up to 300 characters'),
   content: z.string().describe("Markdown, up to 1 MB. A link's content is its URL."),
 });
@@ -213,6 +215,12 @@ export interface BoardRow {
 export interface BoardCard {
   facts: string[];
   groups: { title: string; state: State; rows: BoardRow[] }[];
+}
+
+// NOTE: an artifact as get_artifact answers it; an image is apart, and artifact is then without its content
+export interface ReadArtifact {
+  artifact: object;
+  image?: ImageContent;
 }
 
 // NOTE: who calls a tool, as the requests to forge's API carry it

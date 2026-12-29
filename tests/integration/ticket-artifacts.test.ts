@@ -4,6 +4,7 @@ import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artif
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
+import { buildImageInput } from '../utils/builders';
 import { deleteCreated } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
 import { summaryOf } from '../utils/pipeline';
@@ -59,6 +60,25 @@ describe('POST /v1/tickets/:id/artifacts', function () {
         status: HttpStatusCodes.OK,
         body: expected,
       });
+    });
+
+    it('should attach an image, and show what it is of and never its content', async function () {
+      const { data: image }: AxiosResponse<Artifact> = await API.createArtifact(
+        buildImageInput(),
+        headers,
+      );
+
+      const { content: _content, ...expected }: Artifact = image;
+      const { status, data: body }: AxiosResponse<any> = await API.attachArtifact(
+        ticket.id,
+        { id: image.id },
+        headers,
+      );
+
+      const { data: read }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+      expect(read).toEqual({ ...ticket, artifacts: [expected] });
     });
 
     it('should return 200 for an artifact the ticket has, and show it one time', async function () {

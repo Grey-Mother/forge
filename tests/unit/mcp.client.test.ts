@@ -1,8 +1,9 @@
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
+import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
-import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
+import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { randomUUID } from 'crypto';
 import { Mock, MockInstance, vi } from 'vitest';
 import { Mcp } from '../../src/helpers/constants';
@@ -156,9 +157,27 @@ describe('ForgeClient', function () {
     answerWith({ 'GET /v1/artifacts/1': { body: artifact } });
 
     await expect(client.getArtifact('1')).resolves.toEqual({
-      ...artifact,
-      content: 'a !\u200b[b](c)',
+      artifact: { ...artifact, content: 'a !\u200b[b](c)' },
     });
+  });
+
+  it('should split an image into its type and data, and leave its content out of the rest', async function () {
+    const artifact: Artifact = buildArtifact(buildImageInput());
+
+    answerWith({ 'GET /v1/artifacts/1': { body: artifact } });
+
+    await expect(client.getArtifact('1')).resolves.toEqual({
+      artifact: buildArtifactSummary(artifact),
+      image: { mimeType: 'image/png', data: IMAGE_DATA['image/png'] },
+    });
+  });
+
+  it('should keep a plan that starts as an image as text', async function () {
+    const artifact: Artifact = buildArtifact({ ...buildImageInput(), type: 'plan' });
+
+    answerWith({ 'GET /v1/artifacts/1': { body: artifact } });
+
+    await expect(client.getArtifact('1')).resolves.toEqual({ artifact });
   });
 
   it.each([

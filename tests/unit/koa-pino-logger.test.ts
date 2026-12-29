@@ -91,6 +91,8 @@ describe('When logging an inbound request', function () {
       path: '/v1/tickets/1/runs/2/mcp-servers',
       route: '/v1/tickets/:id/runs/:run_id/mcp-servers',
     },
+    { name: 'a new artifact', path: '/v1/artifacts', route: '/v1/artifacts' },
+    { name: 'an artifact', path: '/v1/artifacts/1', route: '/v1/artifacts/:id' },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',

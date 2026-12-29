@@ -2,6 +2,7 @@ import { Mcp } from '../../src/helpers/constants';
 import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
+import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
@@ -296,6 +297,50 @@ describe('MCP server', function () {
     expect(JSON.parse(list.text).data).toEqual([
       expect.not.objectContaining({ description: expect.anything() }),
     ]);
+  });
+
+  it('should answer an image as a picture, with no text part that has its base64', async function () {
+    const { headers }: SignedIn = await forge.signInWith('member');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    // NOTE: over the API, as no tool saves an image
+    const { data: image }: AxiosResponse<Artifact> = await forge.postArtifact(
+      buildImageInput(),
+      bearer(token),
+    );
+
+    const { content: _content, ...summary }: Artifact = image;
+    const answer: AxiosResponse = await send(
+      'tools/call',
+      { name: 'get_artifact', arguments: { artifact_id: image.id } },
+      bearer(token),
+    );
+
+    const listed: ToolAnswer = await call(token, 'list_artifacts', { type: 'image' });
+    const { content }: any = resultOf(answer);
+    const [picture, text, note]: any[] = content;
+
+    expect(content).toHaveLength(3);
+    expect(picture).toEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: IMAGE_DATA['image/png'],
+    });
+
+    expect(JSON.parse(text.text)).toEqual({ ...summary, tickets: [] });
+    expect(note).toEqual({ type: 'text', text: Mcp.ARTIFACT_NOTE });
+    expect(JSON.parse(listed.text).data).toContainEqual({ ...summary, tickets: [] });
+  });
+
+  it('should not let a model save an image', async function () {
+    const { headers }: SignedIn = await forge.signInWith('member');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    const { isError, text }: ToolAnswer = await call(token, 'add_artifact', {
+      ticket: 'GM-1',
+      ...buildImageInput(),
+    });
+
+    expect(isError).toBe(true);
+    expect(text).toContain('Invalid option: expected one of "plan"|"design"|"data"|"link"');
   });
 
   it('should warn when a ticket is started too early, and start it anyway when told to', async function () {

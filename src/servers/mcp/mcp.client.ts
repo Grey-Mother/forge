@@ -1,8 +1,10 @@
 import { ticketSchema, gateSchema, TICKET_KEY, Ticket, Gate } from '../tickets/tickets.types';
+import { ARTIFACT_TYPES, ImageContent } from '../artifacts/artifacts.types';
+import { ReadArtifact, ShownPage, ShownRun, Caller } from './mcp.types';
 import { GateDecisionInput, TicketView, BoardView } from './mcp.types';
 import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
 import { Headers, Common, Mcp } from '../../helpers/constants';
-import { ShownPage, ShownRun, Caller } from './mcp.types';
+import { toImageContent, isImage } from '../../helpers/utils';
 import { withoutImages, plain } from './mcp.drawing';
 import { ZodSafeParseResult, z } from 'zod';
 import { env } from '../../helpers/env';
@@ -10,6 +12,7 @@ import * as Shown from './mcp.types';
 
 const identified = z.object({ id: z.string() });
 const readable = z.looseObject({ content: z.string() });
+const readableArtifact = readable.extend({ type: z.enum(ARTIFACT_TYPES) });
 const listed = z.object({ data: z.array(identified) });
 const refusal = z.object({
   description: z.string(),
@@ -100,11 +103,19 @@ export class ForgeClient {
     return text;
   }
 
-  async getArtifact(id: string): Promise<object> {
+  async getArtifact(id: string): Promise<ReadArtifact> {
     const answer: unknown = await this.request('GET', `/v1/artifacts/${id}`);
-    const artifact: z.infer<typeof readable> = readable.parse(answer);
+    const read: z.infer<typeof readableArtifact> = readableArtifact.parse(answer);
+    const { content, ...rest }: z.infer<typeof readableArtifact> = read;
+    const image: ImageContent | undefined = isImage(rest.type)
+      ? toImageContent(content)
+      : undefined;
 
-    return { ...artifact, content: withoutImages(artifact.content) };
+    const artifact: ReadArtifact = image
+      ? { artifact: rest, image }
+      : { artifact: { ...read, content: withoutImages(content) } };
+
+    return artifact;
   }
 
   async viewTicket(name: string): Promise<TicketView> {

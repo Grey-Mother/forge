@@ -2,6 +2,7 @@ import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'driz
 import { FallbackReason, AiProvider } from '../../servers/ai-credentials/ai-credentials.types';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.types';
+import { ArtifactImage } from '../../servers/artifacts/artifacts.types';
 import { AuthType } from '../../servers/mcp-servers/mcp-servers.types';
 import { ChecksStatus, FailedCheck } from '../github/github.types';
 import { RunEventType } from '../../servers/tickets/tickets.types';
@@ -213,6 +214,8 @@ export const artifacts = pgTable('artifacts', {
   name: varchar('name', { length: 300 }).notNull(),
   content: text('content').notNull(),
   user_id: text('user_id').notNull(),
+  // NOTE: what an image shows; null for every other type
+  image: jsonb('image').$type<ArtifactImage>(),
   created: bigint('created', { mode: 'number' }).notNull(),
   modified: bigint('modified', { mode: 'number' }).notNull(),
 });
@@ -222,6 +225,7 @@ export const artifactSummaryColumns = {
   id: artifacts.id,
   type: artifacts.type,
   name: artifacts.name,
+  image: artifacts.image,
   user_id: artifacts.user_id,
   created: artifacts.created,
   modified: artifacts.modified,
