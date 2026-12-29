@@ -2,14 +2,14 @@ import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-creden
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
+import { PartsProblem, PartsRule } from '../../src/servers/tickets/tickets.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { PartsProblem, PartsRule } from '../../src/servers/tickets/tickets.types';
-import { buildGitHubApps, buildPipeline } from '../utils/builders';
-import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { buildGitHubApps, buildPipeline } from '../utils/builders';
 import { buildModelsService } from '../utils/models';
 import { vi } from 'vitest';
 
@@ -221,6 +221,7 @@ describe('When a plan run reports parts', function () {
       part: 2,
       detail: 'grey-mother/forge-ui',
     });
+
     expect(unordered).toEqual({
       rule: 'unordered_repository',
       part: 2,

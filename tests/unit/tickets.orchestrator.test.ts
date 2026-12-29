@@ -37,7 +37,6 @@ import { PullRequestReviews, PullRequestReview } from '../../src/integrations/gi
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
-import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -45,6 +44,7 @@ import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -2796,6 +2796,24 @@ describe('TicketsOrchestrator', function () {
         'A succeeded plan run reported parts it cannot take',
       );
       expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(title);
+    });
+
+    it('should fail a run that reports parts and no repositories', async function () {
+      const result: Record<string, unknown> = { parts: buildReportedParts(2) };
+
+      await report(ticket, run, { status: 'succeeded', result });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid plan output' }),
+        expect.any(Number),
+      );
+
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ rule: 'repository_outside_plan', part: 1 }),
+        'A succeeded plan run reported parts it cannot take',
+      );
     });
 
     it('should tell of a repository of another organization first', async function () {

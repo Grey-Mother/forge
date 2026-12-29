@@ -13,6 +13,7 @@ import {
   headers,
 } from '../utils/pipeline';
 import { deleteDeliveries, deliver, pullRequestEvent } from '../utils/hooks';
+import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { RunRow } from '../../src/integrations/postgres/postgres.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
@@ -23,7 +24,6 @@ import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import listener from '../utils/kafka';
-import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import githubFake from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
@@ -583,12 +583,22 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       expect(read.runs.map(({ status }) => status)).toEqual(['succeeded']);
     });
 
-    // NOTE: one per rule, as a 400 from the contract would leave the run open; the unit tests have every case
-    it.each<{ name: string; parts: unknown; repositories?: string[] }>([
+    // NOTE: through the API, as a 400 from the contract would leave the run open
+    it.each<{ name: string; parts: unknown; repositories?: string[] | null }>([
       { name: 'null as its parts', parts: null },
+      { name: 'an empty list of parts', parts: [] },
       { name: '1 part', parts: buildReportedParts(1) },
       { name: '7 parts', parts: buildReportedParts(7) },
       { name: 'an empty title', parts: [buildReportedPart(), buildReportedPart({ title: '' })] },
+      {
+        name: 'a title of 301 characters',
+        parts: [buildReportedPart(), buildReportedPart({ title: 'x'.repeat(301) })],
+      },
+      {
+        name: 'a part without a description',
+        parts: [buildReportedPart(), buildReportedPart({ description: undefined })],
+      },
+      { name: 'parts and no repositories', parts: buildReportedParts(2), repositories: null },
       { name: 'no done item', parts: [buildReportedPart(), buildReportedPart({ done: [] })] },
       {
         name: 'a part without a repository',
@@ -613,6 +623,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       },
       { name: 'a wait for 0', parts: [buildReportedPart(), buildReportedPart({ waits_for: [0] })] },
       {
+        name: 'a wait for 1.5',
+        parts: [buildReportedPart(), buildReportedPart({ waits_for: [1.5] })],
+      },
+      {
         name: 'a wait for one part twice',
         parts: [buildReportedPart(), buildReportedPart({ waits_for: [1, 1] })],
       },
@@ -625,7 +639,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       async function ({ parts, repositories = ['Grey-Mother/forge'] }) {
         const ticket: Types.Ticket = await createTicket('R2');
         const [planRun] = ticket.runs;
-        const result: Record<string, unknown> = { repositories, parts };
+        const result: Record<string, unknown> = { ...(repositories && { repositories }), parts };
         const output: Record<string, unknown> = outputOf(ticket, planRun, 'plan', result);
         const { status, data: body }: AxiosResponse<Types.RunResource> = await API.reportRun(
           ticket.id,

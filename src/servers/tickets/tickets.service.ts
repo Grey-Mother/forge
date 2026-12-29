@@ -1975,14 +1975,20 @@ export class TicketsService {
 
   private findBadCount(reported: unknown): Types.PartsProblem | undefined {
     const { MIN_PARTS, MAX_PARTS }: typeof Constants.Tickets = Constants.Tickets;
-    const fits: boolean =
-      Array.isArray(reported) && reported.length >= MIN_PARTS && reported.length <= MAX_PARTS;
+    const fits: boolean = Array.isArray(reported) && this.isPartsCount(reported.length);
 
     if (fits) return undefined;
 
     const detail: string = `not a list of ${MIN_PARTS} to ${MAX_PARTS} parts`;
 
     return { rule: 'count', detail };
+  }
+
+  private isPartsCount(count: number): boolean {
+    const { MIN_PARTS, MAX_PARTS }: typeof Constants.Tickets = Constants.Tickets;
+    const isPartsCount: boolean = count >= MIN_PARTS && count <= MAX_PARTS;
+
+    return isPartsCount;
   }
 
   // NOTE: names the field and what is wrong, never its text
@@ -2055,7 +2061,7 @@ export class TicketsService {
         .slice(0, index)
         .findIndex((part, place) => !own.has(place + 1) && this.isShared(part, repositories));
 
-      if (earlier >= 0) {
+      if (this.isFound(earlier)) {
         const detail: string = `shares a repository with part ${earlier + 1} and does not wait for it`;
 
         return { rule: 'unordered_repository', part: index + 1, detail };
@@ -2065,6 +2071,12 @@ export class TicketsService {
     }
 
     return undefined;
+  }
+
+  private isFound(index: number): boolean {
+    const isFound: boolean = index >= 0;
+
+    return isFound;
   }
 
   private isShared(part: Types.PlanPart, repositories: string[]): boolean {
@@ -4183,10 +4195,7 @@ export class TicketsService {
     const { status, waits_for, start_anyway, ...edit }: Types.UpdateTicketInput = input;
     const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
-    this.checkEdit(ticket, edit);
-    this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
-
-    await this.checkPause(model, ticketId, edit);
+    await this.checkUpdate(ctx, model, ticket, edit);
 
     if (waits_for) await this.updateWaits(model, ticket, waits_for, userId);
 
@@ -4210,7 +4219,19 @@ export class TicketsService {
     return result;
   }
 
-  // NOTE: after checkEdit, which already refuses a done or cancelled ticket
+  // NOTE: checkEdit first, as it refuses a done or cancelled ticket
+  private async checkUpdate(
+    ctx: Context,
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    edit: Types.TicketEdit,
+  ): Promise<void> {
+    this.checkEdit(ticket, edit);
+    this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
+
+    await this.checkPause(model, ticket.id, edit);
+  }
+
   private async checkPause(
     model: TicketsModel,
     ticketId: string,

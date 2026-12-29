@@ -84,12 +84,13 @@ const waitsOfPart: string = `select json_agg(json_build_object('status', "waited
     case when "waited"."parent_id" = "tickets"."parent_id" then "waited"."part_number" end))
   from "ticket_waits" join "tickets" as "waited" on "waited"."id" = "ticket_waits"."waits_for_id"
   where "ticket_waits"."ticket_id" = "tickets"."id"`;
+
 const partWaits: SQL<Types.PartWait[]> = sql<
   Types.PartWait[]
 >`coalesce((${sql.raw(waitsOfPart)}), '[]'::json)`;
 
 const highestPart: string = `select max("part"."part_number") from "tickets" as "part" where "part"."parent_id" = "tickets"."id"`;
-const partsTotal: SQL<number> = sql<number>`(${sql.raw(highestPart)})`;
+const partsTotal: SQL<number | null> = sql<number | null>`(${sql.raw(highestPart)})`;
 
 // NOTE: a ticket is a task with both an epic and a number
 function isPartOf(epicIds: string[]): SQL | undefined {
@@ -417,6 +418,7 @@ export class TicketsModel {
     const data: Types.TicketSummary[] = rows.map((row) =>
       this.toSummary(row, pulls, links, family),
     );
+
     // NOTE: the total is read from the first row; a page with no rows needs its own count
     const total: number = rows.length ? rows[0].total : await this.db.$count(tickets, where);
 
@@ -1662,7 +1664,8 @@ export class TicketsModel {
     const { parent_id, part_number, start_by_hand }: Types.TicketColumns = ticket;
     const row: Types.ParentRow | undefined = parents.find(({ id }) => id === parent_id);
 
-    if (!row || part_number === null) return {};
+    // NOTE: no total when the epic's tasks were deleted between the reads of a page
+    if (!row || row.parts_total === null || part_number === null) return {};
 
     const parent: Types.TicketParent = Types.ticketParentSchema.parse(row);
 
@@ -1686,7 +1689,7 @@ export class TicketsModel {
   private toPartsProgress(rows: Types.PartRow[], ownCost: number): Types.PartsProgress {
     const parts: Types.TicketPart[] = this.toParts(rows);
     const cost: number = rows.reduce((sum, { cost_usd }) => sum + cost_usd, ownCost);
-    const countOf = (status: Types.TicketStatus): number => {
+    const countOf: (status: Types.TicketStatus) => number = (status) => {
       const count: number = parts.filter((part) => part.status === status).length;
 
       return count;

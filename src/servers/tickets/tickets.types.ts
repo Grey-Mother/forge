@@ -1008,10 +1008,11 @@ export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
   pipeline_version: number;
 };
 
-// NOTE: the columns that make a ticket an epic or a task
-export type FamilyColumn = 'parent_id' | 'part_number' | 'start_by_hand' | 'parts_paused';
-
-export type OwnTicketColumns = Omit<TicketColumns, FamilyColumn>;
+// NOTE: without the columns that make a ticket an epic or a task
+export type OwnTicketColumns = Omit<
+  TicketColumns,
+  'parent_id' | 'part_number' | 'start_by_hand' | 'parts_paused'
+>;
 
 // NOTE: a ticket's row as the locked read takes it, with its pipeline copy
 export type LockedTicketColumns = TicketColumns & Pick<TicketRow, 'pipeline'>;
@@ -1079,7 +1080,7 @@ export interface PartRow extends Pick<
 
 // NOTE: the epic of a task
 export interface ParentRow extends Pick<TicketRow, 'id' | 'key' | 'title' | 'status'> {
-  parts_total: number;
+  parts_total: number | null;
 }
 
 // NOTE: the parts of a ticket's latest succeeded plan run, as the agent sent them; null when it sent none
