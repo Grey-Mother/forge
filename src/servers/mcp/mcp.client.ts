@@ -165,7 +165,7 @@ export class ForgeClient {
 
   // NOTE: checked against the gate itself, so a decision meant for a plan can never merge code
   async decideGate(input: GateDecisionInput): Promise<void> {
-    const { gate_id, gate: kind, decision, comment }: GateDecisionInput = input;
+    const { gate_id, gate: kind, decision, comment, pull_requests }: GateDecisionInput = input;
     const ticketId: string = await this.toTicketId(input.ticket);
     const answer: unknown = await this.request('GET', `/v1/gates/${gate_id}`);
     const gate: Gate = gateSchema.parse(answer);
@@ -173,7 +173,12 @@ export class ForgeClient {
     if (gate.kind !== kind || gate.ticket_id !== ticketId)
       throw new ForgeRefusal(`Gate '${gate_id}' is not the ${kind} gate of ${input.ticket}`);
 
-    const body: object = { status: decision, ...(comment && { comment }) };
+    // NOTE: an empty list too, so forge refuses it: left out it would mean all
+    const body: object = {
+      status: decision,
+      ...(comment && { comment }),
+      ...(pull_requests && { pull_requests }),
+    };
 
     try {
       await this.request('PATCH', `/v1/gates/${gate_id}`, body, Mcp.DECISION_TIMEOUT_MS);

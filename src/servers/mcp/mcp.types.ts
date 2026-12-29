@@ -3,6 +3,7 @@ import { TICKET_PRIORITIES, TICKET_STATUSES, RISK_LEVELS } from '../tickets/tick
 import { ticketSummarySchema, GATE_STATUSES, Ticket } from '../tickets/tickets.types';
 import { TEXT_ARTIFACT_TYPES, ARTIFACT_TYPES } from '../artifacts/artifacts.types';
 import { PipelineGate, PipelineRisk } from '../pipeline/pipeline.types';
+import { pullRequestKeySchema } from '../tickets/tickets.types';
 import { ImageContent } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { RunResource } from '../tickets/tickets.types';
@@ -122,6 +123,12 @@ export const decideGateInput = z.object({
     .string()
     .optional()
     .describe('Why. With changes_requested, what the agents should change: they read it.'),
+  pull_requests: z
+    .array(pullRequestKeySchema)
+    .optional()
+    .describe(
+      'Only with approved at code_review: the pull requests to merge, as show_ticket names them. The ticket keeps waiting for the rest. Leave it out to merge all.',
+    ),
 });
 
 export type GateDecisionInput = z.infer<typeof decideGateInput>;

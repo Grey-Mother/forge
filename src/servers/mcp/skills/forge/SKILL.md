@@ -63,7 +63,9 @@ A gate is a person's decision. You carry it out; you never make it.
 3. Ask for the decision, unless the user already gave it for this ticket and this gate after seeing that.
 4. `decide_gate`, with the gate's ID from step 1.
 
-- **Approving `code_review` merges the pull requests.** Say so before you do it.
+- **Approving `code_review` merges the pull requests.** Say so before you do it, and which ones.
+- **It can be for only some of them**, in `pull_requests`, when the user names which. Forge merges
+  exactly those, and the ticket then waits at a new gate, with a new ID, for the rest. Say that too.
 - **Rejecting cancels the ticket**, and closes its pull requests at `code_review`.
 - **Approving `budget` spends more money**: the ticket reached its cap, and gets as much again. It can only
   be approved or rejected.
