@@ -63,7 +63,6 @@ describe('MCP server', function () {
   interface ToolAnswer {
     isError: boolean;
     text: string;
-    content: { type: string; text?: string; mimeType?: string; data?: string }[];
   }
 
   async function send(
@@ -99,7 +98,7 @@ describe('MCP server', function () {
 
     const text: string = content.map((part: { text: string }) => part.text).join('\n');
 
-    return { isError, text, content };
+    return { isError, text };
   }
 
   it('should offer its tools, and have a person asked before a gate', async function () {
@@ -310,18 +309,24 @@ describe('MCP server', function () {
     );
 
     const { content: _content, ...summary }: Artifact = image;
-    const answer: ToolAnswer = await call(token, 'get_artifact', { artifact_id: image.id });
-    const listed: ToolAnswer = await call(token, 'list_artifacts', { type: 'image' });
-    const [picture, text, note]: ToolAnswer['content'] = answer.content;
+    const answer: AxiosResponse = await send(
+      'tools/call',
+      { name: 'get_artifact', arguments: { artifact_id: image.id } },
+      bearer(token),
+    );
 
-    expect(answer.content).toHaveLength(3);
+    const listed: ToolAnswer = await call(token, 'list_artifacts', { type: 'image' });
+    const { content }: any = resultOf(answer);
+    const [picture, text, note]: any[] = content;
+
+    expect(content).toHaveLength(3);
     expect(picture).toEqual({
       type: 'image',
       mimeType: 'image/png',
       data: IMAGE_DATA['image/png'],
     });
 
-    expect(JSON.parse(text.text ?? '')).toEqual({ ...summary, tickets: [] });
+    expect(JSON.parse(text.text)).toEqual({ ...summary, tickets: [] });
     expect(note).toEqual({ type: 'text', text: Mcp.ARTIFACT_NOTE });
     expect(JSON.parse(listed.text).data).toContainEqual({ ...summary, tickets: [] });
   });
