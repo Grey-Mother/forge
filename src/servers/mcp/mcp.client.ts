@@ -1,23 +1,38 @@
 import { ticketSchema, gateSchema, TICKET_KEY, Ticket, Gate } from '../tickets/tickets.types';
+import { NumberedPlan, ReadArtifact, ShownPage, ShownRun, Caller } from './mcp.types';
 import { ARTIFACT_TYPES, ImageContent } from '../artifacts/artifacts.types';
-import { ReadArtifact, ShownPage, ShownRun, Caller } from './mcp.types';
+import { planCommentSchema, PlanComment } from '../tickets/tickets.types';
 import { GateDecisionInput, TicketView, BoardView } from './mcp.types';
+import { toImageContent, toLines, isImage } from '../../helpers/utils';
 import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
+import { withoutImages, drawLines, plain } from './mcp.drawing';
 import { Headers, Common, Mcp } from '../../helpers/constants';
-import { toImageContent, isImage } from '../../helpers/utils';
-import { withoutImages, plain } from './mcp.drawing';
+import HttpStatusCodes from 'http-status-codes';
 import { ZodSafeParseResult, z } from 'zod';
 import { env } from '../../helpers/env';
 import * as Shown from './mcp.types';
 
 const identified = z.object({ id: z.string() });
 const readable = z.looseObject({ content: z.string() });
+const readablePlan = z.object({
+  id: z.string(),
+  name: z.string(),
+  modified: z.string(),
+  content: z.string(),
+});
+const commentList = z.object({ data: z.array(planCommentSchema) });
 const readableArtifact = readable.extend({ type: z.enum(ARTIFACT_TYPES) });
 const listed = z.object({ data: z.array(identified) });
 const refusal = z.object({
   description: z.string(),
   unfinished: z.array(z.unknown()).optional(),
 });
+
+interface PlanOfTicket {
+  id: string;
+  key: string;
+  plan: z.infer<typeof readablePlan>;
+}
 
 type BoardAnswers = [ShownPage, ShownPage, ShownPage, ShownPage, ShownPage, unknown];
 
@@ -29,6 +44,12 @@ function toRefusal(answer: unknown, statusText: string): ForgeRefusal {
   const refused: ForgeRefusal = new ForgeRefusal(message);
 
   return refused;
+}
+
+function isNoContent(status: number): boolean {
+  const noContent: boolean = status === HttpStatusCodes.NO_CONTENT;
+
+  return noContent;
 }
 
 // NOTE: forge's own API over loopback, with the caller's token, so every rule, role and log line of it applies
@@ -49,6 +70,9 @@ export class ForgeClient {
         ...(body && { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(timeout),
       });
+
+      // NOTE: a 204 has no body to read
+      if (isNoContent(response.status)) return undefined;
 
       const answer: unknown = await response.json();
 
@@ -87,20 +111,52 @@ export class ForgeClient {
     return found;
   }
 
-  // NOTE: the last one attached, as the build follows that one, whichever was created last
   async getPlan(name: string): Promise<string> {
-    const { key, artifacts }: Ticket = await this.getTicket(name);
-    const plan: Ticket['artifacts'][number] | undefined = artifacts.findLast(
+    const { key, plan }: PlanOfTicket = await this.findPlan(name);
+    const text: string = `**Plan of ${key} · ${plain(plan.name)}**\n\n${withoutImages(plan.content)}`;
+
+    return text;
+  }
+
+  // NOTE: its comments are matched to the version that was read, as the plan may change between the two requests
+  async getNumberedPlan(name: string): Promise<NumberedPlan> {
+    const { id, key, plan }: PlanOfTicket = await this.findPlan(name);
+    const answer: unknown = await this.request('GET', `/v1/tickets/${id}/plan-comments`);
+    const comments: PlanComment[] = commentList
+      .parse(answer)
+      .data.filter(
+        ({ artifact_id, version }) => artifact_id === plan.id && version === plan.modified,
+      );
+
+    const lines: string[] = toLines(plan.content);
+    const numbered: NumberedPlan = {
+      header: [
+        `Plan of ${key}`,
+        plain(plan.name),
+        `artifact_id ${plan.id}`,
+        `version ${plan.modified}`,
+        `${lines.length} lines`,
+      ].join(Mcp.SEPARATOR),
+      text: withoutImages(drawLines(lines, comments)),
+    };
+
+    return numbered;
+  }
+
+  // NOTE: the last one attached, as the build follows that one, whichever was created last
+  private async findPlan(name: string): Promise<PlanOfTicket> {
+    const { id, key, artifacts }: Ticket = await this.getTicket(name);
+    const latest: Ticket['artifacts'][number] | undefined = artifacts.findLast(
       ({ type }) => type === 'plan',
     );
 
-    if (!plan) throw new ForgeRefusal(`Ticket '${key}' has no plan yet`);
+    if (!latest) throw new ForgeRefusal(`Ticket '${key}' has no plan yet`);
 
-    const answer: unknown = await this.request('GET', `/v1/artifacts/${plan.id}`);
-    const { content }: { content: string } = readable.parse(answer);
-    const text: string = `**Plan of ${key} · ${plain(plan.name)}**\n\n${withoutImages(content)}`;
+    const answer: unknown = await this.request('GET', `/v1/artifacts/${latest.id}`);
+    const plan: PlanOfTicket['plan'] = readablePlan.parse(answer);
+    const found: PlanOfTicket = { id, key, plan };
 
-    return text;
+    return found;
   }
 
   async getArtifact(id: string): Promise<ReadArtifact> {

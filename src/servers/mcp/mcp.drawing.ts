@@ -8,10 +8,11 @@ import {
   Detail,
   State,
 } from './mcp.types';
-import { TicketSummary, GateStatus, GateKind, Station, Ticket } from '../tickets/tickets.types';
+import { TicketSummary, PlanComment, GateStatus, GateKind } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
+import { Station, Ticket } from '../tickets/tickets.types';
 import { toWaitText, isEmpty } from '../../helpers/utils';
 import { LinkedTicket } from '../tickets/tickets.types';
 
@@ -169,6 +170,33 @@ export function withoutImages(markdown: string): string {
     .replaceAll(Mcp.LOADING_TAGS, '<\u200b');
 
   return text;
+}
+
+// NOTE: a plan's lines numbered, and each comment under the last line it is on
+export function drawLines(lines: readonly string[], comments: readonly PlanComment[]): string {
+  const width: number = String(lines.length).length;
+  const drawn: string[] = lines.flatMap((line, index) => {
+    const number: number = index + 1;
+    const ending: PlanComment[] = comments.filter(({ end_line }) => end_line === number);
+    const numbered: string = `${String(number).padStart(width)}${Mcp.LINE_MARK}${line}`;
+
+    return [numbered, ...ending.map(drawComment)];
+  });
+
+  const text: string = drawn.join(Tickets.NEWLINE);
+
+  return text;
+}
+
+function drawComment(comment: PlanComment): string {
+  const { id, user_id, start_line, end_line, sent, body }: PlanComment = comment;
+  const quote: string = comment.quote.replaceAll(Mcp.SPACES, Mcp.SPACE).slice(0, Mcp.QUOTE_WIDTH);
+
+  const label: string = `comment ${id} by ${user_id} on lines ${start_line}-${end_line}`;
+  const said: string = body.trim().replaceAll(Tickets.NEWLINE, `\n${Mcp.COMMENT_INDENT}`);
+  const drawn: string = `${Mcp.COMMENT_MARK}${label}${sent ? ', sent' : ''}: "${quote}" — ${said}`;
+
+  return drawn;
 }
 
 // NOTE: only what looks like a pull request's address stays whole, as an agent reported it
