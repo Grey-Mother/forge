@@ -107,6 +107,7 @@ describe('When the model reads epics and their tasks', function () {
   function partOf(parent_id: string, overrides: Partial<Types.PartRow> = {}): Types.PartRow {
     const { id, key, title, status, station, repositories }: Types.TicketColumns =
       buildTicketColumns();
+
     const part: Types.PartRow = {
       id,
       key,

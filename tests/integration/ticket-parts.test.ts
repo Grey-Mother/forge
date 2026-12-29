@@ -77,6 +77,7 @@ describe('Epics and their tasks', function () {
       const second: Types.Ticket = await Pipeline.addTask(epic, 2, {
         waits_for: [third.key, first.key],
       });
+
       const read: Types.Ticket = await Pipeline.getTicket(epic.id);
       const summary: Types.TicketSummary | undefined = await listed(epic);
 
