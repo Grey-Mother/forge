@@ -380,6 +380,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Checks still failed, unfinished, or a PR closed   | Open a `code_review` gate and wait, `R0` too                                                  |
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge, or a gate too when a PR has no checks |
 | Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                                     |
+| A PR conflicts with its base at `code_review`     | Request build to [fix it](#merge-conflicts), up to `CONFLICTS_MAX_ROUNDS` times in a row      |
 | A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it                          |
 | Merged, in progress or waiting at build or review | Post to [Slack](#slack) at station `deploy`, or done there when forge has no channel          |
 | Posted to Slack                                   | Done, at station `deploy`                                                                     |
@@ -642,6 +643,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   | `briefs.station`                                                | The run's, and `{worker}`, `{checks}`, `{advisors}`, `{skills}` |
   | A task's `task`                                                 | The ticket's                                                    |
   | A task's `changes`                                              | The ticket's, and `{comments}`                                  |
+  | A task's `conflicts`                                            | `{conflicts}`                                                   |
 
   `{check_count}` counts the checks that are on. Forge refuses to start on any other `{name}` in
   a text, so a run gets finished texts. Filling is one pass: a placeholder inside a filled value
@@ -691,7 +693,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   blocks, not the heading levels, mark where a part starts and ends.
 
 - **A run's task.** `tasks` has one entry per station (`plan`, `build`, `review`, `deploy`), each
-  with a `task` and an optional `changes`. `task` in the answer is the entry's `task`, filled from
+  with a `task` and an optional `changes`, `conflicts` and `failed_checks`. `task` in the answer is the entry's `task`, filled from
   the ticket as it is when the instructions are asked for, so a retry after an edit sees the edit:
 
   | Placeholder      | Filled with                                                                       |
@@ -721,6 +723,14 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
   ```
   - Split the migration into two steps (2026-12-16T09:30:00.000Z)
+  ```
+
+  A build run then gets the entry's `conflicts` while an unmerged pull request of the ticket
+  conflicts with its base branch (see [Merge conflicts](#merge-conflicts)), and last its
+  `failed_checks` while one has failed checks. `{conflicts}` is one item per pull request:
+
+  ```
+  - grey-mother/forge#12: conflicts with its base branch main
   ```
 
   The default plan task names no repositories: the plan agent finds them and sets the ticket's
@@ -907,7 +917,7 @@ required or not, and forge does not look at what one does: a pull request is gre
   forge waits for the others (see [Merged by hand](#merging-and-the-github-hook)).
 - **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
   cannot be read, was closed, is a draft again (forge marks it ready), or has no checks where it had
-  some before, none is merged and its `merge_error` says why. A commit pushed after that read
+  some before, or [conflicts](#merge-conflicts) with its base branch, none is merged and its `merge_error` says why. A commit pushed after that read
   makes GitHub refuse the merge. Forge cannot override a red check: a person merges on GitHub.
 - **On the ticket.** Each of `pull_requests` has `checks`: a `status` (`pending`, `passed`, `failed`
   or `none`) and the `failed` ones, each with a `name` and a `url`.
@@ -932,7 +942,9 @@ requests merged. A merge cut short (a pod stopped mid-merge) is merged again by 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
 `repository` (lower-cased), `number`, `url`, `merged` (when Forge first saw it merged; left
-out until then), `merge_error` (why the last merge failed; left out without one) and `checks`,
+out until then), `merge_error` (why the last merge failed, or why forge starts no run for a
+conflict; left out without one), `conflicts_with` (the base branch it conflicts with; left out
+without a conflict) and `checks`,
 ordered by repository, then number; `[]` before any.
 
 The response to the request that starts a merge (the `R0` review run's report, the `code_review`
@@ -1026,6 +1038,41 @@ the hook up, see
 
 **Known gap.** When the gate is approved in forge, or there is none (`R0`), forge merges each pull
 request's head as it is at merge time, so a commit pushed after the review is merged unreviewed.
+
+## Merge conflicts
+
+While a ticket waits at a `code_review` gate, its base branch moves on. When GitHub then says that an
+unmerged pull request conflicts with its base branch, forge starts a run that fixes it. The sweep that
+reads the reviews reads this with them, so it costs no extra request.
+
+- **The run.** Forge closes the gate as `changes_requested`, decided by `forge`, with the comment
+  `Merge conflict: grey-mother/forge#12 conflicts with its base branch main`, and requests a build run on
+  the same pull requests. Its `task` has the build entry's `conflicts`, which names only those that
+  conflict and tells the agent to merge the base branch and push. Checks, review and a new gate
+  follow. An approval of the old commit does not count for the new one.
+- **After a failed merge too.** A merge that a conflict stops opens a `code_review` gate, `R0` too, and
+  the next sweep starts the run from there. When forge knows of a conflict before it merges, it merges
+  none of the ticket's pull requests.
+- **What goes first.** Changes a person requested on GitHub that no run got yet decide the gate, and
+  that one run gets the conflict too. A conflict goes before an approval on GitHub, as that commit
+  cannot merge. A decision in forge or a merge on GitHub at the same moment holds.
+- **What starts nothing.** While GitHub does not know yet, forge asks again at the next sweep. A pull
+  request that is blocked, behind its base, not reviewed or whose checks run is not a conflict. Nor does
+  forge start a run while one of the pull requests is closed or cannot be read.
+- **The limit.** After `CONFLICTS_MAX_ROUNDS` such runs in a row the gate stays open and the
+  `merge_error` says so. A decision of a person at a `code_review` gate starts the count again; a conflict
+  that was fixed and came back without one counts too. The gate also stays open, and the `merge_error`
+  only names the conflict, when the setting is `0`, when the ticket's pipeline copy has no `conflicts`
+  wording, and at a gate that opened before the review (checks that failed or never finished) until a
+  person approves it.
+- **Cost.** It is a build run like any other: it counts against the ticket's cap, which may open a
+  `budget` gate first, and the monthly limit.
+
+**When you upgrade,** a ticket created before keeps its pipeline copy, without the wording: its
+conflicts wait for a person. Add `tasks.build.conflicts` to a pipeline file of your own
+(`pipeline.existingConfigMap`), or new tickets wait too. An older forge refuses a file that has it, so
+roll the file back with the image. An agent that merges changes to `.github/workflows/` can only push
+them when the GitHub App may write workflows.
 
 ## GitHub organizations
 
@@ -1191,6 +1238,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `runs.eventsTtlDays`                                | `7`                                  | `RUN_EVENTS_TTL_DAYS`.                                                      |
 | `checks.maxRounds`                                  | `2`                                  | `CHECKS_MAX_ROUNDS`.                                                        |
 | `checks.timeoutMs`, `checks.graceMs`                | `3600000`, `120000`                  | `CHECKS_TIMEOUT` and `CHECKS_GRACE`.                                        |
+| `conflicts.maxRounds`                               | `2`                                  | `CONFLICTS_MAX_ROUNDS`.                                                     |
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                                | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
 | `aiCredentials.keySecret`                           | no `name`: no AI plans, MCP servers  | The `name` and `key` of the Secret that holds `AI_CREDENTIALS_KEY`.         |
 | `github.appSecret`                                  | `github-app`                         | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
@@ -1386,6 +1434,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `CHECKS_MAX_ROUNDS`             | optional | `2`                                  | whole number, `0` to `10`                                      | How many build runs in a row may fix failed checks before a person decides. `0` turns them off.                                                                                                     |
 | `CHECKS_TIMEOUT`                | optional | `3600000`                            | whole number, `60000` to `2147483647`                          | Checks not finished this long after the build ended wait for a person (ms).                                                                                                                         |
 | `CHECKS_GRACE`                  | optional | `120000`                             | whole number, `0` to `2147483647`                              | Checks are first read this long after the build ended, as GitHub takes a moment to start them (ms).                                                                                                 |
+| `CONFLICTS_MAX_ROUNDS`          | optional | `2`                                  | whole number, `0` to `10`                                      | How many build runs in a row may fix [merge conflicts](#merge-conflicts) before a person decides. `0` turns them off.                                                                               |
 | `GITHUB_API_URL`                | optional | `https://api.github.com`             | an https URL; http when `CLUSTER` is `local`                   | `https://<host>/api/v3` on GitHub Enterprise.                                                                                                                                                       |
 | `GITHUB_WEBHOOK_SECRET`         | optional | unset                                | any string                                                     | The App's webhook secret. While it is unset or empty, `POST /v1/hooks/github` answers 401. Not read with `GITHUB_APPS_DIR`.                                                                         |
 | `GITHUB_APPS_DIR`               | optional | unset                                | a folder path                                                  | Several organizations: a folder per organization with its App's files. See [GitHub organizations](#github-organizations).                                                                           |
