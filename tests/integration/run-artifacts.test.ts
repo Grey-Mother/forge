@@ -460,9 +460,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
       const attached: ArtifactSummary[] = created.map(buildArtifactSummary);
       const refs: AttachArtifactInput[] = attached.map(({ id }) => ({ id }));
       const report: Record<string, unknown> = buildRunReport('succeeded', refs);
-      const { status }: AxiosResponse<RunResource> = await API.reportRun(ticket.id, run.id, report);
+      const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
+        ticket.id,
+        run.id,
+        report,
+      );
 
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: answered('succeeded', { artifacts: attached.map(itemOf) }),
+      });
 
       await expectTicket(waitingWith(attached));
     });
