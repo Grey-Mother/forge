@@ -1,11 +1,11 @@
+import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
+import { PlanComment } from '../../src/servers/tickets/tickets.types';
 import { Mcp } from '../../src/helpers/constants';
 import {
   CreateTicketInput,
   RunInstructions,
   Ticket,
 } from '../../src/servers/tickets/tickets.types';
-import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
-import { PlanComment } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
 import { buildImageInput, IMAGE_DATA } from '../utils/builders';
@@ -140,7 +140,7 @@ describe('MCP server', function () {
       tools
         .filter(({ _meta }: any) => _meta?.['anthropic/requiresUserInteraction'])
         .map(({ name }: { name: string }) => name),
-    ).toEqual(['decide_gate']);
+    ).toEqual(['start_ticket', 'decide_gate']);
 
     expect(gate._meta).toEqual({
       'anthropic/requiresUserInteraction': true,

@@ -1,6 +1,6 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { PlanCommentList, RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -346,6 +346,7 @@ describe('PATCH /v1/gates/:id', function () {
           end_line: 6,
           body: 'Do it\nin one',
         });
+
         await Pipeline.commentOn(waiting.id, plan, {
           start_line: 2,
           quote: 'flag',

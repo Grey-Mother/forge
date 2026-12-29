@@ -1,9 +1,9 @@
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
 import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
+import { buildPlanComment, buildImageInput, IMAGE_DATA } from '../utils/builders';
+import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
-import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
-import { buildPlanComment, buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { randomUUID } from 'crypto';
 import { Mock, MockInstance, vi } from 'vitest';
 import { Mcp } from '../../src/helpers/constants';

@@ -1,6 +1,6 @@
 import { PlanCommentList, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
 import { RunInstructions, PlanComment } from '../../src/servers/tickets/tickets.types';
+import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
 import { StationRequested } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Headers } from '../../src/helpers/constants';
@@ -243,6 +243,7 @@ describe('/v1/tickets/:id/plan-comments', function () {
         { start_line: 3, body: 'Which flag?' },
         headers,
       );
+
       const bodies: string[] = ['One', 'Two'];
 
       await Promise.all(
@@ -424,6 +425,7 @@ describe('/v1/tickets/:id/plan-comments', function () {
         { start_line: 3, body: 'Which flag?' },
         headers,
       );
+
       const missing: Answer = {
         status: HttpStatusCodes.NOT_FOUND,
         body: { description: `Comment '${id}' does not exist` },

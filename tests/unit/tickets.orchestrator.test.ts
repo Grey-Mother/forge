@@ -2969,6 +2969,7 @@ describe('TicketsOrchestrator', function () {
       await expect(
         orchestrator.decideGate(decisionFor(gate), { status: 'changes_requested' }),
       ).rejects.toBe(err);
+
       expect(model.createRun).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
     });

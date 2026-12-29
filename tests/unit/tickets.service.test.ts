@@ -1,10 +1,12 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { buildArtifactSummary, buildArtifact, buildArtifactInput } from '../utils/builders';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
+import { StoredPlanComment, PlanComment } from '../../src/servers/tickets/tickets.types';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import {
@@ -24,16 +26,17 @@ import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts
 import { RunInstructions, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { PipelineTask, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
+import { buildPlanComment } from '../utils/builders';
 import { buildGitHubApps } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { buildArtifactSummary, buildArtifact, buildArtifactInput } from '../utils/builders';
 import { Gate, Checks, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { Pagination } from '../../src/middlewares/paginate';
@@ -42,9 +45,6 @@ import { logger } from '../../src/helpers/logger';
 import * as Utils from '../../src/helpers/utils';
 import { env } from '../../src/helpers/env';
 import { randomUUID } from 'crypto';
-import { StoredPlanComment, PlanComment } from '../../src/servers/tickets/tickets.types';
-import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
-import { buildPlanComment } from '../utils/builders';
 import { Mock, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { Context } from 'koa';
@@ -1953,6 +1953,7 @@ describe("When commenting on a ticket's plan", function () {
       body: 'Why?',
       user_id: userId,
     });
+
     expect(saved.current).toBe(true);
   });
 
@@ -2025,6 +2026,7 @@ describe("When commenting on a ticket's plan", function () {
     await expect(saving).rejects.toThrow(
       new BadRequestError(`Lines ${line}-${line} are outside the plan, which has ${count} lines`),
     );
+
     expect(model.createPlanComment).not.toHaveBeenCalled();
   });
 
@@ -2050,6 +2052,7 @@ describe("When commenting on a ticket's plan", function () {
         `${ticket.key} is not waiting for plan approval, so its plan takes no comments`,
       ),
     );
+
     expect(model.createPlanComment).not.toHaveBeenCalled();
   });
 
@@ -2096,6 +2099,7 @@ describe("When commenting on a ticket's plan", function () {
         `This is not the latest version of ${ticket.key}'s plan; comment on artifact ${plan.id}, version ${plan.modified}`,
       ),
     );
+
     expect(model.createPlanComment).not.toHaveBeenCalled();
   });
 
@@ -2116,6 +2120,7 @@ describe("When commenting on a ticket's plan", function () {
         { ...current, current: true },
       ],
     });
+
     expect(model.listPlanComments).toHaveBeenCalledExactlyOnceWith(ticket.id, { sent: false });
   });
 
@@ -2130,6 +2135,7 @@ describe("When commenting on a ticket's plan", function () {
       ...stored,
       current: stored.version === plan.modified,
     });
+
     await expect(ticketsService.deletePlanComment(ctx)).resolves.toBeUndefined();
 
     expect(model.updatePlanComment).toHaveBeenCalledExactlyOnceWith(own, 'Better');
