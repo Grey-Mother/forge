@@ -158,7 +158,10 @@ describe('POST /v1/artifacts', function () {
       });
       expect({ status: list.status, body: list.data }).toStrictEqual({
         status: HttpStatusCodes.OK,
-        body: { metadata: expect.any(Object), data: [{ ...summary, tickets: [] }] },
+        body: {
+          metadata: { limit: Common.DEFAULT_PAGE_SIZE, page: 1, total: 1 },
+          data: [{ ...summary, tickets: [] }],
+        },
       });
     });
 
