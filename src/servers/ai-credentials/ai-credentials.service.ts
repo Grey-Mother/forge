@@ -1,15 +1,14 @@
 import { AiProviderInput, AiCredential, SealedToken, AiProvider } from './ai-credentials.types';
 import { SaveAiCredentialInput, AiCredentialList } from './ai-credentials.types';
+import { hasSecretsKey, createRunCode, isRunCode } from '../../helpers/secrets';
+import { SecretBinding, sealSecret, openSecret } from '../../helpers/secrets';
 import { BadRequestError, ForbiddenError } from '../../helpers/errors';
-import { createDecipheriv, createCipheriv, randomBytes } from 'crypto';
-import { DecipherGCM, createHmac, CipherGCM, hkdfSync } from 'crypto';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
 import { AiCredentialsModel } from './ai-credentials.model';
 import { Pagination } from '../../middlewares/paginate';
 import { AiCredentials } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
-import { timingSafeEqual } from 'crypto';
 import { env } from '../../helpers/env';
 import { Context } from 'koa';
 
@@ -18,7 +17,7 @@ export class AiCredentialsService {
 
   // NOTE: off, nobody can add a plan and LiteLLM pays for every run
   isOn(): boolean {
-    const isEnabled: boolean = Boolean(env.AI_CREDENTIALS_KEY) && !env.AUTH_DISABLED;
+    const isEnabled: boolean = hasSecretsKey() && !env.AUTH_DISABLED;
 
     return isEnabled;
   }
@@ -94,21 +93,8 @@ export class AiCredentialsService {
   // NOTE: undefined when it cannot be read: another key encrypted it, or the row was copied from someone else
   open({ user_id, provider, secret }: SealedToken): string | undefined {
     try {
-      const sealed: Buffer = Buffer.from(secret, AiCredentials.SECRET_ENCODING);
-      const tagEnd: number = AiCredentials.IV_BYTES + AiCredentials.TAG_BYTES;
-      const iv: Buffer = sealed.subarray(0, AiCredentials.IV_BYTES);
-      const tag: Buffer = sealed.subarray(AiCredentials.IV_BYTES, tagEnd);
-      const encrypted: Buffer = sealed.subarray(tagEnd);
-      const owner: Buffer = this.toOwner(user_id, provider);
-      const key: Buffer = this.deriveKey(AiCredentials.SECRET_PURPOSE);
-      const decipher: DecipherGCM = createDecipheriv(AiCredentials.CIPHER, key, iv, {
-        authTagLength: AiCredentials.TAG_BYTES,
-      });
-
-      decipher.setAAD(owner).setAuthTag(tag);
-
-      const opened: Buffer[] = [decipher.update(encrypted), decipher.final()];
-      const token: string = Buffer.concat(opened).toString();
+      const binding: SecretBinding = this.toBinding(user_id, provider);
+      const token: string = openSecret(binding, secret);
 
       return token;
     } catch (err: unknown) {
@@ -120,67 +106,29 @@ export class AiCredentialsService {
 
   // NOTE: proves to forge that a pod works on this run, as the pods' routes have no login
   createRunCode(runId: string): string {
-    const key: Buffer = this.deriveKey(AiCredentials.RUN_CODE_PURPOSE);
-    const code: string = createHmac(AiCredentials.DIGEST, key)
-      .update(runId)
-      .digest(AiCredentials.RUN_CODE_ENCODING);
+    const code: string = createRunCode(AiCredentials.RUN_CODE_PURPOSE, runId);
 
     return code;
   }
 
   isRunCode(runId: string, code: string): boolean {
-    const sent: Buffer = Buffer.from(code);
-    const expectedCode: string = this.createRunCode(runId);
-    const expected: Buffer = Buffer.from(expectedCode);
-    // NOTE: timingSafeEqual throws on buffers of different lengths
-    const isSame: boolean = sent.length === expected.length && timingSafeEqual(sent, expected);
+    const isSame: boolean = isRunCode(AiCredentials.RUN_CODE_PURPOSE, runId, code);
 
     return isSame;
   }
 
   private seal(userId: string, provider: AiProvider, token: string): SealedToken {
-    const iv: Buffer = randomBytes(AiCredentials.IV_BYTES);
-    const owner: Buffer = this.toOwner(userId, provider);
-    const key: Buffer = this.deriveKey(AiCredentials.SECRET_PURPOSE);
-    const cipher: CipherGCM = createCipheriv(AiCredentials.CIPHER, key, iv, {
-      authTagLength: AiCredentials.TAG_BYTES,
-    });
-
-    cipher.setAAD(owner);
-
-    const chunks: Buffer[] = [cipher.update(token), cipher.final()];
-    const encrypted: Buffer = Buffer.concat(chunks);
-    const parts: Buffer[] = [iv, cipher.getAuthTag(), encrypted];
-    const secret: string = Buffer.concat(parts).toString(AiCredentials.SECRET_ENCODING);
+    const binding: SecretBinding = this.toBinding(userId, provider);
+    const secret: string = sealSecret(binding, token);
 
     return { user_id: userId, provider, secret };
   }
 
-  // NOTE: bound into the encryption, so a row copied to someone else cannot be read
-  private toOwner(userId: string, provider: AiProvider): Buffer {
-    const owner: Buffer = Buffer.from(`${userId}${AiCredentials.SEPARATOR}${provider}`);
+  private toBinding(userId: string, provider: AiProvider): SecretBinding {
+    const owner: string = `${userId}${AiCredentials.SEPARATOR}${provider}`;
+    const binding: SecretBinding = { purpose: AiCredentials.SECRET_PURPOSE, owner };
 
-    return owner;
-  }
-
-  private deriveKey(purpose: string): Buffer {
-    const master: string | undefined = env.AI_CREDENTIALS_KEY;
-
-    if (!master) throw new Error('AI_CREDENTIALS_KEY is not set');
-
-    const secret: Buffer = Buffer.from(master, AiCredentials.KEY_ENCODING);
-    const salt: Buffer = Buffer.alloc(0);
-    const derived: ArrayBuffer = hkdfSync(
-      AiCredentials.DIGEST,
-      secret,
-      salt,
-      purpose,
-      AiCredentials.KEY_BYTES,
-    );
-
-    const key: Buffer = Buffer.from(derived);
-
-    return key;
+    return binding;
   }
 
   private assertKey(): void {

@@ -1,3 +1,4 @@
+import { CreateMcpServerInput, McpServer } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { AiCredential } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { CreateTicketInput } from '../../src/servers/tickets/tickets.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
@@ -7,6 +8,7 @@ import { TokenAccess, CreatedToken } from '../../src/servers/tokens/tokens.types
 import { buildArtifactInput, buildTicketInput, buildAiToken } from './builders';
 import { Role, User } from '../../src/servers/users/users.types';
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import { buildMcpServerInput } from './builders';
 import HttpStatusCodes from 'http-status-codes';
 import { FakePerson, OidcFake } from './oidc';
 import { createServer, Server } from 'http';
@@ -45,24 +47,24 @@ export class SignInForge {
   // NOTE: their keys, so stop() can delete the runs a deleted ticket leaves behind
   private readonly ticketKeys: string[] = [];
   private readonly artifacts: string[] = [];
+  private readonly mcpServers: string[] = [];
   private adminHeaders: Record<string, string> = {};
   private server?: Server;
 
   constructor(private readonly provider: OidcFake) {}
 
   async start(app: Koa): Promise<void> {
-    const server: Server = createServer((req, res) => void app.callback()(req, res));
-
-    this.server = server;
-    await new Promise<void>((resolve) => server.listen(0, resolve));
-
-    const { port } = server.address() as AddressInfo;
-
-    this.client.defaults.baseURL = `http://localhost:${port}`;
+    await this.serve(app);
 
     const response: AxiosResponse = await this.signIn(this.admin);
 
     this.adminHeaders = this.headersOf(response);
+  }
+
+  // NOTE: another app on the same database in place of the first, as after a restart; sessions stay
+  async restart(app: Koa): Promise<void> {
+    await this.close();
+    await this.serve(app);
   }
 
   // NOTE: the tickets first: an artifact a ticket has cannot be deleted
@@ -76,7 +78,7 @@ export class SignInForge {
     await DB.deleteRuns(this.ticketKeys);
     await DB.deleteUsers(this.domain);
     await DB.close();
-    await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
+    await this.close();
   }
 
   emailOf(name: string): string {
@@ -224,6 +226,46 @@ export class SignInForge {
     return person;
   }
 
+  async createMcpServer(
+    overrides: Partial<CreateMcpServerInput> = {},
+    headers: Record<string, string> = this.adminHeaders,
+  ): Promise<AxiosResponse<McpServer>> {
+    const input: CreateMcpServerInput = buildMcpServerInput(overrides);
+    const response: AxiosResponse<McpServer> = await this.client.post('v1/mcp-servers', input, {
+      headers,
+    });
+
+    if (this.isCreated(response.status)) this.mcpServers.push(response.data.id);
+
+    return response;
+  }
+
+  async addMcpServer(overrides: Partial<CreateMcpServerInput> = {}): Promise<McpServer> {
+    const { status, data }: AxiosResponse<McpServer> = await this.createMcpServer(overrides);
+
+    expect(status).toBe(HttpStatusCodes.CREATED);
+
+    return data;
+  }
+
+  async updateMcpServer(id: string, change: object): Promise<AxiosResponse<McpServer>> {
+    const response: AxiosResponse<McpServer> = await this.client.patch(
+      `v1/mcp-servers/${id}`,
+      change,
+      { headers: this.adminHeaders },
+    );
+
+    return response;
+  }
+
+  // NOTE: those this file created and did not remove itself; needs AI_CREDENTIALS_KEY
+  async deleteMcpServers(): Promise<void> {
+    const ids: string[] = this.mcpServers.splice(0);
+
+    for (const id of ids)
+      await this.client.delete(`v1/mcp-servers/${id}`, { headers: this.adminHeaders });
+  }
+
   async createArtifact(): Promise<Artifact> {
     const input: CreateArtifactInput = buildArtifactInput();
     const { data }: AxiosResponse<Artifact> = await this.postArtifact(input, this.adminHeaders);
@@ -268,6 +310,21 @@ export class SignInForge {
     };
 
     return headers;
+  }
+
+  private async serve(app: Koa): Promise<void> {
+    const server: Server = createServer((req, res) => void app.callback()(req, res));
+
+    this.server = server;
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+
+    const { port } = server.address() as AddressInfo;
+
+    this.client.defaults.baseURL = `http://localhost:${port}`;
+  }
+
+  private async close(): Promise<void> {
+    await new Promise<void>((resolve) => this.server?.close(() => resolve()) ?? resolve());
   }
 
   private isCreated(status: number): boolean {

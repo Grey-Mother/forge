@@ -40,6 +40,10 @@ export function agentRouter(
     (ctx: Context): Promise<void> => ticketsController.getRunAiCredential(ctx),
   );
 
+  router.get('/:id/runs/:run_id/mcp-servers', context, validate, (ctx: Context): Promise<void> =>
+    ticketsController.getRunMcpServers(ctx),
+  );
+
   router.patch('/:id/runs/:run_id', context, validate, (ctx: Context): Promise<void> =>
     ticketsController.reportRun(ctx),
   );

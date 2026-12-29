@@ -22,6 +22,7 @@ describe('The swagger contract of the run routes', function () {
     { operationId: 'reportRun' },
     { operationId: 'saveRunEvents' },
     { operationId: 'listRunEvents' },
+    { operationId: 'getRunMcpServers' },
   ])(
     'should list $operationId under the tag Tickets, with the request id header',
     function ({ operationId }) {

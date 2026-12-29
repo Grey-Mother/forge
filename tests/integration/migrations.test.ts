@@ -1,3 +1,4 @@
+import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { ScratchDatabase } from '../utils/migrations';
 
 // NOTE: straight to Postgres, as forge itself never saves such an email
@@ -18,5 +19,65 @@ describe('The init migration', function () {
   it('should refuse an email that is not in lower case, which no sign-in would find', async function () {
     await expect(scratch.insertUser('Maya@example.com')).rejects.toThrow('users_email_lower_check');
     await expect(scratch.insertUser('maya@example.com')).resolves.toBeUndefined();
+  });
+});
+
+// NOTE: straight to Postgres, as forge refuses or corrects such a row before it saves one
+describe('The migration of the MCP servers', function () {
+  let scratch: ScratchDatabase;
+  let row: McpServerChange;
+
+  beforeAll(async function () {
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrate('0006_mcp_servers');
+  });
+
+  beforeEach(function () {
+    row = {
+      auth_type: 'bearer',
+      auth_header: null,
+      organizations: ['grey-mother'],
+      stations: ['plan', 'review'],
+    };
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it.each<{ name: string; change: McpServerChange }>([
+    { name: 'bearer', change: {} },
+    { name: 'a header', change: { auth_type: 'header', auth_header: 'X-Api-Key' } },
+    { name: 'no organization', change: { organizations: [] } },
+  ])('should take a server with $name', async function ({ change }) {
+    await expect(scratch.insertMcpServer({ ...row, ...change })).resolves.toBeUndefined();
+  });
+
+  it.each<{ name: string; change: McpServerChange; constraint: string }>([
+    { name: 'no station', change: { stations: [] }, constraint: 'mcp_servers_stations_check' },
+    {
+      name: 'an unknown station',
+      change: { stations: ['plan', 'deploy'] },
+      constraint: 'mcp_servers_stations_check',
+    },
+    {
+      name: 'an organization in capitals',
+      change: { organizations: ['Grey-Mother'] },
+      constraint: 'mcp_servers_organizations_lower_check',
+    },
+    {
+      name: 'a header for bearer',
+      change: { auth_header: 'X-Api-Key' },
+      constraint: 'mcp_servers_auth_header_check',
+    },
+    {
+      name: 'no header for header',
+      change: { auth_type: 'header' },
+      constraint: 'mcp_servers_auth_header_check',
+    },
+  ])('should refuse a server with $name', async function ({ change, constraint }) {
+    await expect(scratch.insertMcpServer({ ...row, ...change })).rejects.toThrow(constraint);
   });
 });

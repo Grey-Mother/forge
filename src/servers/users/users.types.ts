@@ -16,7 +16,8 @@ export type Permission =
   | 'artifacts:write'
   | 'artifacts:delete'
   | 'users:manage'
-  | 'models:manage';
+  | 'models:manage'
+  | 'mcp-servers:manage';
 
 const MEMBER_PERMISSIONS: Permission[] = ['tickets:write', 'artifacts:write'];
 
@@ -33,6 +34,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'artifacts:delete',
     'users:manage',
     'models:manage',
+    'mcp-servers:manage',
   ],
 };
 

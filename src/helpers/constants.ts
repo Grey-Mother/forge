@@ -1,5 +1,6 @@
 import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.types';
 import type { ReviewVerdict, TicketStatus } from '../servers/tickets/tickets.types';
+import type { AuthType } from '../servers/mcp-servers/mcp-servers.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import type { ModelEfforts } from '../servers/models/models.types';
@@ -21,6 +22,7 @@ export const Headers = {
   X_GITHUB_EVENT: 'x-github-event',
   X_HUB_SIGNATURE_256: 'x-hub-signature-256',
   X_RUN_CODE: 'x-run-code',
+  X_MCP_CODE: 'x-mcp-code',
 };
 
 export const Common = {
@@ -64,6 +66,10 @@ export const Common = {
     // NOTE: the token of a person's AI plan
     '/v1/users/me/ai-credentials/:provider',
     '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
+    // NOTE: the tokens of MCP servers
+    '/v1/mcp-servers',
+    '/v1/mcp-servers/:id',
+    '/v1/tickets/:id/runs/:run_id/mcp-servers',
     // NOTE: whole tickets and artifacts; the API requests behind a call are logged as any other
     '/mcp',
   ],
@@ -152,6 +158,8 @@ export const Logs = {
     'request.headers["x-hub-signature-256"]',
     // NOTE: opens the AI plan token of its run
     'request.headers["x-run-code"]',
+    // NOTE: opens the MCP servers of its run, with their tokens
+    'request.headers["x-mcp-code"]',
     // NOTE: the signed-in person's email; the request context has their id
     'request.headers["x-user-id"]',
     'response.headers["set-cookie"]',
@@ -281,14 +289,10 @@ export const Oauth = {
   RENEWAL_GRACE_MS: 10_000,
 };
 
-export const AiCredentials = {
+// NOTE: how forge encrypts the tokens it stores and makes a run's codes; a change here makes what is stored unreadable
+export const Secrets = {
   // NOTE: AI_CREDENTIALS_KEY: 32 bytes in hex
   KEY: /^[0-9a-f]{64}$/i,
-  // NOTE: what `claude setup-token` prints
-  TOKENS: { claude: /^sk-ant-oat01-[A-Za-z0-9_-]+$/ },
-  COVERED_MODEL: /^claude-[A-Za-z0-9._-]+$/,
-  // NOTE: the one provider whose plan the agents can use
-  PLAN_PROVIDER: 'claude',
   CIPHER: 'aes-256-gcm',
   DIGEST: 'sha256',
   KEY_BYTES: 32,
@@ -297,11 +301,48 @@ export const AiCredentials = {
   KEY_ENCODING: 'hex',
   SECRET_ENCODING: 'base64',
   RUN_CODE_ENCODING: 'hex',
+} as const;
+
+export const AiCredentials = {
+  // NOTE: what `claude setup-token` prints
+  TOKENS: { claude: /^sk-ant-oat01-[A-Za-z0-9_-]+$/ },
+  COVERED_MODEL: /^claude-[A-Za-z0-9._-]+$/,
+  // NOTE: the one provider whose plan the agents can use
+  PLAN_PROVIDER: 'claude',
   // NOTE: one key for each use, both from AI_CREDENTIALS_KEY
   SECRET_PURPOSE: 'forge ai credentials',
   RUN_CODE_PURPOSE: 'forge run codes',
   SEPARATOR: ':',
 } as const;
+
+// NOTE: typed, so a new way to sign in to an MCP server fails type-check until it has a prefix
+const TOKEN_PREFIXES: Record<AuthType, string> = { bearer: 'Bearer ', header: '' };
+
+// NOTE: the MCP servers the agents use; Mcp is forge's own
+export const McpServers = {
+  SECRET_PURPOSE: 'forge mcp servers',
+  CODE_PURPOSE: 'forge mcp codes',
+  // NOTE: with the server's id, the owner of its secret
+  OWNER_PREFIX: 'mcp-server:',
+  // NOTE: what people paste in front of a token by mistake
+  TYPED_SCHEME: /^bearer /i,
+  TOKEN: /^[\x21-\x7E]{8,4096}$/,
+  // NOTE: what a pod puts in front of the token in its header
+  TOKEN_PREFIXES,
+  // NOTE: they belong to the connection or the MCP protocol; in lower case, as a header's name has no case
+  REFUSED_HEADERS: [
+    'host',
+    'cookie',
+    'content-length',
+    'content-type',
+    'transfer-encoding',
+    'connection',
+    'accept',
+    'mcp-session-id',
+    'mcp-protocol-version',
+  ],
+  UNREADABLE: 'Forge cannot read its token: an admin has to save it again',
+};
 
 // NOTE: how forge says how long something took
 export const Time = {

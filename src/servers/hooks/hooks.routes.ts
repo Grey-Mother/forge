@@ -1,9 +1,9 @@
 import { GitHubApps } from '../../integrations/github/github.apps';
 import { TicketsService } from '../tickets/tickets.service';
 import { signature } from '../../middlewares/signature';
-import { json } from '../../middlewares/github-body';
 import { validate } from '../../middlewares/swagger';
 import { HooksController } from './hooks.controller';
+import { json } from '../../middlewares/json-body';
 import { Headers } from '../../helpers/constants';
 import { Middleware, Context, Next } from 'koa';
 import { HooksService } from './hooks.service';

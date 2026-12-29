@@ -2,6 +2,7 @@ import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'driz
 import { FallbackReason, AiProvider } from '../../servers/ai-credentials/ai-credentials.types';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.types';
+import { AuthType } from '../../servers/mcp-servers/mcp-servers.types';
 import { ChecksStatus, FailedCheck } from '../github/github.types';
 import { RunEventType } from '../../servers/tickets/tickets.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
@@ -371,4 +372,41 @@ export const aiCredentials = pgTable(
     last_failed: bigint('last_failed', { mode: 'number' }),
   },
   (table) => [primaryKey({ columns: [table.user_id, table.provider] })],
+);
+
+// NOTE: a remote MCP server the agents may use; secret is its token, encrypted for this id
+export const mcpServers = pgTable(
+  'mcp_servers',
+  {
+    id: uuid('id').primaryKey(),
+    name: text('name').notNull().unique(),
+    url: text('url').notNull(),
+    auth_type: text('auth_type').$type<AuthType>().notNull(),
+    // NOTE: the header its token goes in; null for bearer, which uses Authorization
+    auth_header: text('auth_header'),
+    secret: text('secret').notNull(),
+    enabled: boolean('enabled').notNull(),
+    all_organizations: boolean('all_organizations').notNull(),
+    // NOTE: GitHub logins in lower case, kept but not used while all_organizations is true
+    organizations: text('organizations').array().notNull(),
+    stations: text('stations').array().notNull(),
+    token_saved: bigint('token_saved', { mode: 'number' }).notNull(),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  // NOTE: a row that breaks one of these would reach no run, or fail in one, without a word
+  (table) => [
+    check(
+      'mcp_servers_stations_check',
+      sql`cardinality(${table.stations}) > 0 and ${table.stations} <@ array['plan', 'build', 'review']::text[]`,
+    ),
+    check(
+      'mcp_servers_organizations_lower_check',
+      sql`${table.organizations}::text = lower(${table.organizations}::text)`,
+    ),
+    check(
+      'mcp_servers_auth_header_check',
+      sql`(${table.auth_type} = 'header') = (${table.auth_header} is not null)`,
+    ),
+  ],
 );

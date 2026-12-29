@@ -373,6 +373,8 @@ export const stationRequestedSchema = z
     organization: z.string(),
     // NOTE: only of a run on an AI plan: what its pod gets the token with
     run_code: z.string().optional(),
+    // NOTE: of every run while AI_CREDENTIALS_KEY is set: what its pod gets its MCP servers with
+    mcp_code: z.string().optional(),
   })
   .strict();
 
@@ -826,6 +828,12 @@ export type RunLog = Pick<RunRow, 'finished' | 'has_events'>;
 export type RunReportedFields = Pick<RunResource, 'error' | 'result' | 'summary'>;
 
 export type RunTimeFields = Pick<RunResource, 'started' | 'finished'>;
+
+// NOTE: an open ticket and its run that no pod reported on yet
+export interface OpenedRun {
+  ticket: Ticket;
+  run: RunSummary;
+}
 
 export interface Recorded {
   run: RunResource;

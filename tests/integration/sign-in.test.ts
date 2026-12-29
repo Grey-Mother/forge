@@ -80,6 +80,7 @@ describe('Signing in and roles', function () {
     'artifacts:delete',
     'users:manage',
     'models:manage',
+    'mcp-servers:manage',
   ];
 
   const signedOut: Answer = {
@@ -102,8 +103,9 @@ describe('Signing in and roles', function () {
     'POST /oauth/token',
     'POST /oauth/revoke',
     'GET /v1/tickets/:id/runs/:run_id/instructions',
-    // NOTE: it asks for the run's code instead of a session
+    // NOTE: these two ask for a code of the run instead of a session
     'GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
+    'GET /v1/tickets/:id/runs/:run_id/mcp-servers',
     'PATCH /v1/tickets/:id/runs/:run_id',
     'POST /v1/tickets/:id/runs/:run_id/events',
     'GET /v1/budget',
@@ -586,6 +588,9 @@ describe('Signing in and roles', function () {
       { route: 'POST /v1/users', roles: admins },
       { route: 'PATCH /v1/users/:id', roles: admins },
       { route: 'PUT /v1/pipeline/agents/:name/settings', roles: admins },
+      { route: 'POST /v1/mcp-servers', roles: admins },
+      { route: 'PATCH /v1/mcp-servers/:id', roles: admins },
+      { route: 'DELETE /v1/mcp-servers/:id', roles: admins },
       { route: 'PATCH /v1/users/me', roles: [...ROLES] },
       { route: 'POST /v1/users/me/tokens', roles: [...ROLES] },
       { route: 'DELETE /v1/users/me/tokens/:id', roles: [...ROLES] },

@@ -136,6 +136,13 @@ describe('stationRequestedSchema', function () {
     expect(stationRequestedSchema.parse(withoutRepositories)).toEqual(withoutRepositories);
   });
 
+  it('should accept an event with the codes of its run', function () {
+    const code: string = 'a1'.repeat(32);
+    const withCodes: StationRequested = { ...event, run_code: code, mcp_code: code };
+
+    expect(stationRequestedSchema.parse(withCodes)).toEqual(withCodes);
+  });
+
   it.each(['plan', 'build', 'review', 'deploy'])(
     'should accept the %s station',
     function (station) {
@@ -163,6 +170,7 @@ describe('stationRequestedSchema', function () {
     ['a string attempt', { ...event, attempt: '1' }],
     ['repositories that is not a list', { ...event, repositories: 'ludeo/forge' }],
     ['an unknown field', { ...event, revision: 1 }],
+    ['an mcp_code that is not a text', { ...event, mcp_code: 1 }],
   ])('should reject %s', function (_label, input) {
     expect(stationRequestedSchema.safeParse(input).success).toBe(false);
   });

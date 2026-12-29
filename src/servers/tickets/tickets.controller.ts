@@ -84,6 +84,11 @@ export class TicketsController {
     ctx.status = HttpStatusCodes.OK;
   }
 
+  async getRunMcpServers(ctx: Context): Promise<void> {
+    ctx.body = await this.ticketsService.getRunMcpServers(ctx);
+    ctx.status = HttpStatusCodes.OK;
+  }
+
   async getRun(ctx: Context): Promise<void> {
     ctx.body = await this.ticketsService.getRun(ctx);
     ctx.status = HttpStatusCodes.OK;

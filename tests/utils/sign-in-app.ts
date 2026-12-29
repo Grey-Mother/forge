@@ -1,6 +1,9 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
 import { createOauthProvider } from '../../src/integrations/oauth/oauth.provider';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { AuthService } from '../../src/servers/auth/auth.service';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { BudgetService } from '../../src/servers/budget/budget.service';
@@ -26,7 +29,7 @@ import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { createApplication } from '../../src/app';
-import { SignInForge } from './sign-in';
+import { SignInForge, SignedIn } from './sign-in';
 import { Mocked, vi } from 'vitest';
 import { OidcFake } from './oidc';
 import { Pool } from 'pg';
@@ -65,7 +68,11 @@ export async function buildSignInApp(pool: Pool, pipeline: Pipeline): Promise<Ko
 }
 
 // NOTE: forge on the real database, with nothing sent to Kafka or GitHub
-export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promise<SignInServices> {
+export async function buildSignInServices(
+  pool: Pool,
+  pipeline: Pipeline,
+  organizations?: string[],
+): Promise<SignInServices> {
   const db: Postgres = drizzle(pool);
   const usersModel: UsersModel = new UsersModel(db);
   const oauthModel: OauthModel = new OauthModel(db);
@@ -76,7 +83,9 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
     new AiCredentialsModel(db),
   );
-  const github: GitHubApps = buildGitHubApps();
+
+  const mcpServersService: McpServersService = new McpServersService(new McpServersModel(db));
+  const github: GitHubApps = buildGitHubApps(organizations);
 
   const modelsService: ModelsService = new ModelsService(
     new ModelsModel(db),
@@ -92,6 +101,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     pipeline,
     budgetService,
     aiCredentialsService,
+    mcpServersService,
     modelsService,
   );
 
@@ -108,6 +118,7 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
     authService,
     new TokensService(new TokensModel(db), oauthModel),
     aiCredentialsService,
+    mcpServersService,
     github,
     new OauthService(createOauthProvider(oauthModel, usersModel), oauthModel, authService),
   );
@@ -115,4 +126,44 @@ export async function buildSignInServices(pool: Pool, pipeline: Pipeline): Promi
   const services: SignInServices = { app, producer, ticketsService };
 
   return services;
+}
+
+// NOTE: what it takes to request a run: whose ticket it is, and where its message goes
+export interface RunSource {
+  forge: SignInForge;
+  producer: SignInServices['producer'];
+  person: SignedIn;
+}
+
+// NOTE: the texts of the station.requested messages forge sent for a ticket, in order
+export function textsOf({ producer }: RunSource, ticketId: string): string[] {
+  const texts: string[] = producer.send.mock.calls
+    .flatMap(([{ messages }]) => messages)
+    .map(({ value }) => String(value))
+    .filter((text) => text.includes(ticketId));
+
+  return texts;
+}
+
+export function latestOf(source: RunSource, { id }: Ticket): StationRequested {
+  const texts: string[] = textsOf(source, id);
+  const latest: StationRequested = JSON.parse(texts[texts.length - 1]);
+
+  return latest;
+}
+
+// NOTE: a ticket whose plan run is requested, as its message has it
+export async function requestRun(
+  source: RunSource,
+  organization: string = ORGANIZATION,
+): Promise<StationRequested> {
+  const { forge, person }: RunSource = source;
+  const ticket: Ticket = await forge.createTicketOf(person, {
+    organization,
+    repositories: [`${organization}/forge`],
+  });
+
+  const message: StationRequested = latestOf(source, ticket);
+
+  return message;
 }

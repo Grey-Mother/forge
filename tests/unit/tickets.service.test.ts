@@ -1,10 +1,12 @@
 import { TicketFilters, TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { RunArtifact, StationRequested, Ticket } from '../../src/servers/tickets/tickets.types';
+import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PipelineStation, PipelineBriefs } from '../../src/servers/pipeline/pipeline.types';
 import { AttachedArtifact, PipelineTicket } from '../../src/servers/tickets/tickets.types';
 import { buildPipelineAgent, buildPipelineCheck, buildPipeline } from '../utils/builders';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import {
   buildPipelineTicket,
   buildRunSummary,
@@ -69,6 +71,7 @@ describe('When publishing station.requested', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(buildPipeline()),
   );
 
@@ -181,6 +184,7 @@ describe('When getting the instructions of a run', function () {
     loaded,
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(loaded),
   );
 
@@ -1129,6 +1133,7 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       seed,
       {} as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      new McpServersService({} as McpServersModel),
       buildModelsService(seed),
     );
   });
@@ -1322,6 +1327,7 @@ describe('When listing tickets', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(buildPipeline()),
   );
 
@@ -1389,6 +1395,7 @@ describe('When deleting a ticket', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(buildPipeline()),
   );
 
@@ -1467,6 +1474,7 @@ describe('When attaching an artifact to a ticket', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(buildPipeline()),
   );
 
@@ -1584,6 +1592,7 @@ describe('When removing an artifact from a ticket', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(buildPipeline()),
   );
 
@@ -1653,6 +1662,7 @@ describe('When saving the artifacts of a run report', function () {
     buildPipeline(),
     {} as BudgetService,
     new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
     buildModelsService(buildPipeline()),
   );
 

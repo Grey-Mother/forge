@@ -211,6 +211,7 @@ describe('Runs on an AI plan', function () {
         repositories: ['Grey-Mother/forge'],
         organization: ORGANIZATION,
         run_code: expect.stringMatching(/^[0-9a-f]{64}$/),
+        mcp_code: expect.stringMatching(/^[0-9a-f]{64}$/),
       });
     });
 

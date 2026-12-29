@@ -32,6 +32,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id/runs`: List a ticket's runs, the oldest first, or one station's with `?station=build`; `200` with `{ data }`, not paged
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
 - `GET /v1/tickets/:id/runs/:run_id/ai-credentials/:provider`: The token of the creator's AI plan, for the agent pod that sends its run's `X-Run-Code`; see [AI plans](#ai-plans)
+- `GET /v1/tickets/:id/runs/:run_id/mcp-servers`: The MCP servers of the run with their tokens, for the agent pod that sends its run's `X-Mcp-Code`; `200` with `{ servers, unavailable }`; see [MCP servers of the agents](#mcp-servers-of-the-agents)
 - `POST /v1/tickets/:id/runs/:run_id/events`: What the agent of a run did since its last batch (agent pod); `204`, or `409` when the run ended more than 5 minutes ago
 - `GET /v1/tickets/:id/runs/:run_id/events`: What the agent of a run did, in order, or only what is newer than `?after=<seq>`; `200` with `{ data, has_events, kept_days }`, not paged
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
@@ -39,6 +40,10 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `PUT /v1/pipeline/agents/:name/settings`: Save or clear the `model` and `effort` of a worker, check or advisor (admin); `200` with what is now saved, `400` for a model that is not available or an effort it does not support, `404` for an unknown agent, `503` when forge never got a list of models; see [Models and effort](#models-and-effort)
 - `GET /v1/models`: The Claude models of the LLM gateway with the effort levels of each; `200` with `{ metadata, data }`, also when the gateway does not answer
 - `GET /v1/organizations`: The GitHub organizations forge has a GitHub App for, ordered by login, with the default one marked; see [GitHub organizations](#github-organizations)
+- `GET /v1/mcp-servers`: The MCP servers of the agents by name, never with their tokens (admin); `200` with `{ metadata, data }`, not paged. This route and the next three answer `409` without `AI_CREDENTIALS_KEY`; see [MCP servers of the agents](#mcp-servers-of-the-agents)
+- `POST /v1/mcp-servers`: Add one with its token (admin); `201`, or `409` when the name is taken
+- `PATCH /v1/mcp-servers/:id`: Change one (admin); without a `token` it keeps the saved one; `200`, or `409` when the name is taken
+- `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate
@@ -98,7 +103,7 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 | `viewer`   | Read everything.                                                                                                                                                                                                                               |
 | `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                                                                          |
 | `approver` | Also decide gates, set a risk that opens no gate (`R0`; a ticket without a risk counts as `R3`) or its reason, and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
-| `admin`    | Also delete tickets and artifacts, invite people, change their role, remove and restore them, and save the model and effort of each agent.                                                                                                     |
+| `admin`    | Also delete tickets and artifacts, invite people, change their role, remove and restore them, save the model and effort of each agent, and manage the MCP servers of the agents.                                                               |
 
 A `code_review` gate can also be decided by a review on GitHub, by anyone who can push to the
 repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
@@ -144,8 +149,8 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
 - **Without a session:** the agent pods' run routes (`GET .../instructions`, `PATCH` and `POST .../events` of a run), and
   `GET /v1/tickets/:id`, `POST /v1/artifacts` and `GET /v1/artifacts/:id` with `X-User-Id: *`, which
   forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Also
-  `GET /v1/budget`, which the runner controller reads, and the token of a run's AI plan, which also takes the run's own
-  code (see [AI plans](#ai-plans)). Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
+  `GET /v1/budget`, which the runner controller reads, and the token of a run's AI plan and its MCP servers, which each also
+  take a code of the run (see [AI plans](#ai-plans) and [MCP servers of the agents](#mcp-servers-of-the-agents)). Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
   [NetworkPolicy](#networkpolicy) on.
 - **Setting up Google:** in the Google Cloud console of your Workspace, set the OAuth consent screen
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
@@ -178,8 +183,38 @@ Settings. The runs of the tickets they create then use that plan instead of Lite
 - **Cost.** A run on a plan stores its tokens but no cost, so no budget counts it. A run that reports a
   cost although its pod never took the token used LiteLLM: it becomes `gateway`, and its cost counts.
 - **Turning it on.** Deploy the forge-controller and agent versions that know `run_code` first, then
-  set the key: `openssl rand -hex 32` in a Secret, named in `aiCredentials.keySecret`. Forge cannot
+  set the key: `openssl rand -hex 32` in a Secret, named in `aiCredentials.keySecret`. It also turns on the
+  [MCP servers of the agents](#mcp-servers-of-the-agents). Forge cannot
   read tokens saved under another key: their runs use LiteLLM until each person saves theirs again.
+
+## MCP servers of the agents
+
+An admin can give the agents remote MCP servers, such as the docs or the search of your company: a
+name, an `https` address and a token, through `/v1/mcp-servers`. This is not [forge's own MCP server](#mcp-server),
+which people's AI clients use.
+
+- **Which runs get one.** A run gets every server that is `enabled`, is for the organization of its ticket
+  (`all_organizations`, or listed in `organizations`), and is for its station (`stations`: `plan`, `build`,
+  `review`). It gets nothing of any other server, not even its name. With no organization listed, a server
+  reaches no run; one that forge has no GitHub App for is taken as it is, so check the spelling against
+  `GET /v1/organizations`. A change applies from the next run.
+- **The token** goes in `Authorization: Bearer <token>` (`auth_type` `bearer`), or alone in the header named by
+  `auth_header` (`header`). It is stored encrypted (AES-256-GCM, bound to its server) and is in no answer but
+  the agent pod's, and in no log. An edit without a token keeps the saved one, also when it changes the address,
+  which then gets it. Every admin sees the address, so do not put a key in it.
+- **The key** is `AI_CREDENTIALS_KEY`, the same as for [AI plans](#ai-plans); setting it turns both on. Without it
+  the admin routes answer `409`, runs get no code and work as before, and the saved servers stay. With another
+  key forge cannot read the tokens saved before: `token_readable` is then `false`, and runs go on without those
+  servers, named in `unavailable`, until an admin saves each token again.
+- **The code.** While the key is set, the `station.requested` message of every run has an `mcp_code`, an HMAC of the
+  run's ID that forge never stores. The pod sends it as `X-Mcp-Code` to `GET .../runs/:run_id/mcp-servers` and gets
+  the servers of that run alone, as often as it asks, until its run reports `running` or its ticket ends. Whoever
+  can read the topic can do the same, so limit who reads it, and turn the [NetworkPolicy](#networkpolicy) on.
+- **The order of deployment.** Forge can go first: an older forge-controller ignores the code, and an older agent
+  never asks. The servers reach the runs once the forge-controller and agent versions that know `mcp_code` run too.
+- **Two of one name.** When the agent chart's `mcpServers` has a server of the same name, forge's wins.
+
+Forge never calls these addresses itself, so a wrong address or token shows only in a run.
 
 ## MCP server
 
@@ -434,7 +469,8 @@ nothing.
 
 **Runs.** Forge saves every run (a `runs` row, `requested`) before it publishes
 `station.requested` with its `run_id`, `ticket_id` and `agent_type` (`plan`, `code`, `review` for the
-plan, build and review stations), and a `run_code` when an [AI plan](#ai-plans) pays. The pod only reports on that run:
+plan, build and review stations), a `run_code` when an [AI plan](#ai-plans) pays, and an `mcp_code` for its [MCP servers](#mcp-servers-of-the-agents)
+while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
 
 - `GET .../runs/:run_id/instructions` answers `{ model, effort, context, task, system_prompt, subagents }`, in that order. `system_prompt` is
   who the agent is, from the ticket's pipeline; `task` is what to do in this run, from the
@@ -1147,7 +1183,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `checks.maxRounds`                                  | `2`                                  | `CHECKS_MAX_ROUNDS`.                                                        |
 | `checks.timeoutMs`, `checks.graceMs`                | `3600000`, `120000`                  | `CHECKS_TIMEOUT` and `CHECKS_GRACE`.                                        |
 | `budget.monthlyUsd`, `budget.ticketCapUsd`          | unset                                | `BUDGET_MONTHLY_USD` and `BUDGET_TICKET_CAP_USD`; null sets `""`: no limit. |
-| `aiCredentials.keySecret`                           | no `name`: AI plans are off          | The `name` and `key` of the Secret that holds `AI_CREDENTIALS_KEY`.         |
+| `aiCredentials.keySecret`                           | no `name`: no AI plans, MCP servers  | The `name` and `key` of the Secret that holds `AI_CREDENTIALS_KEY`.         |
 | `github.appSecret`                                  | `github-app`                         | The GitHub App's Secret: `GITHUB_APP_ID`, `GITHUB_ORG`, the key and secret. |
 | `github.organizations`                              | `[]`                                 | Several organizations: each one's App is the Secret `<appSecret>-<login>`.  |
 | `github.defaultOrganization`                        | none; required with several          | `GITHUB_ORG` when `github.organizations` is set. See the upgrade note.      |
@@ -1219,7 +1255,8 @@ Inside the cluster, any pod can reach forge's port by default. `networkPolicy.en
 NetworkPolicy that lets in only:
 
 - the agent pods (`networkPolicy.agents`; by default, pods labelled `app.kubernetes.io/name: agent`
-  in the release's namespace), which read their run and the token of its [AI plan](#ai-plans),
+  in the release's namespace), which read their run, the token of its [AI plan](#ai-plans) and its
+  [MCP servers](#mcp-servers-of-the-agents),
 - forge-controller (`networkPolicy.controller`; by default, pods labelled
   `app.kubernetes.io/name: forge-controller` in the release's namespace), which reads the budget, and
   a ticket before it starts a Job,
@@ -1345,7 +1382,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `GITHUB_APPS_DIR`               | optional | unset                                | a folder path                                                  | Several organizations: a folder per organization with its App's files. See [GitHub organizations](#github-organizations).                                                                           |
 | `BUDGET_MONTHLY_USD`            | optional | unset                                | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                                                                            |
 | `BUDGET_TICKET_CAP_USD`         | optional | unset                                | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget)                                                     |
-| `AI_CREDENTIALS_KEY`            | optional | unset                                | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of people's AI plans. Unset: AI plans are off, LiteLLM pays for every run. See [AI plans](#ai-plans)                                                                            |
+| `AI_CREDENTIALS_KEY`            | optional | unset                                | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of AI plans and MCP servers. Unset: both are off, LiteLLM pays for every run. See [AI plans](#ai-plans) and [MCP servers](#mcp-servers-of-the-agents)                           |
 | `SLACK_CHANNEL`                 | optional | unset                                | a channel's name without the `#`, or its ID                    | Where forge posts merged tickets. Unset or empty: nowhere. See [Slack](#slack).                                                                                                                     |
 | `SLACK_BOT_TOKEN`               | optional | unset                                | any string                                                     | The bot token of the Slack app forge posts as. Required with `SLACK_CHANNEL`.                                                                                                                       |
 | `SLACK_API_URL`                 | optional | `https://slack.com/api`              | an https URL; http when `CLUSTER` is `local`                   | Slack's API; a fake one in tests.                                                                                                                                                                   |
@@ -1573,6 +1610,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `oauth_records`    | What `oidc-provider` keeps of the sign-ins of AI clients: a `Grant` is a connected app, the other kinds are its codes and tokens and the sign-ins under way                                      | The key is `kind` and `hash`, the sha256 of the code or token, which is stored nowhere. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go when an app next gets or renews a token.                             |
 | `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                          |
 | `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                        |
+| `mcp_servers`      | One row per MCP server of the agents: its `name`, `url` and header, the encrypted token (`secret`), and which runs get it (`enabled`, `organizations`, `stations`)                               | `name` is unique. CHECKs refuse no station, an organization not in lower case, and an `auth_header` that does not fit `auth_type`. See [MCP servers of the agents](#mcp-servers-of-the-agents).                                    |
 | `model_settings`   | One row per agent an admin saved a `model` or an `effort` for, with who saved it last (`modified_by`) and when                                                                                   | `agent` is the primary key: the agent's name in the pipeline. A row with neither value is deleted. See [Models and effort](#models-and-effort).                                                                                    |
 | `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                    |
 | `ticket_waits`     | One row per link between a ticket and one it waits for, and who set it                                                                                                                           | Primary key (`ticket_id`, `waits_for_id`). Both reference `tickets.id`, `ON DELETE CASCADE`. Indexed on `waits_for_id`. A CHECK refuses a ticket that waits for itself.                                                            |
@@ -1683,6 +1721,7 @@ src/
   helpers/
     env.ts               # Typed env loader/validator
     logger.ts            # Pino logger
+    secrets.ts           # Tokens: made, hashed, or encrypted with AI_CREDENTIALS_KEY; the codes of a run
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
@@ -1705,6 +1744,7 @@ src/
     mcp/                 # /mcp, the MCP server: routes, tools (mcp.server.ts), client of forge's own API, types
     users/               # /v1/users (me, list, invite, change access): routes, controller, service, model, types
     ai-credentials/      # /v1/users/me/ai-credentials and /v1/users/:id/ai-credentials (AI plans): routes, controller, service, model, types
+    mcp-servers/         # /v1/mcp-servers (the MCP servers of the agents): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
     budget/              # /v1/budget, the month's spend against its limits, and the sweep's hold rule: routes, controller, service, model, types
     stats/               # /v1/stats, the last 14 days in numbers: routes, controller, service, model, types

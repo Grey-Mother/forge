@@ -11,6 +11,8 @@ import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
 import { buildPullRequest, buildPipeline, buildGate } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
+import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
+import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { buildModelsService } from '../utils/models';
 import { checkRun, review } from '../utils/github';
 import { Mock, vi } from 'vitest';
@@ -82,6 +84,7 @@ describe('TicketsPullRequests', function () {
       buildPipeline(),
       {} as BudgetService,
       new AiCredentialsService({} as AiCredentialsModel),
+      new McpServersService({} as McpServersModel),
       buildModelsService(buildPipeline()),
     );
 

@@ -26,8 +26,8 @@ info:
       artifacts.
     - approver: also decide gates, set a risk whose tickets open no gate (R0), and change what such a
       ticket asks for, the artifacts attached to it and their content included.
-    - admin: also delete tickets and artifacts, invite people, change their role and remove them, and
-      save the model and effort of each agent.
+    - admin: also delete tickets and artifacts, invite people, change their role and remove them, save
+      the model and effort of each agent, and manage the MCP servers of the agents.
 
     A client that is not the UI sends a token instead of the cookie, as
     `Authorization: Bearer <token>`: a personal one (`POST /v1/users/me/tokens`), or the one an AI
@@ -39,8 +39,8 @@ info:
     `Origin`), else it is 403. The callers below that have no session send no `Origin`.
 
     Three callers have no session. The agent pod's `GET .../instructions`, `PATCH` and
-    `POST .../events` of a run (`/v1/tickets/{id}/runs/...`) take none, and its `GET .../ai-credentials/{provider}` takes the
-    run's code (`X-Run-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
+    `POST .../events` of a run (`/v1/tickets/{id}/runs/...`) take none. Its `GET .../ai-credentials/{provider}` and
+    `GET .../mcp-servers` take a code of the run (`X-Run-Code` and `X-Mcp-Code`). `GET /v1/tickets/{id}`, `POST /v1/artifacts` and
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
     `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
     network policy limits who reaches these, so a proxy for browsers must not pass them on.
@@ -767,6 +767,38 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /v1/tickets/{id}/runs/{run_id}/mcp-servers:
+    get:
+      operationId: getRunMcpServers
+      summary: Get the MCP servers of a run
+      description: >-
+        Called by the agent pod before it reports its run running, for a run whose request came with an
+        `mcp_code`: the enabled MCP servers for the organization of its ticket and for its station, each
+        with its token, by name. The code opens only its own run, and only while that run is requested;
+        403 for any other code and once the run started. 404 when the ticket does not exist, was cancelled
+        or is done, or the run is not this ticket's. A server whose token Forge cannot read is in
+        `unavailable`, and the run goes on without it.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/McpCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/RunMcpServers'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/RunCodeRefused'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /v1/pipeline:
     get:
       operationId: getPipeline
@@ -877,6 +909,127 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/SignInNeeded'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/mcp-servers:
+    get:
+      operationId: listMcpServers
+      summary: List the MCP servers of the agents
+      description: >-
+        For admins. The remote MCP servers saved here, by name, never with their tokens. A run gets
+        those that are `enabled`, for the organization of its ticket and for its station. Not paged.
+        409 when Forge has no `AI_CREDENTIALS_KEY`, on every operation on MCP servers.
+      tags:
+        - MCP servers
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          $ref: '#/components/responses/McpServerList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/McpServersOff'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      operationId: createMcpServer
+      summary: Add an MCP server
+      description: >-
+        For admins. Forge stores the token encrypted, and no answer to a person has it. The server
+        counts from the next run on. Forge does not call its address.
+      tags:
+        - MCP servers
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMcpServer'
+      responses:
+        '201':
+          $ref: '#/components/responses/CreatedMcpServer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/McpServerConflict'
+        '415':
+          $ref: '#/components/responses/BodyNotJson'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/mcp-servers/{id}:
+    patch:
+      operationId: updateMcpServer
+      summary: Change an MCP server
+      description: >-
+        For admins. A field left out keeps its value, the token too: a new `url` gets the saved one.
+        Changing `auth_type` to `header` needs an `auth_header`; changing it to `bearer` clears the
+        saved one. Counts from the next run on.
+      tags:
+        - MCP servers
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/McpServerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMcpServer'
+      responses:
+        '200':
+          $ref: '#/components/responses/McpServer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/McpServerConflict'
+        '415':
+          $ref: '#/components/responses/BodyNotJson'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: deleteMcpServer
+      summary: Remove an MCP server
+      description: >-
+        For admins. Deletes it with its token. A run that already has the token keeps it until it ends.
+      tags:
+        - MCP servers
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/McpServerId'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/McpServersOff'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1916,6 +2069,24 @@ components:
         pattern: '^[0-9a-f]{64}$'
       description: The `run_code` of the message that requested the run
 
+    McpCode:
+      in: header
+      name: X-Mcp-Code
+      required: true
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      description: The `mcp_code` of the message that requested the run
+
+    McpServerId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: The MCP server's ID
+
   responses:
     Redirect:
       description: To the sign-in provider, or to `PUBLIC_URL`, as the operation says
@@ -2573,6 +2744,55 @@ components:
     AiCredentialsOff:
       description: >-
         Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set, or `AUTH_DISABLED` is `true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    McpServer:
+      description: The MCP server as it is now saved, without its token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/McpServer'
+
+    CreatedMcpServer:
+      description: The saved MCP server, without its token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/McpServer'
+
+    McpServerList:
+      description: The MCP servers of the agents, without their tokens
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/McpServerList'
+
+    RunMcpServers:
+      description: The MCP servers of the run, with their tokens
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunMcpServers'
+
+    BodyNotJson:
+      description: The body's `Content-Type` is not `application/json`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    McpServersOff:
+      description: Forge has no MCP servers, as `AI_CREDENTIALS_KEY` is not set
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    McpServerConflict:
+      description: Another MCP server has this name, or `AI_CREDENTIALS_KEY` is not set
       content:
         application/json:
           schema:
@@ -3571,6 +3791,7 @@ components:
               - artifacts:delete
               - users:manage
               - models:manage
+              - mcp-servers:manage
           example: [tickets:write, artifacts:write]
       additionalProperties: false
 
@@ -5172,6 +5393,289 @@ components:
         token:
           type: string
           example: sk-ant-oat01-...
+      additionalProperties: false
+
+    McpServerName:
+      type: string
+      description: >-
+        What the agents call it, no other server's: lower-case letters, digits, `_` and `-`, starting
+        with a letter or digit, at most 40 characters
+      pattern: '^[a-z0-9][a-z0-9_-]{0,39}$'
+      example: acme-docs
+
+    McpServerUrl:
+      type: string
+      description: >-
+        Its https address, without a user, a password or a fragment. Every admin sees it, so a key does
+        not belong in it.
+      maxLength: 2048
+      pattern: '^[Hh][Tt][Tt][Pp][Ss]://[^\s\x00-\x1F\x7F#\\]+$'
+      example: https://mcp.acme.example/mcp
+
+    McpServerAuthType:
+      type: string
+      enum: [bearer, header]
+      description: >-
+        How it takes its token: `bearer`, as `Authorization: Bearer <token>`, or `header`, alone in the
+        header named by `auth_header`
+      example: header
+
+    McpServerAuthHeader:
+      type: string
+      description: >-
+        The header the token goes in. Needed when `auth_type` is `header`, and refused for `bearer`. In any
+        letters, it cannot be `Host`, `Cookie`, `Content-Length`, `Content-Type`, `Transfer-Encoding`,
+        `Connection`, `Accept`, `Mcp-Session-Id` or `Mcp-Protocol-Version`.
+      pattern: '^[A-Za-z0-9_-]{1,100}$'
+      example: X-Api-Key
+
+    McpServerToken:
+      type: string
+      description: >-
+        8 to 4096 visible ASCII characters, without spaces or line breaks. One `Bearer ` in front of it,
+        in any letters, is taken off. No answer to a person has it.
+      minLength: 1
+      maxLength: 4103
+      example: acme-0123456789
+
+    McpServerStations:
+      type: array
+      description: The stations whose runs get it
+      minItems: 1
+      maxItems: 3
+      uniqueItems: true
+      items:
+        type: string
+        enum: [plan, build, review]
+      example: [plan, build]
+
+    CreateMcpServer:
+      type: object
+      required:
+        - name
+        - url
+        - auth_type
+        - token
+        - stations
+      properties:
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        url:
+          $ref: '#/components/schemas/McpServerUrl'
+        auth_type:
+          $ref: '#/components/schemas/McpServerAuthType'
+        auth_header:
+          $ref: '#/components/schemas/McpServerAuthHeader'
+        token:
+          $ref: '#/components/schemas/McpServerToken'
+        enabled:
+          type: boolean
+          description: Whether runs get it
+          default: true
+          example: true
+        all_organizations:
+          type: boolean
+          description: Whether it is for the tickets of every organization
+          default: false
+          example: false
+        organizations:
+          type: array
+          description: >-
+            The organizations it is for, saved in lower case and once each. Kept, but not used, while
+            `all_organizations` is true. While it is false, an empty list reaches no run. One Forge has no GitHub App
+            for is taken too: see `GET /v1/organizations`.
+          default: []
+          items:
+            $ref: '#/components/schemas/OrganizationLogin'
+          example: [grey-mother]
+        stations:
+          $ref: '#/components/schemas/McpServerStations'
+      additionalProperties: false
+
+    UpdateMcpServer:
+      type: object
+      description: The fields of an MCP server to change, at least one; one left out keeps its value
+      minProperties: 1
+      properties:
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        url:
+          $ref: '#/components/schemas/McpServerUrl'
+        auth_type:
+          $ref: '#/components/schemas/McpServerAuthType'
+        auth_header:
+          $ref: '#/components/schemas/McpServerAuthHeader'
+        token:
+          $ref: '#/components/schemas/McpServerToken'
+        enabled:
+          type: boolean
+          description: Whether runs get it
+          example: true
+        all_organizations:
+          type: boolean
+          description: Whether it is for the tickets of every organization
+          example: false
+        organizations:
+          type: array
+          description: >-
+            The organizations it is for, saved in lower case and once each. Kept, but not used, while
+            `all_organizations` is true. While it is false, an empty list reaches no run. One Forge has no GitHub App
+            for is taken too: see `GET /v1/organizations`.
+          items:
+            $ref: '#/components/schemas/OrganizationLogin'
+          example: [grey-mother]
+        stations:
+          $ref: '#/components/schemas/McpServerStations'
+      additionalProperties: false
+
+    McpServer:
+      type: object
+      description: A remote MCP server the agents use, without its token
+      required:
+        - id
+        - name
+        - url
+        - auth_type
+        - enabled
+        - all_organizations
+        - organizations
+        - stations
+        - token_set
+        - token_readable
+        - token_saved
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7c1e-2f5b-4a39-8f0e-6a0b8c1d9e42
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        url:
+          $ref: '#/components/schemas/McpServerUrl'
+        auth_type:
+          $ref: '#/components/schemas/McpServerAuthType'
+        auth_header:
+          $ref: '#/components/schemas/McpServerAuthHeader'
+        enabled:
+          type: boolean
+          example: true
+        all_organizations:
+          type: boolean
+          example: false
+        organizations:
+          type: array
+          description: In lower case
+          items:
+            $ref: '#/components/schemas/OrganizationLogin'
+          example: [grey-mother]
+        stations:
+          $ref: '#/components/schemas/McpServerStations'
+        token_set:
+          type: boolean
+          description: Whether it has a token
+          example: true
+        token_readable:
+          type: boolean
+          description: >-
+            False once `AI_CREDENTIALS_KEY` changed: runs go on without the server until its token is saved
+            again
+          example: true
+        token_saved:
+          type: string
+          format: date-time
+          description: When the token was saved
+          example: '2026-12-28T10:15:00.000Z'
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-28T10:15:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-28T10:15:00.000Z'
+      additionalProperties: false
+
+    McpServerList:
+      type: object
+      description: The MCP servers, by name; not paged, as there are a handful
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          type: object
+          required:
+            - total
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              example: 1
+          additionalProperties: false
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/McpServer'
+      additionalProperties: false
+
+    RunMcpServers:
+      type: object
+      description: Both lists are always there, and empty when nothing is in them
+      required:
+        - servers
+        - unavailable
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunMcpServer'
+        unavailable:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnavailableMcpServer'
+      additionalProperties: false
+
+    RunMcpServer:
+      type: object
+      description: 'How to call the server: with the header `<header>: <prefix><token>`'
+      required:
+        - name
+        - url
+        - header
+        - prefix
+        - token
+      properties:
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        url:
+          $ref: '#/components/schemas/McpServerUrl'
+        header:
+          type: string
+          example: Authorization
+        prefix:
+          type: string
+          description: What goes in front of the token, with its space; empty when nothing does
+          example: 'Bearer '
+        token:
+          type: string
+          example: acme-0123456789
+      additionalProperties: false
+
+    UnavailableMcpServer:
+      type: object
+      description: A server the run should have, but whose token Forge cannot read
+      required:
+        - name
+        - reason
+      properties:
+        name:
+          $ref: '#/components/schemas/McpServerName'
+        reason:
+          type: string
+          description: For people to read, not to compare
+          example: 'Forge cannot read its token: an admin has to save it again'
       additionalProperties: false
 
     Payer:

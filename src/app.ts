@@ -3,6 +3,8 @@ import { aiCredentialsRouter } from './servers/ai-credentials/ai-credentials.rou
 import { organizationsRouter } from './servers/organizations/organizations.routes';
 import { interactionsRouter, oauthRouter } from './servers/oauth/oauth.routes';
 import { ticketsRouter, agentRouter } from './servers/tickets/tickets.routes';
+import { McpServersService } from './servers/mcp-servers/mcp-servers.service';
+import { mcpServersRouter } from './servers/mcp-servers/mcp-servers.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
@@ -34,6 +36,7 @@ import Koa, { Middleware, Context, Next } from 'koa';
 import { challenge } from './middlewares/challenge';
 import { loadSkill } from './servers/mcp/mcp.skill';
 import { Common, Runs } from './helpers/constants';
+import { BadRequestError } from './helpers/errors';
 import { identity } from './middlewares/identity';
 import { context } from './middlewares/context';
 import { logger } from './helpers/logger';
@@ -62,6 +65,13 @@ function endMetrics(): Middleware {
   };
 }
 
+// NOTE: the parser's own message quotes the body around the mistake, which can be a token
+function refuseBody(err: Error): never {
+  if (err instanceof SyntaxError) throw new BadRequestError('The body is not valid JSON');
+
+  throw err;
+}
+
 function useCommon(app: Koa, oauthService?: OauthService): void {
   app.use(koaPinoLogger());
   app.use(challenge());
@@ -73,7 +83,7 @@ function useCommon(app: Koa, oauthService?: OauthService): void {
   if (oauthService) app.use(oauthRouter(oauthService));
 
   // NOTE: the limit is the run report's, the largest body forge accepts
-  app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT }));
+  app.use(bodyParser({ jsonLimit: Runs.REPORT_BODY_LIMIT, onerror: refuseBody }));
 }
 
 async function createApplication(
@@ -87,6 +97,7 @@ async function createApplication(
   authService: AuthService,
   tokensService: TokensService,
   aiCredentialsService: AiCredentialsService,
+  mcpServersService: McpServersService,
   github: GitHubApps,
   oauthService?: OauthService,
 ): Promise<Koa> {
@@ -120,6 +131,7 @@ async function createApplication(
   app.use(modelsRouter(modelsService));
   app.use(statsRouter(statsService));
   app.use(organizationsRouter(github));
+  app.use(mcpServersRouter(mcpServersService));
   app.use(mcpRouter(skills));
 
   return app;

@@ -80,6 +80,17 @@ describe('When logging an inbound request', function () {
       path: '/v1/tickets/1/runs/2/ai-credentials/claude',
       route: '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
     },
+    { name: 'a new MCP server', path: '/v1/mcp-servers', route: '/v1/mcp-servers' },
+    {
+      name: 'a changed MCP server',
+      path: '/v1/mcp-servers/1',
+      route: '/v1/mcp-servers/:id',
+    },
+    {
+      name: "a run's MCP servers",
+      path: '/v1/tickets/1/runs/2/mcp-servers',
+      route: '/v1/tickets/:id/runs/:run_id/mcp-servers',
+    },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',
@@ -134,16 +145,19 @@ describe('When logging an inbound request', function () {
     expect(lines[0]).not.toContain(email);
   });
 
-  it('should censor the run code an agent pod sends', function () {
+  it.each([
+    { name: 'the run code', header: 'x-run-code' },
+    { name: 'the MCP code', header: 'x-mcp-code' },
+  ])('should censor $name an agent pod sends', function ({ header }) {
     const lines: string[] = [];
     const redacting: Logger = pino(
       { redact: { paths: Logs.REDACT_PATHS, censor: Logs.CENSOR } },
       { write: (line: string) => void lines.push(line) },
     );
 
-    redacting.info({ request: { headers: { 'x-run-code': 'a1'.repeat(32) } } });
+    redacting.info({ request: { headers: { [header]: 'a1'.repeat(32) } } });
 
-    expect(JSON.parse(lines[0]).request.headers).toEqual({ 'x-run-code': Logs.CENSOR });
+    expect(JSON.parse(lines[0]).request.headers).toEqual({ [header]: Logs.CENSOR });
   });
 
   it('should log a ticket with every email in it censored', function () {

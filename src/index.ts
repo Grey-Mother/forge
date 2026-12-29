@@ -1,6 +1,8 @@
 import { AiCredentialsService } from './servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from './servers/ai-credentials/ai-credentials.model';
+import { McpServersService } from './servers/mcp-servers/mcp-servers.service';
 import { closeClients, register, Client } from './helpers/graceful-shutdown';
+import { McpServersModel } from './servers/mcp-servers/mcp-servers.model';
 import { createOauthProvider } from './integrations/oauth/oauth.provider';
 import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
@@ -48,6 +50,7 @@ interface Wired {
   tokensService: TokensService;
   oauthService?: OauthService;
   aiCredentialsService: AiCredentialsService;
+  mcpServersService: McpServersService;
   github: GitHubApps;
 }
 
@@ -63,7 +66,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   const { ticketsModel, artifactsModel, ticketsService, budgetService, statsService }: Wired =
     wired;
   const { usersModel, authService, tokensService, aiCredentialsService, github }: Wired = wired;
-  const { oauthService, modelsService }: Wired = wired;
+  const { oauthService, modelsService, mcpServersService }: Wired = wired;
 
   await fillOrganization(ticketsModel, github);
 
@@ -78,6 +81,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
     authService,
     tokensService,
     aiCredentialsService,
+    mcpServersService,
     github,
     oauthService,
   );
@@ -124,6 +128,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
   const budgetService: BudgetService = new BudgetService(budgetModel);
   const aiCredentialsModel: AiCredentialsModel = new AiCredentialsModel(pg);
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(aiCredentialsModel);
+  const mcpServersService: McpServersService = wireMcpServers(pg);
   const modelsService: ModelsService = wireModels(pg, pipeline);
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
@@ -133,6 +138,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     pipeline,
     budgetService,
     aiCredentialsService,
+    mcpServersService,
     modelsService,
     slack,
   );
@@ -158,6 +164,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     tokensService,
     oauthService,
     aiCredentialsService,
+    mcpServersService,
     github,
   };
 }
@@ -168,6 +175,13 @@ function wireModels(pg: Postgres, pipeline: Pipeline): ModelsService {
   const modelsService: ModelsService = new ModelsService(modelsModel, llmClient, pipeline);
 
   return modelsService;
+}
+
+function wireMcpServers(pg: Postgres): McpServersService {
+  const mcpServersModel: McpServersModel = new McpServersModel(pg);
+  const mcpServersService: McpServersService = new McpServersService(mcpServersModel);
+
+  return mcpServersService;
 }
 
 function wireAuth(pg: Postgres, usersModel: UsersModel): AuthService {

@@ -2,8 +2,8 @@ import { tickets, webhookDeliveries } from '../../src/integrations/postgres/post
 import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
 import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
+import { aiCredentials, mcpServers } from '../../src/integrations/postgres/postgres.definitions';
 import { runEvents, runs } from '../../src/integrations/postgres/postgres.definitions';
-import { aiCredentials } from '../../src/integrations/postgres/postgres.definitions';
 import { oauthRecords } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { OauthRow } from '../../src/integrations/postgres/postgres.types';
@@ -45,6 +45,11 @@ class DB {
       .update(tickets)
       .set({ modified: sql`${tickets.modified} - ${ms}` })
       .where(eq(tickets.id, ticketId));
+  }
+
+  // NOTE: ends a ticket and leaves its run requested, which no API does: it ends at a merge on GitHub
+  async finishTicket(ticketId: string): Promise<void> {
+    await this.db.update(tickets).set({ status: 'done' }).where(eq(tickets.id, ticketId));
   }
 
   // NOTE: no API writes a ticket's pipeline copy: forge stamps it once at submit
@@ -255,6 +260,21 @@ class DB {
         target: [aiCredentials.user_id, aiCredentials.provider],
         set: { secret },
       });
+  }
+
+  // NOTE: the encrypted token of an MCP server, which no API shows
+  async getMcpSecret(id: string): Promise<string> {
+    const [{ secret }]: { secret: string }[] = await this.db
+      .select({ secret: mcpServers.secret })
+      .from(mcpServers)
+      .where(eq(mcpServers.id, id));
+
+    return secret;
+  }
+
+  // NOTE: writes an encrypted token as it is over the server's, as someone who can write the table could, but no API can
+  async putMcpSecret(id: string, secret: string): Promise<void> {
+    await this.db.update(mcpServers).set({ secret }).where(eq(mcpServers.id, id));
   }
 
   // NOTE: no API deletes a person, only removes them; their sessions go with them
