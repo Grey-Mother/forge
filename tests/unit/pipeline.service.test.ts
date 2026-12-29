@@ -5,6 +5,7 @@ import {
   PipelineCheck,
   PipelineSkill,
   PipelineFile,
+  PipelineTask,
   StationKey,
   Pipeline,
 } from '../../src/servers/pipeline/pipeline.types';
@@ -856,6 +857,14 @@ describe('When loading the pipeline file', function () {
         problem: "tasks.build.failed_checks: placeholder '{key}' is not one forge fills here",
       },
       {
+        name: 'conflicts with a placeholder of the task',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, build: { task: 'Build.', conflicts: '{key} {conflicts}' } },
+        }),
+        problem: "tasks.build.conflicts: placeholder '{key}' is not one forge fills here",
+      },
+      {
         name: 'changes with a placeholder forge does not fill',
         file: (valid) => ({
           ...valid,
@@ -1149,6 +1158,17 @@ describe("When loading the chart's pipeline.yaml", function () {
       },
       { key: 'deploy', max_rounds: 2, work: 'promoter', checks: undefined, advisors: undefined },
     ]);
+  });
+
+  it('should tell a build run how to resolve conflicts: a merge of the base, pushed to the same branch', function () {
+    const { conflicts = '' }: PipelineTask = pipeline.tasks.build;
+    const sentences: string = conflicts.replaceAll('\n', ' ');
+
+    expect(sentences).toMatch(/^## Merge conflicts {conflicts} {2}For each pull request above, /);
+    expect(sentences).toContain("merge it into the pull request's branch");
+    expect(sentences).toContain('what both sides meant is kept, then run the tests');
+    expect(sentences).toContain('push to the same branch');
+    expect(sentences).toContain('Do not rebase, do not force push and open no new pull request.');
   });
 
   it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {

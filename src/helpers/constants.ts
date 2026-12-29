@@ -467,6 +467,8 @@ export const Tickets = {
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
   DECIDED_CLOSE: ')',
+  // NOTE: follows a pull request, and is followed by its base branch
+  CONFLICTS_WITH: ' conflicts with its base branch ',
 };
 
 // NOTE: how a ticket that another one waits for is doing, as it follows its key
@@ -631,6 +633,8 @@ export const Pipelines = {
   CHANGES_PLACEHOLDERS: ['comments'],
   // NOTE: of a task's failed_checks only
   FAILED_CHECKS_PLACEHOLDERS: ['failed_checks'],
+  // NOTE: of a task's conflicts only
+  CONFLICTS_PLACEHOLDERS: ['conflicts'],
 } as const;
 
 // NOTE: the tags and separators of the blocks forge puts in a station brief; every sentence is the pipeline file's

@@ -526,6 +526,7 @@ export class TicketsService {
     const sections: string[] = [
       fill(entry.task, values),
       ...this.toChanges(entry, values, decisions),
+      ...this.toConflicts(entry, station, ticket),
       ...this.toFailedChecks(entry, station, ticket),
     ];
 
@@ -573,6 +574,36 @@ export class TicketsService {
     const filled: string = fill(changes, changesValues);
 
     return [filled];
+  }
+
+  // NOTE: none unless a pull request the build is to fix conflicts with its base branch, and none for a task without the wording
+  private toConflicts(
+    { conflicts }: PipelineTask,
+    station: StationKey,
+    ticket: Types.Ticket,
+  ): string[] {
+    const items: string[] = ticket.pull_requests
+      .filter(({ merged }) => !merged)
+      .flatMap((pull) => this.toConflictItems(pull));
+
+    if (!conflicts || !this.isBuild(station) || isEmpty(items)) return [];
+
+    const list: string = items.join(Constants.Tickets.NEWLINE);
+    const filled: string = fill(conflicts, { conflicts: list });
+
+    return [filled];
+  }
+
+  // NOTE: one list item for one that conflicts, `- owner/name#12: conflicts with its base branch main`
+  private toConflictItems(pull: Types.TicketPullRequest): string[] {
+    const { conflicts_with }: Types.TicketPullRequest = pull;
+
+    if (!conflicts_with) return [];
+
+    const key: string = this.toPullKey(pull);
+    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${key}:${Constants.Tickets.CONFLICTS_WITH}${conflicts_with}`;
+
+    return [item];
   }
 
   // NOTE: none unless a pull request the build is to fix has failed checks, and none for a task without the wording
