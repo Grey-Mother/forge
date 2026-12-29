@@ -20,6 +20,7 @@ import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts
 import { RunInstructions, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { PipelineTask, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { OwnPlanComment, PlanAnchor } from '../../src/servers/tickets/tickets.types';
 import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -29,8 +30,8 @@ import { buildPlanComment } from '../utils/builders';
 import { buildGitHubApps } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { PipelineSkill } from '../../src/servers/pipeline/pipeline.types';
-import { BudgetService } from '../../src/servers/budget/budget.service';
 import { BadRequestError, ForbiddenError } from '../../src/helpers/errors';
+import { BudgetService } from '../../src/servers/budget/budget.service';
 import { ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Gate, Checks, TicketPullRequest } from '../../src/servers/tickets/tickets.types';
@@ -1946,7 +1947,8 @@ describe("When commenting on a ticket's plan", function () {
     '',
   ].join('\n');
 
-  const model = {
+  const artifactsModel: Record<'getById', Mock> = { getById: vi.fn() };
+  const model: Record<string, Mock> = {
     getByIdForUpdate: vi.fn(),
     listArtifacts: vi.fn(),
     listPlanComments: vi.fn(),
@@ -1954,11 +1956,10 @@ describe("When commenting on a ticket's plan", function () {
     createPlanComment: vi.fn(),
     updatePlanComment: vi.fn(),
     deletePlanComment: vi.fn(),
-    artifacts: () => artifactsModel,
-    transaction: (work: (bound: TicketsModel) => unknown) => work(model as unknown as TicketsModel),
+    artifacts: vi.fn(),
+    transaction: vi.fn(),
   };
 
-  const artifactsModel = { getById: vi.fn() };
   const ticketsService: TicketsService = new TicketsService(
     model as unknown as TicketsModel,
     {} as ArtifactsModel,
@@ -1994,6 +1995,8 @@ describe("When commenting on a ticket's plan", function () {
 
     model.getByIdForUpdate.mockResolvedValue(ticket);
     model.listArtifacts.mockResolvedValue([buildArtifactSummary(plan)]);
+    model.artifacts.mockReturnValue(artifactsModel);
+    model.transaction.mockImplementation(async (work) => work(model));
     model.createPlanComment.mockImplementation(async (fields) => buildPlanComment(fields));
     artifactsModel.getById.mockResolvedValue(plan);
   });
@@ -2045,7 +2048,7 @@ describe("When commenting on a ticket's plan", function () {
   });
 
   it('should keep the words a person picked and their place, without U+0000', async function () {
-    const anchor = { from: 1, start: 0, until: 1, end: 3 };
+    const anchor: PlanAnchor = { from: 1, start: 0, until: 1, end: 3 };
     const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
       ...input,
       quote: 'col\u0000umn',
@@ -2183,23 +2186,32 @@ describe("When commenting on a ticket's plan", function () {
     expect(model.listPlanComments).toHaveBeenCalledExactlyOnceWith(ticket.id, { sent: false });
   });
 
-  it('should change and delete a comment as its author', async function () {
-    const stored: StoredPlanComment = buildPlanComment({ artifact_id: plan.id });
-    const own = { id: commentId, ticket_id: ticket.id, user_id: userId };
+  it.each([
+    { name: 'the latest version', toVersion: (): string => plan.modified, current: true },
+    { name: 'an earlier version', toVersion: (): string => '2026', current: false },
+  ])(
+    'should change and delete a comment on $name as its author',
+    async function ({ toVersion, current }) {
+      const version: string = toVersion();
+      const stored: StoredPlanComment = buildPlanComment({ artifact_id: plan.id, version });
+      const own: OwnPlanComment = { id: commentId, ticket_id: ticket.id, user_id: userId };
 
-    model.updatePlanComment.mockResolvedValue(stored);
-    model.deletePlanComment.mockResolvedValue(true);
+      model.updatePlanComment.mockResolvedValue(stored);
+      model.deletePlanComment.mockResolvedValue(true);
 
-    await expect(ticketsService.updatePlanComment(ctx, { body: 'Bett\u0000er' })).resolves.toEqual({
-      ...stored,
-      current: stored.version === plan.modified,
-    });
+      await expect(
+        ticketsService.updatePlanComment(ctx, { body: 'Bett\u0000er' }),
+      ).resolves.toEqual({
+        ...stored,
+        current,
+      });
 
-    await expect(ticketsService.deletePlanComment(ctx)).resolves.toBeUndefined();
+      await expect(ticketsService.deletePlanComment(ctx)).resolves.toBeUndefined();
 
-    expect(model.updatePlanComment).toHaveBeenCalledExactlyOnceWith(own, 'Better');
-    expect(model.deletePlanComment).toHaveBeenCalledExactlyOnceWith(own);
-  });
+      expect(model.updatePlanComment).toHaveBeenCalledExactlyOnceWith(own, 'Better');
+      expect(model.deletePlanComment).toHaveBeenCalledExactlyOnceWith(own);
+    },
+  );
 
   it.each([
     {

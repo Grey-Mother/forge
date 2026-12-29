@@ -191,7 +191,6 @@ export function drawLines(lines: readonly string[], comments: readonly PlanComme
 function drawComment(comment: PlanComment): string {
   const { id, user_id, start_line, end_line, sent, body }: PlanComment = comment;
   const quote: string = comment.quote.replaceAll(Mcp.SPACES, Mcp.SPACE).slice(0, Mcp.QUOTE_WIDTH);
-
   const label: string = `comment ${id} by ${user_id} on lines ${start_line}-${end_line}`;
   const said: string = body.trim().replaceAll(Tickets.NEWLINE, `\n${Mcp.COMMENT_INDENT}`);
   const drawn: string = `${Mcp.COMMENT_MARK}${label}${sent ? ', sent' : ''}: "${quote}" — ${said}`;

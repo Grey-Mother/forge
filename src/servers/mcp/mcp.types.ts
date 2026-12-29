@@ -121,7 +121,6 @@ export const addPlanCommentInput = z.object({
 });
 
 export const editPlanCommentInput = z.object({ ticket, comment_id, body: commentBody });
-
 export const deletePlanCommentInput = z.object({ ticket, comment_id });
 
 export const startTicketInput = z.object({
@@ -275,6 +274,19 @@ export interface BoardCard {
 export interface ReadArtifact {
   artifact: object;
   image?: ImageContent;
+}
+
+export const readablePlanSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  modified: z.string(),
+  content: z.string(),
+});
+
+export interface PlanOfTicket {
+  id: string;
+  key: string;
+  plan: z.infer<typeof readablePlanSchema>;
 }
 
 // NOTE: a plan as get_plan numbers it: what says which plan it is, and its lines with the comments on them

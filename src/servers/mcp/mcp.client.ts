@@ -9,30 +9,18 @@ import { withoutImages, drawLines, plain } from './mcp.drawing';
 import { Headers, Common, Mcp } from '../../helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { ZodSafeParseResult, z } from 'zod';
+import { PlanOfTicket } from './mcp.types';
 import { env } from '../../helpers/env';
 import * as Shown from './mcp.types';
 
 const identified = z.object({ id: z.string() });
-const readable = z.looseObject({ content: z.string() });
-const readablePlan = z.object({
-  id: z.string(),
-  name: z.string(),
-  modified: z.string(),
-  content: z.string(),
-});
 const commentList = z.object({ data: z.array(planCommentSchema) });
-const readableArtifact = readable.extend({ type: z.enum(ARTIFACT_TYPES) });
+const readableArtifact = z.looseObject({ content: z.string(), type: z.enum(ARTIFACT_TYPES) });
 const listed = z.object({ data: z.array(identified) });
 const refusal = z.object({
   description: z.string(),
   unfinished: z.array(z.unknown()).optional(),
 });
-
-interface PlanOfTicket {
-  id: string;
-  key: string;
-  plan: z.infer<typeof readablePlan>;
-}
 
 type BoardAnswers = [ShownPage, ShownPage, ShownPage, ShownPage, ShownPage, unknown];
 
@@ -129,6 +117,7 @@ export class ForgeClient {
       );
 
     const lines: string[] = toLines(plan.content);
+    const drawn: string = drawLines(lines, comments);
     const numbered: NumberedPlan = {
       header: [
         `Plan of ${key}`,
@@ -137,7 +126,7 @@ export class ForgeClient {
         `version ${plan.modified}`,
         `${lines.length} lines`,
       ].join(Mcp.SEPARATOR),
-      text: withoutImages(drawLines(lines, comments)),
+      text: withoutImages(drawn),
     };
 
     return numbered;
@@ -153,7 +142,7 @@ export class ForgeClient {
     if (!latest) throw new ForgeRefusal(`Ticket '${key}' has no plan yet`);
 
     const answer: unknown = await this.request('GET', `/v1/artifacts/${latest.id}`);
-    const plan: PlanOfTicket['plan'] = readablePlan.parse(answer);
+    const plan: PlanOfTicket['plan'] = Shown.readablePlanSchema.parse(answer);
     const found: PlanOfTicket = { id, key, plan };
 
     return found;

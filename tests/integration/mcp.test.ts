@@ -134,7 +134,10 @@ describe('MCP server', function () {
 
     expect(
       tools
-        .filter(({ _meta }: any) => _meta?.['anthropic/requiresUserInteraction'])
+        .filter(
+          ({ _meta }: { _meta?: Record<string, unknown> }) =>
+            _meta?.['anthropic/requiresUserInteraction'],
+        )
         .map(({ name }: { name: string }) => name),
     ).toEqual(['start_ticket', 'decide_gate']);
 
@@ -406,6 +409,7 @@ describe('MCP server', function () {
       await expect(
         call(other.token, 'edit_plan_comment', { ...theirs, body: 'x' }),
       ).resolves.toEqual(refusal);
+
       await expect(call(other.token, 'delete_plan_comment', theirs)).resolves.toEqual(refusal);
     });
 

@@ -289,7 +289,8 @@ function registerListPlanComments(server: McpServer, forge: ForgeClient): void {
         const id: string = await forge.toTicketId(ticket);
         const query: string = unsent_only ? Mcp.UNSENT_QUERY : Common.EMPTY_STRING;
         const list: unknown = await forge.request('GET', `/v1/tickets/${id}/plan-comments${query}`);
-        const result: CallToolResult = toParts(JSON.stringify(list), Mcp.COMMENTS_NOTE);
+        const text: string = JSON.stringify(list);
+        const result: CallToolResult = toParts(text, Mcp.COMMENTS_NOTE);
 
         return result;
       }),

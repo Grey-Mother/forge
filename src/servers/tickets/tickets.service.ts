@@ -382,7 +382,8 @@ export class TicketsService {
     { artifact_id, version }: Types.CreatePlanCommentInput,
   ): Promise<Artifact> {
     const artifacts: ArtifactSummary[] = await model.listArtifacts(id);
-    const plan: Artifact | undefined = await this.getPlan({ artifacts }, model.artifacts());
+    const artifactsModel: ArtifactsModel = model.artifacts();
+    const plan: Artifact | undefined = await this.getPlan({ artifacts }, artifactsModel);
     const isPlanOfTicket: boolean = artifacts.some(
       (artifact) => artifact.id === artifact_id && this.isPlanArtifact(artifact),
     );

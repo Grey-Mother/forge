@@ -32,6 +32,7 @@ afterAll(async function () {
 describe('/v1/tickets/:id/plan-comments', function () {
   const content: string =
     'Intro\n# Goal\nNo flag.\n```\n# not a heading\n```\n## Rollout\nOne step.\n';
+
   const lineCount: number = 8;
 
   let headers: Record<string, string>;
@@ -49,6 +50,8 @@ describe('/v1/tickets/:id/plan-comments', function () {
 
     return answer;
   }
+
+  const hasComments = (comments: PlanComment[]): boolean => comments.length > 0;
 
   function commentOf(change: Partial<PlanComment>): PlanComment {
     const comment: PlanComment = {
@@ -252,11 +255,45 @@ describe('/v1/tickets/:id/plan-comments', function () {
       );
 
       const { data }: PlanCommentList = await list();
-      const isSaved: boolean = data.length > 0;
+      const isSaved: boolean = hasComments(data);
 
       expect(status).toBe(isSaved ? HttpStatusCodes.CREATED : HttpStatusCodes.CONFLICT);
       expect(data.every(({ sent }) => sent)).toBe(true);
       expect(instructions.task.includes('Which flag?')).toBe(isSaved);
+    });
+
+    it('should still let its author change and delete an unsent comment after the plan is approved', async function () {
+      const { id }: PlanComment = await Pipeline.commentOn(
+        ticket.id,
+        plan,
+        { start_line: 3, body: 'Which flag?' },
+        headers,
+      );
+
+      const waiting: Ticket = await Pipeline.getTicket(ticket.id);
+      const { id: gateId }: OpenGate = Pipeline.openGateOf(waiting);
+      const { status }: AxiosResponse = await API.decideGate(
+        gateId,
+        { status: 'approved' },
+        headers,
+      );
+
+      const edited: AxiosResponse<PlanComment> = await API.updatePlanComment(
+        ticket.id,
+        id,
+        { body: 'Later' },
+        headers,
+      );
+
+      const deleted: AxiosResponse = await API.deletePlanComment(ticket.id, id, headers);
+
+      expect(status).toBe(HttpStatusCodes.OK);
+      expect(answerOf(edited)).toEqual({
+        status: HttpStatusCodes.OK,
+        body: commentOf({ id, body: 'Later' }),
+      });
+
+      expect(answerOf(deleted)).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });
     });
 
     it('should keep one of two edits sent at once', async function () {
