@@ -149,7 +149,13 @@ describe('A ticket whose spend reaches its cap (BUDGET_TICKET_CAP_USD)', functio
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
+        body: Pipeline.decidedGateOf(
+          waiting,
+          gate,
+          'approved',
+          userId,
+          waiting.pull_requests.map(Pipeline.keyOf),
+        ),
       });
 
       const done: Ticket = await Pipeline.getTicket(waiting.id);
