@@ -736,18 +736,16 @@ from the risk levels `R0` to `R3` and the free-text `title`.
 
 - **A run's model and effort** are looked up when its instructions are read, not in the ticket's copy
   (see [Models and effort](#models-and-effort)). The chart's pipeline sets
-  `defaults.model` to `claude-opus-5-6` and no effort, so without a saved setting every run gets that.
+  `defaults.model` to `claude-opus-5-6` and `defaults.effort` to `medium`, so without a saved setting every run gets both.
 
 - **Stamped on every ticket.** A new ticket stores the resolved pipeline (the `tickets.pipeline`
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
   sha256 (`config`) and schema version of the file the copy came from. From then on its gates, retries and
   its runs' instructions come from that copy: a later rollout does not change a ticket
   in flight. The exception is the model and effort of each agent, which are today's: a release that
-  changes `defaults.model`, or a setting an admin saves, also changes the next run of a ticket in flight. Every ticket has its copy (the column is `NOT NULL`).
-- **Not used yet.** `max_rounds`, the checks and advisors, the models and efforts and the `deploy` station's
-  `promoter` are loaded, validated and written into the run's instructions; using them
-  is the agent's follow-up. Forge itself reads the gates `plan_approval` and `code_review`, and
-  `max_attempts`.
+  changes `defaults.model` or `defaults.effort`, or a setting an admin saves, also changes the next run of a ticket in flight. Every ticket has its copy (the column is `NOT NULL`).
+- **Not used yet.** The `deploy` station's `promoter` is loaded and validated, and no run starts it.
+  Forge itself reads the gates `plan_approval` and `code_review`, and `max_attempts`.
 
 ## Models and effort
 

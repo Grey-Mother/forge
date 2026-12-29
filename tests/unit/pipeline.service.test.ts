@@ -1152,7 +1152,12 @@ describe("When loading the chart's pipeline.yaml", function () {
   });
 
   it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
-    expect(pipeline.defaults).toEqual({ max_attempts: 2, max_rounds: 2, model: 'claude-opus-5-6' });
+    expect(pipeline.defaults).toEqual({
+      max_attempts: 2,
+      max_rounds: 2,
+      model: 'claude-opus-5-6',
+      effort: 'medium',
+    });
     expect(pipeline.gates).toEqual([
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
