@@ -110,6 +110,12 @@ checks:
   # Forge first reads the checks this long after the build, as GitHub takes a moment to start them.
   graceMs: 120000
 
+# Pull requests that conflict with their base branch while their ticket waits at the code review.
+conflicts:
+  # How many build runs in a row may fix conflicts before a person decides. 0 to 10; 0 turns the
+  # runs off.
+  maxRounds: 2
+
 # Spend limits in US dollars, summed from the cost agents report for their runs. Unset (null), there
 # is no limit. 0 is a limit: it allows no spend.
 budget:

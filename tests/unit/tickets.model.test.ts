@@ -1,9 +1,18 @@
-import { TicketColumns, TicketFields } from '../../src/servers/tickets/tickets.types';
-import { RunColumns, RunSummary, Run } from '../../src/servers/tickets/tickets.types';
-import { LinkedTicket, LinkRow } from '../../src/servers/tickets/tickets.types';
+import {
+  TicketPullRequest,
+  TicketColumns,
+  TicketFields,
+  LinkedTicket,
+  GateStatus,
+  RunColumns,
+  RunSummary,
+  LinkRow,
+  Run,
+} from '../../src/servers/tickets/tickets.types';
+import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { buildLinkedTicket, buildPullRequest } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
-import { buildLinkedTicket } from '../utils/builders';
 import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { Query, SQL } from 'drizzle-orm';
@@ -354,5 +363,195 @@ describe('When the model raises a ticket cost cap', function () {
       /^least\(coalesce\(\(select sum\("runs"\."cost_usd"\) .+\), 0\) \+ \$1, \$2\)$/,
     );
     expect(params).toEqual([1_000, Runs.MAX_COST_USD]);
+  });
+});
+
+describe('When the model saves the merge conflict of a pull request', function () {
+  const NOW: number = 1_000;
+  const ERROR: string = 'it conflicts with its base branch main';
+
+  // NOTE: the calls an update makes on the database, each answering the chain
+  interface Chain {
+    update: () => Chain;
+    set: (values: Partial<PullRequestRow>) => Chain;
+    where: (condition: SQL) => Promise<void>;
+  }
+
+  // NOTE: the calls an insert makes, ending in what a row that exists is updated to
+  interface InsertChain {
+    insert: () => InsertChain;
+    values: () => InsertChain;
+    onConflictDoUpdate: (config: { set: Partial<PullRequestRow> }) => Promise<void>;
+  }
+
+  const dialect: PgDialect = new PgDialect();
+
+  let saved: Partial<PullRequestRow>;
+  let where: SQL;
+  let pullRequestId: string;
+  let model: TicketsModel;
+
+  // NOTE: the ids the update was for
+  function updatedIds(): unknown[] {
+    const { params }: Query = dialect.sqlToQuery(where);
+
+    return params;
+  }
+
+  // NOTE: an update chain that keeps the values and the WHERE it is given
+  function capture(): Postgres {
+    const chain: Chain = {
+      update: (): Chain => chain,
+      set: (values: Partial<PullRequestRow>): Chain => {
+        saved = values;
+
+        return chain;
+      },
+      where: async (condition: SQL): Promise<void> => {
+        where = condition;
+      },
+    };
+
+    return chain as unknown as Postgres;
+  }
+
+  beforeEach(function () {
+    vi.useFakeTimers({ now: NOW });
+    pullRequestId = randomUUID();
+    model = new TicketsModel(capture());
+  });
+
+  afterEach(function () {
+    vi.useRealTimers();
+  });
+
+  it('should leave the merge error as it is without a reason to save', async function () {
+    await model.setConflict(pullRequestId, 'main');
+
+    expect(saved).toEqual({ conflicts_with: 'main', modified: NOW });
+    expect(updatedIds()).toEqual([pullRequestId]);
+  });
+
+  it('should save why no run starts for it', async function () {
+    await model.setConflict(pullRequestId, 'main', ERROR);
+
+    expect(saved).toEqual({ conflicts_with: 'main', merge_error: ERROR, modified: NOW });
+  });
+
+  it.each<{ name: string; clearError: boolean; expected: Partial<PullRequestRow> }>([
+    {
+      name: 'and its merge error',
+      clearError: true,
+      expected: { conflicts_with: null, merge_error: null, modified: NOW },
+    },
+    {
+      name: 'and keep another merge error',
+      clearError: false,
+      expected: { conflicts_with: null, modified: NOW },
+    },
+  ])('should clear the conflict $name', async function ({ clearError, expected }) {
+    await model.clearConflict(pullRequestId, clearError);
+
+    expect(saved).toEqual(expected);
+    expect(updatedIds()).toEqual([pullRequestId]);
+  });
+
+  it('should clear the conflict of one that merged', async function () {
+    await model.setMerged(randomUUID());
+
+    expect(saved).toEqual({
+      merged: expect.any(SQL),
+      merge_error: null,
+      conflicts_with: null,
+      modified: NOW,
+    });
+  });
+
+  it('should clear the conflict once a build reports the pull request', async function () {
+    let updated: Partial<PullRequestRow> = {};
+    const chain: InsertChain = {
+      insert: (): InsertChain => chain,
+      values: (): InsertChain => chain,
+      onConflictDoUpdate: async ({ set }): Promise<void> => {
+        updated = set;
+      },
+    };
+
+    model = new TicketsModel(chain as unknown as Postgres);
+    model['listHeldElsewhere'] = async (): Promise<PullRequestRow[]> => [];
+
+    const { repository, number, url }: PullRequestRow = buildPullRequest();
+
+    await model.upsertPullRequests(randomUUID(), randomUUID(), [{ repository, number, url }]);
+
+    expect(updated).toMatchObject({ conflicts_with: null, merge_error: null });
+  });
+
+  it.each<{ name: string; row: Partial<PullRequestRow>; expected: Partial<TicketPullRequest> }>([
+    {
+      name: 'the base branch it conflicts with',
+      row: { conflicts_with: 'main' },
+      expected: { conflicts_with: 'main' },
+    },
+    { name: 'no conflict when it has none', row: {}, expected: {} },
+  ])('should answer $name', function ({ row, expected }) {
+    const pull: PullRequestRow = buildPullRequest(row);
+    const { repository, number, url }: PullRequestRow = pull;
+    const answered: TicketPullRequest = model['toTicketPullRequest'](pull);
+
+    expect(answered).toEqual({
+      repository,
+      number,
+      url,
+      checks: { status: 'passed', failed: [] },
+      ...expected,
+    });
+  });
+});
+
+describe('When the model lists the gates of a ticket', function () {
+  // NOTE: the calls listGates makes on the database, each answering the chain
+  interface Chain {
+    select: () => Chain;
+    from: () => Chain;
+    where: (condition: SQL) => Chain;
+    orderBy: () => Promise<never[]>;
+  }
+
+  const dialect: PgDialect = new PgDialect();
+  let ticketId: string;
+  let where: SQL;
+  let model: TicketsModel;
+
+  // NOTE: a query chain that keeps the WHERE it is given and answers no rows
+  function capture(): Postgres {
+    const chain: Chain = {
+      select: (): Chain => chain,
+      from: (): Chain => chain,
+      where: (condition: SQL): Chain => {
+        where = condition;
+
+        return chain;
+      },
+      orderBy: async (): Promise<never[]> => [],
+    };
+
+    return chain as unknown as Postgres;
+  }
+
+  beforeEach(function () {
+    ticketId = randomUUID();
+    model = new TicketsModel(capture());
+  });
+
+  it.each<{ name: string; status?: GateStatus; expected: string[] }>([
+    { name: 'of one status', status: 'approved', expected: ['code_review', 'approved'] },
+    { name: 'of every status when none is named', expected: ['code_review'] },
+  ])('should look for those $name', async function ({ status, expected }) {
+    await model.listGates(ticketId, 'code_review', status);
+
+    const { params }: Query = dialect.sqlToQuery(where);
+
+    expect(params).toEqual([ticketId, ...expected]);
   });
 });

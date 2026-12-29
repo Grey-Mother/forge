@@ -7,6 +7,7 @@ import {
   GitHubCheckRun,
   GitHubWorkflowRun,
   GitHubReview,
+  Mergeable,
   PullState,
 } from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
@@ -55,6 +56,10 @@ export interface FakePullRequest {
   // NOTE: what replaces them once a draft is marked ready, for a repo that skips checks on drafts
   readyChecks?: FakeChecks;
   sha: string;
+  // NOTE: the branch it merges into, main unless told
+  base?: string;
+  // NOTE: MERGEABLE unless told
+  mergeable?: Mergeable;
   // NOTE: the latest review of each person, none unless told
   reviews?: GitHubReview[];
   // NOTE: requests for changes sent before each person's latest review
@@ -479,6 +484,8 @@ export class GitHubFake {
       merged,
       sha,
       failRead,
+      base: baseRefName = 'main',
+      mergeable = 'MERGEABLE',
       reviews = [],
       earlier = [],
     }: FakePullRequest = this.getPullState(`${owner}/${name}`, Number(number));
@@ -489,6 +496,8 @@ export class GitHubFake {
     const pullRequest = {
       state: merged ? 'MERGED' : openState,
       headRefOid: sha,
+      baseRefName,
+      mergeable,
       latestOpinionatedReviews: { nodes: reviews },
       reviews: {
         nodes: [...earlier, ...reviews].filter(({ state: sent }) => sent === 'CHANGES_REQUESTED'),

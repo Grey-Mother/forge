@@ -146,7 +146,7 @@ export class PipelineService {
   // NOTE: a task takes the ticket's values; only its changes take the decisions' comments
   private checkTask(
     key: Types.StationKey,
-    { task, changes, failed_checks }: Types.PipelineTask,
+    { task, changes, conflicts, failed_checks }: Types.PipelineTask,
   ): string[] {
     const problems: string[] = [
       ...this.checkText(`tasks.${key}.task`, task, Pipelines.TICKET_PLACEHOLDERS),
@@ -155,6 +155,9 @@ export class PipelineService {
             ...Pipelines.TICKET_PLACEHOLDERS,
             ...Pipelines.CHANGES_PLACEHOLDERS,
           ])
+        : []),
+      ...(isString(conflicts)
+        ? this.checkText(`tasks.${key}.conflicts`, conflicts, Pipelines.CONFLICTS_PLACEHOLDERS)
         : []),
       ...(isString(failed_checks)
         ? this.checkText(

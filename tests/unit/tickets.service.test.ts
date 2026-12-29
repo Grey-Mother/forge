@@ -433,6 +433,69 @@ describe('When getting the instructions of a run', function () {
     expect(review.task).toBe('Review GM-042');
   });
 
+  it('should give only a build run the conflicts of the unmerged pull requests, before the failed checks', async function () {
+    const url: string = 'https://github.com/grey-mother/forge/pull/7';
+    const checks: Checks = { status: 'failed', failed: [{ name: 'ci/test' }] };
+    const conflicts_with: string = 'main';
+    const pull_requests: TicketPullRequest[] = [
+      { repository: 'grey-mother/forge', number: 7, url, conflicts_with, checks },
+      { repository: 'grey-mother/forge', number: 8, url },
+      { repository: 'grey-mother/forge', number: 9, url, conflicts_with, merged: ticket.created },
+    ];
+
+    model.listGates.mockResolvedValue(decisions);
+
+    const build: RunInstructions = await instructionsOf(buildRunSummary({ station: 'build' }), {
+      pull_requests,
+    });
+    const review: RunInstructions = await instructionsOf(buildRunSummary({ station: 'review' }), {
+      pull_requests,
+    });
+
+    expect(build.task).toBe(
+      `Build GM-042\n\nFix:\n${comments}\n\n` +
+        'Merge:\n- grey-mother/forge#7: conflicts with its base branch main\n\n' +
+        'Red:\n- grey-mother/forge#7: ci/test',
+    );
+    expect(review.task).toBe(`Review GM-042\n\nAfter a fix:\n${comments}`);
+  });
+
+  it.each([{ station: 'build' }, { station: 'review' }] as const)(
+    'should leave the gates forge closed for a conflict out of the changes of a $station run',
+    async function ({ station }) {
+      const run: RunSummary = buildRunSummary({ station });
+
+      model.listGates.mockResolvedValue(decisions);
+
+      const asked: RunInstructions = await instructionsOf(run);
+
+      model.listGates.mockResolvedValue([
+        ...decisions,
+        buildGate({ kind: 'code_review', status: 'changes_requested', decided_by: 'forge' }),
+      ]);
+
+      const again: RunInstructions = await instructionsOf(run);
+
+      expect(again.task).toBe(asked.task);
+    },
+  );
+
+  it('should leave a conflict out for a ticket whose own copy has no wording for it', async function () {
+    const url: string = 'https://github.com/grey-mother/forge/pull/7';
+    const pull_requests: TicketPullRequest[] = [
+      { repository: 'grey-mother/forge', number: 7, url, conflicts_with: 'main' },
+    ];
+
+    model.getPipeline.mockResolvedValue(copyWithTask('build', { task: 'Build {key}' }));
+
+    const instructions: RunInstructions = await instructionsOf(
+      buildRunSummary({ station: 'build' }),
+      { pull_requests },
+    );
+
+    expect(instructions.task).toBe('Build GM-042');
+  });
+
   it('should add nothing after the task of a station whose entry has no changes', async function () {
     const run: RunSummary = buildRunSummary({ station: 'build' });
     const copy: Pipeline = copyWithTask('build', { task: 'Build {key}' });

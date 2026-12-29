@@ -127,6 +127,7 @@ export const EnvDefaults = {
   CHECKS_MAX_ROUNDS: 2,
   CHECKS_TIMEOUT: 3_600_000,
   CHECKS_GRACE: 120_000,
+  CONFLICTS_MAX_ROUNDS: 2,
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
   SLACK_API_URL: 'https://slack.com/api',
@@ -135,7 +136,7 @@ export const EnvDefaults = {
   AUTH_DISABLED: false,
 };
 
-// NOTE: the lowest value of each run, checks and LLM setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
+// NOTE: the lowest value of each run, checks, conflicts and LLM setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
 export const EnvBounds = {
   RUN_SWEEP_INTERVAL: 1_000,
   RUN_REQUESTED_TIMEOUT: 60_000,
@@ -145,6 +146,7 @@ export const EnvBounds = {
   CHECKS_MAX_ROUNDS: 0,
   CHECKS_TIMEOUT: 60_000,
   CHECKS_GRACE: 0,
+  CONFLICTS_MAX_ROUNDS: 0,
   LLM_TIMEOUT: 1_000,
 };
 
@@ -465,6 +467,11 @@ export const Tickets = {
   COMMENT_CONTINUATION: '\n  ',
   DECIDED_OPEN: ' (',
   DECIDED_CLOSE: ')',
+  // NOTE: decided_by of a code_review forge closed for a merge conflict, and what its comment starts with
+  DECIDED_BY_FORGE: 'forge',
+  CONFLICT_PREFIX: 'Merge conflict: ',
+  // NOTE: follows a pull request, and is followed by its base branch
+  CONFLICTS_WITH: ' conflicts with its base branch ',
 };
 
 // NOTE: how a ticket that another one waits for is doing, as it follows its key
@@ -528,6 +535,12 @@ export const MergeRefusals = {
   APPROVED_OTHER_COMMIT: 'commits were pushed after it was approved on GitHub',
   CHANGES_REQUESTED: 'changes were requested on GitHub',
   APPROVAL_WITHDRAWN: 'its approval on GitHub no longer stands',
+  // NOTE: followed by its base branch
+  CONFLICT: 'it conflicts with its base branch ',
+  // NOTE: follows the base branch, with the limit between the two
+  CONFLICT_ROUNDS: ', which could not be fixed in ',
+  CONFLICT_ROUNDS_END:
+    ' runs in a row: resolve it by hand, ask for changes, or approve to let forge try again',
 } as const;
 
 export const Runs = {
@@ -629,6 +642,8 @@ export const Pipelines = {
   CHANGES_PLACEHOLDERS: ['comments'],
   // NOTE: of a task's failed_checks only
   FAILED_CHECKS_PLACEHOLDERS: ['failed_checks'],
+  // NOTE: of a task's conflicts only
+  CONFLICTS_PLACEHOLDERS: ['conflicts'],
 } as const;
 
 // NOTE: the tags and separators of the blocks forge puts in a station brief; every sentence is the pipeline file's
@@ -838,7 +853,7 @@ export const GitHub = {
   REVIEWS_QUERY: `query ($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {
-        state headRefOid
+        state headRefOid baseRefName mergeable
         latestOpinionatedReviews(first: 100, writersOnly: true) { nodes {
           ...decision
         } }

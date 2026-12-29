@@ -17,6 +17,7 @@ import {
   PullRequestReviews,
   GitHubStatusContext,
 } from '../../src/integrations/github/github.types';
+import { GitHub } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { vi } from 'vitest';
 
@@ -306,6 +307,8 @@ describe('GitHubClient', function () {
       await expect(client.getReviews('Grey-Mother/forge', 87)).resolves.toEqual({
         sha: 'a'.repeat(40),
         state: 'OPEN',
+        base: 'main',
+        mergeable: 'MERGEABLE',
         reviews: [
           {
             state: 'APPROVED',
@@ -325,6 +328,33 @@ describe('GitHubClient', function () {
         ],
       });
     });
+
+    it.each([
+      { mergeable: 'MERGEABLE' },
+      { mergeable: 'CONFLICTING' },
+      { mergeable: 'UNKNOWN' },
+    ] as const)(
+      'should answer the base branch and that it is $mergeable, in the same request',
+      async function ({ mergeable }) {
+        github.setPull('Grey-Mother/forge', 87, { base: 'develop', mergeable });
+
+        await expect(client.getReviews('Grey-Mother/forge', 87)).resolves.toEqual({
+          sha: 'a'.repeat(40),
+          state: 'OPEN',
+          base: 'develop',
+          mergeable,
+          reviews: [],
+        });
+
+        const queries: (string | undefined)[] = github.requests
+          .filter(({ path }) => path.endsWith('/graphql'))
+          .map(({ body }) => body?.query);
+
+        expect(queries).toEqual([GitHub.REVIEWS_QUERY]);
+        // NOTE: it also tells blocked, behind and unstable, which are not conflicts
+        expect(GitHub.REVIEWS_QUERY).not.toContain('mergeStateStatus');
+      },
+    );
 
     it('should answer all that a person asked for, not only their latest request', async function () {
       github.setPull('Grey-Mother/forge', 87, {

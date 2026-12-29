@@ -237,6 +237,8 @@ const env = cleanEnv(process.env, {
   CHECKS_TIMEOUT: bounded('CHECKS_TIMEOUT'),
   // NOTE: checks are first read this long after the build ended, as GitHub takes a moment to start them (ms)
   CHECKS_GRACE: bounded('CHECKS_GRACE'),
+  // NOTE: how many build runs in a row may fix merge conflicts before a person decides; 0 turns them off
+  CONFLICTS_MAX_ROUNDS: bounded('CONFLICTS_MAX_ROUNDS', CHECKS_ROUNDS_LIMIT),
   GITHUB_APP_ID: str(forOneApp()),
   // NOTE: the organization of a ticket that names none; with the one App of GITHUB_APP_ID, the only one
   GITHUB_ORG: login(),

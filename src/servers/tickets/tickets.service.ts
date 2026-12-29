@@ -1,4 +1,5 @@
 import { stripNulFromDocument, isDocument, isString, stripNul, isEmpty } from '../../helpers/utils';
+import { PullRequestChecks, PullState, Mergeable } from '../../integrations/github/github.types';
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { PullRequestReviews, PullRequestReview } from '../../integrations/github/github.types';
 import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
@@ -6,7 +7,6 @@ import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credent
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
 import { PullRequestRow, RunEventRow } from '../../integrations/postgres/postgres.types';
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
-import { PullRequestChecks, PullState } from '../../integrations/github/github.types';
 import { toGitHubError, GitHubClient } from '../../integrations/github/github.client';
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
 import { toSystemPrompt, toWaitText, isNumber, fill } from '../../helpers/utils';
@@ -526,6 +526,7 @@ export class TicketsService {
     const sections: string[] = [
       fill(entry.task, values),
       ...this.toChanges(entry, values, decisions),
+      ...this.toConflicts(entry, station, ticket),
       ...this.toFailedChecks(entry, station, ticket),
     ];
 
@@ -542,7 +543,8 @@ export class TicketsService {
     return takes;
   }
 
-  // NOTE: every decision that asked for changes at the station's gate, oldest first; none for a station without one
+  // NOTE: every decision that asked for changes at the station's gate, oldest first; none for a station without one.
+  // Not forge's own: an old one names pull requests that no longer conflict
   private async listChangesRequested(ticketId: string, station: StationKey): Promise<Types.Gate[]> {
     const kind: Types.GateKind | undefined = Constants.CHANGES_GATES[station];
 
@@ -554,7 +556,9 @@ export class TicketsService {
       'changes_requested',
     );
 
-    return decisions;
+    const asked: Types.Gate[] = decisions.filter((gate) => !this.isDecidedByForge(gate));
+
+    return asked;
   }
 
   // NOTE: none until a person asked for changes, and none for a task without a changes wording
@@ -573,6 +577,36 @@ export class TicketsService {
     const filled: string = fill(changes, changesValues);
 
     return [filled];
+  }
+
+  // NOTE: none unless a pull request the build is to fix conflicts with its base branch, and none for a task without the wording
+  private toConflicts(
+    { conflicts }: PipelineTask,
+    station: StationKey,
+    ticket: Types.Ticket,
+  ): string[] {
+    const items: string[] = ticket.pull_requests
+      .filter(({ merged }) => !merged)
+      .flatMap((pull) => this.toConflictItems(pull));
+
+    if (!conflicts || !this.isBuild(station) || isEmpty(items)) return [];
+
+    const list: string = items.join(Constants.Tickets.NEWLINE);
+    const filled: string = fill(conflicts, { conflicts: list });
+
+    return [filled];
+  }
+
+  // NOTE: one list item for one that conflicts, `- owner/name#12: conflicts with its base branch main`
+  private toConflictItems(pull: Types.TicketPullRequest): string[] {
+    const { conflicts_with }: Types.TicketPullRequest = pull;
+
+    if (!conflicts_with) return [];
+
+    const key: string = this.toPullKey(pull);
+    const item: string = `${Constants.Tickets.LIST_ITEM_PREFIX}${key}:${Constants.Tickets.CONFLICTS_WITH}${conflicts_with}`;
+
+    return [item];
   }
 
   // NOTE: none unless a pull request the build is to fix has failed checks, and none for a task without the wording
@@ -2283,10 +2317,22 @@ export class TicketsService {
 
     if (isOpenRequest) return Constants.MergeRefusals.CHANGES_REQUESTED;
 
+    if (this.isConflicting(read)) {
+      const conflict: string = `${Constants.MergeRefusals.CONFLICT}${read.base}`;
+
+      return conflict;
+    }
+
     if (approved_sha && !this.isApprovedOnGitHub(read))
       return Constants.MergeRefusals.APPROVAL_WITHDRAWN;
 
     return undefined;
+  }
+
+  private isConflicting({ mergeable }: PullRequestReviews): boolean {
+    const conflicting: boolean = mergeable === 'CONFLICTING';
+
+    return conflicting;
   }
 
   // NOTE: until when requests for changes on GitHub are dealt with: a fix run got them, or a person approved in forge
@@ -2319,6 +2365,12 @@ export class TicketsService {
     const onGitHub: boolean = Boolean(decided_by?.startsWith(Constants.GitHub.PROVIDER));
 
     return onGitHub;
+  }
+
+  private isDecidedByForge({ decided_by }: Types.Gate): boolean {
+    const byForge: boolean = decided_by === Constants.Tickets.DECIDED_BY_FORGE;
+
+    return byForge;
   }
 
   // NOTE: whatever commit it was of: one pushed since does not answer it
@@ -2953,7 +3005,9 @@ export class TicketsService {
       answered,
     );
 
-    if (!decision) return;
+    const isFixing: boolean = await this.sweepConflicts(context, gate, reviewed, decision);
+
+    if (!decision || isFixing) return;
 
     const isReady: boolean = await this.isReadyToDecide(context, gate, decision);
 
@@ -2990,8 +3044,10 @@ export class TicketsService {
 
     if (!ticket || !this.isOpenGate(ticket, id)) return undefined;
 
-    // NOTE: saved, not passed on, so a merge the sweep repeats after a crash is held to it too
+    // NOTE: both saved, not passed on: a merge the sweep repeats after a crash is held to the commits too, and the
+    // fix run a person asked for also gets the conflicts
     if (this.isApprovedStatus(decision.input.status)) await this.pinApproved(model, reviewed);
+    else await this.saveConflicts(model, ticket_id, reviewed);
 
     const decided: Types.DecidedGate = await this.applyDecision(
       model,
@@ -3004,7 +3060,211 @@ export class TicketsService {
     return decided;
   }
 
-  private isApprovedStatus(status: Types.GateDecision): boolean {
+  // NOTE: answers whether a fix run took the gate. Before an approval, as a commit that conflicts cannot merge; not when
+  // a person asked for changes, whose fix run gets the conflicts too
+  private async sweepConflicts(
+    context: RequestContext,
+    gate: Types.Gate,
+    reviewed: Types.ReviewedPullRequest[],
+    decision?: Types.ReviewDecision,
+  ): Promise<boolean> {
+    const isAsked: boolean = Boolean(decision && this.isChangesRequested(decision.input.status));
+    const hasNews: boolean =
+      this.isAllOpen(reviewed) && reviewed.some((read) => this.hasConflictNews(read));
+
+    if (isAsked || !hasNews) return false;
+
+    const decided: Types.DecidedGate | undefined = await this.ticketsModel.transaction((model) =>
+      this.decideByConflicts(model, context, gate, reviewed),
+    );
+
+    if (!decided) return false;
+
+    await this.afterCommit(context, decided.applied);
+
+    return true;
+  }
+
+  // NOTE: under the ticket's lock; undefined leaves the gate open, with why saved on the pull requests that conflict
+  private async decideByConflicts(
+    model: TicketsModel,
+    context: RequestContext,
+    { id, ticket_id }: Types.Gate,
+    reviewed: Types.ReviewedPullRequest[],
+  ): Promise<Types.DecidedGate | undefined> {
+    const ticket: Types.PipelineTicket | undefined = await model.getByIdForUpdate(ticket_id, true);
+
+    if (!ticket || !this.isOpenGate(ticket, id)) return undefined;
+
+    const conflicts: Types.ReviewedPullRequest[] = await this.saveConflicts(
+      model,
+      ticket_id,
+      reviewed,
+    );
+
+    if (isEmpty(conflicts)) return undefined;
+
+    const gates: Types.Gate[] = await model.listGates(ticket_id, 'code_review');
+    const decided: Types.Gate[] = gates.filter((gate) => !this.isUndecided(gate));
+    const rounds: number = this.countConflictRounds(decided);
+
+    if (!this.canFixConflicts(ticket, decided, rounds)) {
+      await this.saveUnfixed(model, conflicts, rounds);
+
+      return undefined;
+    }
+
+    const comment: string = this.toConflictComment(conflicts);
+    const fix: Types.DecidedGate = await this.applyDecision(model, context, ticket, id, {
+      input: { status: 'changes_requested', comment },
+      decidedBy: Constants.Tickets.DECIDED_BY_FORGE,
+    });
+
+    return fix;
+  }
+
+  // NOTE: answers those that conflict. The rows are read again under the lock, to leave out what merged since; one GitHub
+  // does not know yet keeps what was saved
+  private async saveConflicts(
+    model: TicketsModel,
+    ticketId: string,
+    reviewed: Types.ReviewedPullRequest[],
+  ): Promise<Types.ReviewedPullRequest[]> {
+    const pulls: PullRequestRow[] = await model.listPullRequests(ticketId);
+    const unmerged: PullRequestRow[] = this.toUnmerged(pulls);
+    const current: Types.ReviewedPullRequest[] = reviewed.flatMap((read) =>
+      unmerged.filter(({ id }) => id === read.pull.id).map((pull) => ({ ...read, pull })),
+    );
+
+    for (const read of current) await this.saveConflict(model, read);
+
+    const conflicts: Types.ReviewedPullRequest[] = current.filter((read) =>
+      this.isConflicting(read),
+    );
+
+    return conflicts;
+  }
+
+  private async saveConflict(model: TicketsModel, read: Types.ReviewedPullRequest): Promise<void> {
+    const { pull, base }: Types.ReviewedPullRequest = read;
+    const clearError: boolean = this.isConflictError(pull);
+
+    if (this.isConflicting(read) && pull.conflicts_with !== base)
+      await model.setConflict(pull.id, base);
+
+    if (this.isConflictGone(read)) await model.clearConflict(pull.id, clearError);
+  }
+
+  // NOTE: only when it differs, so a sweep that finds nothing new writes nothing
+  private async saveUnfixed(
+    model: TicketsModel,
+    conflicts: Types.ReviewedPullRequest[],
+    rounds: number,
+  ): Promise<void> {
+    for (const { pull, base } of conflicts) {
+      const reason: string = this.toUnfixedReason(base, rounds);
+
+      if (pull.merge_error !== reason) await model.setConflict(pull.id, base, reason);
+    }
+  }
+
+  // NOTE: with the runs turned off nothing was tried, so it only says that it conflicts
+  private toUnfixedReason(base: string, rounds: number): string {
+    const { CONFLICT, CONFLICT_ROUNDS, CONFLICT_ROUNDS_END }: typeof Constants.MergeRefusals =
+      Constants.MergeRefusals;
+
+    const max: number = env.CONFLICTS_MAX_ROUNDS;
+    const spent: string = this.isSpent(rounds, max)
+      ? `${CONFLICT_ROUNDS}${max}${CONFLICT_ROUNDS_END}`
+      : Constants.Common.EMPTY_STRING;
+
+    const reason: string = `${CONFLICT}${base}${spent}`;
+
+    return reason;
+  }
+
+  private isSpent(rounds: number, max: number): boolean {
+    const spent: boolean = max > 0 && rounds >= max;
+
+    return spent;
+  }
+
+  // NOTE: a ticket stamped before the wording existed has none: a fix run would not know what to do
+  private canFixConflicts(
+    { copy, runs }: Types.PipelineTicket,
+    decided: Types.Gate[],
+    rounds: number,
+  ): boolean {
+    const hasWording: boolean = Boolean(copy.tasks?.build?.conflicts);
+    const hasRounds: boolean = rounds < env.CONFLICTS_MAX_ROUNDS;
+    const canFix: boolean = hasWording && hasRounds && this.isPastReview(runs, decided);
+
+    return canFix;
+  }
+
+  // NOTE: not at a gate that opened because the checks failed or never finished: the code was not reviewed yet
+  private isPastReview(runs: Types.Run[], decided: Types.Gate[]): boolean {
+    const run: Types.Run | undefined = runs.at(-1);
+    const gate: Types.Gate | undefined = decided.at(-1);
+    const wasReviewed: boolean = run !== undefined && this.isReview(run.station);
+    const wasApproved: boolean = gate !== undefined && this.isApprovedStatus(gate.status);
+    const past: boolean = wasReviewed || wasApproved;
+
+    return past;
+  }
+
+  private isUndecided({ status }: Types.Gate): boolean {
+    const undecided: boolean = status === 'open';
+
+    return undecided;
+  }
+
+  // NOTE: the gates forge closed since anyone else last decided one
+  private countConflictRounds(decided: Types.Gate[]): number {
+    const last: number = decided.findLastIndex((gate) => !this.isDecidedByForge(gate));
+    const rounds: number = decided.length - 1 - last;
+
+    return rounds;
+  }
+
+  // NOTE: what a person reads in the ticket's history, one line per pull request
+  private toConflictComment(conflicts: Types.ReviewedPullRequest[]): string {
+    const { CONFLICT_PREFIX, CONFLICTS_WITH, NEWLINE }: typeof Constants.Tickets =
+      Constants.Tickets;
+
+    const comment: string = conflicts
+      .map(({ pull, base }) => `${CONFLICT_PREFIX}${this.toPullKey(pull)}${CONFLICTS_WITH}${base}`)
+      .join(NEWLINE);
+
+    return comment;
+  }
+
+  private hasConflictNews(read: Types.ReviewedPullRequest): boolean {
+    const news: boolean = this.isConflicting(read) || this.isConflictGone(read);
+
+    return news;
+  }
+
+  private isConflictGone({ mergeable, pull }: Types.ReviewedPullRequest): boolean {
+    const wasConflicting: boolean = Boolean(pull.conflicts_with) || this.isConflictError(pull);
+    const gone: boolean = this.isMergeable(mergeable) && wasConflicting;
+
+    return gone;
+  }
+
+  private isMergeable(mergeable: Mergeable): boolean {
+    const isMergeable: boolean = mergeable === 'MERGEABLE';
+
+    return isMergeable;
+  }
+
+  private isConflictError({ merge_error }: PullRequestRow): boolean {
+    const isConflict: boolean = Boolean(merge_error?.startsWith(Constants.MergeRefusals.CONFLICT));
+
+    return isConflict;
+  }
+
+  private isApprovedStatus(status: Types.GateStatus): boolean {
     const approved: boolean = status === 'approved';
 
     return approved;
@@ -3076,9 +3336,7 @@ export class TicketsService {
     reviewed: Types.ReviewedPullRequest[],
     answered: number,
   ): Types.ReviewDecision | undefined {
-    const isAllOpen: boolean = reviewed.every(({ state }) => this.isOpenState(state));
-
-    if (isEmpty(reviewed) || !isAllOpen) return undefined;
+    if (isEmpty(reviewed) || !this.isAllOpen(reviewed)) return undefined;
 
     const unmet: Types.ReviewedPullRequest[] = reviewed.map((read) => ({
       ...read,
@@ -3097,6 +3355,12 @@ export class TicketsService {
     const approval: Types.ReviewDecision | undefined = this.toApproval(gate, reviewed);
 
     return approval;
+  }
+
+  private isAllOpen(reviewed: Types.ReviewedPullRequest[]): boolean {
+    const isAllOpen: boolean = reviewed.every(({ state }) => this.isOpenState(state));
+
+    return isAllOpen;
   }
 
   private toApproval(

@@ -76,6 +76,14 @@ tasks:
       {comments}
 
       Push your fixes to the ticket's existing pull requests. Open no new pull request.
+    conflicts: |-
+      ## Merge conflicts
+      {conflicts}
+
+      For each pull request above, fetch its base branch and merge it into the pull request's branch. When the
+      clone is shallow, run `git fetch --unshallow origin` first. Resolve the conflicts so that what both sides
+      meant is kept, then run the tests. Commit the merge and push to the same branch. Do not rebase, do not
+      force push and open no new pull request. If you cannot settle a conflict, push nothing for it and say why.
     failed_checks: |-
       ## Failed checks
       {failed_checks}
