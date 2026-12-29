@@ -1,11 +1,11 @@
 import { tickets, webhookDeliveries } from '../../src/integrations/postgres/postgres.definitions';
 import { GateRow, Postgres, RunRow } from '../../src/integrations/postgres/postgres.types';
 import { gates, pullRequests } from '../../src/integrations/postgres/postgres.definitions';
-import { PullRequestKey, GateKind } from '../../src/servers/tickets/tickets.types';
 import { apiTokens, sessions, users } from '../../src/integrations/postgres/postgres.definitions';
 import { aiCredentials, mcpServers } from '../../src/integrations/postgres/postgres.definitions';
 import { runEvents, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { oauthRecords } from '../../src/integrations/postgres/postgres.definitions';
+import { PullRequestKey, GateKind } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { OauthRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
