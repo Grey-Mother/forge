@@ -1,6 +1,6 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { GateDecision, RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';

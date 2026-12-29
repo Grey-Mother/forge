@@ -1,4 +1,5 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { buildPullRequest, buildPipeline, buildTicket, buildGate } from '../utils/builders';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -8,7 +9,6 @@ import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
-import { buildPullRequest, buildPipeline, buildTicket, buildGate } from '../utils/builders';
 import { Gate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { buildRunSummary } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
@@ -70,6 +70,7 @@ describe('TicketsPullRequests', function () {
   beforeEach(function () {
     vi.resetAllMocks();
     github.reset();
+    model.getById.mockResolvedValue(buildTicket({ id: ticketId, station: 'review' }));
     model.listGates.mockResolvedValue([]);
 
     ticketId = randomUUID();
@@ -579,17 +580,35 @@ describe('TicketsPullRequests', function () {
       reads({ gates: [partial] });
     });
 
-    it('should merge the chosen ones, and read nothing of the other', async function () {
-      github.setPull(controller.repository, controller.number, {
-        checks: { contexts: [checkRun('lint', 'FAILURE')] },
-      });
+    it.each<{ name: string; conclusion: string | null }>([
+      { name: 'failed', conclusion: 'FAILURE' },
+      { name: 'are pending', conclusion: null },
+    ])(
+      'should merge the chosen ones, and read nothing of the other whose checks $name',
+      async function ({ conclusion }) {
+        github.setPull(controller.repository, controller.number, {
+          checks: { contexts: [checkRun('lint', conclusion)] },
+        });
 
-      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
-      expect(model.setMerged.mock.calls).toEqual([[forge.id], [agent.id]]);
-      expect(github.requestsTo('GET', controller.repository, controller.number)).toEqual([]);
-      expect(mergesOf(controller)).toEqual([]);
-      expect(model.setChecks.mock.calls.map(([id]) => id)).toEqual([forge.id, agent.id]);
+        expect(model.setMerged.mock.calls).toEqual([[forge.id], [agent.id]]);
+        expect(github.requestsTo('GET', controller.repository, controller.number)).toEqual([]);
+        expect(mergesOf(controller)).toEqual([]);
+        expect(model.setChecks.mock.calls.map(([id]) => id)).toEqual([forge.id, agent.id]);
+      },
+    );
+
+    it('should merge nothing, and log it, when the ticket has none of the chosen ones left', async function () {
+      lists(controller);
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests).toEqual([]);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { ...log, chosen: partial.pull_requests },
+        'The ticket has no pull requests left to merge',
+      );
     });
 
     it('should merge none when a chosen one is not ready, and save why on that one', async function () {
@@ -652,6 +671,15 @@ describe('TicketsPullRequests', function () {
           gates: [partial, buildGate({ kind: 'code_review' })],
         }),
       },
+      {
+        name: 'got its new gate after its row was read',
+        toTicket: () => {
+          const open: Gate = buildGate({ kind: 'code_review' });
+          const { id, kind, created }: Gate = open;
+
+          return { gate: { id, kind, created }, gates: [partial, open] };
+        },
+      },
       { name: 'was sent back to build', toTicket: () => ({ station: 'build' }) },
     ])(
       'should merge nothing when another merge ended first and the ticket $name',
@@ -692,6 +720,7 @@ describe('TicketsPullRequests', function () {
         async (_ticketId: string, _kind: string, status: string) =>
           status === 'approved' ? [approved] : [],
       );
+
       github.setPull(controller.repository, controller.number, {
         reviews: [review('CHANGES_REQUESTED', { submittedAt: '2026-12-08T10:00:00.000Z' })],
       });

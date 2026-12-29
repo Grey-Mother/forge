@@ -4575,6 +4575,8 @@ describe('TicketsOrchestrator', function () {
     );
 
     describe('and a person decides it in forge', function () {
+      const gateId: string = randomUUID();
+
       it.each<{ name: string; input: DecideGateInput; toIds: () => string[] | undefined }>([
         {
           name: 'the chosen one for an approval of it',
@@ -4694,17 +4696,16 @@ describe('TicketsOrchestrator', function () {
             pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
           },
           kind: 'budget',
-          message: 'is a budget gate; pull requests can only be chosen at a code_review gate',
+          message: `Gate '${gateId}' is a budget gate; pull requests can only be chosen at a code_review gate`,
         },
       ])('should refuse $name, and decide nothing', async function ({ input, kind, message }) {
-        const decided: Gate = { ...gate, ...(kind && { kind }) };
+        const decided: Gate = { ...gate, ...(kind && { id: gateId, kind }) };
 
         model.listPullRequests.mockResolvedValue([forge, { ...agent, merged: Date.now() }]);
 
         const deciding: Promise<Gate> = orchestrator.decideGate(decisionFor(decided), input);
 
-        await expect(deciding).rejects.toThrow(BadRequestError);
-        await expect(deciding).rejects.toThrow(message);
+        await expect(deciding).rejects.toThrow(new BadRequestError(message));
         expect(model.clearApproved).not.toHaveBeenCalled();
         changesNothing();
       });

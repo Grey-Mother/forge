@@ -1,6 +1,5 @@
 import {
   TicketPullRequest,
-  PullRequestKey,
   TicketColumns,
   TicketFields,
   LinkedTicket,
@@ -8,10 +7,10 @@ import {
   RunColumns,
   RunSummary,
   LinkRow,
-  Gate,
   Run,
 } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow, GateRow } from '../../src/integrations/postgres/postgres.types';
+import { PullRequestKey, Gate } from '../../src/servers/tickets/tickets.types';
 import { buildLinkedTicket, buildPullRequest } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';

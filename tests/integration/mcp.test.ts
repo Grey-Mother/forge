@@ -237,8 +237,9 @@ describe('MCP server', function () {
     expect(mixedUp.isError).toBe(true);
     expect(narrowed).toEqual({
       isError: true,
-      text: expect.stringContaining('pull requests can only be chosen at a code_review gate'),
+      text: `Gate '${gate?.id}' is a plan_approval gate; pull requests can only be chosen at a code_review gate`,
     });
+
     expect(decided.text).toContain(`- ✓ Approve plan · approved by ${approver.user.email}`);
     expect(decided.text).toContain('- ● **build**');
     expect(board.text).toContain(key);

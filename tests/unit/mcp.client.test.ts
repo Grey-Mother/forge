@@ -1,8 +1,8 @@
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
 import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
+import { PullRequestKey, Ticket, Gate } from '../../src/servers/tickets/tickets.types';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
-import { PullRequestKey, Ticket, Gate } from '../../src/servers/tickets/tickets.types';
 import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { randomUUID } from 'crypto';
 import { Mock, MockInstance, vi } from 'vitest';
@@ -182,10 +182,7 @@ describe('ForgeClient', function () {
       pull_requests,
     });
 
-    const [, { body: sent }]: [string, { body: string }] = api.mock.lastCall as [
-      string,
-      { body: string },
-    ];
+    const [, { body: sent }]: Parameters<Mock> = api.mock.lastCall ?? [];
 
     expect(JSON.parse(sent)).toEqual(body);
   });

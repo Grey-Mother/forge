@@ -309,6 +309,12 @@ describe('Merging only the chosen pull requests of a code_review', function () {
     return response;
   }
 
+  function isOk({ status }: AxiosResponse<unknown>): boolean {
+    const ok: boolean = status === HttpStatusCodes.OK;
+
+    return ok;
+  }
+
   // NOTE: the ticket at a new code_review gate, and what is left to decide there
   function expectWaitingAgain(ticket: Ticket): void {
     const next: OpenGate = openGateOf(ticket);
@@ -432,7 +438,7 @@ describe('Merging only the chosen pull requests of a code_review', function () {
       approve(gate.id, other),
     ]);
 
-    const isFirst: boolean = first.status === HttpStatusCodes.OK;
+    const isFirst: boolean = isOk(first);
     const [won, lost]: AxiosResponse<unknown>[] = isFirst ? [first, second] : [second, first];
     const [merged, left]: PullRequestRef[] = isFirst ? [pull, other] : [other, pull];
 
@@ -525,7 +531,7 @@ describe('Merging only the chosen pull requests of a code_review', function () {
         status: 'approved',
         pull_requests: [{ repository: 'Grey-Mother/forge' }],
       }),
-      toDescription: () => `["body/pull_requests/0 should have required property 'number'"]`,
+      toDescription: () => `["body/pull_requests[0] should have required property 'number'"]`,
     },
   ])('should refuse $name with 400 and merge nothing', async function ({ toBody, toDescription }) {
     const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(

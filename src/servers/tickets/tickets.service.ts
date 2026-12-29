@@ -2184,30 +2184,41 @@ export class TicketsService {
   // NOTE: squash-merges each one not merged yet that its approval was for; one that fails keeps GitHub's error as
   // merge_error
   private async pullRequestsMerge(log: object, ticketId: string): Promise<boolean> {
-    // NOTE: read before the pull requests, so a ticket deleted meanwhile has none left to merge
     const ticket: Types.Ticket | undefined = await this.ticketsModel.getById(ticketId);
 
     // NOTE: another merge ended first: what it left waits for a decision, and must not merge without one
-    if (ticket && !this.isMergePending(ticket)) return false;
+    if (!ticket || !this.isStillMerging(ticket)) return false;
 
     const pulls: PullRequestRow[] = await this.ticketsModel.listPullRequests(ticketId);
+    const named: Types.PullRequestKey[] | undefined = this.findChosen(ticket);
+    const chosen: PullRequestRow[] = this.toChosen(pulls, named);
 
     // NOTE: another ticket's run reported them all since: nothing is merged, so a person decides
-    if (isEmpty(pulls)) {
-      logger.error(log, 'The ticket has no pull requests left to merge');
+    if (isEmpty(chosen)) {
+      logger.error({ ...log, chosen: named }, 'The ticket has no pull requests left to merge');
 
       return false;
     }
 
-    const unmerged: PullRequestRow[] = await this.recordMerged(
-      log,
-      this.toChosen(this.toUnmerged(pulls), ticket && this.findChosen(ticket)),
-    );
-
+    const left: PullRequestRow[] = this.toUnmerged(chosen);
+    const unmerged: PullRequestRow[] = await this.recordMerged(log, left);
     const checked: Types.CheckedPullRequest[] | undefined = await this.checkAll(log, unmerged);
 
     if (!checked) return false;
 
+    const allMerged: boolean = await this.mergeChecked(log, checked);
+
+    return allMerged;
+  }
+
+  // NOTE: the ticket's row is read before its gates, so a merge that ends in between shows only as an open gate
+  private isStillMerging(ticket: Types.Ticket): boolean {
+    const isMerging: boolean = this.isMergePending(ticket) && !ticket.gate;
+
+    return isMerging;
+  }
+
+  private async mergeChecked(log: object, checked: Types.CheckedPullRequest[]): Promise<boolean> {
     const merged: boolean[] = [];
 
     // NOTE: sequential, so a slow GitHub sees one call of forge's at a time
@@ -3095,8 +3106,9 @@ export class TicketsService {
     else await this.saveConflicts(model, ticket_id, reviewed);
 
     const chosen: PullRequestRow[] | undefined = await this.resolveChoice(model, gate, input);
+    const resolved: Types.DecideGateInput = this.withChoice(input, chosen);
     const decided: Types.DecidedGate = await this.applyDecision(model, context, ticket, id, {
-      input: this.withChoice(input, chosen),
+      input: resolved,
       decidedBy,
     });
 
@@ -3381,9 +3393,12 @@ export class TicketsService {
   ): Types.ReviewDecision | undefined {
     if (isEmpty(reviewed) || !this.isAllOpen(reviewed)) return undefined;
 
-    const unmet: Types.ReviewedPullRequest[] = reviewed.map((read) =>
-      this.toUnmet(read, this.toAnswered(answering, read.pull)),
-    );
+    const unmet: Types.ReviewedPullRequest[] = reviewed.map((read) => {
+      const answered: number = this.toAnswered(answering, read.pull);
+      const open: Types.ReviewedPullRequest = this.toUnmet(read, answered);
+
+      return open;
+    });
 
     const changes: PullRequestReview[] = unmet.flatMap(({ reviews }) => reviews);
 
@@ -3694,11 +3709,12 @@ export class TicketsService {
 
       const chosen: PullRequestRow[] | undefined = await this.resolveChoice(model, open, input);
       const chosenIds: string[] | undefined = chosen?.map(({ id }) => id);
+      const resolved: Types.DecideGateInput = this.withChoice(input, chosen);
 
       await model.clearApproved(ticket.id, chosenIds);
 
       const applied: Types.DecidedGate = await this.applyDecision(model, context, ticket, open.id, {
-        input: this.withChoice(input, chosen),
+        input: resolved,
         decidedBy: userId,
       });
 
@@ -3743,7 +3759,8 @@ export class TicketsService {
 
     for (const key of pull_requests ?? []) this.assertChoosable(key, pulls);
 
-    const chosen: PullRequestRow[] = this.toChosen(this.toUnmerged(pulls), pull_requests);
+    const unmerged: PullRequestRow[] = this.toUnmerged(pulls);
+    const chosen: PullRequestRow[] = this.toChosen(unmerged, pull_requests);
 
     return chosen;
   }
