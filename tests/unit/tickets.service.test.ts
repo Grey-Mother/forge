@@ -1308,13 +1308,13 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
       expect(countOf(prompt, '\n<check name="')).toBe(checks);
       expect(countOf(prompt, '\n<advisor name="')).toBe(advisors);
       expect(countOf(prompt, ' model="claude-opus-5-6" effort="medium"')).toBe(checks + advisors);
-      expect(subagents).toEqual(
-        Array(checks + advisors).fill({
-          name: expect.any(String),
-          model: 'claude-opus-5-6',
-          effort: 'medium',
-        }),
-      );
+      const listed: RunInstructions['subagents'] = Array(checks + advisors).fill({
+        name: expect.any(String),
+        model: 'claude-opus-5-6',
+        effort: 'medium',
+      });
+
+      expect(subagents).toEqual(listed);
       expect(named).toEqual(skills);
       expect(prompt.includes('## When checks ask for changes')).toBe(rework);
       expect(prompt.match(/\{[A-Za-z0-9_]+\}/g)).toBeNull();
