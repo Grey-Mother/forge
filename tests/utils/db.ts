@@ -8,7 +8,7 @@ import { oauthRecords } from '../../src/integrations/postgres/postgres.definitio
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { OauthRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { GateKind } from '../../src/servers/tickets/tickets.types';
+import { PullRequestKey, GateKind } from '../../src/servers/tickets/tickets.types';
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PullRequestRef } from './pipeline';
@@ -175,6 +175,18 @@ class DB {
       .where(
         and(eq(pullRequests.repository, repository.toLowerCase()), eq(pullRequests.number, number)),
       );
+  }
+
+  // NOTE: approves the ticket's open gate for these pull requests and merges none, as a crash right after the commit
+  async approveGate(ticketId: string, pull_requests: PullRequestKey[]): Promise<void> {
+    const now: number = Date.now();
+
+    await this.db
+      .update(gates)
+      .set({ status: 'approved', decided: now, decided_by: 'approver', pull_requests })
+      .where(and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open')));
+
+    await this.db.update(tickets).set({ status: 'in_progress' }).where(eq(tickets.id, ticketId));
   }
 
   // NOTE: holds the ticket's row lock, as a slow transaction would, until unlock is called

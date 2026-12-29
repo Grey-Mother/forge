@@ -1,6 +1,6 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
-import { RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { GateDecision, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
@@ -116,7 +116,14 @@ describe('PATCH /v1/gates/:id', function () {
   });
 
   describe('2xx', function () {
-    it.each([
+    it.each<{
+      name: string;
+      kind: GateKind;
+      decision: GateDecision;
+      moved: Pick<Ticket, 'status' | 'station'>;
+      lists?: boolean;
+      runs: string[];
+    }>([
       {
         name: 'an approved plan_approval requests build',
         kind: 'plan_approval',
@@ -143,6 +150,7 @@ describe('PATCH /v1/gates/:id', function () {
         kind: 'code_review',
         decision: 'approved',
         moved: { status: 'done', station: 'deploy' },
+        lists: true,
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
       {
@@ -159,7 +167,7 @@ describe('PATCH /v1/gates/:id', function () {
         moved: { status: 'cancelled', station: 'review' },
         runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:succeeded:1'],
       },
-    ] as const)('$name', async function ({ kind, decision, moved, runs }) {
+    ])('$name', async function ({ kind, decision, moved, lists, runs }) {
       const waiting: Ticket = await Pipeline.atGate(kind);
       const gate: OpenGate = Pipeline.openGateOf(waiting);
 
@@ -179,6 +187,7 @@ describe('PATCH /v1/gates/:id', function () {
         decided_by: userId,
         decided: expect.any(String),
         comment,
+        ...(lists && { pull_requests: waiting.pull_requests.map(Pipeline.keyOf) }),
         created: gate.created,
         modified: expect.any(String),
       };
