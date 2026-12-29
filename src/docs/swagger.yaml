@@ -3258,9 +3258,16 @@ components:
         merge_error:
           type: string
           description: >-
-            Why the last merge failed: GitHub's answer, or the checks that did not pass; left out
+            Why the last merge failed, or why Forge starts no run for a merge conflict: GitHub's
+            answer, the checks that did not pass, or the base branch it conflicts with; left out
             when there is none
           example: 'Pull Request is not mergeable'
+        conflicts_with:
+          type: string
+          description: >-
+            The base branch it conflicts with, as Forge last read it while the ticket waited at a
+            code_review gate; left out when it has no conflict, and once a build reports it again
+          example: main
         checks:
           $ref: '#/components/schemas/Checks'
 

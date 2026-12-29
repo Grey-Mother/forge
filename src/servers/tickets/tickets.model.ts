@@ -929,6 +929,7 @@ export class TicketsModel {
           checks_status,
           failed_checks: null,
           approved_sha: null,
+          conflicts_with: null,
           modified: now,
         },
       });
@@ -1032,14 +1033,14 @@ export class TicketsModel {
     return row;
   }
 
-  // NOTE: also clears the merge_error a failed merge left; keeps when it was first seen merged
+  // NOTE: also clears the merge_error a failed merge left, and its conflict; keeps when it was first seen merged
   async setMerged(pullRequestId: string): Promise<void> {
     const now: number = Date.now();
     const merged: SQL = sql`coalesce(${pullRequests.merged}, ${now})`;
 
     await this.db
       .update(pullRequests)
-      .set({ merged, merge_error: null, modified: now })
+      .set({ merged, merge_error: null, conflicts_with: null, modified: now })
       .where(eq(pullRequests.id, pullRequestId));
   }
 
@@ -1047,6 +1048,30 @@ export class TicketsModel {
     await this.db
       .update(pullRequests)
       .set({ merge_error: mergeError, modified: Date.now() })
+      .where(eq(pullRequests.id, pullRequestId));
+  }
+
+  // NOTE: with why forge starts no run for it; without one the merge_error stays as it is
+  async setConflict(pullRequestId: string, base: string, mergeError?: string): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({
+        conflicts_with: base,
+        modified: Date.now(),
+        ...(mergeError && { merge_error: mergeError }),
+      })
+      .where(eq(pullRequests.id, pullRequestId));
+  }
+
+  // NOTE: with clearError also the merge_error, for one that was about the conflict
+  async clearConflict(pullRequestId: string, clearError: boolean): Promise<void> {
+    await this.db
+      .update(pullRequests)
+      .set({
+        conflicts_with: null,
+        modified: Date.now(),
+        ...(clearError && { merge_error: null }),
+      })
       .where(eq(pullRequests.id, pullRequestId));
   }
 
@@ -1170,16 +1195,20 @@ export class TicketsModel {
     return open;
   }
 
-  // NOTE: a ticket's gates of one kind and status, oldest first
+  // NOTE: a ticket's gates of one kind, of every status unless told, oldest first
   async listGates(
     ticketId: string,
     kind: Types.GateKind,
-    status: Types.GateStatus,
+    status?: Types.GateStatus,
   ): Promise<Types.Gate[]> {
+    const conditions: SQL[] = [eq(gates.ticket_id, ticketId), eq(gates.kind, kind)];
+
+    if (status !== undefined) conditions.push(eq(gates.status, status));
+
     const rows: GateRow[] = await this.db
       .select()
       .from(gates)
-      .where(and(eq(gates.ticket_id, ticketId), eq(gates.kind, kind), eq(gates.status, status)))
+      .where(and(...conditions))
       .orderBy(asc(gates.created));
 
     const listed: Types.Gate[] = rows.map((row) => this.toGate(row));
@@ -1475,6 +1504,7 @@ export class TicketsModel {
     url,
     merged,
     merge_error,
+    conflicts_with,
     checks_status,
     failed_checks,
   }: PullRequestRow): Types.TicketPullRequest {
@@ -1484,6 +1514,7 @@ export class TicketsModel {
       url,
       ...(merged && { merged: new Date(merged).toISOString() }),
       ...(merge_error && { merge_error }),
+      ...(conflicts_with && { conflicts_with }),
       ...(checks_status && { checks: { status: checks_status, failed: failed_checks ?? [] } }),
     });
 

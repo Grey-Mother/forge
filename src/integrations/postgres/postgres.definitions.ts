@@ -185,6 +185,8 @@ export const pullRequests = pgTable(
     failed_checks: jsonb('failed_checks').$type<FailedCheck[]>(),
     // NOTE: the commit approved on GitHub, the only one forge then merges; null when a person decided in forge
     approved_sha: text('approved_sha'),
+    // NOTE: the base branch it conflicts with, as forge last read it at a gate; null once a build reports it again
+    conflicts_with: text('conflicts_with'),
     created: bigint('created', { mode: 'number' }).notNull(),
     modified: bigint('modified', { mode: 'number' }).notNull(),
   },

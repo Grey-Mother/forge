@@ -350,6 +350,7 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
     checks_status: 'passed',
     failed_checks: null,
     approved_sha: null,
+    conflicts_with: null,
     created: now,
     modified: now,
     ...overrides,
