@@ -1063,19 +1063,27 @@ wrong one.
 ## Artifacts
 
 An artifact is what a run made or uses, with its whole content: a plan's Markdown, a design, a data
-set, or a link, whose content is its link. An agent pod reaches only forge, so forge holds the
-content. The contract lives in `src/docs/swagger.yaml` (`Artifact`, `ArtifactSummary`,
-`ArtifactWithTickets`, `ArtifactTicket`, `CreateArtifact`, `UpdateArtifact`) and is mirrored by the
-types in `src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
+set, a link, whose content is its link, or an image, such as a screenshot of a page. An agent pod
+reaches only forge, so forge holds the content. The contract lives in `src/docs/swagger.yaml`
+(`Artifact`, `ArtifactSummary`, `ArtifactWithTickets`, `ArtifactTicket`, `ArtifactImage`,
+`CreateArtifact`, `UpdateArtifact`) and is mirrored by the types in
+`src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
 `src/servers/tickets/tickets.types.ts`.
 
 - **Headers:** every artifact request needs a non-empty `X-Request-Id`.
-- **Create:** `type` (`plan`, `design`, `data` or `link`), `name` (1 to 300 characters) and
+- **Create:** `type` (`plan`, `design`, `data`, `link` or `image`), `name` (1 to 300 characters) and
   `content` (1 character to 1 MB) are required; a miss is a `400` and nothing is saved. Nothing is
   unique: the same content twice is two artifacts. The answer has the content.
+- **Images:** an `image` also needs `image`, which says what it shows: its `stage` (`before` or
+  `after`), its `screen` (1 to 100 characters, not only spaces) and its `size` (`desktop`, `tablet` or
+  `mobile`). Two images of the same `screen` and `size` are a pair. No other type can have `image`, and
+  their answers leave the key out. The content is a PNG, JPEG or WebP as a base64 data URL
+  (`data:image/png;base64,...`). The 1 MB covers that text, so the file itself can be about 786 KB.
+  Any other content is a `400`, on create and on edit, and so is one whose first bytes are not those of
+  the format it names. That does not prove that the image is whole.
 - **Edit:** `PATCH /v1/artifacts/:id` changes `name`, `content` or both (at least one), sets
-  `modified` and answers the artifact with its content. `type` cannot change: a body with it is a
-  `400`. An unknown id is a `404`.
+  `modified` and answers the artifact with its content. `type` and `image` cannot change: a body
+  with either is a `400`. An unknown id is a `404`.
 - **Content:** `POST`, `PATCH` and `GET /v1/artifacts/:id` answer it. The list, a ticket's
   `artifacts`, the attach answers and a run's `result.artifacts` do not, as content can be large;
   a run's instructions do not either: their `context.ticket.artifacts` lists them, and the
@@ -1085,6 +1093,9 @@ types in `src/servers/artifacts/artifacts.types.ts` and, for `ArtifactTicket`,
 - **Created by:** `user_id` is the email of the person who created the artifact, or `*` for an agent's.
 - **List:** the filters `type` and `user_id` take one value each and combine with AND. `sort`, `page`
   and `limit` work as in the tickets list.
+- **MCP:** `get_artifact` answers an image as a picture, then the rest of the artifact as text without its
+  `content`. `add_artifact` takes every type but `image`, as a model cannot write one out in base64.
+- **Log:** the bodies of `/v1/artifacts` and `/v1/artifacts/:id` are never logged, as each can be 1 MB.
 - No Kafka event.
 
 ### Artifacts on a ticket
