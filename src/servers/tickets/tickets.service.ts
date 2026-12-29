@@ -3147,11 +3147,12 @@ export class TicketsService {
 
   private async saveConflict(model: TicketsModel, read: Types.ReviewedPullRequest): Promise<void> {
     const { pull, base }: Types.ReviewedPullRequest = read;
+    const clearError: boolean = this.isConflictError(pull);
 
     if (this.isConflicting(read) && pull.conflicts_with !== base)
       await model.setConflict(pull.id, base);
 
-    if (this.isConflictGone(read)) await model.clearConflict(pull.id, this.isConflictError(pull));
+    if (this.isConflictGone(read)) await model.clearConflict(pull.id, clearError);
   }
 
   // NOTE: only when it differs, so a sweep that finds nothing new writes nothing
@@ -3169,16 +3170,23 @@ export class TicketsService {
 
   // NOTE: with the runs turned off nothing was tried, so it only says that it conflicts
   private toUnfixedReason(base: string, rounds: number): string {
-    const { CONFLICT, CONFLICT_ROUNDS, CONFLICT_ROUNDS_END } = Constants.MergeRefusals;
+    const { CONFLICT, CONFLICT_ROUNDS, CONFLICT_ROUNDS_END }: typeof Constants.MergeRefusals =
+      Constants.MergeRefusals;
+
     const max: number = env.CONFLICTS_MAX_ROUNDS;
-    const isSpent: boolean = max > 0 && rounds >= max;
-    const spent: string = isSpent
+    const spent: string = this.isSpent(rounds, max)
       ? `${CONFLICT_ROUNDS}${max}${CONFLICT_ROUNDS_END}`
       : Constants.Common.EMPTY_STRING;
 
     const reason: string = `${CONFLICT}${base}${spent}`;
 
     return reason;
+  }
+
+  private isSpent(rounds: number, max: number): boolean {
+    const spent: boolean = max > 0 && rounds >= max;
+
+    return spent;
   }
 
   // NOTE: a ticket stamped before the wording existed has none: a fix run would not know what to do
@@ -3221,7 +3229,9 @@ export class TicketsService {
 
   // NOTE: what a person reads in the ticket's history, one line per pull request
   private toConflictComment(conflicts: Types.ReviewedPullRequest[]): string {
-    const { CONFLICT_PREFIX, CONFLICTS_WITH, NEWLINE } = Constants.Tickets;
+    const { CONFLICT_PREFIX, CONFLICTS_WITH, NEWLINE }: typeof Constants.Tickets =
+      Constants.Tickets;
+
     const comment: string = conflicts
       .map(({ pull, base }) => `${CONFLICT_PREFIX}${this.toPullKey(pull)}${CONFLICTS_WITH}${base}`)
       .join(NEWLINE);
@@ -3236,7 +3246,8 @@ export class TicketsService {
   }
 
   private isConflictGone({ mergeable, pull }: Types.ReviewedPullRequest): boolean {
-    const gone: boolean = this.isMergeable(mergeable) && pull.conflicts_with !== null;
+    const wasConflicting: boolean = Boolean(pull.conflicts_with) || this.isConflictError(pull);
+    const gone: boolean = this.isMergeable(mergeable) && wasConflicting;
 
     return gone;
   }

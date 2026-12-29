@@ -1,8 +1,15 @@
-import { TicketColumns, TicketFields } from '../../src/servers/tickets/tickets.types';
-import { GateStatus, RunColumns, RunSummary, Run } from '../../src/servers/tickets/tickets.types';
+import {
+  TicketPullRequest,
+  TicketColumns,
+  TicketFields,
+  LinkedTicket,
+  GateStatus,
+  RunColumns,
+  RunSummary,
+  LinkRow,
+  Run,
+} from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { TicketPullRequest } from '../../src/servers/tickets/tickets.types';
-import { LinkedTicket, LinkRow } from '../../src/servers/tickets/tickets.types';
 import { buildLinkedTicket, buildPullRequest } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
@@ -367,13 +374,31 @@ describe('When the model saves the merge conflict of a pull request', function (
   interface Chain {
     update: () => Chain;
     set: (values: Partial<PullRequestRow>) => Chain;
-    where: () => Promise<void>;
+    where: (condition: SQL) => Promise<void>;
   }
 
+  // NOTE: the calls an insert makes, ending in what a row that exists is updated to
+  interface InsertChain {
+    insert: () => InsertChain;
+    values: () => InsertChain;
+    onConflictDoUpdate: (config: { set: Partial<PullRequestRow> }) => Promise<void>;
+  }
+
+  const dialect: PgDialect = new PgDialect();
+
   let saved: Partial<PullRequestRow>;
+  let where: SQL;
+  let pullRequestId: string;
   let model: TicketsModel;
 
-  // NOTE: an update chain that keeps the values it is given
+  // NOTE: the ids the update was for
+  function updatedIds(): unknown[] {
+    const { params }: Query = dialect.sqlToQuery(where);
+
+    return params;
+  }
+
+  // NOTE: an update chain that keeps the values and the WHERE it is given
   function capture(): Postgres {
     const chain: Chain = {
       update: (): Chain => chain,
@@ -382,7 +407,9 @@ describe('When the model saves the merge conflict of a pull request', function (
 
         return chain;
       },
-      where: async (): Promise<void> => undefined,
+      where: async (condition: SQL): Promise<void> => {
+        where = condition;
+      },
     };
 
     return chain as unknown as Postgres;
@@ -390,6 +417,7 @@ describe('When the model saves the merge conflict of a pull request', function (
 
   beforeEach(function () {
     vi.useFakeTimers({ now: NOW });
+    pullRequestId = randomUUID();
     model = new TicketsModel(capture());
   });
 
@@ -398,13 +426,14 @@ describe('When the model saves the merge conflict of a pull request', function (
   });
 
   it('should leave the merge error as it is without a reason to save', async function () {
-    await model.setConflict(randomUUID(), 'main');
+    await model.setConflict(pullRequestId, 'main');
 
     expect(saved).toEqual({ conflicts_with: 'main', modified: NOW });
+    expect(updatedIds()).toEqual([pullRequestId]);
   });
 
   it('should save why no run starts for it', async function () {
-    await model.setConflict(randomUUID(), 'main', ERROR);
+    await model.setConflict(pullRequestId, 'main', ERROR);
 
     expect(saved).toEqual({ conflicts_with: 'main', merge_error: ERROR, modified: NOW });
   });
@@ -421,9 +450,10 @@ describe('When the model saves the merge conflict of a pull request', function (
       expected: { conflicts_with: null, modified: NOW },
     },
   ])('should clear the conflict $name', async function ({ clearError, expected }) {
-    await model.clearConflict(randomUUID(), clearError);
+    await model.clearConflict(pullRequestId, clearError);
 
     expect(saved).toEqual(expected);
+    expect(updatedIds()).toEqual([pullRequestId]);
   });
 
   it('should clear the conflict of one that merged', async function () {
@@ -439,15 +469,15 @@ describe('When the model saves the merge conflict of a pull request', function (
 
   it('should clear the conflict once a build reports the pull request', async function () {
     let updated: Partial<PullRequestRow> = {};
-    const insert = {
-      values: () => ({
-        onConflictDoUpdate: async ({ set }: { set: Partial<PullRequestRow> }): Promise<void> => {
-          updated = set;
-        },
-      }),
+    const chain: InsertChain = {
+      insert: (): InsertChain => chain,
+      values: (): InsertChain => chain,
+      onConflictDoUpdate: async ({ set }): Promise<void> => {
+        updated = set;
+      },
     };
 
-    model = new TicketsModel({ insert: () => insert } as unknown as Postgres);
+    model = new TicketsModel(chain as unknown as Postgres);
     model['listHeldElsewhere'] = async (): Promise<PullRequestRow[]> => [];
 
     const { repository, number, url }: PullRequestRow = buildPullRequest();

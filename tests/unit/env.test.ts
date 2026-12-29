@@ -250,6 +250,17 @@ describe('When loading the environment', function () {
     },
   );
 
+  it.each([
+    { name: 'off', rounds: 0 },
+    { name: 'at the most', rounds: 10 },
+  ])('should accept CONFLICTS_MAX_ROUNDS $name', async function ({ rounds }) {
+    const CONFLICTS_MAX_ROUNDS: string = String(rounds);
+
+    await expect(loadEnv({ CONFLICTS_MAX_ROUNDS })).resolves.toMatchObject({
+      CONFLICTS_MAX_ROUNDS: rounds,
+    });
+  });
+
   it('should accept the run sweep values at their lower bounds', async function () {
     const bounds = {
       RUN_SWEEP_INTERVAL: '1000',
