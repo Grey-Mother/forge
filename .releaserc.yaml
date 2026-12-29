@@ -4,6 +4,11 @@
 # It commits nothing to main, whose rules only take pull requests: package.json keeps its version.
 branches: [main]
 plugins:
-  - '@semantic-release/commit-analyzer'
-  - '@semantic-release/release-notes-generator'
+  # Agents title their pull requests "[agent] feat: ...", which the default pattern does not read:
+  # their changes would start no release and be missing from the notes.
+  - - '@semantic-release/commit-analyzer'
+    - parserOpts: &parser
+        headerPattern: '^(?:\[agent\] )?(\w*)(?:\((.*)\))?: (.*)$'
+  - - '@semantic-release/release-notes-generator'
+    - parserOpts: *parser
   - '@semantic-release/github'
