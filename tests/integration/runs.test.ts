@@ -515,7 +515,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         station: 'build',
         runs: [
           { id: planRun.id, status: 'succeeded' },
-          { id: buildRun.id, status: 'incomplete', error: reason },
+          { id: buildRun.id, status: 'incomplete' },
         ],
       });
       expect(stopped.gate).toBeUndefined();
@@ -572,7 +572,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
           station: 'plan',
           repositories: created.repositories,
           risk: created.risk,
-          runs: [{ id: planRun.id, status: 'incomplete', error: reason }],
+          runs: [{ id: planRun.id, status: 'incomplete' }],
         });
         expect(stopped.runs).toHaveLength(1);
         expect(stopped.gate).toBeUndefined();
