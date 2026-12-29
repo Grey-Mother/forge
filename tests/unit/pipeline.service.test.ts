@@ -1171,6 +1171,24 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(sentences).toContain('Do not rebase, do not force push and open no new pull request.');
   });
 
+  it('should tell the plan agent to name the screens, states and sizes of a UI change, or None', function () {
+    const prompt: string = file.agents.planner.system_prompt.replaceAll(/\s+/g, ' ');
+
+    expect(prompt).toContain('`## UI changes`: "None" when the work changes nothing people see');
+    expect(prompt).toContain('columns Repository, Screen, State, How to reach it, Sizes');
+    expect(prompt).toContain('At most 3 rows');
+    expect(prompt).toContain('desktop (1440x900) and phone (390x844)');
+  });
+
+  it('should tell the build agent how to take screenshots, with what data, and when to take none', function () {
+    const prompt: string = file.agents.builder.system_prompt.replaceAll(/\s+/g, ' ');
+
+    expect(prompt).toContain('Otherwise take none and do not write `_output/screenshots.json`.');
+    expect(prompt).toContain('Open the skill ui-screenshots and follow it.');
+    expect(prompt).toContain('Use made-up data only, never real data or a secret');
+    expect(prompt).toContain('do not fail: put the reason in `_output/screenshots.json`');
+  });
+
   it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
     expect(pipeline.defaults).toEqual({
       max_attempts: 2,
