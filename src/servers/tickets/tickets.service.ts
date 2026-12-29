@@ -2314,10 +2314,22 @@ export class TicketsService {
 
     if (isOpenRequest) return Constants.MergeRefusals.CHANGES_REQUESTED;
 
+    if (this.isConflicting(read)) {
+      const conflict: string = `${Constants.MergeRefusals.CONFLICT}${read.base}`;
+
+      return conflict;
+    }
+
     if (approved_sha && !this.isApprovedOnGitHub(read))
       return Constants.MergeRefusals.APPROVAL_WITHDRAWN;
 
     return undefined;
+  }
+
+  private isConflicting({ mergeable }: PullRequestReviews): boolean {
+    const conflicting: boolean = mergeable === 'CONFLICTING';
+
+    return conflicting;
   }
 
   // NOTE: until when requests for changes on GitHub are dealt with: a fix run got them, or a person approved in forge

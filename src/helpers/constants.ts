@@ -532,6 +532,8 @@ export const MergeRefusals = {
   APPROVED_OTHER_COMMIT: 'commits were pushed after it was approved on GitHub',
   CHANGES_REQUESTED: 'changes were requested on GitHub',
   APPROVAL_WITHDRAWN: 'its approval on GitHub no longer stands',
+  // NOTE: followed by its base branch
+  CONFLICT: 'it conflicts with its base branch ',
 } as const;
 
 export const Runs = {
