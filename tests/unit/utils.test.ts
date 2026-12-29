@@ -1,7 +1,7 @@
 import { stripNulFromDocument, toImageContent, stripNul } from '../../src/helpers/utils';
+import { ArtifactRow } from '../../src/integrations/postgres/postgres.types';
 import { ImageContent } from '../../src/servers/artifacts/artifacts.types';
 import { toArtifactSummary, toArtifact } from '../../src/helpers/utils';
-import { ArtifactRow } from '../../src/integrations/postgres/postgres.types';
 import { buildImageContent, IMAGE_DATA } from '../utils/builders';
 import { randomUUID } from 'crypto';
 

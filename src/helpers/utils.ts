@@ -5,15 +5,14 @@ import {
   ActorRow,
   Actor,
 } from '../servers/users/users.types';
+import { ArtifactSummaryRow, artifactSchema, Artifact } from '../servers/artifacts/artifacts.types';
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { ImageMimeType, ImageContent, ArtifactType } from '../servers/artifacts/artifacts.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
-import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
 import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
-import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { WAIT_TEXTS, Artifacts, Tickets } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';

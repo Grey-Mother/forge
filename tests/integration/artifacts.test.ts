@@ -1,9 +1,10 @@
-import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { ARTIFACT_TYPES, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
-import { ArtifactSummary, ListedArtifact } from '../../src/servers/artifacts/artifacts.types';
-import { Common, Headers } from '../../src/helpers/constants';
+import { ArtifactImage, ArtifactList, Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { ArtifactSummary, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
+import { ARTIFACT_TYPES, ListedArtifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactContent, buildImageContent, buildImageInput } from '../utils/builders';
 import { REFUSED_CONTENTS, IMAGE_DATA } from '../utils/builders';
+import { Common, Headers } from '../../src/helpers/constants';
+import { isImage } from '../../src/helpers/utils';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -17,15 +18,14 @@ describe('POST /v1/artifacts', function () {
   const UUID_PATTERN: RegExp = /^[0-9a-f-]{36}$/;
   const NAME_MAX_LENGTH: number = 300;
   const CONTENT_MAX_LENGTH: number = 1_048_576;
-
-  const SHOWN = { stage: 'after', screen: 'Board', size: 'desktop' } as const;
+  const SCREEN_MAX_LENGTH: number = 100;
+  const SHOWN: ArtifactImage = { stage: 'after', screen: 'Board', size: 'desktop' };
 
   let artifactInput: CreateArtifactInput;
   let headers: Record<string, string>;
   let userId: string;
 
-  // NOTE: a PNG with bytes after its end, so its data URL has at most this many characters. Base64 comes
-  // in fours, so with its prefix of 22 characters no data URL of a PNG is exactly at the limit
+  // NOTE: base64 comes in fours, so no data URL of a PNG is exactly at the limit
   const buildPngUpTo = (characters: number): string => {
     const [prefix]: string[] = buildImageContent().split(IMAGE_DATA['image/png']);
     const size: number = Math.floor((characters - prefix.length) / 4) * 3;
@@ -33,7 +33,9 @@ describe('POST /v1/artifacts', function () {
 
     png.write(IMAGE_DATA['image/png'], 'base64');
 
-    return `${prefix}${png.toString('base64')}`;
+    const content: string = `${prefix}${png.toString('base64')}`;
+
+    return content;
   };
 
   const listOfUser = (): Promise<AxiosResponse<any>> =>
@@ -126,7 +128,7 @@ describe('POST /v1/artifacts', function () {
       {
         name: 'a screen of 100 characters',
         input: (): CreateArtifactInput =>
-          buildImageInput({ image: { ...SHOWN, screen: 'a'.repeat(100) } }),
+          buildImageInput({ image: { ...SHOWN, screen: 'a'.repeat(SCREEN_MAX_LENGTH) } }),
       },
     ])('should accept $name', async function ({ input }) {
       const sent: CreateArtifactInput = input();
@@ -141,13 +143,23 @@ describe('POST /v1/artifacts', function () {
     });
 
     it('should leave image out of every answer about a plan', async function () {
-      const { data: created } = await API.createArtifact(artifactInput, headers);
-      const { data: read } = await API.getArtifactById(created.id, headers);
-      const { data: list } = await listOfUser();
+      const { content, ...summary }: Artifact = toSaved(artifactInput);
+      const created: AxiosResponse<Artifact> = await API.createArtifact(artifactInput, headers);
+      const read: AxiosResponse<Artifact> = await API.getArtifactById(created.data.id, headers);
+      const list: AxiosResponse<ArtifactList> = await listOfUser();
 
-      [created, read, list.data[0]].forEach((answer: object) =>
-        expect(answer).not.toHaveProperty('image'),
-      );
+      expect({ status: created.status, body: created.data }).toStrictEqual({
+        status: HttpStatusCodes.CREATED,
+        body: { ...summary, content },
+      });
+      expect({ status: read.status, body: read.data }).toStrictEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...summary, content, tickets: [] },
+      });
+      expect({ status: list.status, body: list.data }).toStrictEqual({
+        status: HttpStatusCodes.OK,
+        body: { metadata: expect.any(Object), data: [{ ...summary, tickets: [] }] },
+      });
     });
 
     it('should create two artifacts for the same content, since nothing is unique', async function () {
@@ -262,7 +274,10 @@ describe('POST /v1/artifacts', function () {
       },
       {
         name: 'an image of a screen of 101 characters',
-        change: { ...buildImageInput(), image: { ...SHOWN, screen: 'a'.repeat(101) } },
+        change: {
+          ...buildImageInput(),
+          image: { ...SHOWN, screen: 'a'.repeat(SCREEN_MAX_LENGTH + 1) },
+        },
         description: '["body/image.screen should NOT be longer than 100 characters"]',
       },
       {
@@ -347,9 +362,11 @@ describe('GET /v1/artifacts', function () {
       const type: Artifact['type'] = ARTIFACT_TYPES[index % ARTIFACT_TYPES.length];
       const name: string = `Artifact ${index}`;
 
-      return type === 'image'
+      const input: CreateArtifactInput = isImage(type)
         ? buildImageInput({ name })
         : { type, name, content: buildArtifactContent() };
+
+      return input;
     });
 
     // NOTE: created in parallel so that some share a timestamp and only the id orders them

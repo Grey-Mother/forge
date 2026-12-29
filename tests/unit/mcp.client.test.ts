@@ -1,8 +1,8 @@
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
+import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
-import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { randomUUID } from 'crypto';
 import { Mock, MockInstance, vi } from 'vitest';

@@ -9,12 +9,12 @@ import {
   OpenGate,
   Ticket,
 } from '../../src/servers/tickets/tickets.types';
+import { CreateArtifactInput, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { buildArtifactInput, buildRunReport, buildTicketInput } from '../utils/builders';
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
-import { CreateArtifactInput, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
+import { buildArtifactSummary, buildImageInput } from '../utils/builders';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
 import { deliver, pullRequestEvent } from '../utils/hooks';
-import { buildArtifactSummary, buildImageInput } from '../utils/builders';
 import * as PipelineUtils from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';

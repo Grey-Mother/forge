@@ -1,5 +1,5 @@
-import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { ArtifactPage, Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { ScratchDatabase } from '../utils/migrations';
 import { randomUUID } from 'crypto';
 

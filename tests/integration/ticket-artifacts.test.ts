@@ -3,8 +3,8 @@ import { buildArtifactSummary, buildArtifactInput, buildTicketInput } from '../u
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
-import { buildImageInput } from '../utils/builders';
 import { Artifacts, Common, Headers } from '../../src/helpers/constants';
+import { buildImageInput } from '../utils/builders';
 import { deleteCreated } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
 import { summaryOf } from '../utils/pipeline';

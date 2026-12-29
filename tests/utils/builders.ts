@@ -1,10 +1,10 @@
 import { PipelineAgent, PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { ArtifactSummary, ImageMimeType } from '../../src/servers/artifacts/artifacts.types';
 import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { CreateMcpServerInput } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { ArtifactSummary, ImageMimeType } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import * as Types from '../../src/servers/tickets/tickets.types';

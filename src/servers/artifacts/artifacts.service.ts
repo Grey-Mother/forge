@@ -1,10 +1,9 @@
+import { CreateArtifactInput, UpdateArtifactInput, ArtifactFilters } from './artifacts.types';
 import { BadRequestError, ForbiddenError, ConflictError } from '../../helpers/errors';
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
-import { CreateArtifactInput, ArtifactPage, Artifact } from './artifacts.types';
-import { UpdateArtifactInput, DeletedArtifact } from './artifacts.types';
+import { DeletedArtifact, ArtifactSummary, ArtifactList } from './artifacts.types';
+import { ArtifactPage, ImageContent, Artifact } from './artifacts.types';
 import { toImageContent, isImage, can } from '../../helpers/utils';
-import { ArtifactFilters, ArtifactList } from './artifacts.types';
-import { ArtifactSummary, ImageContent } from './artifacts.types';
 import { Artifacts, Headers } from '../../helpers/constants';
 import { Pagination } from '../../middlewares/paginate';
 import { NotFoundError } from '../../helpers/errors';
@@ -111,11 +110,16 @@ export class ArtifactsService {
     const { NAME, START }: { NAME: string; START: RegExp } = Artifacts.IMAGE_FORMATS[mimeType];
     const bytes: Buffer = Buffer.from(data, 'base64');
     const start: string = bytes.subarray(0, Artifacts.IMAGE_START_BYTES).toString('hex');
-    // NOTE: Buffer.from skips what is not base64, so only valid base64 comes back the same
-    const isBase64: boolean = bytes.toString('base64') === data;
 
-    if (!isBase64 || !START.test(start))
+    if (!this.isBase64(data, bytes) || !START.test(start))
       throw new BadRequestError(`The content is not a valid ${NAME}`);
+  }
+
+  // NOTE: Buffer.from skips what is not base64, so only valid base64 comes back the same
+  private isBase64(data: string, bytes: Buffer): boolean {
+    const isSame: boolean = bytes.toString('base64') === data;
+
+    return isSame;
   }
 
   // NOTE: the ticket_artifacts foreign key makes Postgres refuse the delete while a ticket has the artifact
