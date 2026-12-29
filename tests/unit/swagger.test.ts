@@ -119,6 +119,31 @@ describe('The swagger contract of the run routes', function () {
     );
   });
 
+  it.each([{ schema: 'RunReport' }, { schema: 'Run' }])(
+    'should list the two results that stop a ticket in $schema',
+    function ({ schema }) {
+      const text: string = schemaOf(schema);
+
+      expect(text).toContain(
+        "            nothing_to_change:\n              $ref: '#/components/schemas/ReportedNothingToChange'\n",
+      );
+      expect(text).toContain(
+        "              items:\n                $ref: '#/components/schemas/ReportedWorkflowFile'\n",
+      );
+    },
+  );
+
+  it.each([
+    { schema: 'ReportedNothingToChange', required: ['reason'] },
+    { schema: 'ReportedWorkflowFile', required: ['repository', 'path'] },
+  ])('should close $schema and require its fields', function ({ schema, required }) {
+    const text: string = schemaOf(schema);
+    const list: string = required.map((field) => `        - ${field}\n`).join('');
+
+    expect(text).toContain(`      required:\n${list}      properties:\n`);
+    expect(text.trimEnd().endsWith('\n      additionalProperties: false')).toBe(true);
+  });
+
   it('should have no tag Runs', function () {
     expect(swagger).not.toMatch(/^\s*- (name: )?Runs$/m);
   });

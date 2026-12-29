@@ -2763,7 +2763,7 @@
               }
             ],
             "url": "{{base_url}}/v1/tickets/{{ticket_id}}/runs/{{run_id}}",
-            "description": "At build or review forge records it as failed (`invalid code output` / `invalid review output`). At plan it succeeds.",
+            "description": "At build or review forge records it as failed (`invalid code output: no pull requests` / `invalid review output`). At plan it succeeds.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"succeeded\",\n  \"result\": {}\n}",

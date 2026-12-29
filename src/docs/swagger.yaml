@@ -590,8 +590,19 @@ paths:
         forge's own post to Slack, so a report on it is 409. A succeeded review run without a
         known verdict is recorded as failed with reason `invalid review output`,
         and a succeeded build run without pull requests it may take (see RunReport) with reason
-        `invalid code output`; either
-        keeps its output and is retried like any failed run. A succeeded plan, build or review run may
+        `invalid code output: <problem>`, the problem being `no pull requests`,
+        `a pull request outside the ticket's repositories`, `a pull request listed twice` or
+        `a pull request another live ticket holds`; either
+        keeps its output and is retried like any failed run.
+
+        Two reports stop the ticket at the run's station: the ticket is waiting, with no gate and no
+        retry, until a person cancels it or tries it again. An incomplete build run with
+        `result.nothing_to_change` and no pull requests has reason `nothing to change: <reason>`. A
+        succeeded or incomplete plan run with `result.workflow_files` is recorded as incomplete, with
+        a reason that names each file and says that a person must make the change by hand; its
+        repositories and risk are not read. Either reason is cut to 2,000 characters.
+
+        A succeeded plan, build or review run may
         raise the ticket's risk (`result.risk`), never lower it. Only a succeeded plan run sets the
         ticket's repositories (`result.repositories`), which replace the list the ticket had; a plan
         that sends none changes nothing, and a build or review run's is not read. An R0 ticket sent
@@ -4234,6 +4245,12 @@ components:
               $ref: '#/components/schemas/ReportedRisk'
             repositories:
               $ref: '#/components/schemas/ReportedRepositories'
+            nothing_to_change:
+              $ref: '#/components/schemas/ReportedNothingToChange'
+            workflow_files:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportedWorkflowFile'
           additionalProperties: true
         summary:
           type: string
@@ -4395,8 +4412,8 @@ components:
       description: >-
         {status: running} when the agent starts. When the run ends, the agent's output document, of
         which forge reads status, error (why the run did not succeed) and result. The shapes of
-        result.artifacts, result.reviews, result.pull_requests, result.risk and result.repositories
-        are checked here (400 when one is malformed). What the contract cannot check, forge checks
+        result.artifacts, result.reviews, result.pull_requests, result.risk, result.repositories,
+        result.nothing_to_change and result.workflow_files are checked here (400 when one is malformed). What the contract cannot check, forge checks
         for a succeeded run, and records the run as failed (and retries it) when it does not hold: a
         review run needs at least one review (an unmerged pull request without one counts as
         request_changes); a code run needs at least one pull request, each repository one of the
@@ -4406,7 +4423,9 @@ components:
         raises it, with reason "raised by the <plan, code or review> agent: <reason>", and a lower or
         equal one is ignored. result.repositories is optional and read only from a succeeded plan
         run's report: it replaces the ticket's repositories, which the next run gets. On a build or
-        review run's report it is ignored. result.artifacts and usage only in a report that ends the run; each item is the
+        review run's report it is ignored. result.nothing_to_change of an incomplete build run without
+        pull requests, and result.workflow_files of a succeeded or incomplete plan run, stop the ticket
+        for a person; on any other report they are ignored. result.artifacts and usage only in a report that ends the run; each item is the
         id of an artifact the agent created with `POST /v1/artifacts`, attached to the ticket. The whole
         document is stored, so the agent can add fields; forge only adds the `type` and `name` of each
         artifact to its `result.artifacts` item. The body is status, error, result,
@@ -4426,8 +4445,8 @@ components:
         # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
           description: >-
-            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests`, `risk` and
-            `repositories`. The rest belongs to the agent.
+            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests`, `risk`,
+            `repositories`, `nothing_to_change` and `workflow_files`. The rest belongs to the agent.
           properties:
             artifacts:
               type: array
@@ -4452,6 +4471,14 @@ components:
               $ref: '#/components/schemas/ReportedRisk'
             repositories:
               $ref: '#/components/schemas/ReportedRepositories'
+            nothing_to_change:
+              $ref: '#/components/schemas/ReportedNothingToChange'
+            workflow_files:
+              type: array
+              maxItems: 100
+              description: The files under `.github/workflows/` the plan has to change; empty or left out when none
+              items:
+                $ref: '#/components/schemas/ReportedWorkflowFile'
           additionalProperties: true
         job_name:
           type: string
@@ -4585,6 +4612,44 @@ components:
         description: owner/name on GitHub; a name of . or .. is refused
         pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
       example: [Grey-Mother/forge, Grey-Mother/forge-agent]
+
+    ReportedNothingToChange:
+      type: object
+      description: >-
+        A build run that found the plan's change already made. Read only from an incomplete build run
+        without pull requests.
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          pattern: '\S'
+          description: What is already there, and where; not only whitespace
+          example: The change is on main since https://github.com/Grey-Mother/forge/pull/87
+      additionalProperties: false
+
+    ReportedWorkflowFile:
+      type: object
+      description: >-
+        A file under .github/workflows/ the plan has to create, change or delete. Agents cannot; a
+        person does it by hand.
+      required:
+        - repository
+        - path
+      properties:
+        repository:
+          type: string
+          description: owner/name on GitHub; a name of . or .. is refused
+          pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          example: Grey-Mother/forge
+        path:
+          type: string
+          maxLength: 1000
+          pattern: '^\.github/workflows/[^\\]+$'
+          example: .github/workflows/pr-check.yml
+      additionalProperties: false
 
     ReportedRisk:
       type: object

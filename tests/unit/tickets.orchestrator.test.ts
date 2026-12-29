@@ -11,6 +11,7 @@ import {
   DecideGateInput,
   PipelineTicket,
   RunReportBody,
+  WorkflowFile,
   RunResource,
   RunArtifact,
   TicketState,
@@ -1961,7 +1962,7 @@ describe('TicketsOrchestrator', function () {
           {
             status: 'failed',
             output: { ...output, status: 'succeeded' },
-            reason: 'invalid code output',
+            reason: `invalid code output: ${problem}`,
             finished: expect.any(Number),
           },
           expect.any(Number),
@@ -1993,7 +1994,10 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
         run.id,
-        expect.objectContaining({ status: 'failed', reason: 'invalid code output' }),
+        expect.objectContaining({
+          status: 'failed',
+          reason: "invalid code output: a pull request outside the ticket's repositories",
+        }),
         expect.any(Number),
       );
       expect(model.upsertPullRequests).not.toHaveBeenCalled();
@@ -2044,7 +2048,7 @@ describe('TicketsOrchestrator', function () {
         {
           status: 'failed',
           output: { ...output, status: 'succeeded' },
-          reason: 'invalid code output',
+          reason: 'invalid code output: a pull request another live ticket holds',
           finished: expect.any(Number),
         },
         expect.any(Number),
@@ -2785,7 +2789,7 @@ describe('TicketsOrchestrator', function () {
         {
           status: 'failed',
           output: { ...output, status: 'succeeded' },
-          reason: 'invalid code output',
+          reason: "invalid code output: a pull request outside the ticket's repositories",
           finished: expect.any(Number),
         },
         expect.any(Number),
@@ -2813,6 +2817,215 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRepositories).not.toHaveBeenCalled();
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'build', 2, undefined);
+    });
+  });
+
+  describe('When a run reports what only a person can go on from', function () {
+    const workflowReason: string =
+      'the plan changes workflow files, which agents cannot change; a person must make this change by hand';
+    const workflowFiles: WorkflowFile[] = [
+      { repository: 'Grey-Mother/forge', path: '.github/workflows/pr-check.yml' },
+      { repository: 'Grey-Mother/agent', path: '.github/workflows/release.yml' },
+    ];
+    const nothing: Record<string, unknown> = { reason: 'On main since #87' };
+
+    function running(
+      station: Run['station'],
+      ticket: Partial<PipelineTicket> = {},
+    ): PipelineTicket {
+      const run: Run = buildRun({ station, status: 'running' });
+      const built: PipelineTicket = buildPipelineTicket({ station, runs: [run], ...ticket });
+
+      return built;
+    }
+
+    it.each([{ status: 'succeeded' }, { status: 'incomplete' }] as const)(
+      'should stop the ticket at plan for a $status plan run with workflow files, and read nothing else of it',
+      async function ({ status }) {
+        const ticket: PipelineTicket = running('plan', { risk: { level: 'R1' } });
+        const [run] = ticket.runs;
+        const artifactId: string = randomUUID();
+        const output: Record<string, unknown> = {
+          result: {
+            workflow_files: workflowFiles,
+            repositories: ['Grey-Mother/billing'],
+            risk: { level: 'R3', reason: 'Big' },
+            artifacts: [{ id: artifactId }],
+          },
+        };
+
+        reads(ticket);
+
+        await report(ticket, run, { ...output, status });
+
+        expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+          run.id,
+          {
+            status: 'incomplete',
+            output: { ...output, status },
+            reason: `${workflowReason}: Grey-Mother/forge .github/workflows/pr-check.yml, Grey-Mother/agent .github/workflows/release.yml`,
+            finished: expect.any(Number),
+          },
+          expect.any(Number),
+        );
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'waiting', station: 'plan', risk: 'R1' },
+          expect.any(Array),
+          expect.any(Number),
+        );
+        expect(saveRunArtifacts).toHaveBeenCalledExactlyOnceWith(model, ticket.id, [artifactId]);
+        expect(model.updateRepositories).not.toHaveBeenCalled();
+        expect(model.updateRisk).not.toHaveBeenCalled();
+        expect(model.createGate).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ ticket_id: ticket.id, run_id: run.id, files: workflowFiles }),
+          'A plan run changes workflow files, which only a person can',
+        );
+      },
+    );
+
+    it('should cut the reason that names many workflow files to 2,000 characters', async function () {
+      const ticket: PipelineTicket = running('plan');
+      const [run] = ticket.runs;
+      const files: WorkflowFile[] = Array.from({ length: 100 }, () => workflowFiles[0]);
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', result: { workflow_files: files } });
+
+      const [[, { reason }]] = model.updateRun.mock.calls;
+
+      expect(reason).toHaveLength(2_000);
+      expect(reason.startsWith(`${workflowReason}: Grey-Mother/forge `)).toBe(true);
+    });
+
+    it('should request build for a succeeded plan run with an empty list of workflow files', async function () {
+      const ticket: PipelineTicket = running('plan', { risk: { level: 'R1' } });
+      const [run] = ticket.runs;
+
+      reads(ticket);
+
+      await report(ticket, run, { status: 'succeeded', result: { workflow_files: [] } });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'succeeded' }),
+        expect.any(Number),
+      );
+      expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'build', 1, undefined);
+    });
+
+    it('should stop the ticket at build for an incomplete build run with nothing to change', async function () {
+      const ticket: PipelineTicket = running('build', { risk: { level: 'R1' } });
+      const [run] = ticket.runs;
+      const output: Record<string, unknown> = {
+        result: { nothing_to_change: nothing, pull_requests: [] },
+      };
+
+      reads(ticket);
+
+      await report(ticket, run, { ...output, status: 'incomplete', error: 'from the agent' });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({
+          status: 'incomplete',
+          reason: 'nothing to change: On main since #87',
+        }),
+        expect.any(Number),
+      );
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'waiting', station: 'build', risk: 'R1' },
+        expect.any(Array),
+        expect.any(Number),
+      );
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {
+        name: 'an incomplete build run that also has a pull request',
+        station: 'build',
+        body: {
+          status: 'incomplete',
+          error: 'half done',
+          result: { nothing_to_change: nothing, pull_requests: [reportedPull] },
+        },
+        ended: { status: 'incomplete', reason: 'half done' },
+      },
+      {
+        name: 'a failed build run',
+        station: 'build',
+        body: { status: 'failed', error: 'timeout', result: { nothing_to_change: nothing } },
+        ended: { status: 'failed', reason: 'timeout' },
+      },
+      {
+        name: 'a succeeded build run',
+        station: 'build',
+        body: { status: 'succeeded', result: { nothing_to_change: nothing } },
+        ended: { status: 'failed', reason: 'invalid code output: no pull requests' },
+      },
+      {
+        name: 'an incomplete build run with workflow files',
+        station: 'build',
+        body: { status: 'incomplete', error: 'stuck', result: { workflow_files: workflowFiles } },
+        ended: { status: 'incomplete', reason: 'stuck' },
+      },
+      {
+        name: 'a failed plan run with workflow files',
+        station: 'plan',
+        body: { status: 'failed', error: 'timeout', result: { workflow_files: workflowFiles } },
+        ended: { status: 'failed', reason: 'timeout' },
+      },
+      {
+        name: 'an incomplete plan run with nothing to change',
+        station: 'plan',
+        body: { status: 'incomplete', error: 'stuck', result: { nothing_to_change: nothing } },
+        ended: { status: 'incomplete', reason: 'stuck' },
+      },
+    ] as const)('should retry $name as before', async function ({ station, body, ended }) {
+      const ticket: PipelineTicket = running(station);
+      const [run] = ticket.runs;
+
+      reads(ticket);
+
+      await report(ticket, run, body);
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining(ended),
+        expect.any(Number),
+      );
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        ticket.key,
+        station,
+        2,
+        undefined,
+      );
+    });
+
+    it('should keep a cancelled ticket cancelled when its run reports a stop late', async function () {
+      const run: Run = buildRun({ station: 'build', status: 'failed' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        status: 'cancelled',
+        station: 'build',
+        runs: [run],
+      });
+
+      reads(ticket);
+      model.getRunOutcome.mockResolvedValue({ output: null, reason: 'cancelled' });
+
+      await report(ticket, run, { status: 'incomplete', result: { nothing_to_change: nothing } });
+
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(model.createRun).not.toHaveBeenCalled();
     });
   });
 

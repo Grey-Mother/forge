@@ -1117,12 +1117,18 @@ export class TicketsService {
     return next;
   }
 
-  // NOTE: retries once; then a failed plan fails the ticket and anything else waits for a person
+  // NOTE: retries once; then a failed plan fails the ticket, and the rest waits for a person; a run that stops waits at once
   private onRunNotSucceeded(
     state: Types.PipelineState,
     station: Types.AgentStation,
-    { status, failures }: Types.RunEndedInput,
+    { status, failures, stops = false }: Types.RunEndedInput,
   ): Types.Transition {
+    if (stops) {
+      const next: Types.Transition = this.wait(state);
+
+      return next;
+    }
+
     if (this.canRetry(state, failures)) {
       const next: Types.Transition = this.requestRun(state, station);
 
@@ -1801,6 +1807,10 @@ export class TicketsService {
     reported: Types.RunReport,
     log: object,
   ): Promise<Types.CheckedReport> {
+    const stopped: Types.CheckedReport | undefined = this.checkStop(run, reported, log);
+
+    if (stopped) return stopped;
+
     const checked: Types.CheckedReport = await this.checkOutput(model, ticket, run, reported, log);
     const agentRisk: Types.Risk | undefined = this.readRisk(run, checked.report);
     const repositories: string[] | undefined = this.readRepositories(run, checked.report);
@@ -1813,6 +1823,97 @@ export class TicketsService {
     };
 
     return withOutput;
+  }
+
+  // NOTE: a run only a person can go on from: incomplete with forge's reason, and nothing else of its output is read
+  private checkStop(
+    run: Types.Run,
+    report: Types.RunReport,
+    log: object,
+  ): Types.CheckedReport | undefined {
+    const found: string | undefined = this.findStopReason(run, report, log);
+
+    if (!found) return undefined;
+
+    const reason: string = found.slice(0, Constants.Runs.MAX_REASON_LENGTH);
+    const stopped: Types.CheckedReport = {
+      report: { ...report, status: 'incomplete', reason },
+      stops: true,
+    };
+
+    return stopped;
+  }
+
+  private findStopReason(
+    { station }: Types.Run,
+    report: Types.RunReport,
+    log: object,
+  ): string | undefined {
+    switch (station) {
+      case 'plan': {
+        const reason: string | undefined = this.findWorkflowReason(report, log);
+
+        return reason;
+      }
+      case 'build': {
+        const reason: string | undefined = this.findNothingReason(report);
+
+        return reason;
+      }
+      case 'intake':
+      case 'review':
+      case 'deploy':
+        return undefined;
+      default: {
+        const unhandled: never = station;
+
+        return unhandled;
+      }
+    }
+  }
+
+  // NOTE: whatever status the agent gave it: a succeeded plan with workflow files must not reach build either
+  private findWorkflowReason(report: Types.RunReport, log: object): string | undefined {
+    const isPlanned: boolean = this.isSucceeded(report) || this.isIncomplete(report);
+    const files: Types.WorkflowFile[] = this.readWorkflowFiles(report);
+
+    if (!isPlanned || isEmpty(files)) return undefined;
+
+    logger.warn({ ...log, files }, 'A plan run changes workflow files, which only a person can');
+
+    const names: string = files
+      .map(({ repository, path }) => `${repository} ${path}`)
+      .join(Constants.WORKFLOW_FILE_SEPARATOR);
+
+    const reason: string = `${Constants.RunReasons.WORKFLOW_FILES}: ${names}`;
+
+    return reason;
+  }
+
+  private readWorkflowFiles({ output }: Types.RunReport): Types.WorkflowFile[] {
+    const parsed: ZodSafeParseResult<Types.WorkflowFilesOutput> =
+      Types.workflowFilesOutputSchema.safeParse(output);
+
+    const files: Types.WorkflowFile[] = parsed.success ? parsed.data.result.workflow_files : [];
+
+    return files;
+  }
+
+  // NOTE: one that also opened pull requests did change something, so it is an ordinary incomplete run
+  private findNothingReason(report: Types.RunReport): string | undefined {
+    const pullRequests: Types.ReportedPullRequest[] = this.readPullRequests(report) ?? [];
+
+    if (!this.isIncomplete(report) || !isEmpty(pullRequests)) return undefined;
+
+    const parsed: ZodSafeParseResult<Types.NothingToChangeOutput> =
+      Types.nothingToChangeOutputSchema.safeParse(report.output);
+
+    if (!parsed.success) return undefined;
+
+    const { nothing_to_change }: Types.NothingToChangeOutput['result'] = parsed.data.result;
+    const reason: string = `${Constants.RunReasons.NOTHING_TO_CHANGE}: ${nothing_to_change.reason}`;
+
+    return reason;
   }
 
   // NOTE: a bad output fails the run, its output kept, so the retry rules apply and show why
@@ -1958,9 +2059,8 @@ export class TicketsService {
 
     logger.warn({ ...log, problem }, 'A succeeded build run reported pull requests it cannot take');
 
-    const failed: Types.CheckedReport = {
-      report: this.toFailed(report, Constants.RunReasons.INVALID_CODE_OUTPUT),
-    };
+    const reason: string = `${Constants.RunReasons.INVALID_CODE_OUTPUT}: ${problem}`;
+    const failed: Types.CheckedReport = { report: this.toFailed(report, reason) };
 
     return failed;
   }
@@ -2145,6 +2245,12 @@ export class TicketsService {
     const succeeded: boolean = status === 'succeeded';
 
     return succeeded;
+  }
+
+  private isIncomplete({ status }: Pick<Types.Run, 'status'>): boolean {
+    const incomplete: boolean = status === 'incomplete';
+
+    return incomplete;
   }
 
   // NOTE: squash-merges each one not merged yet; one that fails keeps GitHub's error as merge_error
@@ -4642,6 +4748,7 @@ export class TicketsService {
       failures: this.countFailures(current.runs, run),
       verdicts: checked.verdicts,
       ...(unchecked && { unchecked }),
+      ...(checked.stops && { stops: true }),
     };
 
     const applied: Types.Applied = await this.apply(

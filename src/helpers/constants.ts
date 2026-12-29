@@ -494,7 +494,7 @@ export const Artifacts = {
   IMAGE_START_BYTES: 12,
 };
 
-// NOTE: why forge, not the agent, ended a run
+// NOTE: why forge, not the agent, ended a run or stopped its ticket
 export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
@@ -502,9 +502,12 @@ export const RunReasons = {
   INVALID_PLAN_OUTPUT: 'invalid plan output',
   CANCELLED: 'cancelled',
   MERGED: 'the ticket was merged before this run ended',
+  NOTHING_TO_CHANGE: 'nothing to change',
+  WORKFLOW_FILES:
+    'the plan changes workflow files, which agents cannot change; a person must make this change by hand',
 } as const;
 
-// NOTE: why a build run's pull requests are refused; logged, and the run fails as invalid code output
+// NOTE: why a build run's pull requests are refused; the run's reason has it after INVALID_CODE_OUTPUT
 export const CodeOutputProblems = {
   NO_PULL_REQUESTS: 'no pull requests',
   OUTSIDE_REPOSITORIES: "a pull request outside the ticket's repositories",
@@ -578,6 +581,8 @@ export const StatsRange = {
 export const UNSET_RISK: RiskLevel = 'R3';
 
 export const ADDED_REPOSITORY_SEPARATOR: string = ', ';
+
+export const WORKFLOW_FILE_SEPARATOR: string = ', ';
 
 // NOTE: the rules of the pipeline file (pipeline.yaml) that forge loads at boot
 export const Pipelines = {

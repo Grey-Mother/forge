@@ -488,6 +488,26 @@ export const repositoriesOutputSchema = z
 
 export type RepositoriesOutput = z.infer<typeof repositoriesOutputSchema>;
 
+// NOTE: why a build run found nothing to change; it stops the ticket when the run is incomplete and has no pull request
+export const nothingToChangeOutputSchema = z
+  .object({
+    result: z.object({ nothing_to_change: z.object({ reason: z.string() }) }).loose(),
+  })
+  .loose();
+
+export type NothingToChangeOutput = z.infer<typeof nothingToChangeOutputSchema>;
+
+// NOTE: a file under .github/workflows/ a plan has to change, which only a person can
+export const workflowFileSchema = z.object({ repository: z.string(), path: z.string() });
+
+export type WorkflowFile = z.infer<typeof workflowFileSchema>;
+
+export const workflowFilesOutputSchema = z
+  .object({ result: z.object({ workflow_files: z.array(workflowFileSchema) }).loose() })
+  .loose();
+
+export type WorkflowFilesOutput = z.infer<typeof workflowFilesOutputSchema>;
+
 // NOTE: the ticket as a run's task takes it: one text per ticket placeholder
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 
@@ -617,6 +637,8 @@ export interface RunEndedInput {
   verdicts?: readonly ReviewVerdict[];
   // NOTE: of a review run only: a pull request to merge has no checks at all
   unchecked?: boolean;
+  // NOTE: only a person can go on from what the run found, so it is not retried
+  stops?: boolean;
 }
 
 // NOTE: passed also when there are none: onReviewed is what stops an R0 ticket then
@@ -850,6 +872,8 @@ export interface CheckedReport {
   pullRequests?: ReportedPullRequest[];
   repositories?: string[];
   risk?: Risk;
+  // NOTE: the run ended in a way only a person can go on from (see checkStop)
+  stops?: boolean;
 }
 
 // NOTE: a run that ended, its checked report, and the ended status the retry rules see

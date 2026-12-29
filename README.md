@@ -505,14 +505,23 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   report on it is `409`. A run of another ticket is `404`.
   The shapes of `result.reviews` (each `repository`, a positive `number` and a `verdict` of `approve`,
   `request_changes` or `comment`), `result.pull_requests` (each `repository`, a positive `number` and an
-  `https://` `url`), `result.risk` (`level` and `reason`) and `result.repositories` (one or more
-  `owner/name`, none twice) are in the contract, closed like
+  `https://` `url`), `result.risk` (`level` and `reason`), `result.repositories` (one or more
+  `owner/name`, none twice), `result.nothing_to_change` (`reason`) and `result.workflow_files` (up to 100,
+  each `repository` and a `path` under `.github/workflows/`) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
   as `failed` with reason `invalid review output`; an unmerged pull request the review leaves out
   counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
-  `failed` with reason `invalid code output` when its pull requests are missing, name a repository
+  `failed` with reason `invalid code output: <problem>`, such as `invalid code output: no pull requests`,
+  when its pull requests are missing, name a repository
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
   ticket still in the pipeline holds. Either keeps its output and is retried like any failed run.
+  Two reports stop the ticket for a person instead: it is `waiting` at the run's station, with no gate
+  and no retry, and the run is `incomplete` with the reason. One is an `incomplete` build run with
+  `result.nothing_to_change` and no pull requests (`nothing to change: <reason>`). The other is a
+  `succeeded` or `incomplete` plan run with `result.workflow_files`: agents cannot change
+  `.github/workflows/`, so the reason names the files for a person to change by hand, no build is
+  requested, and the plan's `repositories` and `risk` are not read. The person then cancels the ticket, or
+  edits it and tries it again.
   A build run's pull requests are saved, `repository` lower-cased; one an ended ticket held, or an older run
   of the same ticket, moves to the newer run. A higher `result.risk` raises the ticket's risk
   before it moves, so the gates follow the new level; a lower, equal or missing one is ignored, and

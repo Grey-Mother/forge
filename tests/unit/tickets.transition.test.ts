@@ -206,6 +206,18 @@ describe('When moving a ticket through the pipeline', function () {
         input: { type: 'run_ended', station: 'plan', status: 'failed', failures: 2 },
         expected: ended(plan('R1'), 'failed'),
       },
+      ...[0, 1, 2].map((failures) => ({
+        name: `an incomplete that stops waits for a person after ${failures} failures`,
+        state: plan('R1'),
+        input: {
+          type: 'run_ended',
+          station: 'plan',
+          status: 'incomplete',
+          failures,
+          stops: true,
+        } as const,
+        expected: waiting(plan('R1')),
+      })),
     ])('$name', function ({ state, input, expected }) {
       expect(transition(state, input)).toEqual(expected);
     });
@@ -235,6 +247,18 @@ describe('When moving a ticket through the pipeline', function () {
           expected: waiting(build),
         },
       ]),
+      ...[0, 1, 2].map((failures) => ({
+        name: `an incomplete that stops waits for a person after ${failures} failures`,
+        state: build,
+        input: {
+          type: 'run_ended',
+          station: 'build',
+          status: 'incomplete',
+          failures,
+          stops: true,
+        } as const,
+        expected: waiting(build),
+      })),
     ])('$name', function ({ state, input, expected }) {
       expect(transition(state, input)).toEqual(expected);
     });

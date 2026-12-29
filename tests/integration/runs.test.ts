@@ -440,11 +440,16 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
     );
 
     it.each([
-      { name: 'without pull requests', result: {} },
-      { name: 'with an empty pull_requests list', result: { pull_requests: [] } },
+      { name: 'without pull requests', result: {}, problem: 'no pull requests' },
+      {
+        name: 'with an empty pull_requests list',
+        result: { pull_requests: [] },
+        problem: 'no pull requests',
+      },
       {
         name: "with a pull request outside the ticket's repositories",
         result: codeResultOf([{ repository: 'Grey-Mother/billing', number: 1 }]),
+        problem: "a pull request outside the ticket's repositories",
       },
       {
         name: 'with a pull request listed twice, in other letters',
@@ -452,23 +457,25 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
           { repository: 'Grey-Mother/forge', number: 1 },
           { repository: 'grey-mother/FORGE', number: 1 },
         ]),
+        problem: 'a pull request listed twice',
       },
     ])(
       'should record a succeeded build run $name as failed and retry it',
-      async function ({ result }) {
+      async function ({ result, problem }) {
         const r0: Types.Ticket = await atBuild();
         const [, buildRun] = r0.runs;
         const output: Record<string, unknown> = outputOf(r0, buildRun, 'code', result);
+        const reason: string = `invalid code output: ${problem}`;
 
         const { status, data: body } = await API.reportRun(r0.id, buildRun.id, output);
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.OK,
-          body: runOf(r0, buildRun, 'failed', 'invalid code output', result),
+          body: runOf(r0, buildRun, 'failed', reason, result),
         });
         expect(await DB.getRun(buildRun.id)).toMatchObject({
           status: 'failed',
-          reason: 'invalid code output',
+          reason,
           output,
         });
 
@@ -482,6 +489,96 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       },
     );
 
+    it('should stop a ticket at build when its run found nothing to change, answer a repeated report the same, and run build again when tried again', async function () {
+      const r0: Types.Ticket = await atBuild();
+      const [planRun, buildRun] = r0.runs;
+      const nothing: Record<string, unknown> = { reason: 'On main since #87' };
+      const result: Record<string, unknown> = { pull_requests: [], nothing_to_change: nothing };
+      const output: Record<string, unknown> = outputOf(r0, buildRun, 'code', result, 'incomplete');
+      const reason: string = 'nothing to change: On main since #87';
+
+      const first = await API.reportRun(r0.id, buildRun.id, output);
+      const second = await API.reportRun(r0.id, buildRun.id, output);
+
+      const ended: Record<string, unknown> = {
+        status: HttpStatusCodes.OK,
+        body: runOf(r0, buildRun, 'incomplete', reason, result),
+      };
+
+      expect({ status: first.status, body: first.data }).toEqual(ended);
+      expect({ status: second.status, body: second.data }).toEqual(ended);
+
+      const stopped: Types.Ticket = await getTicket(r0.id);
+
+      expect(stopped).toMatchObject({
+        status: 'waiting',
+        station: 'build',
+        runs: [
+          { id: planRun.id, status: 'succeeded' },
+          { id: buildRun.id, status: 'incomplete', error: reason },
+        ],
+      });
+      expect(stopped.gate).toBeUndefined();
+
+      const retried = await API.updateTicket(r0.id, { status: 'in_progress' }, headers());
+
+      expect({ status: retried.status, body: retried.data }).toMatchObject({
+        status: HttpStatusCodes.OK,
+        body: { status: 'in_progress', station: 'build' },
+      });
+      expect(retried.data.runs).toHaveLength(3);
+    });
+
+    it.each([{ status: 'succeeded' }, { status: 'incomplete' }])(
+      'should stop a ticket at plan when its $status plan changes workflow files, keep its repositories and risk, and let a person cancel it',
+      async function ({ status: reported }) {
+        const created: Types.Ticket = await createTicket('R1');
+        const [planRun] = created.runs;
+        const result: Record<string, unknown> = {
+          repositories: ['Grey-Mother/billing'],
+          risk: { level: 'R3', reason: 'Big' },
+          workflow_files: [
+            { repository: 'Grey-Mother/forge', path: '.github/workflows/pr-check.yml' },
+          ],
+        };
+        const output: Record<string, unknown> = outputOf(
+          created,
+          planRun,
+          'plan',
+          result,
+          reported,
+        );
+        const reason: string =
+          'the plan changes workflow files, which agents cannot change; a person must make this change by hand: Grey-Mother/forge .github/workflows/pr-check.yml';
+
+        const { status, data: body } = await API.reportRun(created.id, planRun.id, output);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: runOf(created, planRun, 'incomplete', reason, result),
+        });
+
+        const stopped: Types.Ticket = await getTicket(created.id);
+
+        expect(stopped).toMatchObject({
+          status: 'waiting',
+          station: 'plan',
+          repositories: created.repositories,
+          risk: created.risk,
+          runs: [{ id: planRun.id, status: 'incomplete', error: reason }],
+        });
+        expect(stopped.runs).toHaveLength(1);
+        expect(stopped.gate).toBeUndefined();
+
+        const cancelled = await API.updateTicket(created.id, { status: 'cancelled' }, headers());
+
+        expect({ status: cancelled.status, body: cancelled.data }).toMatchObject({
+          status: HttpStatusCodes.OK,
+          body: { status: 'cancelled', station: 'plan' },
+        });
+      },
+    );
+
     it('should save the pull requests of a build run, and refuse them to another live ticket', async function () {
       const { repository, number }: PullRequestRef = pull;
       const url: string = `https://github.com/${repository}/pull/${number}`;
@@ -491,6 +588,7 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const second: Types.Ticket = await atBuild();
       const [, firstRun] = first.runs;
       const [, secondRun] = second.runs;
+      const reason: string = 'invalid code output: a pull request another live ticket holds';
 
       await API.reportRun(first.id, firstRun.id, outputOf(first, firstRun, 'code', result));
 
@@ -511,9 +609,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect({ status, body }).toEqual({
         status: HttpStatusCodes.OK,
-        body: runOf(second, secondRun, 'failed', 'invalid code output', result),
+        body: runOf(second, secondRun, 'failed', reason, result),
       });
-      expect(await DB.getRun(secondRun.id)).toMatchObject({ reason: 'invalid code output' });
+      expect(await DB.getRun(secondRun.id)).toMatchObject({ reason });
       expect(await DB.getPullRequest(pull)).toMatchObject({
         ticket_id: first.id,
         run_id: firstRun.id,
@@ -812,6 +910,52 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         result: { risk: { level: 'R9', reason: 'touches billing' } },
         description:
           '["body/result.risk.level should be equal to one of the allowed values [R0,R1,R2,R3]"]',
+      },
+      {
+        name: 'a reason of only whitespace for nothing to change',
+        result: { nothing_to_change: { reason: '  ' } },
+        description: '["body/result.nothing_to_change.reason should match pattern \\"\\\\S\\""]',
+      },
+      {
+        name: 'a reason over 2,000 characters for nothing to change',
+        result: { nothing_to_change: { reason: 'x'.repeat(2_001) } },
+        description:
+          '["body/result.nothing_to_change.reason should NOT be longer than 2000 characters"]',
+      },
+      {
+        name: 'an unknown field in nothing to change',
+        result: { nothing_to_change: { reason: 'On main', url: 'https://github.com' } },
+        description: `["body/result.nothing_to_change should NOT have additional properties 'url'"]`,
+      },
+      {
+        name: 'a workflow file without a path',
+        result: { workflow_files: [{ repository: 'Grey-Mother/forge' }] },
+        description: `["body/result.workflow_files[0] should have required property 'path'"]`,
+      },
+      {
+        name: 'a workflow file outside .github/workflows/',
+        result: { workflow_files: [{ repository: 'Grey-Mother/forge', path: 'src/app.ts' }] },
+        description:
+          '["body/result.workflow_files[0].path should match pattern \\"^\\\\.github/workflows/[^\\\\\\\\]+$\\""]',
+      },
+      {
+        name: 'an unknown field in a workflow file',
+        result: {
+          workflow_files: [
+            { repository: 'Grey-Mother/forge', path: '.github/workflows/a.yml', why: 'x' },
+          ],
+        },
+        description: `["body/result.workflow_files[0] should NOT have additional properties 'why'"]`,
+      },
+      {
+        name: 'more than 100 workflow files',
+        result: {
+          workflow_files: Array.from({ length: 101 }, () => ({
+            repository: 'Grey-Mother/forge',
+            path: '.github/workflows/a.yml',
+          })),
+        },
+        description: '["body/result.workflow_files should NOT have more than 100 items"]',
       },
     ])(
       'should reject $name with 400 and keep the run open',
