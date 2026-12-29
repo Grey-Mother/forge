@@ -1450,7 +1450,8 @@ describe('When deleting a ticket', function () {
   const getByIdForUpdate: Mock = vi.fn();
   const finishRuns: Mock = vi.fn();
   const deleteById: Mock = vi.fn();
-  const locked: object = { getByIdForUpdate, finishRuns, deleteById };
+  const markStartByHand: Mock = vi.fn();
+  const locked: object = { getByIdForUpdate, finishRuns, markStartByHand, deleteById };
 
   // NOTE: runs the work with the mocks, as the model bound to the transaction
   const transaction: Mock = vi.fn((work: (model: TicketsModel) => unknown) =>
@@ -1496,6 +1497,34 @@ describe('When deleting a ticket', function () {
     expect(finishOrder).toBeLessThan(deleteOrder);
   });
 
+  it.each<{ status: PipelineTicket['status'] }>([
+    { status: 'ready' },
+    { status: 'failed' },
+    { status: 'cancelled' },
+  ])(
+    'should mark the tasks that waited for a $status ticket before it deletes it',
+    async function ({ status }) {
+      getByIdForUpdate.mockResolvedValue(buildPipelineTicket({ id: ticket.id, status }));
+
+      await ticketsService.deleteTicketById(ticket.id);
+
+      const [markOrder]: number[] = markStartByHand.mock.invocationCallOrder;
+      const [deleteOrder]: number[] = deleteById.mock.invocationCallOrder;
+
+      expect(markStartByHand).toHaveBeenCalledExactlyOnceWith(ticket.id);
+      expect(markOrder).toBeLessThan(deleteOrder);
+    },
+  );
+
+  it('should mark no task when the deleted ticket is done', async function () {
+    getByIdForUpdate.mockResolvedValue(buildPipelineTicket({ id: ticket.id, status: 'done' }));
+
+    await ticketsService.deleteTicketById(ticket.id);
+
+    expect(markStartByHand).not.toHaveBeenCalled();
+    expect(deleteById).toHaveBeenCalledExactlyOnceWith(ticket.id);
+  });
+
   it('should let a database error reach the caller', async function () {
     const err: Error = new Error('connection terminated');
     deleteById.mockRejectedValue(err);
@@ -1513,6 +1542,7 @@ describe('When deleting a ticket', function () {
     );
 
     expect(finishRuns).not.toHaveBeenCalled();
+    expect(markStartByHand).not.toHaveBeenCalled();
     expect(deleteById).not.toHaveBeenCalled();
   });
 });

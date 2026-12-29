@@ -375,7 +375,10 @@ paths:
       description: >-
         Hard delete. The ticket's station and gate records are deleted with it, and so are its pull
         requests and its links to artifacts and to other tickets. The artifacts themselves are kept,
-        and so are its runs' cost records, so their cost still counts.
+        and so are its runs' cost records, so their cost still counts. When a task that is not done is
+        deleted, the epic's other tasks that waited for it get `start_by_hand` true, so a person decides
+        whether they start. The tasks of a deleted epic stay, as ordinary tickets. 503 when a ticket it
+        changes stays locked or the database is too slow; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -401,6 +404,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/artifacts:
     post:

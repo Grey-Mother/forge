@@ -295,6 +295,9 @@ export class TicketsService {
 
       await model.finishRuns(ticketId);
 
+      // NOTE: else a task that waited for work nobody did would look ready to start
+      if (!this.isDone(ticket)) await model.markStartByHand(ticketId);
+
       const isDeleted: boolean = await model.deleteById(ticketId);
 
       return isDeleted;

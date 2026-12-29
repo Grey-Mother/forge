@@ -487,6 +487,25 @@ export class TicketsModel {
     return hasParts;
   }
 
+  // NOTE: the other tasks of the same epic that wait for this one, none when it has no epic. Before the delete, as
+  // it takes the links away. `modified` stays, as the sweeps key on it
+  async markStartByHand(ticketId: string): Promise<void> {
+    const epicOf: SQLWrapper = this.db
+      .select({ id: tickets.parent_id })
+      .from(tickets)
+      .where(eq(tickets.id, ticketId));
+
+    const waiting: SQLWrapper = this.db
+      .select({ id: ticketWaits.ticket_id })
+      .from(ticketWaits)
+      .where(eq(ticketWaits.waits_for_id, ticketId));
+
+    await this.db
+      .update(tickets)
+      .set({ start_by_hand: true })
+      .where(and(inArray(tickets.parent_id, epicOf), inArray(tickets.id, waiting)));
+  }
+
   // NOTE: its runs stay, with ticket_id null (see finishRuns)
   async deleteById(ticketId: string): Promise<boolean> {
     const deleted: Pick<TicketRow, 'id'>[] = await this.db

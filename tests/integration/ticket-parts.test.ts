@@ -371,4 +371,71 @@ describe('Epics and their tasks', function () {
       expect(status).toBe(HttpStatusCodes.BAD_REQUEST);
     });
   });
+
+  describe('When deleting a task', function () {
+    // NOTE: which tasks a person starts, by number
+    async function byHand(): Promise<(number | undefined)[]> {
+      const { parts = [] }: Types.Ticket = await Pipeline.getTicket(epic.id);
+      const marked: number[] = parts
+        .filter(({ start_by_hand }) => start_by_hand)
+        .map(({ number }) => number);
+
+      return marked;
+    }
+
+    it.each<{ name: string; end?: (ticket: Types.Ticket) => Promise<void>; expected: number[] }>([
+      { name: 'an unfinished', expected: [2] },
+      { name: 'a cancelled', end: cancel, expected: [2] },
+      { name: 'a done', end: ({ id }) => DB.finishTicket(id), expected: [] },
+    ])(
+      'should let a person start $expected after the delete of $name task',
+      async function ({ end, expected }) {
+        const first: Types.Ticket = await addTask(1);
+
+        await addTask(2, { waits_for: [first.key] });
+        await addTask(3);
+        await end?.(first);
+
+        const status: number = await remove(first);
+
+        expect(status).toBe(HttpStatusCodes.NO_CONTENT);
+        expect(await byHand()).toEqual(expected);
+      },
+    );
+
+    it('should change no ticket outside the epic', async function () {
+      const other: Types.Ticket = await Pipeline.createBacklogTicket('R1');
+      const first: Types.Ticket = await addTask(1);
+      const outside: Types.Ticket = await addTask(1, { waits_for: [first.key] }, other);
+
+      await remove(first);
+
+      const read: Types.Ticket = await Pipeline.getTicket(outside.id);
+
+      expect(read).toEqual({ ...outside, waits_for: [] });
+    });
+
+    it('should mark no task that waited for an ordinary ticket', async function () {
+      const ordinary: Types.Ticket = await Pipeline.createBacklogTicket('R1');
+
+      await addTask(1, { waits_for: [ordinary.key] });
+      await remove(ordinary);
+
+      expect(await byHand()).toEqual([]);
+    });
+
+    it('should answer 503 and change nothing while a task that waits for it stays locked', async function () {
+      const first: Types.Ticket = await addTask(1);
+      const second: Types.Ticket = await addTask(2, { waits_for: [first.key] });
+      const before: Types.Ticket = await Pipeline.getTicket(epic.id);
+      // NOTE: the lock is taken in the database directly: no API holds a ticket's lock
+      const unlock: () => Promise<void> = await DB.lockTicket(second.id);
+      const status: number = await remove(first);
+
+      await unlock();
+
+      expect(status).toBe(HttpStatusCodes.SERVICE_UNAVAILABLE);
+      expect(await Pipeline.getTicket(epic.id)).toEqual(before);
+    });
+  });
 });

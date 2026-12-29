@@ -23,6 +23,7 @@ import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Postgres } from '../../src/integrations/postgres';
 import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/pg-proxy';
 import { Query, SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
@@ -49,6 +50,32 @@ describe('When the model maps a row to a ticket', function () {
 
   it('should answer GITHUB_ORG, in lower case, for a row an older pod saved without one', function () {
     expect(toFields(null).organization).toBe('grey-mother');
+  });
+});
+
+describe('When the model marks the tasks that waited for a deleted one', function () {
+  it('should set start_by_hand alone, on the tasks of its epic that wait for it', async function () {
+    const ticketId: string = randomUUID();
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const db: Postgres = drizzle(
+      async (text: string, values: unknown[]): Promise<{ rows: never[] }> => {
+        statements.push({ sql: text, params: values });
+
+        return { rows: [] };
+      },
+    ) as unknown as Postgres;
+
+    await new TicketsModel(db).markStartByHand(ticketId);
+
+    expect(statements).toEqual([
+      {
+        sql:
+          'update "tickets" set "start_by_hand" = $1 where ("tickets"."parent_id" in ' +
+          '(select "parent_id" from "tickets" where "tickets"."id" = $2) and "tickets"."id" in ' +
+          '(select "ticket_id" from "ticket_waits" where "ticket_waits"."waits_for_id" = $3))',
+        params: [true, ticketId, ticketId],
+      },
+    ]);
   });
 });
 
