@@ -52,6 +52,9 @@ export interface FailedCheck {
 
 export type PullState = 'OPEN' | 'CLOSED' | 'MERGED';
 
+// NOTE: whether it conflicts with its base branch, and nothing else; UNKNOWN while GitHub still works it out
+export type Mergeable = 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+
 // NOTE: the checks of a pull request's last commit, `sha`; failed is empty unless the status is failed
 export interface PullRequestChecks {
   sha: string;
@@ -144,6 +147,8 @@ export interface GitHubReview {
 export interface GitHubReviewedPull {
   state: PullState;
   headRefOid: string;
+  baseRefName: string;
+  mergeable: Mergeable;
   latestOpinionatedReviews: { nodes: GitHubReview[] } | null;
   // NOTE: every request for changes that was not dismissed, of anyone
   reviews: { nodes: GitHubReview[] } | null;
@@ -166,6 +171,9 @@ export interface PullRequestReview {
 export interface PullRequestReviews {
   sha: string;
   state: PullState;
+  // NOTE: the name of the branch it merges into
+  base: string;
+  mergeable: Mergeable;
   reviews: PullRequestReview[];
 }
 

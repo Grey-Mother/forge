@@ -4287,7 +4287,7 @@ describe('TicketsOrchestrator', function () {
       reviews: PullRequestReview[],
       state: PullRequestReviews['state'] = 'OPEN',
     ): PullRequestReviews {
-      return { sha: 'abc', state, reviews };
+      return { sha: 'abc', state, base: 'main', mergeable: 'MERGEABLE', reviews };
     }
 
     function answers(status: GateStatus, decided_by: string): void {

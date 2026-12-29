@@ -838,7 +838,7 @@ export const GitHub = {
   REVIEWS_QUERY: `query ($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {
-        state headRefOid
+        state headRefOid baseRefName mergeable
         latestOpinionatedReviews(first: 100, writersOnly: true) { nodes {
           ...decision
         } }
