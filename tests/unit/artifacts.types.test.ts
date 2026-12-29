@@ -6,6 +6,7 @@ import {
   artifactSchema,
   Artifact,
 } from '../../src/servers/artifacts/artifacts.types';
+import { buildArtifact, buildImageInput } from '../utils/builders';
 import { randomUUID } from 'crypto';
 
 describe('artifactSchema', function () {
@@ -29,8 +30,29 @@ describe('artifactSchema', function () {
     expect(parsed).toEqual(valid);
   });
 
+  it('should accept an image with what it shows', function () {
+    const image: Artifact = buildArtifact(buildImageInput());
+    const parsed: Artifact = artifactSchema.parse(image);
+
+    expect(parsed).toEqual(image);
+  });
+
   it.each([
     { name: 'an unknown type', change: { type: 'video' } },
+    { name: 'an image of null', change: { image: null } },
+    {
+      name: 'an unknown stage',
+      change: { image: { stage: 'during', screen: 'Board', size: 'desktop' } },
+    },
+    {
+      name: 'an unknown size',
+      change: { image: { stage: 'after', screen: 'Board', size: 'watch' } },
+    },
+    { name: 'an image without a screen', change: { image: { stage: 'after', size: 'desktop' } } },
+    {
+      name: 'an image with an extra field',
+      change: { image: { stage: 'after', screen: 'Board', size: 'desktop', theme: 'dark' } },
+    },
     { name: 'a numeric name', change: { name: 1 } },
     { name: 'a missing content', change: { content: undefined } },
     { name: 'a url', change: { url: 'https://docs.example.com/plans/1' } },
@@ -58,6 +80,13 @@ describe('createArtifactSchema', function () {
     const parsed: CreateArtifactInput = createArtifactSchema.parse(input);
 
     expect(parsed).toEqual(input);
+  });
+
+  it('should accept what an image shows', function () {
+    const sent: CreateArtifactInput = buildImageInput();
+    const parsed: CreateArtifactInput = createArtifactSchema.parse(sent);
+
+    expect(parsed).toEqual(sent);
   });
 
   it.each([

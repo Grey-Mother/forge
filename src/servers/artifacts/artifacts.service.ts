@@ -1,13 +1,15 @@
+import { BadRequestError, ForbiddenError, ConflictError } from '../../helpers/errors';
 import { isForeignKeyViolation } from '../../integrations/postgres/postgres.errors';
-import { ForbiddenError, ConflictError, NotFoundError } from '../../helpers/errors';
 import { CreateArtifactInput, ArtifactPage, Artifact } from './artifacts.types';
 import { UpdateArtifactInput, DeletedArtifact } from './artifacts.types';
+import { toImageContent, isImage, can } from '../../helpers/utils';
 import { ArtifactFilters, ArtifactList } from './artifacts.types';
+import { ArtifactSummary, ImageContent } from './artifacts.types';
+import { Artifacts, Headers } from '../../helpers/constants';
 import { Pagination } from '../../middlewares/paginate';
+import { NotFoundError } from '../../helpers/errors';
 import { ArtifactsModel } from './artifacts.model';
-import { Headers } from '../../helpers/constants';
 import { Actor } from '../users/users.types';
-import { can } from '../../helpers/utils';
 import { Context } from 'koa';
 
 export class ArtifactsService {
@@ -15,6 +17,9 @@ export class ArtifactsService {
 
   async createArtifact(ctx: Context, input: CreateArtifactInput): Promise<Artifact> {
     const userId: string = ctx.get(Headers.X_USER_ID);
+
+    this.checkImage(input);
+
     const artifact: Artifact = await this.artifactsModel.create(input, userId);
 
     return artifact;
@@ -24,6 +29,7 @@ export class ArtifactsService {
     const artifactId: string = ctx.params.id;
 
     await this.checkUngated(ctx, artifactId);
+    await this.checkNewContent(artifactId, input);
 
     const artifact: Artifact | undefined = await this.artifactsModel.update(artifactId, input);
 
@@ -61,6 +67,55 @@ export class ArtifactsService {
     const message: string = `Your role, ${user.role}, cannot change an artifact of a ticket with risk ${level}: nobody would approve the ticket before it merges`;
 
     throw new ForbiddenError(message);
+  }
+
+  private checkImage({ type, image, content }: CreateArtifactInput): void {
+    if (!isImage(type)) {
+      if (image) throw new BadRequestError('Only an artifact of type image can have image');
+
+      return;
+    }
+
+    if (!image)
+      throw new BadRequestError(
+        'An artifact of type image needs image: its stage, screen and size',
+      );
+
+    this.checkImageContent(content);
+  }
+
+  // NOTE: an id that no artifact has passes: the update then finds nothing, which is the 404
+  private async checkNewContent(
+    artifactId: string,
+    { content }: UpdateArtifactInput,
+  ): Promise<void> {
+    if (content === undefined) return;
+
+    const [artifact]: ArtifactSummary[] = await this.artifactsModel.listSummariesByIds([
+      artifactId,
+    ]);
+
+    if (artifact && isImage(artifact.type)) this.checkImageContent(content);
+  }
+
+  // NOTE: the first bytes only, which tell an SVG or a GIF named as a PNG; they do not prove the image is whole
+  private checkImageContent(content: string): void {
+    const image: ImageContent | undefined = toImageContent(content);
+
+    if (!image)
+      throw new BadRequestError(
+        'An image must be a PNG, JPEG or WebP as a base64 data URL, such as data:image/png;base64,...',
+      );
+
+    const { mimeType, data }: ImageContent = image;
+    const { NAME, START }: { NAME: string; START: RegExp } = Artifacts.IMAGE_FORMATS[mimeType];
+    const bytes: Buffer = Buffer.from(data, 'base64');
+    const start: string = bytes.subarray(0, Artifacts.IMAGE_START_BYTES).toString('hex');
+    // NOTE: Buffer.from skips what is not base64, so only valid base64 comes back the same
+    const isBase64: boolean = bytes.toString('base64') === data;
+
+    if (!isBase64 || !START.test(start))
+      throw new BadRequestError(`The content is not a valid ${NAME}`);
   }
 
   // NOTE: the ticket_artifacts foreign key makes Postgres refuse the delete while a ticket has the artifact

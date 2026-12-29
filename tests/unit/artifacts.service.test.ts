@@ -8,7 +8,14 @@ import {
 } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactsService } from '../../src/servers/artifacts/artifacts.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
-import { ForbiddenError, ConflictError, NotFoundError } from '../../src/helpers/errors';
+import {
+  BadRequestError,
+  ForbiddenError,
+  ConflictError,
+  NotFoundError,
+} from '../../src/helpers/errors';
+import { buildArtifactSummary, buildImageContent, buildArtifact } from '../utils/builders';
+import { buildImageInput, REFUSED_CONTENTS } from '../utils/builders';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Database } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
@@ -43,6 +50,46 @@ describe('When creating an artifact', function () {
     expect(create).toHaveBeenCalledWith(input, userId);
   });
 
+  it.each([
+    { mimeType: 'image/png' as const },
+    { mimeType: 'image/jpeg' as const },
+    { mimeType: 'image/webp' as const },
+  ])('should save an image of $mimeType', async function ({ mimeType }) {
+    const image: CreateArtifactInput = buildImageInput({ content: buildImageContent(mimeType) });
+
+    create.mockResolvedValue(artifact);
+
+    const result: Artifact = await artifactsService.createArtifact(ctx, image);
+
+    expect(result).toEqual(artifact);
+    expect(create).toHaveBeenCalledWith(image, userId);
+  });
+
+  it.each([
+    {
+      name: 'an image without image',
+      change: { image: undefined },
+      message: 'An artifact of type image needs image: its stage, screen and size',
+    },
+    {
+      name: 'a plan with image',
+      change: { type: 'plan' as const, content: '# Plan' },
+      message: 'Only an artifact of type image can have image',
+    },
+    ...REFUSED_CONTENTS.map(({ name, content, message }) => ({
+      name,
+      change: { content },
+      message,
+    })),
+  ])('should refuse $name, and save nothing', async function ({ change, message }) {
+    const expected: BadRequestError = new BadRequestError(message);
+    const refused: CreateArtifactInput = buildImageInput(change);
+    const result: Promise<Artifact> = artifactsService.createArtifact(ctx, refused);
+
+    await expect(result).rejects.toEqual(expected);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('should let a database error reach the caller', async function () {
     const err: Error = new Error('connection terminated');
     create.mockRejectedValue(err);
@@ -56,7 +103,9 @@ describe('When creating an artifact', function () {
 describe('When updating an artifact', function () {
   const update: Mock = vi.fn();
   const findUngatedRisk: Mock = vi.fn();
-  const artifactsModel: ArtifactsModel = { update, findUngatedRisk } as unknown as ArtifactsModel;
+  const listSummariesByIds: Mock = vi.fn();
+  const model: object = { update, findUngatedRisk, listSummariesByIds };
+  const artifactsModel: ArtifactsModel = model as unknown as ArtifactsModel;
   const artifactsService: ArtifactsService = new ArtifactsService(artifactsModel);
   let input: UpdateArtifactInput;
   let artifactId: string;
@@ -64,6 +113,7 @@ describe('When updating an artifact', function () {
 
   beforeEach(function () {
     vi.resetAllMocks();
+    listSummariesByIds.mockResolvedValue([]);
 
     artifactId = randomUUID();
     input = { content: `# Plan ${randomUUID()}` };
@@ -93,6 +143,46 @@ describe('When updating an artifact', function () {
 
     await expect(result).rejects.toEqual(expected);
   });
+
+  it.each([
+    {
+      name: 'the text of a plan',
+      saved: { type: 'plan' as const, name: 'Plan', content: '# Plan' },
+      sent: { content: '<svg/>' },
+    },
+    { name: 'the name of an image', saved: buildImageInput(), sent: { name: 'Board' } },
+    {
+      name: 'the picture of an image',
+      saved: buildImageInput(),
+      sent: { content: buildImageContent('image/webp') },
+    },
+  ])('should change $name', async function ({ saved, sent }) {
+    const artifact: Artifact = { ...buildArtifact(saved), id: artifactId };
+
+    listSummariesByIds.mockResolvedValue([buildArtifactSummary(artifact)]);
+    update.mockResolvedValue({ ...artifact, ...sent });
+
+    const result: Artifact = await artifactsService.updateArtifact(ctx, sent);
+
+    expect(result).toEqual({ ...artifact, ...sent });
+    expect(update).toHaveBeenCalledWith(artifactId, sent);
+  });
+
+  it.each(REFUSED_CONTENTS)(
+    'should refuse $name for an image, and change nothing',
+    async function ({ content, message }) {
+      const expected: BadRequestError = new BadRequestError(message);
+      const artifact: Artifact = buildArtifact(buildImageInput());
+
+      listSummariesByIds.mockResolvedValue([buildArtifactSummary(artifact)]);
+
+      const result: Promise<Artifact> = artifactsService.updateArtifact(ctx, { content });
+
+      await expect(result).rejects.toEqual(expected);
+      expect(listSummariesByIds).toHaveBeenCalledWith([artifactId]);
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
 
   it("should refuse a member's change to an artifact of an R0 ticket, and change nothing", async function () {
     const expected: ForbiddenError = new ForbiddenError(

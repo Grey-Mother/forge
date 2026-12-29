@@ -1,4 +1,6 @@
 import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
+import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { QueryResult, QueryResultRow, Client } from 'pg';
 import { Common } from '../../src/helpers/constants';
 import { randomBytes, randomUUID } from 'crypto';
@@ -75,6 +77,24 @@ export class ScratchDatabase {
       VALUES ($1, $2, 'https://mcp.acme.example', $3, $4, 'sealed', true, false, $5, $6, 0, 0, 0)`,
       [id, id, auth_type, auth_header, organizations, stations],
     );
+  }
+
+  // NOTE: with the columns the first migration gave the table, as an older forge wrote the row
+  async insertArtifact(id: string): Promise<void> {
+    await this.query(
+      `INSERT INTO artifacts (id, type, name, content, user_id, created, modified)
+      VALUES ($1, 'plan', 'Plan', '# Plan', '*', 0, 0)`,
+      [id],
+    );
+  }
+
+  // NOTE: forge's own model on this database
+  artifacts(): ArtifactsModel {
+    if (!this.client) throw new Error('The scratch database was not created');
+
+    const model: ArtifactsModel = new ArtifactsModel(drizzle(this.client));
+
+    return model;
   }
 
   async drop(): Promise<void> {

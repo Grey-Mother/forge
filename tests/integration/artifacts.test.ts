@@ -2,7 +2,8 @@ import { Artifact, CreateArtifactInput } from '../../src/servers/artifacts/artif
 import { ARTIFACT_TYPES, ArtifactList } from '../../src/servers/artifacts/artifacts.types';
 import { ArtifactSummary, ListedArtifact } from '../../src/servers/artifacts/artifacts.types';
 import { Common, Headers } from '../../src/helpers/constants';
-import { buildArtifactContent } from '../utils/builders';
+import { buildArtifactContent, buildImageContent, buildImageInput } from '../utils/builders';
+import { REFUSED_CONTENTS, IMAGE_DATA } from '../utils/builders';
 import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
@@ -17,9 +18,23 @@ describe('POST /v1/artifacts', function () {
   const NAME_MAX_LENGTH: number = 300;
   const CONTENT_MAX_LENGTH: number = 1_048_576;
 
+  const SHOWN = { stage: 'after', screen: 'Board', size: 'desktop' } as const;
+
   let artifactInput: CreateArtifactInput;
   let headers: Record<string, string>;
   let userId: string;
+
+  // NOTE: a PNG with bytes after its end, so its data URL has at most this many characters. Base64 comes
+  // in fours, so with its prefix of 22 characters no data URL of a PNG is exactly at the limit
+  const buildPngUpTo = (characters: number): string => {
+    const [prefix]: string[] = buildImageContent().split(IMAGE_DATA['image/png']);
+    const size: number = Math.floor((characters - prefix.length) / 4) * 3;
+    const png: Buffer = Buffer.alloc(size);
+
+    png.write(IMAGE_DATA['image/png'], 'base64');
+
+    return `${prefix}${png.toString('base64')}`;
+  };
 
   const listOfUser = (): Promise<AxiosResponse<any>> =>
     API.listArtifacts({ user_id: userId }, headers);
@@ -89,12 +104,50 @@ describe('POST /v1/artifacts', function () {
           content: buildArtifactContent(),
         }),
       },
+      {
+        name: 'a PNG',
+        input: (): CreateArtifactInput => buildImageInput(),
+      },
+      {
+        name: 'a JPEG',
+        input: (): CreateArtifactInput =>
+          buildImageInput({ content: buildImageContent('image/jpeg') }),
+      },
+      {
+        name: 'a WebP',
+        input: (): CreateArtifactInput =>
+          buildImageInput({ content: buildImageContent('image/webp') }),
+      },
+      {
+        name: 'the largest PNG within 1 MB',
+        input: (): CreateArtifactInput =>
+          buildImageInput({ content: buildPngUpTo(CONTENT_MAX_LENGTH) }),
+      },
+      {
+        name: 'a screen of 100 characters',
+        input: (): CreateArtifactInput =>
+          buildImageInput({ image: { ...SHOWN, screen: 'a'.repeat(100) } }),
+      },
     ])('should accept $name', async function ({ input }) {
       const sent: CreateArtifactInput = input();
       const expected: Artifact = toSaved(sent);
       const { status, data: body } = await API.createArtifact(sent, headers);
 
       expect({ status, body }).toEqual({ status: HttpStatusCodes.CREATED, body: expected });
+
+      const { data: read } = await API.getArtifactById(body.id, headers);
+
+      expect(read).toEqual({ ...body, tickets: [] });
+    });
+
+    it('should leave image out of every answer about a plan', async function () {
+      const { data: created } = await API.createArtifact(artifactInput, headers);
+      const { data: read } = await API.getArtifactById(created.id, headers);
+      const { data: list } = await listOfUser();
+
+      [created, read, list.data[0]].forEach((answer: object) =>
+        expect(answer).not.toHaveProperty('image'),
+      );
     });
 
     it('should create two artifacts for the same content, since nothing is unique', async function () {
@@ -138,7 +191,7 @@ describe('POST /v1/artifacts', function () {
         name: 'an unknown type',
         change: { type: 'video' },
         description:
-          '["body/type should be equal to one of the allowed values [plan,design,data,link]"]',
+          '["body/type should be equal to one of the allowed values [plan,design,data,link,image]"]',
       },
       {
         name: 'an empty name',
@@ -170,6 +223,58 @@ describe('POST /v1/artifacts', function () {
         change: { user_id: uuid() },
         description: `["body should NOT have additional properties 'user_id'"]`,
       },
+      {
+        name: 'an image over 1 MB',
+        change: buildImageInput({ content: buildPngUpTo(CONTENT_MAX_LENGTH + 4) }),
+        description: '["body/content should NOT be longer than 1048576 characters"]',
+      },
+      {
+        name: 'an image without image',
+        change: buildImageInput({ image: undefined }),
+        description: 'An artifact of type image needs image: its stage, screen and size',
+      },
+      {
+        name: 'a plan with image',
+        change: { image: SHOWN },
+        description: 'Only an artifact of type image can have image',
+      },
+      {
+        name: 'an image of an unknown stage',
+        change: { ...buildImageInput(), image: { ...SHOWN, stage: 'during' } },
+        description:
+          '["body/image.stage should be equal to one of the allowed values [before,after]"]',
+      },
+      {
+        name: 'an image of an unknown size',
+        change: { ...buildImageInput(), image: { ...SHOWN, size: 'watch' } },
+        description:
+          '["body/image.size should be equal to one of the allowed values [desktop,tablet,mobile]"]',
+      },
+      {
+        name: 'an image without a screen',
+        change: { ...buildImageInput(), image: { stage: 'after', size: 'desktop' } },
+        description: `["body/image should have required property 'screen'"]`,
+      },
+      {
+        name: 'an image of a blank screen',
+        change: { ...buildImageInput(), image: { ...SHOWN, screen: '  ' } },
+        description: '["body/image.screen should match pattern \\"\\\\S\\""]',
+      },
+      {
+        name: 'an image of a screen of 101 characters',
+        change: { ...buildImageInput(), image: { ...SHOWN, screen: 'a'.repeat(101) } },
+        description: '["body/image.screen should NOT be longer than 100 characters"]',
+      },
+      {
+        name: 'an image with an extra field',
+        change: { ...buildImageInput(), image: { ...SHOWN, theme: 'dark' } },
+        description: `["body/image should NOT have additional properties 'theme'"]`,
+      },
+      ...REFUSED_CONTENTS.map(({ name, content, message }) => ({
+        name: `${name} as an image`,
+        change: buildImageInput({ content }),
+        description: message,
+      })),
     ])('should reject $name with 400 and save nothing', async function ({ change, description }) {
       const request: Record<string, unknown> = { ...artifactInput, ...change };
       const { status, data: body } = await API.createArtifact(request, headers);
@@ -238,14 +343,14 @@ describe('GET /v1/artifacts', function () {
     otherUserId = uuid();
     headers = { [Headers.X_REQUEST_ID]: uuid(), [Headers.X_USER_ID]: uuid() };
 
-    const inputs: CreateArtifactInput[] = Array.from(
-      { length: SEEDED },
-      (_seed, index: number) => ({
-        type: ARTIFACT_TYPES[index % ARTIFACT_TYPES.length],
-        name: `Artifact ${index}`,
-        content: buildArtifactContent(),
-      }),
-    );
+    const inputs: CreateArtifactInput[] = Array.from({ length: SEEDED }, (_seed, index: number) => {
+      const type: Artifact['type'] = ARTIFACT_TYPES[index % ARTIFACT_TYPES.length];
+      const name: string = `Artifact ${index}`;
+
+      return type === 'image'
+        ? buildImageInput({ name })
+        : { type, name, content: buildArtifactContent() };
+    });
 
     // NOTE: created in parallel so that some share a timestamp and only the id orders them
     const responses: AxiosResponse<any>[] = await Promise.all(
@@ -436,7 +541,7 @@ describe('GET /v1/artifacts', function () {
         status: HttpStatusCodes.BAD_REQUEST,
         body: {
           description:
-            '["query/type should be string","query/type should be equal to one of the allowed values [plan,design,data,link]"]',
+            '["query/type should be string","query/type should be equal to one of the allowed values [plan,design,data,link,image]"]',
         },
       });
     });
@@ -447,7 +552,7 @@ describe('GET /v1/artifacts', function () {
         param: 'type',
         value: 'video',
         description:
-          '["query/type should be equal to one of the allowed values [plan,design,data,link]"]',
+          '["query/type should be equal to one of the allowed values [plan,design,data,link,image]"]',
       },
       {
         param: 'sort',
@@ -578,6 +683,19 @@ describe('PATCH /v1/artifacts/:id', function () {
         expect(read).toEqual({ ...body, tickets: [] });
       },
     );
+
+    it.each([
+      { name: 'the name', change: { name: 'Board' } },
+      { name: 'the picture', change: { content: buildImageContent('image/webp') } },
+    ])('should change $name of an image, and keep what it shows', async function ({ change }) {
+      const { data: image } = await API.createArtifact(buildImageInput(), headers);
+      const { status, data: body } = await API.updateArtifact(image.id, change, headers);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...image, ...change, modified: expect.any(String) },
+      });
+    });
   });
 
   describe('4xx', function () {
@@ -591,6 +709,11 @@ describe('PATCH /v1/artifacts/:id', function () {
         name: 'a type, which cannot change',
         sent: { type: 'design' },
         description: `["body should NOT have additional properties 'type'"]`,
+      },
+      {
+        name: 'an image, which cannot change',
+        sent: { image: { stage: 'after', screen: 'Board', size: 'desktop' } },
+        description: `["body should NOT have additional properties 'image'"]`,
       },
       {
         name: 'an empty content',
@@ -613,6 +736,27 @@ describe('PATCH /v1/artifacts/:id', function () {
 
       expect(read).toEqual({ ...artifact, tickets: [] });
     });
+
+    it.each(REFUSED_CONTENTS)(
+      'should reject $name for an image with 400 and change nothing',
+      async function ({ content: refused, message }) {
+        const { data: image } = await API.createArtifact(buildImageInput(), headers);
+        const { status, data: body } = await API.updateArtifact(
+          image.id,
+          { content: refused },
+          headers,
+        );
+
+        const { data: read } = await API.getArtifactById(image.id, headers);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: message },
+        });
+
+        expect(read).toEqual({ ...image, tickets: [] });
+      },
+    );
 
     it('should reject a non-uuid id with 400', async function () {
       const { status, data: body } = await API.updateArtifact(

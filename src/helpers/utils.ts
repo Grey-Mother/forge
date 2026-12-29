@@ -7,6 +7,7 @@ import {
 } from '../servers/users/users.types';
 import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipeline/pipeline.types';
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
+import { ImageMimeType, ImageContent, ArtifactType } from '../servers/artifacts/artifacts.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { ArtifactSummaryRow, artifactSchema } from '../servers/artifacts/artifacts.types';
 import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
@@ -14,8 +15,8 @@ import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Artifact } from '../servers/artifacts/artifacts.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
+import { WAIT_TEXTS, Artifacts, Tickets } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
-import { WAIT_TEXTS, Tickets } from './constants';
 import HttpStatusCodes from 'http-status-codes';
 
 export function exit(code: number): void {
@@ -162,12 +163,13 @@ export function isEmpty(items: readonly unknown[]): boolean {
   return empty;
 }
 
-// NOTE: a saved row as the API returns it: its times as ISO date-times
+// NOTE: a saved row as the API returns it: its times as ISO date-times, and image only when it has one
 export function toArtifact(row: ArtifactRow): Artifact {
-  const { created, modified, ...rest }: ArtifactRow = row;
+  const { created, modified, image, ...rest }: ArtifactRow = row;
 
   const artifact: Artifact = artifactSchema.parse({
     ...rest,
+    ...(image && { image }),
     created: new Date(created).toISOString(),
     modified: new Date(modified).toISOString(),
   });
@@ -177,15 +179,39 @@ export function toArtifact(row: ArtifactRow): Artifact {
 
 // NOTE: a row read without its content, as the API lists it
 export function toArtifactSummary(row: ArtifactSummaryRow): ArtifactSummary {
-  const { created, modified, ...rest }: ArtifactSummaryRow = row;
+  const { created, modified, image, ...rest }: ArtifactSummaryRow = row;
 
   const summary: ArtifactSummary = artifactSummarySchema.parse({
     ...rest,
+    ...(image && { image }),
     created: new Date(created).toISOString(),
     modified: new Date(modified).toISOString(),
   });
 
   return summary;
+}
+
+export function isImage(type: ArtifactType): boolean {
+  const isPicture: boolean = type === 'image';
+
+  return isPicture;
+}
+
+// NOTE: undefined when the content is not a base64 data URL of an image forge takes
+export function toImageContent(content: string): ImageContent | undefined {
+  const [prefix, mimeType]: string[] = Artifacts.DATA_URL.exec(content) ?? [];
+
+  if (!isImageMimeType(mimeType)) return undefined;
+
+  const image: ImageContent = { mimeType, data: content.slice(prefix.length) };
+
+  return image;
+}
+
+function isImageMimeType(mimeType: string): mimeType is ImageMimeType {
+  const isTaken: boolean = Object.hasOwn(Artifacts.IMAGE_FORMATS, mimeType);
+
+  return isTaken;
 }
 
 // NOTE: one pass, so a placeholder inside a filled value stays as literal text; a name without a value is left as written

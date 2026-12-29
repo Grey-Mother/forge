@@ -482,6 +482,16 @@ export const Artifacts = {
   MAX_PER_TICKET: 20,
   // NOTE: what agents send as X-User-Id; the user_id of a ticket's link to an artifact an agent's run report named
   AGENT_USER_ID: '*',
+  DATA_URL: /^data:([a-z]+\/[a-z]+);base64,/,
+  // NOTE: the images forge takes, each with the bytes its file starts with, in hex
+  IMAGE_FORMATS: {
+    'image/png': { NAME: 'PNG', START: /^89504e470d0a1a0a/ },
+    'image/jpeg': { NAME: 'JPEG', START: /^ffd8ff/ },
+    // NOTE: RIFF, the size of the file, then WEBP
+    'image/webp': { NAME: 'WebP', START: /^52494646.{8}57454250/ },
+  },
+  // NOTE: as many bytes as the longest START reads
+  IMAGE_START_BYTES: 12,
 };
 
 // NOTE: why forge, not the agent, ended a run

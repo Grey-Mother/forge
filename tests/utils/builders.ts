@@ -4,7 +4,7 @@ import { PipelineStation, StationKey } from '../../src/servers/pipeline/pipeline
 import { CreateMcpServerInput } from '../../src/servers/mcp-servers/mcp-servers.types';
 import { toSystemPrompt, isString, isEmpty, fill } from '../../src/helpers/utils';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
-import { ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
+import { ArtifactSummary, ImageMimeType } from '../../src/servers/artifacts/artifacts.types';
 import { PipelineTask } from '../../src/servers/pipeline/pipeline.types';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import * as Types from '../../src/servers/tickets/tickets.types';
@@ -359,6 +359,81 @@ export function buildPullRequest(overrides: Partial<PullRequestRow> = {}): PullR
 export function buildArtifactInput(): CreateArtifactInput {
   const content: string = buildArtifactContent();
   const input: CreateArtifactInput = { type: 'plan', name: 'Plan', content };
+
+  return input;
+}
+
+// NOTE: a whole image of one pixel in each format forge takes, in base64
+export const IMAGE_DATA: Record<ImageMimeType, string> = {
+  'image/png':
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'image/jpeg':
+    '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
+  'image/webp': 'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA',
+};
+
+export function buildImageContent(mimeType: ImageMimeType = 'image/png'): string {
+  const content: string = `data:${mimeType};base64,${IMAGE_DATA[mimeType]}`;
+
+  return content;
+}
+
+const IMAGE_FORMAT_MESSAGE: string =
+  'An image must be a PNG, JPEG or WebP as a base64 data URL, such as data:image/png;base64,...';
+
+// NOTE: what forge refuses as the content of an image, on create and on edit, each with its message
+export const REFUSED_CONTENTS: { name: string; content: string; message: string }[] = [
+  {
+    name: 'an SVG',
+    content: 'data:image/svg+xml;base64,PHN2Zy8+',
+    message: IMAGE_FORMAT_MESSAGE,
+  },
+  {
+    name: 'a GIF',
+    content: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+    message: IMAGE_FORMAT_MESSAGE,
+  },
+  {
+    name: 'a web address',
+    content: 'https://images.example.com/board.png',
+    message: IMAGE_FORMAT_MESSAGE,
+  },
+  { name: 'plain text', content: 'The board', message: IMAGE_FORMAT_MESSAGE },
+  {
+    name: 'a data URL that is not base64',
+    content: 'data:image/png,%89PNG',
+    message: IMAGE_FORMAT_MESSAGE,
+  },
+  {
+    name: 'broken base64',
+    content: `${buildImageContent()}*`,
+    message: 'The content is not a valid PNG',
+  },
+  {
+    name: 'a data URL with no data',
+    content: 'data:image/jpeg;base64,',
+    message: 'The content is not a valid JPEG',
+  },
+  {
+    name: 'an SVG labelled PNG',
+    content: 'data:image/png;base64,PHN2Zy8+',
+    message: 'The content is not a valid PNG',
+  },
+  {
+    name: 'a PNG labelled WebP',
+    content: `data:image/webp;base64,${IMAGE_DATA['image/png']}`,
+    message: 'The content is not a valid WebP',
+  },
+];
+
+export function buildImageInput(overrides: Partial<CreateArtifactInput> = {}): CreateArtifactInput {
+  const input: CreateArtifactInput = {
+    type: 'image',
+    name: 'Board, desktop, after',
+    content: buildImageContent(),
+    image: { stage: 'after', screen: 'Board', size: 'desktop' },
+    ...overrides,
+  };
 
   return input;
 }

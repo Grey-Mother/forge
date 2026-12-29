@@ -1,5 +1,7 @@
 import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
+import { ArtifactPage, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { ScratchDatabase } from '../utils/migrations';
+import { randomUUID } from 'crypto';
 
 // NOTE: straight to Postgres, as forge itself never saves such an email
 describe('The init migration', function () {
@@ -79,5 +81,45 @@ describe('The migration of the MCP servers', function () {
     },
   ])('should refuse a server with $name', async function ({ change, constraint }) {
     await expect(scratch.insertMcpServer({ ...row, ...change })).rejects.toThrow(constraint);
+  });
+});
+
+// NOTE: straight to Postgres, as only an older forge writes an artifact without the image column
+describe('The migration of the images', function () {
+  let scratch: ScratchDatabase;
+  let artifactId: string;
+
+  beforeAll(async function () {
+    artifactId = randomUUID();
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrate('0000_init');
+    await scratch.insertArtifact(artifactId);
+    await scratch.migrate('0007_artifact_images');
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should keep an artifact that was saved before it, read and listed as it was', async function () {
+    const { content, ...summary }: Artifact = {
+      id: artifactId,
+      type: 'plan',
+      name: 'Plan',
+      content: '# Plan',
+      user_id: '*',
+      created: '1970-01-01T00:00:00.000Z',
+      modified: '1970-01-01T00:00:00.000Z',
+    };
+
+    const read: Artifact | undefined = await scratch.artifacts().getById(artifactId);
+    const page: ArtifactPage = await scratch
+      .artifacts()
+      .list({}, { page: 1, limit: 25, offset: 0, sort: 'desc', sortBy: 'created' });
+
+    expect(read).toEqual({ ...summary, content });
+    expect(page).toEqual({ data: [{ ...summary, tickets: [] }], total: 1 });
   });
 });
