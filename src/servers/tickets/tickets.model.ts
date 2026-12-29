@@ -480,6 +480,13 @@ export class TicketsModel {
     return filled.length;
   }
 
+  async hasParts(ticketId: string): Promise<boolean> {
+    const count: number = await this.db.$count(tickets, isPartOf([ticketId]));
+    const hasParts: boolean = count > 0;
+
+    return hasParts;
+  }
+
   // NOTE: its runs stay, with ticket_id null (see finishRuns)
   async deleteById(ticketId: string): Promise<boolean> {
     const deleted: Pick<TicketRow, 'id'>[] = await this.db

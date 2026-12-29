@@ -1,6 +1,7 @@
 import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import * as Pipeline from '../utils/pipeline';
+import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
@@ -293,6 +294,81 @@ describe('Epics and their tasks', function () {
 
       expect(waiting.gate?.kind).toBe('budget');
       expect(waiting).not.toHaveProperty('proposed_parts');
+    });
+  });
+
+  describe('When pausing an epic', function () {
+    it('should save the pause and take it away again', async function () {
+      await addTask(1);
+
+      const before: Types.Ticket = await Pipeline.getTicket(epic.id);
+      const { status, data: paused }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        epic.id,
+        { parts_paused: true },
+        Pipeline.headers(),
+      );
+
+      const summary: Types.TicketSummary | undefined = await listed(epic);
+      const { data: resumed }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        epic.id,
+        { parts_paused: false },
+        Pipeline.headers(),
+      );
+
+      expect({ status, body: paused }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...before, parts_paused: true, modified: expect.any(String) },
+      });
+      expect(summary?.parts_paused).toBe(true);
+      expect(resumed.parts_paused).toBe(false);
+    });
+
+    it('should refuse a ticket without tasks with 409, and save no other field', async function () {
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        epic.id,
+        { title: 'New title', parts_paused: true },
+        Pipeline.headers(),
+      );
+
+      const read: Types.Ticket = await Pipeline.getTicket(epic.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: `Ticket '${epic.id}' has no parts; only an epic can be paused` },
+      });
+      expect(read).toEqual(epic);
+    });
+
+    it.each<{ name: string; close: (ticket: Types.Ticket) => Promise<void> }>([
+      { name: 'cancelled', close: cancel },
+      { name: 'done', close: ({ id }) => DB.finishTicket(id) },
+    ])('should refuse a $name epic with 409', async function ({ name, close }) {
+      await addTask(1);
+      await close(epic);
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        epic.id,
+        { parts_paused: true },
+        Pipeline.headers(),
+      );
+
+      const read: Types.Ticket = await Pipeline.getTicket(epic.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: `Ticket '${epic.id}' is ${name}; only its rank can change` },
+      });
+      expect(read.parts_paused).toBe(false);
+    });
+
+    it('should refuse a value that is no boolean with 400', async function () {
+      const { status }: AxiosResponse<unknown> = await API.updateTicket(
+        epic.id,
+        { parts_paused: 'yes' },
+        Pipeline.headers(),
+      );
+
+      expect(status).toBe(HttpStatusCodes.BAD_REQUEST);
     });
   });
 });

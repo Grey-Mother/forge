@@ -381,6 +381,7 @@ export const updateTicketSchema = ticketSchema
     status: z.enum(SETTABLE_STATUSES).optional(),
     waits_for: z.array(z.string()).optional(),
     start_anyway: z.boolean().optional(),
+    parts_paused: z.boolean().optional(),
   });
 
 export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;

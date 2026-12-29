@@ -309,6 +309,8 @@ paths:
         - `waits_for` replaces the tickets this one waits for, and [] clears them. A ticket that does
           not exist is 400, and so is the ticket itself. On a ticket that is not in the backlog it is
           409: `Ticket '<id>' is <status>; what it waits for can change only in the backlog`.
+        - `parts_paused` pauses an epic or takes the pause away. On a ticket without tasks it is 409:
+          `Ticket '<id>' has no parts; only an epic can be paused`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
           with one requested run, as after `POST /v1/tickets`. While a ticket it waits for is not
           done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
@@ -330,7 +332,8 @@ paths:
           pull request (a failed merge merged the others), since a cancel would leave merged code
           on a cancelled ticket: `Ticket '<id>' has a merged pull request; it cannot be cancelled`.
 
-        A done or cancelled ticket takes only `rank`; any other field is 409. A status change the
+        A done or cancelled ticket takes only `rank`; any other field is 409:
+        `Ticket '<id>' is <status>; only its rank can change`. A status change the
         ticket's state cannot take (in_progress on a ticket that is neither in the backlog nor
         stopped, any change on a done or cancelled ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
         fields, such as `station`, any other `status` and an empty body are 400. Decide a gate with
@@ -3030,6 +3033,10 @@ components:
             Starts the ticket although a ticket it waits for is not done. Ignored when the request
             does not start a backlog ticket.
           example: false
+        parts_paused:
+          type: boolean
+          description: Whether the epic is paused. Only on an epic that is not done or cancelled.
+          example: true
       additionalProperties: false
 
     TicketType:

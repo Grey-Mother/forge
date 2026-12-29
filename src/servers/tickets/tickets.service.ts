@@ -4183,6 +4183,8 @@ export class TicketsService {
     this.checkEdit(ticket, edit);
     this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
 
+    await this.checkPause(model, ticketId, edit);
+
     if (waits_for) await this.updateWaits(model, ticket, waits_for, userId);
 
     // NOTE: after the links, so a start sent with new ones is judged by those
@@ -4203,6 +4205,21 @@ export class TicketsService {
     const result: Types.UpdatedTicket = { ticket: saved, applied, previous: ticket };
 
     return result;
+  }
+
+  // NOTE: after checkEdit, which already refuses a done or cancelled ticket
+  private async checkPause(
+    model: TicketsModel,
+    ticketId: string,
+    { parts_paused }: Types.TicketEdit,
+  ): Promise<void> {
+    if (parts_paused === undefined) return;
+
+    const isEpic: boolean = await model.hasParts(ticketId);
+
+    if (!isEpic) {
+      throw new ConflictError(`Ticket '${ticketId}' has no parts; only an epic can be paused`);
+    }
   }
 
   private async updateWaits(

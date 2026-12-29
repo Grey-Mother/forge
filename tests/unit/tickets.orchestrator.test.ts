@@ -135,6 +135,7 @@ describe('TicketsOrchestrator', function () {
     listWaitsFor: vi.fn(),
     replaceWaits: vi.fn(),
     findLinked: vi.fn(),
+    hasParts: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -567,6 +568,32 @@ describe('TicketsOrchestrator', function () {
       expect(model.getByIdForUpdate).toHaveBeenCalledExactlyOnceWith(ticket.id, false);
       expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
       expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it.each<{ parts_paused: boolean }>([{ parts_paused: true }, { parts_paused: false }])(
+      'should save parts_paused $parts_paused on an epic',
+      async function (input) {
+        const ticket: PipelineTicket = locks();
+
+        model.hasParts.mockResolvedValue(true);
+
+        await update(ticket, input);
+
+        expect(model.hasParts).toHaveBeenCalledExactlyOnceWith(ticket.id);
+        expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
+      },
+    );
+
+    it('should refuse with 409 to pause a ticket without tasks, and save nothing', async function () {
+      const ticket: PipelineTicket = locks();
+
+      model.hasParts.mockResolvedValue(false);
+
+      await expect(update(ticket, { title: 'New title', parts_paused: true })).rejects.toEqual(
+        new ConflictError(`Ticket '${ticket.id}' has no parts; only an epic can be paused`),
+      );
+
+      expect(model.update).not.toHaveBeenCalled();
     });
 
     it("should refuse with 400 a repository of another organization than the ticket's, and save nothing", async function () {
