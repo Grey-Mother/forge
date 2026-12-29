@@ -490,6 +490,47 @@ export const repositoriesOutputSchema = z
 
 export type RepositoriesOutput = z.infer<typeof repositoriesOutputSchema>;
 
+// NOTE: the parts a succeeded plan run may report, of any shape: planPartsSchema tells whether they fit
+export const partsOutputSchema = z
+  .object({ result: z.object({ parts: z.unknown().optional() }).loose() })
+  .loose();
+
+export type PartsOutput = z.infer<typeof partsOutputSchema>;
+
+// NOTE: a part of a plan, numbered by its place from 1. The contract leaves these limits out on purpose: a bad part fails
+// the run, never the request
+export const planPartSchema = z
+  .object({
+    title: ticketSchema.shape.title,
+    description: z.string().min(1),
+    done: z
+      .array(z.string())
+      .refine((items) => items.some((item) => item.length), 'has no item with a text'),
+    repositories: z.array(z.string()).min(1),
+    waits_for: z.array(z.number()).default([]),
+    start_by_hand: z.boolean().default(false),
+  })
+  .loose();
+
+export const planPartsSchema = z.array(planPartSchema);
+
+export type PlanPart = z.infer<typeof planPartSchema>;
+
+export type PartsRule =
+  | 'count'
+  | 'shape'
+  | 'repository_outside_plan'
+  | 'repository_unused'
+  | 'waits_for'
+  | 'unordered_repository';
+
+// NOTE: the first rule a plan's parts break, for the log; part is the number of the part to blame, when one is
+export interface PartsProblem {
+  rule: PartsRule;
+  part?: number;
+  detail: string;
+}
+
 // NOTE: the ticket as a run's task takes it: one text per ticket placeholder
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
 

@@ -452,6 +452,9 @@ export const Tickets = {
   NO_USER_ID: 'anonymous',
   // NOTE: what a ticket asks the agents to do, which its approval was for
   WORK_FIELDS: ['title', 'description', 'repositories', 'dod', 'tags'],
+  // NOTE: how many parts a plan may split its ticket into
+  MIN_PARTS: 2,
+  MAX_PARTS: 6,
   // NOTE: how a ticket's values are written into a run's task: its lists, and its task from its changes
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',

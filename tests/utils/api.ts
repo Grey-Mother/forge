@@ -57,7 +57,8 @@ class API {
   /**
    * Deletes every ticket this file created. Each one published a real station.requested, and a run
    * left behind would be failed and retried by the sweep, so a stack with forge-controller would
-   * start agent Jobs for it.
+   * start agent Jobs for it. One after the other, as the deletes of an epic and its tasks lock each
+   * other's rows.
    */
   async deleteCreatedTickets(): Promise<void> {
     const headers: Record<string, string> = {
@@ -66,7 +67,9 @@ class API {
     };
     const ids: string[] = this.created.splice(0);
 
-    await Promise.all(ids.map((id: string) => this.deleteTicketById(id, headers)));
+    for (const id of ids) {
+      await this.deleteTicketById(id, headers);
+    }
   }
 
   async listTickets(params: any = {}, headers: any = {}): Promise<AxiosResponse<any>> {

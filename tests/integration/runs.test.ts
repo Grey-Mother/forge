@@ -23,6 +23,7 @@ import HttpStatusCodes from 'http-status-codes';
 import { randomUUID as uuid } from 'crypto';
 import { AxiosResponse } from 'axios';
 import listener from '../utils/kafka';
+import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import githubFake from '../utils/github';
 import API from '../utils/api';
 import DB from '../utils/db';
@@ -565,6 +566,98 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       expect(read.repositories).toEqual(repositories);
     });
+
+    it('should open the plan gate for a plan with valid parts', async function () {
+      const ticket: Types.Ticket = await createTicket('R2');
+      const [planRun] = ticket.runs;
+      const result: Record<string, unknown> = {
+        repositories: ['Grey-Mother/forge'],
+        parts: buildReportedParts(2),
+      };
+
+      await API.reportRun(ticket.id, planRun.id, outputOf(ticket, planRun, 'plan', result));
+
+      const read: Types.Ticket = await getTicket(ticket.id);
+
+      expect(read.gate?.kind).toBe('plan_approval');
+      expect(read.runs.map(({ status }) => status)).toEqual(['succeeded']);
+    });
+
+    // NOTE: one per rule, as a 400 from the contract would leave the run open; the unit tests have every case
+    it.each<{ name: string; parts: unknown; repositories?: string[] }>([
+      { name: 'null as its parts', parts: null },
+      { name: '1 part', parts: buildReportedParts(1) },
+      { name: '7 parts', parts: buildReportedParts(7) },
+      { name: 'an empty title', parts: [buildReportedPart(), buildReportedPart({ title: '' })] },
+      { name: 'no done item', parts: [buildReportedPart(), buildReportedPart({ done: [] })] },
+      {
+        name: 'a part without a repository',
+        parts: [buildReportedPart(), buildReportedPart({ repositories: [] })],
+      },
+      {
+        name: 'a repository outside the plan',
+        parts: [buildReportedPart(), buildReportedPart({ repositories: ['Grey-Mother/billing'] })],
+      },
+      {
+        name: 'a repository of the plan in no part',
+        parts: buildReportedParts(2),
+        repositories: ['Grey-Mother/forge', 'Grey-Mother/agent'],
+      },
+      {
+        name: 'a wait for itself',
+        parts: [buildReportedPart(), buildReportedPart({ waits_for: [2] })],
+      },
+      {
+        name: 'a wait for a later part',
+        parts: [buildReportedPart({ waits_for: [2] }), buildReportedPart()],
+      },
+      { name: 'a wait for 0', parts: [buildReportedPart(), buildReportedPart({ waits_for: [0] })] },
+      {
+        name: 'a wait for one part twice',
+        parts: [buildReportedPart(), buildReportedPart({ waits_for: [1, 1] })],
+      },
+      {
+        name: 'two parts of one repository in no order',
+        parts: [buildReportedPart(), buildReportedPart()],
+      },
+    ])(
+      'should fail a succeeded plan run with $name, once, and try again',
+      async function ({ parts, repositories = ['Grey-Mother/forge'] }) {
+        const ticket: Types.Ticket = await createTicket('R2');
+        const [planRun] = ticket.runs;
+        const result: Record<string, unknown> = { repositories, parts };
+        const output: Record<string, unknown> = outputOf(ticket, planRun, 'plan', result);
+        const { status, data: body }: AxiosResponse<Types.RunResource> = await API.reportRun(
+          ticket.id,
+          planRun.id,
+          output,
+        );
+
+        const failed: Types.Ticket = await getTicket(ticket.id);
+        const repeated: AxiosResponse<Types.RunResource> = await API.reportRun(
+          ticket.id,
+          planRun.id,
+          output,
+        );
+
+        const read: Types.Ticket = await getTicket(ticket.id);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: runOf(ticket, planRun, 'failed', 'invalid plan output', result),
+        });
+        expect({ status: repeated.status, body: repeated.data }).toEqual({ status, body });
+        expect(
+          failed.runs.map(({ status: ended, attempt }) => ({ status: ended, attempt })),
+        ).toEqual([
+          { status: 'failed', attempt: 1 },
+          { status: 'requested', attempt: 2 },
+        ]);
+        expect(failed.gates).toEqual([]);
+        expect(failed.repositories).toEqual(ticket.repositories);
+        expect(read).toEqual(failed);
+      },
+    );
 
     it("should give the next run the repositories a succeeded plan run reports, in its context's ticket", async function () {
       const ticket: Types.Ticket = await createTicket('R1');

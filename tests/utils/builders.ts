@@ -492,6 +492,30 @@ export function buildRunReport(
   return report;
 }
 
+// NOTE: a part of a plan as a plan run reports it, with the two optional fields left out
+export function buildReportedPart(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const part: Record<string, unknown> = {
+    title: 'Store the parts of a ticket',
+    description: 'Add the columns and the migration.',
+    done: ['The migration adds the columns'],
+    repositories: ['Grey-Mother/forge'],
+    ...overrides,
+  };
+
+  return part;
+}
+
+// NOTE: parts of one repository, each waiting for the one before it, so every rule holds
+export function buildReportedParts(count: number): Record<string, unknown>[] {
+  const parts: Record<string, unknown>[] = Array.from({ length: count }, (_, index) =>
+    buildReportedPart({ waits_for: index ? [index] : [] }),
+  );
+
+  return parts;
+}
+
 // NOTE: an artifact as the list, a ticket and an attach answer it: without its content
 export function buildArtifactSummary({ content: _content, ...summary }: Artifact): ArtifactSummary {
   return summary;

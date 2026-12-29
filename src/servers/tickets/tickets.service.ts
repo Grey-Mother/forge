@@ -34,11 +34,11 @@ import { ownerOf, toLogin } from '../../helpers/utils';
 import { ForbiddenError } from '../../helpers/errors';
 import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
+import { ZodSafeParseResult, ZodError } from 'zod';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
 import { can } from '../../helpers/utils';
 import * as Types from './tickets.types';
-import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -1898,18 +1898,176 @@ export class TicketsService {
     const repositories: string[] = parsed.success ? parsed.data.result.repositories : [];
     const outside: string[] = this.listOutside(ticket.organization, repositories);
 
-    if (isEmpty(outside)) return { report };
-
-    logger.warn(
-      { ...log, organization: ticket.organization, outside },
-      "A succeeded plan run named repositories outside the ticket's organization",
-    );
-
     const failed: Types.CheckedReport = {
       report: this.toFailed(report, Constants.RunReasons.INVALID_PLAN_OUTPUT),
     };
 
+    if (!isEmpty(outside)) {
+      logger.warn(
+        { ...log, organization: ticket.organization, outside },
+        "A succeeded plan run named repositories outside the ticket's organization",
+      );
+
+      return failed;
+    }
+
+    const problem: Types.PartsProblem | undefined = this.checkParts(report, repositories);
+
+    if (!problem) return { report };
+
+    logger.warn({ ...log, ...problem }, 'A succeeded plan run reported parts it cannot take');
+
     return failed;
+  }
+
+  // NOTE: a plan without the key `parts` is no epic; any value under it is checked, null too
+  private checkParts(
+    report: Types.RunReport,
+    repositories: string[],
+  ): Types.PartsProblem | undefined {
+    const parsed: ZodSafeParseResult<Types.PartsOutput> = Types.partsOutputSchema.safeParse(
+      report.output,
+    );
+
+    const reported: unknown = parsed.data?.result.parts;
+
+    if (reported === undefined) return undefined;
+
+    const problem: Types.PartsProblem | undefined = this.findPartsProblem(reported, repositories);
+
+    return problem;
+  }
+
+  // NOTE: the first rule the parts break, in the order PartsRule lists them
+  private findPartsProblem(
+    reported: unknown,
+    repositories: string[],
+  ): Types.PartsProblem | undefined {
+    const miscounted: Types.PartsProblem | undefined = this.findBadCount(reported);
+
+    if (miscounted) return miscounted;
+
+    const parsed: ZodSafeParseResult<Types.PlanPart[]> = Types.planPartsSchema.safeParse(reported);
+
+    if (!parsed.success) {
+      const misshapen: Types.PartsProblem = this.toShapeProblem(parsed.error);
+
+      return misshapen;
+    }
+
+    const parts: Types.PlanPart[] = parsed.data.map((part) => ({
+      ...part,
+      repositories: part.repositories.map((repository) => repository.toLowerCase()),
+    }));
+
+    const planned: string[] = repositories.map((repository) => repository.toLowerCase());
+    const problem: Types.PartsProblem | undefined =
+      this.findOutsidePlan(parts, planned) ??
+      this.findUnused(parts, planned) ??
+      this.findBadWait(parts) ??
+      this.findUnordered(parts);
+
+    return problem;
+  }
+
+  private findBadCount(reported: unknown): Types.PartsProblem | undefined {
+    const { MIN_PARTS, MAX_PARTS }: typeof Constants.Tickets = Constants.Tickets;
+    const fits: boolean =
+      Array.isArray(reported) && reported.length >= MIN_PARTS && reported.length <= MAX_PARTS;
+
+    if (fits) return undefined;
+
+    const detail: string = `not a list of ${MIN_PARTS} to ${MAX_PARTS} parts`;
+
+    return { rule: 'count', detail };
+  }
+
+  // NOTE: names the field and what is wrong, never its text
+  private toShapeProblem({ issues }: ZodError): Types.PartsProblem {
+    const [{ path, message }]: ZodError['issues'] = issues;
+    const [index, ...field]: PropertyKey[] = path;
+    const name: string = field.map(String).join('.');
+    const problem: Types.PartsProblem = {
+      rule: 'shape',
+      part: Number(index) + 1,
+      detail: `${name}: ${message}`,
+    };
+
+    return problem;
+  }
+
+  private findOutsidePlan(
+    parts: Types.PlanPart[],
+    planned: string[],
+  ): Types.PartsProblem | undefined {
+    for (const [index, { repositories }] of parts.entries()) {
+      const outside: string | undefined = repositories.find((name) => !planned.includes(name));
+
+      if (outside) return { rule: 'repository_outside_plan', part: index + 1, detail: outside };
+    }
+
+    return undefined;
+  }
+
+  private findUnused(parts: Types.PlanPart[], planned: string[]): Types.PartsProblem | undefined {
+    const used: string[] = parts.flatMap(({ repositories }) => repositories);
+    const unused: string | undefined = planned.find((name) => !used.includes(name));
+    const problem: Types.PartsProblem | undefined = unused
+      ? { rule: 'repository_unused', detail: unused }
+      : undefined;
+
+    return problem;
+  }
+
+  // NOTE: a part waits only for earlier ones, each named once, so the waits never make a circle
+  private findBadWait(parts: Types.PlanPart[]): Types.PartsProblem | undefined {
+    for (const [index, { waits_for }] of parts.entries()) {
+      const part: number = index + 1;
+      const wrong: number | undefined = waits_for.find(
+        (wait, place) => !this.isEarlier(wait, part) || waits_for.indexOf(wait) !== place,
+      );
+
+      if (wrong !== undefined) return { rule: 'waits_for', part, detail: `waits for ${wrong}` };
+    }
+
+    return undefined;
+  }
+
+  private isEarlier(wait: number, part: number): boolean {
+    const isEarlier: boolean = Number.isInteger(wait) && wait >= 1 && wait < part;
+
+    return isEarlier;
+  }
+
+  // NOTE: two parts that change one repository at once would conflict, so the later waits for the earlier,
+  // directly or through others
+  private findUnordered(parts: Types.PlanPart[]): Types.PartsProblem | undefined {
+    // NOTE: everything each part waits for; complete in one walk, as a part waits only for earlier ones
+    const waited: Set<number>[] = [];
+
+    for (const [index, { waits_for, repositories }] of parts.entries()) {
+      const through: number[] = waits_for.flatMap((wait) => [...waited[wait - 1]]);
+      const own: Set<number> = new Set([...waits_for, ...through]);
+      const earlier: number = parts
+        .slice(0, index)
+        .findIndex((part, place) => !own.has(place + 1) && this.isShared(part, repositories));
+
+      if (earlier >= 0) {
+        const detail: string = `shares a repository with part ${earlier + 1} and does not wait for it`;
+
+        return { rule: 'unordered_repository', part: index + 1, detail };
+      }
+
+      waited.push(own);
+    }
+
+    return undefined;
+  }
+
+  private isShared(part: Types.PlanPart, repositories: string[]): boolean {
+    const shared: boolean = part.repositories.some((name) => repositories.includes(name));
+
+    return shared;
   }
 
   // NOTE: the repositories another owner has; owners compare in lower case, as GitHub's do

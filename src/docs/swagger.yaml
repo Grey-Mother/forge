@@ -589,8 +589,10 @@ paths:
         merge ends that run as failed, and its later report does not change that. A run of deploy is
         forge's own post to Slack, so a report on it is 409. A succeeded review run without a
         known verdict is recorded as failed with reason `invalid review output`,
-        and a succeeded build run without pull requests it may take (see RunReport) with reason
-        `invalid code output`; either
+        a succeeded build run without pull requests it may take (see RunReport) with reason
+        `invalid code output`, and a succeeded plan run whose `result.repositories` has one of another
+        organization, or whose `result.parts` break a rule of ReportedPart, with reason
+        `invalid plan output`; each
         keeps its output and is retried like any failed run. A succeeded plan, build or review run may
         raise the ticket's risk (`result.risk`), never lower it. Only a succeeded plan run sets the
         ticket's repositories (`result.repositories`), which replace the list the ticket had; a plan
@@ -4242,6 +4244,12 @@ components:
               $ref: '#/components/schemas/ReportedRisk'
             repositories:
               $ref: '#/components/schemas/ReportedRepositories'
+            # NOTE: a description only, on purpose: a rule here would answer 400 and leave the run open
+            parts:
+              description: >-
+                The 2 to 6 tasks a plan splits its ticket into, each a ReportedPart, numbered by its
+                place from 1. Any shape is accepted here: forge checks the parts of a succeeded plan
+                run and fails the run when they break a rule. Ignored on any other run's report.
           additionalProperties: true
         summary:
           type: string
@@ -4414,7 +4422,10 @@ components:
         raises it, with reason "raised by the <plan, code or review> agent: <reason>", and a lower or
         equal one is ignored. result.repositories is optional and read only from a succeeded plan
         run's report: it replaces the ticket's repositories, which the next run gets. On a build or
-        review run's report it is ignored. result.artifacts and usage only in a report that ends the run; each item is the
+        review run's report it is ignored. result.parts is optional and read only from a succeeded plan
+        run's report: the tasks the plan splits its ticket into, each read as ReportedPart. A plan that
+        is no epic leaves it out; any other value is checked by the rules of ReportedPart, an empty list
+        and null included, and one that breaks a rule fails the run, never the request. result.artifacts and usage only in a report that ends the run; each item is the
         id of an artifact the agent created with `POST /v1/artifacts`, attached to the ticket. The whole
         document is stored, so the agent can add fields; forge only adds the `type` and `name` of each
         artifact to its `result.artifacts` item. The body is status, error, result,
@@ -4434,8 +4445,8 @@ components:
         # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
           description: >-
-            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests`, `risk` and
-            `repositories`. The rest belongs to the agent.
+            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests`, `risk`,
+            `repositories` and `parts`. The rest belongs to the agent.
           properties:
             artifacts:
               type: array
@@ -4593,6 +4604,59 @@ components:
         description: owner/name on GitHub; a name of . or .. is refused
         pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
       example: [Grey-Mother/forge, Grey-Mother/forge-agent]
+
+    ReportedPart:
+      type: object
+      description: >-
+        A part of a succeeded plan run's `result.parts`: a task the plan splits its ticket into. Its
+        number is its place in the list, from 1. Not validated by the contract: parts that break a rule
+        fail the run with reason `invalid plan output`, and the log says which rule. There are 2 to 6
+        parts. Every part's repository is one of the report's `result.repositories`, in any case, and
+        each of those is in at least one part. Two parts that share a repository are ordered: the later
+        one waits for the earlier, directly or through other parts. The agent may add fields.
+      required:
+        - title
+        - description
+        - done
+        - repositories
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Store the parts of a ticket
+        description:
+          type: string
+          minLength: 1
+          example: Add the columns and the migration.
+        done:
+          type: array
+          description: When the task is done; at least one item has a text
+          minItems: 1
+          items:
+            type: string
+          example: [The migration adds the columns]
+        repositories:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          example: [Grey-Mother/forge]
+        waits_for:
+          type: array
+          description: The numbers of the earlier parts it waits for, each once
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 1
+          default: []
+          example: [1]
+        start_by_hand:
+          type: boolean
+          description: Whether a person starts the task, also once everything it waits for is done
+          default: false
+          example: false
+      additionalProperties: true
 
     ReportedRisk:
       type: object

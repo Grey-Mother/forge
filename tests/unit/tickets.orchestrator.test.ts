@@ -37,6 +37,7 @@ import { PullRequestReviews, PullRequestReview } from '../../src/integrations/gi
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
+import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -2706,6 +2707,89 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRisk).not.toHaveBeenCalled();
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'build', 2, undefined);
+    });
+  });
+
+  describe('When a plan run reports parts', function () {
+    const repositories: string[] = ['Grey-Mother/forge'];
+
+    let run: Run;
+    let ticket: PipelineTicket;
+
+    beforeEach(function () {
+      run = buildRun({ station: 'plan', status: 'running' });
+      ticket = buildPipelineTicket({ station: 'plan', runs: [run] });
+
+      reads(ticket);
+    });
+
+    it.each<{ name: string; result: Record<string, unknown> }>([
+      { name: 'valid parts', result: { repositories, parts: buildReportedParts(2) } },
+      { name: 'no parts', result: { repositories } },
+    ])('should open the plan gate for a plan with $name', async function ({ result }) {
+      await report(ticket, run, { status: 'succeeded', result });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'succeeded' }),
+        expect.any(Number),
+      );
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should fail a run whose parts break a rule, log the rule, try again and keep the ticket's repositories", async function () {
+      const title: string = 'x'.repeat(301);
+      const parts: Record<string, unknown>[] = [buildReportedPart(), buildReportedPart({ title })];
+
+      await report(ticket, run, { status: 'succeeded', result: { repositories, parts } });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid plan output' }),
+        expect.any(Number),
+      );
+      expect(model.updateRepositories).not.toHaveBeenCalled();
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        ticket.key,
+        'plan',
+        2,
+        undefined,
+      );
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          ticket_key: ticket.key,
+          run_id: run.id,
+          rule: 'shape',
+          part: 2,
+          detail: expect.stringMatching(/^title: /),
+        }),
+        'A succeeded plan run reported parts it cannot take',
+      );
+      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(title);
+    });
+
+    it('should tell of a repository of another organization first', async function () {
+      const result: Record<string, unknown> = { repositories: ['acme/billing'], parts: [] };
+
+      await report(ticket, run, { status: 'succeeded', result });
+
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ outside: ['acme/billing'] }),
+        "A succeeded plan run named repositories outside the ticket's organization",
+      );
+    });
+
+    it('should not read the parts of a plan run that failed', async function () {
+      await report(ticket, run, { status: 'failed', error: 'Out of time', result: { parts: [] } });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'Out of time' }),
+        expect.any(Number),
+      );
     });
   });
 
