@@ -44,6 +44,15 @@ export function stripNul(text: string): string {
   return stripped;
 }
 
+// NOTE: line 1 is the first, as forge-ui counts them; the newline a text ends with starts no line
+export function toLines(text: string): string[] {
+  const lines: string[] = text
+    .replace(Tickets.LAST_NEWLINE, Common.EMPTY_STRING)
+    .split(Tickets.LINE_BREAK);
+
+  return lines;
+}
+
 // NOTE: drops U+0000 from every string of a JSON document, keys included
 export function stripNulFromDocument(document: Record<string, unknown>): Record<string, unknown> {
   const entries: [string, unknown][] = Object.entries(document).map(([key, value]) => [

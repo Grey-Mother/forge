@@ -57,6 +57,13 @@
       "when": 1798533909619,
       "tag": "0007_artifact_images",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798547737193,
+      "tag": "0008_plan_comments",
+      "breakpoints": true
     }
   ]
 }

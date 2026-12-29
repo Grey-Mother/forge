@@ -110,6 +110,34 @@ export function ticketsRouter(
     ticketsController.getRunEvents(ctx),
   );
 
+  router.get('/:id/plan-comments', context, validate, ticketById, (ctx: Context): Promise<void> =>
+    ticketsController.listPlanComments(ctx),
+  );
+
+  router.post(
+    '/:id/plan-comments',
+    context,
+    allow('tickets:write'),
+    validate,
+    (ctx: Context): Promise<void> => ticketsController.createPlanComment(ctx),
+  );
+
+  router.patch(
+    '/:id/plan-comments/:comment_id',
+    context,
+    allow('tickets:write'),
+    validate,
+    (ctx: Context): Promise<void> => ticketsController.updatePlanComment(ctx),
+  );
+
+  router.delete(
+    '/:id/plan-comments/:comment_id',
+    context,
+    allow('tickets:write'),
+    validate,
+    (ctx: Context): Promise<void> => ticketsController.deletePlanComment(ctx),
+  );
+
   // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
   const routes: Middleware = router.routes() as Middleware;
