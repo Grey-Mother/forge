@@ -3011,6 +3011,28 @@ describe('TicketsOrchestrator', function () {
       );
     });
 
+    it('should change nothing when the same stop is reported again', async function () {
+      const run: Run = buildRun({ station: 'build', status: 'incomplete' });
+      const ticket: PipelineTicket = buildPipelineTicket({
+        status: 'waiting',
+        station: 'build',
+        runs: [run],
+      });
+      const output: Record<string, unknown> = { result: { nothing_to_change: nothing } };
+
+      reads(ticket);
+      model.getRunOutcome.mockResolvedValue({
+        output: { ...output, status: 'incomplete' },
+        reason: 'nothing to change: On main since #87',
+      });
+
+      await report(ticket, run, { ...output, status: 'incomplete' });
+
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
     it('should keep a cancelled ticket cancelled when its run reports a stop late', async function () {
       const run: Run = buildRun({ station: 'build', status: 'failed' });
       const ticket: PipelineTicket = buildPipelineTicket({

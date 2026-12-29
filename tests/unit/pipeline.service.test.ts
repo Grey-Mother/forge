@@ -1109,6 +1109,15 @@ describe("When loading the chart's pipeline.yaml", function () {
     pipeline = await new PipelineService().load(seedPath);
   });
 
+  // NOTE: forge stops only at files the planner lists, so a lost instruction turns the stop off unseen
+  it('should ask the planner to list the workflow files of its plan', function () {
+    const [{ work }] = pipeline.stations;
+
+    expect(work.system_prompt).toContain(
+      '- `workflow_files`: every file under `.github/workflows/`',
+    );
+  });
+
   it('should load, with the four stations in order and their agents in the order of the file', function () {
     const stations: StationNames[] = pipeline.stations.map(
       ({ key, max_rounds, work, checks, advisors }) => ({

@@ -522,11 +522,18 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
       const retried = await API.updateTicket(r0.id, { status: 'in_progress' }, headers());
 
-      expect({ status: retried.status, body: retried.data }).toMatchObject({
+      expect({ status: retried.status, body: retried.data }).toEqual({
         status: HttpStatusCodes.OK,
-        body: { status: 'in_progress', station: 'build' },
+        body: {
+          ...stopped,
+          status: 'in_progress',
+          runs: [
+            ...stopped.runs,
+            { ...buildRun, id: expect.any(String), attempt: 2, created: expect.any(String) },
+          ],
+          modified: expect.any(String),
+        },
       });
-      expect(retried.data.runs).toHaveLength(3);
     });
 
     it.each([{ status: 'succeeded' }, { status: 'incomplete' }])(
@@ -572,9 +579,9 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
 
         const cancelled = await API.updateTicket(created.id, { status: 'cancelled' }, headers());
 
-        expect({ status: cancelled.status, body: cancelled.data }).toMatchObject({
+        expect({ status: cancelled.status, body: cancelled.data }).toEqual({
           status: HttpStatusCodes.OK,
-          body: { status: 'cancelled', station: 'plan' },
+          body: { ...stopped, status: 'cancelled', modified: expect.any(String) },
         });
       },
     );
@@ -910,6 +917,11 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         result: { risk: { level: 'R9', reason: 'touches billing' } },
         description:
           '["body/result.risk.level should be equal to one of the allowed values [R0,R1,R2,R3]"]',
+      },
+      {
+        name: 'nothing to change without a reason',
+        result: { nothing_to_change: {} },
+        description: `["body/result.nothing_to_change should have required property 'reason'"]`,
       },
       {
         name: 'a reason of only whitespace for nothing to change',
