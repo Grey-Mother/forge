@@ -461,12 +461,15 @@ export async function doneTicket(tags: string[] = []): Promise<Types.Ticket> {
   return done;
 }
 
-// NOTE: a build run's result that opened these pull requests and saved a screenshot of the board
-export function shownCodeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
-  const result: Record<string, unknown> = {
-    ...codeResultOf(pulls),
-    artifacts: [buildImageInput()],
-  };
+// NOTE: a build run's result that opened these pull requests and saved a screenshot; a report only names an artifact by id
+export async function shownCodeResultOf(pulls: PullRequestRef[]): Promise<Record<string, unknown>> {
+  const input: CreateArtifactInput = buildImageInput();
+  const sent: Record<string, string> = headers();
+  const { status, data }: AxiosResponse<Artifact> = await API.createArtifact(input, sent);
+
+  if (!isCreated(status)) throw new Error(`Screenshot not created: ${status}`);
+
+  const result: Record<string, unknown> = { ...codeResultOf(pulls), artifacts: [{ id: data.id }] };
 
   return result;
 }
@@ -477,7 +480,8 @@ export async function atUiCheck(
 ): Promise<Types.Ticket> {
   const created: Types.Ticket = await createTicket('R1');
   const planned: Types.Ticket = await succeed(created, 'plan');
-  const waiting: Types.Ticket = await succeed(planned, 'code', shownCodeResultOf(pulls));
+  const result: Record<string, unknown> = await shownCodeResultOf(pulls);
+  const waiting: Types.Ticket = await succeed(planned, 'code', result);
 
   return waiting;
 }

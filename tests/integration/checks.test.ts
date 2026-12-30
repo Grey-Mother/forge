@@ -1,5 +1,6 @@
 import { RunInstructions, Checks, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import HttpStatusCodes from 'http-status-codes';
 import * as Steps from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -148,7 +149,8 @@ describe('Waiting for the checks of a build', function () {
           '- ### Board, desktop\n  Too wide\n  \n  ### Anything else\n  Use the grey (',
       );
 
-      const again: Ticket = await Steps.succeed(fixing, 'code', Steps.shownCodeResultOf([pull]));
+      const result: Record<string, unknown> = await Steps.shownCodeResultOf([pull]);
+      const again: Ticket = await Steps.succeed(fixing, 'code', result);
 
       expect(Steps.stateOf(again)).toMatchObject({ status: 'waiting', gate: { kind: 'ui_check' } });
       expect(Steps.openGateOf(again).id).not.toBe(Steps.openGateOf(waiting).id);
@@ -181,12 +183,23 @@ describe('Waiting for the checks of a build', function () {
     });
 
     it('should open one gate for a build report sent twice', async function () {
-      const waiting: Ticket = await Steps.atUiCheck([pull]);
+      const created: Ticket = await Steps.createTicket('R1');
+      const planned: Ticket = await Steps.succeed(created, 'plan');
+      const result: Record<string, unknown> = await Steps.shownCodeResultOf([pull]);
+      const waiting: Ticket = await Steps.succeed(planned, 'code', result);
 
-      await API.reportRun(waiting.id, waiting.runs[1].id, {
-        status: 'succeeded',
-        result: Steps.shownCodeResultOf([pull]),
+      expect(Steps.stateOf(waiting)).toMatchObject({
+        status: 'waiting',
+        gate: { kind: 'ui_check' },
       });
+
+      const { status }: AxiosResponse<unknown> = await API.reportRun(
+        waiting.id,
+        waiting.runs[1].id,
+        { status: 'succeeded', result },
+      );
+
+      expect(status).toBe(HttpStatusCodes.OK);
       // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep would have opened a second one
       await new Promise((resolve) => setTimeout(resolve, 2_500));
 
@@ -197,11 +210,9 @@ describe('Waiting for the checks of a build', function () {
     });
 
     it('should review an R0 ticket at once', async function () {
-      const built: Ticket = await Steps.succeed(
-        await Steps.atBuild(),
-        'code',
-        Steps.shownCodeResultOf([pull]),
-      );
+      const planned: Ticket = await Steps.atBuild();
+      const result: Record<string, unknown> = await Steps.shownCodeResultOf([pull]);
+      const built: Ticket = await Steps.succeed(planned, 'code', result);
 
       expect(stationsOf(built)).toEqual(['plan', 'build', 'review']);
       expect(built.gates).toEqual([]);
@@ -218,7 +229,8 @@ describe('Waiting for the checks of a build', function () {
       });
 
       const planned: Ticket = await Steps.succeed(created, 'plan');
-      const built: Ticket = await Steps.succeed(planned, 'code', Steps.shownCodeResultOf([pull]));
+      const result: Record<string, unknown> = await Steps.shownCodeResultOf([pull]);
+      const built: Ticket = await Steps.succeed(planned, 'code', result);
 
       expect(stationsOf(built)).toEqual(['plan', 'build', 'review']);
       expect(built.gates).toEqual([]);
