@@ -93,6 +93,16 @@ describe('When logging an inbound request', function () {
     },
     { name: 'a new artifact', path: '/v1/artifacts', route: '/v1/artifacts' },
     { name: 'an artifact', path: '/v1/artifacts/1', route: '/v1/artifacts/:id' },
+    {
+      name: 'the comments on a plan',
+      path: '/v1/tickets/1/plan-comments',
+      route: '/v1/tickets/:id/plan-comments',
+    },
+    {
+      name: 'a changed comment on a plan',
+      path: '/v1/tickets/1/plan-comments/2',
+      route: '/v1/tickets/:id/plan-comments/:comment_id',
+    },
     { name: 'the pipeline', path: '/v1/pipeline', route: '/v1/pipeline' },
     {
       name: 'a run report with a trailing slash',

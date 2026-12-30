@@ -13,6 +13,14 @@ dotenv.config({ path: `.env`, quiet: true });
 const MIGRATIONS: string = join(__dirname, '../../src/integrations/postgres/migrations');
 const BREAKPOINT: string = '--> statement-breakpoint';
 
+// NOTE: what the checks of plan_comments read
+export interface PlanCommentRow {
+  start: number;
+  end: number;
+  sent: number | null;
+  gateId: string | null;
+}
+
 // NOTE: a database of its own, since migrations name the public schema and need an empty one
 export class ScratchDatabase {
   private readonly name: string = `forge_migrations_${randomBytes(6).toString('hex')}`;
@@ -85,6 +93,19 @@ export class ScratchDatabase {
       `INSERT INTO artifacts (id, type, name, content, user_id, created, modified)
       VALUES ($1, 'plan', 'Plan', '# Plan', '*', 0, 0)`,
       [id],
+    );
+  }
+
+  // NOTE: the columns a check of plan_comments reads; its keys are left out, as no row they name exists here
+  async insertPlanComment({ start, end, sent, gateId }: PlanCommentRow): Promise<void> {
+    const id: string = randomUUID();
+
+    await this.query('SET session_replication_role = replica');
+    await this.query(
+      `INSERT INTO plan_comments (id, ticket_id, artifact_id, plan_version, start_line, end_line,
+        quote, body, user_id, sent, sent_gate_id, created, modified)
+      VALUES ($1, $1, $1, 0, $2, $3, '', 'Why?', '*', $4, $5, 0, 0)`,
+      [id, start, end, sent, gateId],
     );
   }
 

@@ -136,6 +136,91 @@ export const decideGateSchema = z.object({
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
 
+// NOTE: where picked words are in the plan as forge-ui draws it: its parts, and the characters in their text
+export const planAnchorSchema = z
+  .object({ from: z.number(), start: z.number(), until: z.number(), end: z.number() })
+  .strict();
+
+export type PlanAnchor = z.infer<typeof planAnchorSchema>;
+
+// NOTE: a comment on lines of a ticket's plan; `version` is the plan artifact's `modified` it was written on
+export const planCommentSchema = z
+  .object({
+    id: z.uuid(),
+    ticket_id: z.uuid(),
+    artifact_id: z.uuid(),
+    version: z.iso.datetime(),
+    // NOTE: whether that is still the ticket's latest plan, so its lines are those of the plan people see
+    current: z.boolean(),
+    start_line: z.number(),
+    end_line: z.number(),
+    quote: z.string(),
+    section: z.string().optional(),
+    body: z.string(),
+    anchor: planAnchorSchema.optional(),
+    user_id: z.string(),
+    sent: z.iso.datetime().optional(),
+    gate_id: z.uuid().optional(),
+    created: z.iso.datetime(),
+    modified: z.iso.datetime(),
+  })
+  .strict();
+
+export type PlanComment = z.infer<typeof planCommentSchema>;
+
+// NOTE: as the database has it, which does not know the ticket's latest plan
+export const storedPlanCommentSchema = planCommentSchema.omit({ current: true });
+
+export type StoredPlanComment = z.infer<typeof storedPlanCommentSchema>;
+
+// NOTE: what tells one text of a plan from another
+export type PlanVersion = Pick<ArtifactSummary, 'id' | 'modified'>;
+
+// NOTE: mirrors CreatePlanComment in swagger.yaml, which already validated the body; parsing only narrows the type
+export const createPlanCommentSchema = planCommentSchema
+  .pick({ artifact_id: true, start_line: true, body: true, anchor: true })
+  .extend({
+    version: z.string(),
+    end_line: z.number().optional(),
+    quote: z.string().optional(),
+  });
+
+export type CreatePlanCommentInput = z.infer<typeof createPlanCommentSchema>;
+
+// NOTE: a comment ready to save: its lines checked, and its quote and section read from the plan
+export type NewPlanComment = Omit<
+  StoredPlanComment,
+  'id' | 'sent' | 'gate_id' | 'created' | 'modified'
+>;
+
+// NOTE: mirrors UpdatePlanComment in swagger.yaml, which already validated the body; parsing only narrows the type
+export const updatePlanCommentSchema = planCommentSchema.pick({ body: true });
+
+export type UpdatePlanCommentInput = z.infer<typeof updatePlanCommentSchema>;
+
+// NOTE: only narrows the type; swagger validated the filter
+export const planCommentFiltersSchema = z.object({ sent: z.stringbool().optional() });
+
+export type PlanCommentFilters = z.infer<typeof planCommentFiltersSchema>;
+
+// NOTE: which comment a person changes, and who they are
+export interface OwnPlanComment {
+  id: string;
+  ticket_id: string;
+  user_id: string;
+}
+
+export interface PlanCommentList {
+  metadata: { total: number };
+  data: PlanComment[];
+}
+
+// NOTE: the comments already sent, and the plan the task shows, which their lines are judged against
+export interface SentPlanComments {
+  comments: StoredPlanComment[];
+  shown?: PlanVersion;
+}
+
 // NOTE: the checks of a pull request as forge last read them; failed is empty unless the status is failed
 export const checksSchema = z
   .object({

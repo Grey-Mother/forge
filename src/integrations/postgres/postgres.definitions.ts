@@ -1,8 +1,8 @@
 import { integer, varchar, bigint, unique, index, jsonb, text, uuid } from 'drizzle-orm/pg-core';
 import { FallbackReason, AiProvider } from '../../servers/ai-credentials/ai-credentials.types';
+import { PullRequestKey, RunEventType, PlanAnchor } from '../../servers/tickets/tickets.types';
 import { uniqueIndex, primaryKey, pgSequence, pgTable, boolean } from 'drizzle-orm/pg-core';
 import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.types';
-import { PullRequestKey, RunEventType } from '../../servers/tickets/tickets.types';
 import { ArtifactImage } from '../../servers/artifacts/artifacts.types';
 import { AuthType } from '../../servers/mcp-servers/mcp-servers.types';
 import { ChecksStatus, FailedCheck } from '../github/github.types';
@@ -251,6 +251,53 @@ export const ticketArtifacts = pgTable(
   (table) => [
     primaryKey({ columns: [table.ticket_id, table.artifact_id] }),
     index('ticket_artifacts_artifact_id_idx').on(table.artifact_id),
+  ],
+);
+
+// NOTE: a comment on lines of a ticket's plan; plan_version is the artifact's `modified` then, as a plan can be edited in place
+export const planComments = pgTable(
+  'plan_comments',
+  {
+    id: uuid('id').primaryKey(),
+    ticket_id: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id, { onDelete: 'cascade' }),
+    artifact_id: uuid('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    plan_version: bigint('plan_version', { mode: 'number' }).notNull(),
+    start_line: integer('start_line').notNull(),
+    end_line: integer('end_line').notNull(),
+    quote: text('quote').notNull(),
+    // NOTE: the heading its first line is under, kept as an edit in place overwrites the plan it was on
+    section: text('section'),
+    body: text('body').notNull(),
+    // NOTE: where forge-ui puts the picked words in the plan it draws; forge only keeps it
+    anchor: jsonb('anchor').$type<PlanAnchor>(),
+    user_id: text('user_id').notNull(),
+    // NOTE: when it was sent to the agents, and the changes_requested decision it went with
+    sent: bigint('sent', { mode: 'number' }),
+    sent_gate_id: uuid('sent_gate_id').references(() => gates.id, { onDelete: 'cascade' }),
+    created: bigint('created', { mode: 'number' }).notNull(),
+    modified: bigint('modified', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('plan_comments_ticket_created_idx').on(table.ticket_id, table.created),
+    index('plan_comments_unsent_idx')
+      .on(table.ticket_id)
+      .where(sql`${table.sent} is null`),
+    // NOTE: both for the cascade deletes
+    index('plan_comments_artifact_id_idx').on(table.artifact_id),
+    index('plan_comments_sent_gate_id_idx').on(table.sent_gate_id),
+    // NOTE: the database refuses lines the wrong way round and a half-sent comment, whatever writes them
+    check(
+      'plan_comments_lines_check',
+      sql`${table.start_line} >= 1 and ${table.end_line} >= ${table.start_line}`,
+    ),
+    check(
+      'plan_comments_sent_check',
+      sql`(${table.sent} is null) = (${table.sent_gate_id} is null)`,
+    ),
   ],
 );
 

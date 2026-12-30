@@ -23,6 +23,8 @@ import { SlackMessage } from '../../integrations/slack/slack.types';
 import { GitHubApps } from '../../integrations/github/github.apps';
 import { RunMcpServers } from '../mcp-servers/mcp-servers.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
+import { ForbiddenError, AppError } from '../../helpers/errors';
+import { ownerOf, toLines, toLogin } from '../../helpers/utils';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
@@ -30,8 +32,6 @@ import { BudgetService } from '../budget/budget.service';
 import { ModelsService } from '../models/models.service';
 import { Pagination } from '../../middlewares/paginate';
 import { AgentSettings } from '../models/models.types';
-import { ownerOf, toLogin } from '../../helpers/utils';
-import { ForbiddenError } from '../../helpers/errors';
 import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
@@ -96,7 +96,7 @@ export class TicketsService {
 
     const { model, effort }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
-    const task: string = await this.getTask(ticket, station.key, entry);
+    const task: string = await this.getTask(ctx.context, ticket, run, station.key, entry);
     const context: Types.RunContext = this.getContext(ticket);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
@@ -246,6 +246,253 @@ export class TicketsService {
     const list: Types.RunList = { data };
 
     return list;
+  }
+
+  // NOTE: the comments on every plan the ticket had, the oldest first
+  async listPlanComments(
+    ctx: Context,
+    filters: Types.PlanCommentFilters,
+  ): Promise<Types.PlanCommentList> {
+    const ticket: Types.Ticket = ctx.state.ticket;
+    const latest: ArtifactSummary | undefined = this.findPlan(ticket);
+    const stored: Types.StoredPlanComment[] = await this.ticketsModel.listPlanComments(
+      ticket.id,
+      filters,
+    );
+
+    const data: Types.PlanComment[] = stored.map((comment) => this.toPlanComment(comment, latest));
+    const list: Types.PlanCommentList = { metadata: { total: data.length }, data };
+
+    return list;
+  }
+
+  // NOTE: under the ticket's lock, so a comment is saved before a decision and goes with it, or gets a 409 after it
+  async createPlanComment(
+    ctx: Context,
+    input: Types.CreatePlanCommentInput,
+  ): Promise<Types.PlanComment> {
+    const ticketId: string = ctx.params.id;
+    const userId: string = ctx.get(Constants.Headers.X_USER_ID);
+    const created: Types.StoredPlanComment = await this.ticketsModel.transaction(async (model) => {
+      const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
+
+      this.checkTakesComments(ticket);
+      await this.checkHasRoom(model, ticket);
+
+      const plan: Artifact = await this.getCommentedPlan(model, ticket, input);
+      const fields: Types.NewPlanComment = this.toNewComment(plan, input, ticketId, userId);
+      const stored: Types.StoredPlanComment = await model.createPlanComment(fields);
+
+      return stored;
+    });
+
+    const comment: Types.PlanComment = { ...created, current: true };
+
+    return comment;
+  }
+
+  // NOTE: only its author can, and only until it is sent; whatever the gate's state
+  async updatePlanComment(
+    ctx: Context,
+    { body }: Types.UpdatePlanCommentInput,
+  ): Promise<Types.PlanComment> {
+    const own: Types.OwnPlanComment = this.toOwnComment(ctx);
+    const text: string = stripNul(body);
+    const updated: Types.StoredPlanComment | undefined = await this.ticketsModel.updatePlanComment(
+      own,
+      text,
+    );
+
+    if (!updated) {
+      const refusal: AppError = await this.toCommentRefusal(own);
+
+      throw refusal;
+    }
+
+    const artifacts: ArtifactSummary[] = await this.ticketsModel.listArtifacts(own.ticket_id);
+    const latest: ArtifactSummary | undefined = this.findPlan({ artifacts });
+    const comment: Types.PlanComment = this.toPlanComment(updated, latest);
+
+    return comment;
+  }
+
+  // NOTE: as in updatePlanComment
+  async deletePlanComment(ctx: Context): Promise<void> {
+    const own: Types.OwnPlanComment = this.toOwnComment(ctx);
+    const isDeleted: boolean = await this.ticketsModel.deletePlanComment(own);
+
+    if (isDeleted) return;
+
+    const refusal: AppError = await this.toCommentRefusal(own);
+
+    throw refusal;
+  }
+
+  private toOwnComment(ctx: Context): Types.OwnPlanComment {
+    const own: Types.OwnPlanComment = {
+      id: ctx.params.comment_id,
+      ticket_id: ctx.params.id,
+      user_id: ctx.get(Constants.Headers.X_USER_ID),
+    };
+
+    return own;
+  }
+
+  // NOTE: read after the write changed nothing, only to say why
+  private async toCommentRefusal(own: Types.OwnPlanComment): Promise<AppError> {
+    const { id, ticket_id, user_id }: Types.OwnPlanComment = own;
+    const found: Types.StoredPlanComment | undefined = await this.ticketsModel.getPlanComment(
+      ticket_id,
+      id,
+    );
+
+    const missing: AppError = new NotFoundError(`Comment '${id}' does not exist`);
+    const foreign: AppError = new ForbiddenError('Only its author can change a comment');
+    const sent: AppError = new ConflictError(`Comment '${id}' was sent; it can no longer change`);
+
+    if (!found) return missing;
+
+    const refusal: AppError = found.user_id === user_id ? sent : foreign;
+
+    return refusal;
+  }
+
+  private toPlanComment(
+    comment: Types.StoredPlanComment,
+    latest?: Types.PlanVersion,
+  ): Types.PlanComment {
+    const current: boolean = this.isOnPlan(comment, latest);
+    const shown: Types.PlanComment = { ...comment, current };
+
+    return shown;
+  }
+
+  // NOTE: at any other time a comment could miss the decision that sends it, or be on a plan a run is replacing
+  private checkTakesComments({ key, gate }: Types.PipelineTicket): void {
+    if (this.isPlanApproval(gate?.kind)) return;
+
+    throw new ConflictError(
+      `${key} is not waiting for plan approval, so its plan takes no comments`,
+    );
+  }
+
+  // NOTE: under the ticket's lock, so parallel comments cannot pass Tickets.MAX_UNSENT_COMMENTS together
+  private async checkHasRoom(
+    model: TicketsModel,
+    { id, key }: Types.PipelineTicket,
+  ): Promise<void> {
+    const count: number = await model.countUnsentComments(id);
+
+    if (count < Constants.Tickets.MAX_UNSENT_COMMENTS) return;
+
+    throw new ConflictError(
+      `${key} has ${count} unsent comments, and takes at most ${Constants.Tickets.MAX_UNSENT_COMMENTS}; send the plan back or delete some first`,
+    );
+  }
+
+  // NOTE: the ticket's latest plan, when the comment was written on that very version
+  private async getCommentedPlan(
+    model: TicketsModel,
+    { id, key }: Types.PipelineTicket,
+    { artifact_id, version }: Types.CreatePlanCommentInput,
+  ): Promise<Artifact> {
+    const artifacts: ArtifactSummary[] = await model.listArtifacts(id);
+    const artifactsModel: ArtifactsModel = model.artifacts();
+    const plan: Artifact | undefined = await this.getPlan({ artifacts }, artifactsModel);
+    const isPlanOfTicket: boolean = artifacts.some(
+      (artifact) => artifact.id === artifact_id && this.isPlanArtifact(artifact),
+    );
+
+    if (!plan || !isPlanOfTicket)
+      throw new BadRequestError(`Artifact '${artifact_id}' is not a plan of ${key}`);
+
+    const isLatest: boolean =
+      plan.id === artifact_id && Date.parse(version) === Date.parse(plan.modified);
+
+    if (!isLatest) {
+      throw new ConflictError(
+        `This is not the latest version of ${key}'s plan; comment on artifact ${plan.id}, version ${plan.modified}`,
+      );
+    }
+
+    return plan;
+  }
+
+  private toNewComment(
+    { id, modified, content }: Artifact,
+    input: Types.CreatePlanCommentInput,
+    ticketId: string,
+    userId: string,
+  ): Types.NewPlanComment {
+    const { start_line, end_line = start_line, body, anchor }: Types.CreatePlanCommentInput = input;
+    const lines: string[] = toLines(content);
+
+    this.checkLines(start_line, end_line, lines.length);
+
+    const { quote = this.toQuote(lines, start_line, end_line) }: Types.CreatePlanCommentInput =
+      input;
+
+    const section: string | undefined = this.toSection(lines, start_line);
+    const comment: Types.NewPlanComment = {
+      ticket_id: ticketId,
+      artifact_id: id,
+      version: modified,
+      start_line,
+      end_line,
+      quote: stripNul(quote),
+      ...(section && { section }),
+      body: stripNul(body),
+      ...(anchor && { anchor }),
+      user_id: userId,
+    };
+
+    return comment;
+  }
+
+  private checkLines(start: number, end: number, count: number): void {
+    if (start <= end && end <= count) return;
+
+    throw new BadRequestError(
+      `Lines ${start}-${end} are outside the plan, which has ${count} lines`,
+    );
+  }
+
+  // NOTE: the lines themselves; blank lines leave nothing to quote
+  private toQuote(lines: string[], start: number, end: number): string {
+    const text: string = lines.slice(start - 1, end).join(Constants.Tickets.NEWLINE);
+    const quote: string = text.trim()
+      ? text.slice(0, Constants.Tickets.MAX_QUOTE)
+      : Constants.Common.EMPTY_STRING;
+
+    return quote;
+  }
+
+  // NOTE: the last heading of level 1 to 3 at or above the line; a `#` in a code block is not one
+  private toSection(lines: string[], start: number): string | undefined {
+    let isFenced: boolean = false;
+    let section: string | undefined;
+
+    for (const line of lines.slice(0, start)) {
+      if (Constants.Tickets.CODE_FENCE.test(line)) isFenced = !isFenced;
+
+      const isHeading: boolean = !isFenced && Constants.Tickets.HEADING.test(line);
+      const heading: string = isHeading ? this.toHeadingText(line) : Constants.Common.EMPTY_STRING;
+
+      if (heading) section = heading;
+    }
+
+    return section;
+  }
+
+  private toHeadingText(line: string): string {
+    const text: string = line
+      .replace(Constants.Tickets.HEADING, Constants.Common.EMPTY_STRING)
+      .trim()
+      .replace(Constants.Tickets.HEADING_CLOSE, Constants.Common.EMPTY_STRING)
+      .replace(Constants.Tickets.HEADING_MARKS, Constants.Common.EMPTY_STRING)
+      .trim();
+
+    return text;
   }
 
   // NOTE: an ended run too, as the same Run its report answers
@@ -512,25 +759,34 @@ export class TicketsService {
 
   // NOTE: the station's task with the ticket as it is now, so a retry sees an edit; then its changes
   private async getTask(
+    context: RequestContext,
     ticket: Types.Ticket,
+    run: Types.RunSummary,
     station: StationKey,
     entry: PipelineTask,
   ): Promise<string> {
     // NOTE: the plan's content can be large, so it is read only for a task whose wording takes it
-    const plan: string = this.takesPlan(entry)
-      ? await this.getPlanContent(ticket)
-      : Constants.Common.EMPTY_STRING;
+    const plan: Artifact | undefined = this.takesPlan(entry)
+      ? await this.getPlan(ticket)
+      : undefined;
 
-    const values: Types.TicketValues = this.ticketValuesOf(ticket, plan);
+    const values: Types.TicketValues = this.ticketValuesOf(ticket, plan?.content);
     const decisions: Types.Gate[] = await this.listChangesRequested(ticket.id, station);
+    const comments: Types.StoredPlanComment[] = isEmpty(decisions)
+      ? []
+      : await this.listSentComments(ticket.id, station);
+
+    const sent: Types.SentPlanComments = { comments, shown: plan ?? this.findPlan(ticket) };
     const sections: string[] = [
       fill(entry.task, values),
-      ...this.toChanges(entry, values, decisions),
+      ...this.toChanges(entry, values, decisions, sent),
       ...this.toConflicts(entry, station, ticket),
       ...this.toFailedChecks(entry, station, ticket),
     ];
 
     const task: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
+
+    this.warnUnheard(context, ticket, run, entry, comments);
 
     return task;
   }
@@ -561,16 +817,35 @@ export class TicketsService {
     return asked;
   }
 
+  // NOTE: only a plan run gets them, by their place in the plan
+  private async listSentComments(
+    ticketId: string,
+    station: StationKey,
+  ): Promise<Types.StoredPlanComment[]> {
+    if (!this.isPlan(station)) return [];
+
+    const comments: Types.StoredPlanComment[] = await this.ticketsModel.listPlanComments(ticketId, {
+      sent: true,
+    });
+
+    const placed: Types.StoredPlanComment[] = comments.toSorted(
+      (first, second) => first.start_line - second.start_line,
+    );
+
+    return placed;
+  }
+
   // NOTE: none until a person asked for changes, and none for a task without a changes wording
   private toChanges(
     { changes }: PipelineTask,
     values: Types.TicketValues,
     decisions: Types.Gate[],
+    sent: Types.SentPlanComments,
   ): string[] {
     if (!changes || isEmpty(decisions)) return [];
 
     const comments: string = decisions
-      .map((decision) => this.toComment(decision))
+      .flatMap((decision) => [this.toComment(decision), ...this.toLineComments(decision, sent)])
       .join(Constants.Tickets.NEWLINE);
 
     const changesValues: Types.ChangesValues = { ...values, comments };
@@ -660,6 +935,68 @@ export class TicketsService {
     return item;
   }
 
+  // NOTE: the line comments that went with the decision, one item under it each: its lines, its quote and its text
+  private toLineComments(
+    { id }: Types.Gate,
+    { comments, shown }: Types.SentPlanComments,
+  ): string[] {
+    const items: string[] = comments
+      .filter(({ gate_id }) => gate_id === id)
+      .map((comment) => {
+        const label: string = this.toCommentLabel(comment, shown);
+        const quote: string[] = this.toQuoteLines(comment);
+        const body: string[] = comment.body.trim().split(Constants.Tickets.NEWLINE);
+        const lines: string[] = [...quote, ...body].map(
+          (line) => `${Constants.Tickets.SUB_ITEM_INDENT}${line}`,
+        );
+
+        const item: string = [label, ...lines].join(Constants.Tickets.NEWLINE);
+
+        return item;
+      });
+
+    return items;
+  }
+
+  private toCommentLabel(
+    comment: Types.StoredPlanComment,
+    shown: Types.PlanVersion | undefined,
+  ): string {
+    const { start_line, end_line, section, quote }: Types.StoredPlanComment = comment;
+    const lines: string =
+      end_line > start_line ? `Lines ${start_line}-${end_line}` : `Line ${start_line}`;
+
+    const label: string = [
+      `${Constants.Tickets.SUB_ITEM_PREFIX}${lines}`,
+      ...(section ? [`${Constants.Tickets.SECTION_MARK}${section}`] : []),
+      ...(this.isOnPlan(comment, shown) ? [] : [Constants.Tickets.EARLIER_VERSION]),
+      ...(quote ? [Constants.Tickets.QUOTING] : []),
+      Constants.Tickets.LABEL_END,
+    ].join(Constants.Common.EMPTY_STRING);
+
+    return label;
+  }
+
+  private toQuoteLines({ quote }: Types.StoredPlanComment): string[] {
+    if (!quote) return [];
+
+    const lines: string[] = quote
+      .split(Constants.Tickets.NEWLINE)
+      .map((line) => `${Constants.Tickets.QUOTE_PREFIX}${line}`);
+
+    return lines;
+  }
+
+  // NOTE: the same artifact with the same `modified`: an edit in place makes another version of a plan
+  private isOnPlan(
+    { artifact_id, version }: Types.StoredPlanComment,
+    plan?: Types.PlanVersion,
+  ): boolean {
+    const isOn: boolean = artifact_id === plan?.id && version === plan.modified;
+
+    return isOn;
+  }
+
   // NOTE: a task and a context are not capped, since every comment, the plan and every pull request are sent; one over the size a prompt may be is logged, as this route's body is not
   private warnOversized(
     context: RequestContext,
@@ -703,25 +1040,43 @@ export class TicketsService {
     );
   }
 
+  // NOTE: a pipeline may leave the plan task's `changes` out: the run still gets its task, and the lost comments are logged
+  private warnUnheard(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.RunSummary,
+    { changes }: PipelineTask,
+    comments: Types.StoredPlanComment[],
+  ): void {
+    if (changes || isEmpty(comments)) return;
+
+    logger.warn(
+      { ...this.logFields(context, ticket), run_id: run.id, comments: comments.length },
+      "The plan comments did not reach the agent, as the pipeline's plan task has no changes text",
+    );
+  }
+
   // NOTE: the ticket's latest plan is the last artifact of type plan attached
-  private findPlan(ticket: Types.Ticket): ArtifactSummary | undefined {
-    const latest: ArtifactSummary | undefined = ticket.artifacts.findLast((artifact) =>
+  private findPlan({ artifacts }: Pick<Types.Ticket, 'artifacts'>): ArtifactSummary | undefined {
+    const latest: ArtifactSummary | undefined = artifacts.findLast((artifact) =>
       this.isPlanArtifact(artifact),
     );
 
     return latest;
   }
 
-  // NOTE: the content of the ticket's latest plan; empty without one, or when it was deleted since the ticket was read
-  private async getPlanContent(ticket: Types.Ticket): Promise<string> {
+  // NOTE: the ticket's latest plan with its content; undefined without one, or when it was deleted since the ticket was read
+  private async getPlan(
+    ticket: Pick<Types.Ticket, 'artifacts'>,
+    artifactsModel: ArtifactsModel = this.artifactsModel,
+  ): Promise<Artifact | undefined> {
     const latest: ArtifactSummary | undefined = this.findPlan(ticket);
 
-    if (!latest) return Constants.Common.EMPTY_STRING;
+    if (!latest) return undefined;
 
-    const plan: Artifact | undefined = await this.artifactsModel.getById(latest.id);
-    const content: string = plan?.content ?? Constants.Common.EMPTY_STRING;
+    const plan: Artifact | undefined = await artifactsModel.getById(latest.id);
 
-    return content;
+    return plan;
   }
 
   private isPlanArtifact({ type }: ArtifactSummary): boolean {
@@ -731,7 +1086,10 @@ export class TicketsService {
   }
 
   // NOTE: one text per ticket placeholder; no risk counts as UNSET_RISK, and an empty text or list says so, as does no plan
-  private ticketValuesOf(ticket: Types.Ticket, plan: string): Types.TicketValues {
+  private ticketValuesOf(
+    ticket: Types.Ticket,
+    plan: string = Constants.Common.EMPTY_STRING,
+  ): Types.TicketValues {
     const { key, title, description, type, priority, dod, repositories, risk, tags }: Types.Ticket =
       ticket;
 
@@ -3735,6 +4093,11 @@ export class TicketsService {
     { input, decidedBy }: Types.ReviewDecision,
   ): Promise<Types.DecidedGate> {
     const gate: Types.Gate = await this.closeGate(model, gateId, input, decidedBy);
+
+    if (this.sendsComments(gate.kind, input.status)) {
+      await model.sendPlanComments(ticket.id, gateId);
+    }
+
     const decision: Types.GateDecidedInput = {
       type: 'gate_decided',
       kind: gate.kind,
@@ -3815,6 +4178,19 @@ export class TicketsService {
         'Choose at least one pull request, or leave pull_requests out to approve all of them',
       );
     }
+  }
+
+  // NOTE: only a plan sent back takes the line comments along; approved or rejected, they stay unsent
+  private sendsComments(kind: Types.GateKind, status: Types.GateDecision): boolean {
+    const sends: boolean = this.isPlanApproval(kind) && this.isChangesRequested(status);
+
+    return sends;
+  }
+
+  private isPlanApproval(kind?: Types.GateKind): boolean {
+    const planApproval: boolean = kind === 'plan_approval';
+
+    return planApproval;
   }
 
   // NOTE: a budget gate holds a run that has not started, so there is nothing for an agent to change

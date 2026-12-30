@@ -1,6 +1,6 @@
 import { ArtifactPage, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { McpServerChange } from '../../src/servers/mcp-servers/mcp-servers.types';
-import { ScratchDatabase } from '../utils/migrations';
+import { PlanCommentRow, ScratchDatabase } from '../utils/migrations';
 import { randomUUID } from 'crypto';
 
 // NOTE: straight to Postgres, as forge itself never saves such an email
@@ -121,5 +121,55 @@ describe('The migration of the images', function () {
 
     expect(read).toEqual({ ...summary, content });
     expect(page).toEqual({ data: [{ ...summary, tickets: [] }], total: 1 });
+  });
+});
+
+// NOTE: straight to Postgres, as forge refuses such lines and always marks both sent columns together
+describe('The migration of the plan comments', function () {
+  let scratch: ScratchDatabase;
+  let row: PlanCommentRow;
+
+  beforeAll(async function () {
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrate('0000_init');
+    await scratch.migrate('0009_plan_comments');
+  });
+
+  beforeEach(function () {
+    row = { start: 1, end: 1, sent: null, gateId: null };
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it.each<{ name: string; change: Partial<PlanCommentRow> }>([
+    { name: 'one line', change: {} },
+    { name: 'a range, sent', change: { end: 3, sent: 1, gateId: randomUUID() } },
+  ])('should take a comment on $name', async function ({ change }) {
+    await expect(scratch.insertPlanComment({ ...row, ...change })).resolves.toBeUndefined();
+  });
+
+  it.each<{ name: string; change: Partial<PlanCommentRow>; constraint: string }>([
+    { name: 'line 0', change: { start: 0 }, constraint: 'plan_comments_lines_check' },
+    {
+      name: 'lines the wrong way round',
+      change: { start: 2 },
+      constraint: 'plan_comments_lines_check',
+    },
+    {
+      name: 'no gate it was sent with',
+      change: { sent: 1 },
+      constraint: 'plan_comments_sent_check',
+    },
+    {
+      name: 'a gate but no time it was sent',
+      change: { gateId: randomUUID() },
+      constraint: 'plan_comments_sent_check',
+    },
+  ])('should refuse a comment with $name', async function ({ change, constraint }) {
+    await expect(scratch.insertPlanComment({ ...row, ...change })).rejects.toThrow(constraint);
   });
 });

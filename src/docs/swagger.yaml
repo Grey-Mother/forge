@@ -405,10 +405,10 @@ paths:
       summary: Attach an artifact to a ticket
       description: |
         Links an existing artifact to the ticket. One artifact can be on many tickets, and a ticket
-        has at most 20 artifacts. The signed-in person is saved as who attached it.
+        has at most 50 artifacts. The signed-in person is saved as who attached it.
 
         Idempotent: when the ticket already has the artifact, it is returned with `200` and nothing
-        changes. A new link on a ticket that has 20 artifacts is a `409` and nothing is saved. The
+        changes. A new link on a ticket that has 50 artifacts is a `409` and nothing is saved. The
         ticket's status is not checked. On a ticket whose risk opens no gate (R0) only an approver or
         an admin can attach, else it is a `403`: nobody would approve the ticket before it merges.
         503 when the ticket stays locked or the database is too slow; the request can be sent again.
@@ -604,14 +604,14 @@ paths:
         A review that approves an R0 ticket whose pull requests all have checks makes forge merge before it answers, so the response
         waits for GitHub; a report sent again after a timeout changes nothing.
 
-        A report that ends the run can carry `result.artifacts`, up to 20 references `{ "id" }` to
+        A report that ends the run can carry `result.artifacts`, up to 50 references `{ "id" }` to
         artifacts the run made. A report never creates an artifact: the agent creates each first
         with `POST /v1/artifacts`, with its content, and reports only its id. Each is attached to
         the ticket unless the ticket has it, in the transaction that records the report;
         `GET /v1/tickets/{id}` lists the ticket's artifacts. 400 for an item that is not valid (an
         item has only `id`), for an id that is no artifact (nothing is saved), and for a running
         report that has `result.artifacts`, an empty list included. 409 when the report would leave the ticket with
-        more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
+        more than 50 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
         A run of a done ticket is recorded, so its artifacts are attached too.
 
         A report that ends the run can carry `usage` (see ReportedUsage): forge stores its model,
@@ -794,6 +794,152 @@ paths:
           $ref: '#/components/responses/RunCodeRefused'
         '404':
           $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/plan-comments:
+    get:
+      operationId: listPlanComments
+      summary: List the comments on a ticket's plan
+      description: >-
+        The comments people and agents wrote on lines of the ticket's plans, the oldest first, or only
+        those sent or not sent yet. Not paged. Those of an earlier version of the plan stay in the list
+        with `current` false: their lines are not those of the latest plan. 404 when the ticket does not
+        exist.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/TicketId'
+        - in: query
+          name: sent
+          description: Only the comments that were sent to the agents, or only those that were not
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          $ref: '#/components/responses/PlanCommentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+    post:
+      operationId: createPlanComment
+      summary: Comment on lines of a ticket's plan
+      description: |
+        Saves a comment on one line or a range of lines of the ticket's latest plan. The signed-in
+        person is its author. It decides nothing and starts nothing: it is sent to the agents with the
+        next `changes_requested` decision at `plan_approval` (`PATCH /v1/gates/{id}`).
+
+        400, and nothing is saved, when the artifact is not a plan of the ticket or the lines are
+        outside the plan. 409 when the ticket does not wait at `plan_approval`, or when `artifact_id`
+        and `version` are not those of the latest plan; the message names the latest. 409 too when the
+        ticket already has 100 unsent comments. 503 when the ticket stays locked or the database is too
+        slow. Needs the role member or higher.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlanComment'
+      responses:
+        '201':
+          $ref: '#/components/responses/CreatedPlanComment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlanCommentConflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/tickets/{id}/plan-comments/{comment_id}:
+    patch:
+      operationId: updatePlanComment
+      summary: Edit a comment on a ticket's plan
+      description: >-
+        Changes the text of a comment that was not sent yet. Only its author can: anyone else, an admin
+        too, gets a 403. 404 when the ticket has no such comment, 409 once it was sent.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/PlanCommentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePlanComment'
+      responses:
+        '200':
+          $ref: '#/components/responses/PlanComment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlanCommentSent'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+    delete:
+      operationId: deletePlanComment
+      summary: Delete a comment on a ticket's plan
+      description: >-
+        Deletes a comment that was not sent yet. Only its author can: anyone else, an admin too, gets a
+        403. 404 when the ticket has no such comment, 409 once it was sent.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/TicketId'
+        - $ref: '#/components/parameters/PlanCommentId'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/SignInNeeded'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PlanCommentSent'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -1119,9 +1265,10 @@ paths:
         closes with the move or not at all. The signed-in person is saved as `decided_by`, with `decided`. Needs the role approver or admin.
 
         - `plan_approval` approved: build is requested. changes_requested: plan is requested again,
-          and its `task` carries the decision, through `{comments}`; it does not count
+          and its `task` carries the decision with every unsent plan comment of the ticket, which are
+          marked sent, through `{comments}`; it does not count
           as a failure. rejected: the ticket is
-          cancelled.
+          cancelled. Plan comments stay unsent when it is approved or rejected.
         - `code_review` approved: forge merges the ticket's unmerged pull requests, or only those in
           `pull_requests`, and the response waits for GitHub; sending the decision again after a
           timeout is a 409 and changes nothing. While one is left unmerged, the ticket waits at a new
@@ -2008,6 +2155,15 @@ components:
         format: uuid
       description: Run ID
 
+    PlanCommentId:
+      in: path
+      name: comment_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: ID of a comment on the ticket's plan
+
     AgentName:
       in: path
       name: name
@@ -2203,7 +2359,7 @@ components:
     RunConflict:
       description: >-
         The ticket's state cannot take this report, the run is forge's own post to Slack, or the
-        report would leave the ticket with more than 20 artifacts
+        report would leave the ticket with more than 50 artifacts
       content:
         application/json:
           schema:
@@ -2217,6 +2373,43 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    PlanCommentConflict:
+      description: >-
+        The ticket does not wait at `plan_approval`, the comment is not on the latest version of its
+        plan, or the ticket already has 100 unsent comments
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    PlanCommentSent:
+      description: The comment was sent to the agents, so it can no longer change
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    PlanCommentList:
+      description: The comments on the ticket's plans, the oldest first
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlanCommentList'
+
+    CreatedPlanComment:
+      description: The saved comment
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlanComment'
+
+    PlanComment:
+      description: The comment after the change
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PlanComment'
 
     Gate:
       description: Retrieved gate
@@ -2619,7 +2812,7 @@ components:
             $ref: '#/components/schemas/ArtifactSummary'
 
     ArtifactLimit:
-      description: The ticket already has 20 artifacts
+      description: The ticket already has 50 artifacts
       content:
         application/json:
           schema:
@@ -3084,7 +3277,7 @@ components:
                 $ref: '#/components/schemas/Gate'
             artifacts:
               type: array
-              maxItems: 20
+              maxItems: 50
               description: The artifacts attached to the ticket, the oldest attach first, without their content
               items:
                 $ref: '#/components/schemas/ArtifactSummary'
@@ -3428,7 +3621,10 @@ components:
           maxLength: 10000
           description: >-
             Why. With changes_requested, the `task` of the next plan run (plan_approval), or of the
-            next build and review runs (code_review), carries it, through `{comments}`.
+            next build and review runs (code_review), carries it, through `{comments}`. At
+            plan_approval the ticket's unsent plan comments go along with changes_requested, by
+            themselves, and are then marked sent: this one is on the plan as a whole, and can be left
+            out.
           example: Split the migration into two steps
         pull_requests:
           type: array
@@ -3437,6 +3633,210 @@ components:
             ones merged. Left out, it is for every unmerged one. An empty list is refused
           items:
             $ref: '#/components/schemas/PullRequestKey'
+      additionalProperties: false
+
+    PlanAnchor:
+      type: object
+      description: >-
+        Where picked words are in the plan as forge-ui draws it: the parts they start and end in, and
+        the characters in the text of those. Forge only keeps it
+      required:
+        - from
+        - start
+        - until
+        - end
+      properties:
+        from:
+          type: integer
+          minimum: 0
+          example: 7
+        start:
+          type: integer
+          minimum: 0
+          example: 0
+        until:
+          type: integer
+          minimum: 0
+          example: 8
+        end:
+          type: integer
+          minimum: 0
+          example: 42
+      additionalProperties: false
+
+    PlanComment:
+      type: object
+      description: >-
+        A comment on lines of a ticket's plan. Only its author can change it, and only until it is
+        sent.
+      required:
+        - id
+        - ticket_id
+        - artifact_id
+        - version
+        - current
+        - start_line
+        - end_line
+        - quote
+        - body
+        - user_id
+        - created
+        - modified
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 0b7e6a52-1f0c-4a53-8a9e-5d3c2b1a0f94
+        ticket_id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        artifact_id:
+          type: string
+          format: uuid
+          description: The plan it is on
+          example: 6f1d2c3b-4a59-4e68-b7c6-d5e4f3a2b1c0
+        version:
+          type: string
+          format: date-time
+          description: The version of the plan it is on, which is the artifact's `modified` then
+          example: '2026-12-29T09:00:00.000Z'
+        current:
+          type: boolean
+          description: >-
+            Whether that is still the ticket's latest plan. When false, the lines are not those of the
+            latest plan; the quote says what it was on
+          example: true
+        start_line:
+          type: integer
+          minimum: 1
+          description: Its first line in the plan's Markdown, the first one being 1
+          example: 12
+        end_line:
+          type: integer
+          minimum: 1
+          description: Its last line; the same as `start_line` for a comment on one line
+          example: 14
+        quote:
+          type: string
+          description: The text it is on; empty when the lines are blank
+          example: Add a column `sent`
+        section:
+          type: string
+          description: >-
+            The heading its first line is under, of level 1 to 3; left out when there is none above it
+          example: Data model
+        body:
+          type: string
+          example: Split this into two migrations
+        anchor:
+          $ref: '#/components/schemas/PlanAnchor'
+        user_id:
+          type: string
+          description: The email of who wrote it
+          example: ana@example.com
+        sent:
+          type: string
+          format: date-time
+          description: When it was sent to the agents; left out until then
+          example: '2026-12-29T10:00:00.000Z'
+        gate_id:
+          type: string
+          format: uuid
+          description: The gate whose changes_requested decision sent it; left out until then
+          example: 8e2a1c4f-3b7d-4f6a-9c15-7d0e2b6a4f31
+        created:
+          type: string
+          format: date-time
+          example: '2026-12-29T09:30:00.000Z'
+        modified:
+          type: string
+          format: date-time
+          example: '2026-12-29T09:30:00.000Z'
+      additionalProperties: false
+
+    CreatePlanComment:
+      type: object
+      required:
+        - artifact_id
+        - version
+        - start_line
+        - body
+      properties:
+        artifact_id:
+          type: string
+          format: uuid
+          description: The ticket's latest plan
+          example: 6f1d2c3b-4a59-4e68-b7c6-d5e4f3a2b1c0
+        version:
+          type: string
+          format: date-time
+          description: The `modified` of that artifact, as it was read
+          example: '2026-12-29T09:00:00.000Z'
+        start_line:
+          type: integer
+          minimum: 1
+          description: The first line of the plan's Markdown is 1
+          example: 12
+        end_line:
+          type: integer
+          minimum: 1
+          description: The last line it is on; `start_line` when it is left out
+          example: 14
+        quote:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: >-
+            The words it is on, as the person read them; the text of the lines, up to 10,000 characters,
+            when it is left out
+          example: Add a column `sent`
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          # NOTE: at least one character that is not whitespace, nor U+0000, which is dropped
+          pattern: '[^\s\u0000]'
+          example: Split this into two migrations
+        anchor:
+          $ref: '#/components/schemas/PlanAnchor'
+      additionalProperties: false
+
+    UpdatePlanComment:
+      type: object
+      required:
+        - body
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          # NOTE: at least one character that is not whitespace, nor U+0000, which is dropped
+          pattern: '[^\s\u0000]'
+          example: Split this into two migrations
+      additionalProperties: false
+
+    PlanCommentList:
+      type: object
+      description: Not paged, as a plan has a handful
+      required:
+        - metadata
+        - data
+      properties:
+        metadata:
+          type: object
+          required:
+            - total
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              example: 1
+          additionalProperties: false
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanComment'
       additionalProperties: false
 
     TicketList:
@@ -4477,7 +4877,7 @@ components:
           properties:
             artifacts:
               type: array
-              maxItems: 20
+              maxItems: 50
               description: >-
                 Artifacts the run made, such as the plan, each by its id only: the agent creates them
                 first with `POST /v1/artifacts`. Forge attaches each to the ticket and never creates

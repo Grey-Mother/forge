@@ -1,7 +1,8 @@
 import { Gate, GateKind, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { GateDecision, RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { PlanCommentList, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { TicketList, TicketSummary } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { GateDecision } from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
@@ -305,6 +306,209 @@ describe('PATCH /v1/gates/:id', function () {
       });
 
       expect(build.data.task).toContain('## Plan\n## Goal\nNo flag.\n');
+    });
+
+    describe('When people commented on lines of the plan', function () {
+      const content: string = '# Goal\nNo flag.\n\n## Rollout\nOne step.\nThen another.\n';
+      let waiting: Ticket;
+      let gate: OpenGate;
+      let plan: Artifact;
+
+      // NOTE: what follows the wording of the changes in the task of the ticket's last run
+      async function changesOf(ticketId: string): Promise<string> {
+        const { id, runs }: Ticket = await Pipeline.getTicket(ticketId);
+        const { data }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
+          id,
+          runs[runs.length - 1].id,
+        );
+
+        const [, changes]: string[] = data.task.split(
+          '## Changes people asked for on earlier plans\n',
+        );
+
+        return changes;
+      }
+
+      async function sentOf(ticketId: string): Promise<(string | undefined)[][]> {
+        const { data: list }: AxiosResponse<PlanCommentList> = await API.listPlanComments(
+          ticketId,
+          {},
+          headers,
+        );
+
+        const sent: (string | undefined)[][] = list.data.map(({ body, gate_id }) => [
+          body,
+          gate_id,
+        ]);
+
+        return sent;
+      }
+
+      beforeEach(async function () {
+        waiting = await Pipeline.atPlanApproval();
+        gate = Pipeline.openGateOf(waiting);
+        plan = await Pipeline.attachPlan(waiting.id, content);
+      });
+
+      it('should send them with their lines, heading and quote under the decision, and mark them sent', async function () {
+        await Pipeline.commentOn(waiting.id, plan, {
+          start_line: 5,
+          end_line: 6,
+          body: 'Do it\nin one',
+        });
+
+        await Pipeline.commentOn(waiting.id, plan, {
+          start_line: 2,
+          quote: 'flag',
+          body: 'Which?',
+        });
+
+        const { data: decided }: AxiosResponse<Gate> = await API.decideGate(
+          gate.id,
+          { status: 'changes_requested', comment },
+          headers,
+        );
+
+        const { data: list }: AxiosResponse<PlanCommentList> = await API.listPlanComments(
+          waiting.id,
+          { sent: 'true' },
+          headers,
+        );
+
+        await expect(changesOf(waiting.id)).resolves.toBe(
+          [
+            `- ${comment} (${decided.decided})`,
+            '  - Line 2 · Goal, quoting:',
+            '    > flag',
+            '    Which?',
+            '  - Lines 5-6 · Rollout, quoting:',
+            '    > One step.',
+            '    > Then another.',
+            '    Do it',
+            '    in one',
+          ].join('\n'),
+        );
+
+        expect(list.data).toEqual([
+          expect.objectContaining({ gate_id: gate.id, sent: expect.any(String) }),
+          expect.objectContaining({ gate_id: gate.id, sent: expect.any(String) }),
+        ]);
+      });
+
+      it('should send each only once, and mark those of the earlier round as on an earlier version', async function () {
+        await Pipeline.commentOn(waiting.id, plan, { start_line: 5, body: 'First' });
+
+        const { data: first }: AxiosResponse<Gate> = await API.decideGate(
+          gate.id,
+          { status: 'changes_requested' },
+          headers,
+        );
+
+        const replan: Ticket = await Pipeline.getTicket(waiting.id);
+        const again: Ticket = await Pipeline.succeed(replan, 'plan');
+        const newer: Artifact = await Pipeline.attachPlan(waiting.id, '# New\nText');
+        const { id: secondId }: OpenGate = Pipeline.openGateOf(again);
+
+        await Pipeline.commentOn(waiting.id, newer, { start_line: 2, body: 'Second' });
+
+        const { data: second }: AxiosResponse<Gate> = await API.decideGate(
+          secondId,
+          { status: 'changes_requested' },
+          headers,
+        );
+
+        await expect(changesOf(waiting.id)).resolves.toBe(
+          [
+            `- (no comment) (${first.decided})`,
+            '  - Line 5 · Rollout (on an earlier version), quoting:',
+            '    > One step.',
+            '    First',
+            `- (no comment) (${second.decided})`,
+            '  - Line 2 · New, quoting:',
+            '    > Text',
+            '    Second',
+          ].join('\n'),
+        );
+
+        await expect(sentOf(waiting.id)).resolves.toEqual([
+          ['First', gate.id],
+          ['Second', secondId],
+        ]);
+      });
+
+      it('should send one left on the text before an edit too, and say it is on an earlier version', async function () {
+        await Pipeline.commentOn(waiting.id, plan, { start_line: 5, body: 'Before' });
+
+        const { data: edited }: AxiosResponse<Artifact> = await API.updateArtifact(
+          plan.id,
+          { content: 'Other text' },
+          headers,
+        );
+
+        await Pipeline.commentOn(waiting.id, edited, { start_line: 1, body: 'After' });
+
+        const { data: decided }: AxiosResponse<Gate> = await API.decideGate(
+          gate.id,
+          { status: 'changes_requested' },
+          headers,
+        );
+
+        await expect(changesOf(waiting.id)).resolves.toBe(
+          [
+            `- (no comment) (${decided.decided})`,
+            '  - Line 1, quoting:',
+            '    > Other text',
+            '    After',
+            '  - Line 5 · Rollout (on an earlier version), quoting:',
+            '    > One step.',
+            '    Before',
+          ].join('\n'),
+        );
+      });
+
+      it.each([{ status: 'approved' }, { status: 'rejected' }])(
+        'should leave them unsent when the plan is $status',
+        async function ({ status }) {
+          await Pipeline.commentOn(waiting.id, plan, { start_line: 1, body: 'Too late' });
+          await API.decideGate(gate.id, { status }, headers);
+
+          await expect(sentOf(waiting.id)).resolves.toEqual([['Too late', undefined]]);
+        },
+      );
+
+      it('should send none with a decision that is refused, or with one at code review', async function () {
+        await Pipeline.commentOn(waiting.id, plan, { start_line: 1, body: 'Too late' });
+        await API.decideGate(gate.id, { status: 'approved' }, headers);
+
+        const { status }: AxiosResponse<Gate> = await API.decideGate(
+          gate.id,
+          { status: 'changes_requested' },
+          headers,
+        );
+
+        const pull: Pipeline.PullRequestRef = Pipeline.newPullRequest();
+        const building: Ticket = await Pipeline.getTicket(waiting.id);
+        const built: Ticket = await Pipeline.succeed(
+          building,
+          'code',
+          Pipeline.codeResultOf([pull]),
+        );
+
+        const reviewed: Ticket = await Pipeline.succeed(
+          built,
+          'review',
+          Pipeline.reviewResultOf([pull]),
+        );
+
+        await API.decideGate(
+          Pipeline.openGateOf(reviewed).id,
+          { status: 'changes_requested', comment },
+          headers,
+        );
+
+        expect(status).toBe(HttpStatusCodes.CONFLICT);
+        await expect(sentOf(waiting.id)).resolves.toEqual([['Too late', undefined]]);
+      });
     });
 
     describe('When a code_review asks for changes on an R1 ticket', function () {
