@@ -879,6 +879,7 @@ export class TicketsService {
     const sections: string[] = [
       fill(entry.task, values),
       ...this.toChanges(entry, values, decisions, sent),
+      ...this.toUiChanges(entry, station, ticket),
       ...this.toConflicts(entry, station, ticket),
       ...this.toFailedChecks(entry, station, ticket),
     ];
@@ -949,6 +950,29 @@ export class TicketsService {
 
     const changesValues: Types.ChangesValues = { ...values, comments };
     const filled: string = fill(changes, changesValues);
+
+    return [filled];
+  }
+
+  // NOTE: what people asked for at ui_check since they last approved one, oldest first: an approved round is settled
+  private toUiChanges(
+    { ui_changes }: PipelineTask,
+    station: StationKey,
+    { gates }: Types.Ticket,
+  ): string[] {
+    const checks: Types.Gate[] = gates.filter(({ kind }) => this.isUiCheck(kind));
+    const approved: number = checks.findLastIndex(({ status }) => this.isApprovedStatus(status));
+    const asked: Types.Gate[] = checks
+      .slice(approved + 1)
+      .filter(({ status }) => this.isChangesRequested(status));
+
+    if (!ui_changes || !this.isBuild(station) || isEmpty(asked)) return [];
+
+    const comments: string = asked
+      .map((decision) => this.toComment(decision))
+      .join(Constants.Tickets.NEWLINE);
+
+    const filled: string = fill(ui_changes, { comments });
 
     return [filled];
   }
@@ -1248,6 +1272,7 @@ export class TicketsService {
     const { gates }: PipelineRisk = pipeline.risks[risk ?? Constants.UNSET_RISK];
     const riskPipeline: Types.RiskPipeline = {
       planApproval: this.hasPlanApproval(gates),
+      uiCheck: this.hasUiCheck(gates),
       codeReview: this.hasCodeReview(gates),
     };
 
@@ -1561,12 +1586,12 @@ export class TicketsService {
     state: Types.PipelineState,
     { result }: Types.ChecksEndedInput,
   ): Types.Transition | undefined {
-    const isAwaited: boolean = this.isInProgress(state.status) && this.isBuild(state.station);
-
-    if (!isAwaited) return undefined;
+    if (!this.awaitsChecks(state)) return undefined;
 
     if (this.isChecksPassed(result)) {
-      const next: Types.Transition = this.requestRun(state, 'review');
+      const next: Types.Transition = state.needsUiCheck
+        ? this.wait(state, 'ui_check')
+        : this.requestRun(state, 'review');
 
       return next;
     }
@@ -1580,6 +1605,12 @@ export class TicketsService {
     const next: Types.Transition = this.wait({ ...state, station: 'review' }, 'code_review');
 
     return next;
+  }
+
+  private awaitsChecks({ status, station }: Types.TicketState): boolean {
+    const awaits: boolean = this.isInProgress(status) && this.isBuild(station);
+
+    return awaits;
   }
 
   private isChecksPassed(result: Types.ChecksResult): boolean {
@@ -1671,9 +1702,24 @@ export class TicketsService {
 
     if (!isWaitingAtGate) return undefined;
 
+    const next: Types.Transition | undefined = this.moveAfterDecision(state, kind, decision);
+
+    return next;
+  }
+
+  private moveAfterDecision(
+    state: Types.PipelineState,
+    kind: Types.GateKind,
+    decision: Types.GateDecision,
+  ): Types.Transition | undefined {
     switch (kind) {
       case 'plan_approval': {
         const next: Types.Transition | undefined = this.onPlanDecided(state, decision);
+
+        return next;
+      }
+      case 'ui_check': {
+        const next: Types.Transition | undefined = this.onUiCheckDecided(state, decision);
 
         return next;
       }
@@ -1722,6 +1768,34 @@ export class TicketsService {
       }
       case 'rejected': {
         const next: Types.Transition = this.end(state, 'cancelled');
+
+        return next;
+      }
+      default: {
+        const unhandled: never = decision;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private onUiCheckDecided(
+    state: Types.PipelineState,
+    decision: Types.GateDecision,
+  ): Types.Transition {
+    switch (decision) {
+      case 'approved': {
+        const next: Types.Transition = this.requestRun(state, 'review');
+
+        return next;
+      }
+      case 'changes_requested': {
+        const next: Types.Transition = this.requestRun(state, 'build');
+
+        return next;
+      }
+      case 'rejected': {
+        const next: Types.Transition = this.cancelAndClosePullRequests(state);
 
         return next;
       }
@@ -1861,18 +1935,31 @@ export class TicketsService {
     return { ticket: updated, requested, actions: next.actions };
   }
 
-  // NOTE: checks that end and leave the ticket at build started a fix round; any change of station starts the count again
+  // NOTE: checks that end and leave the ticket at build started a fix round; any change of station starts the count again,
+  // as do checks that passed, so the rounds a person asks for at ui_check take none of the build's own
   private checksRoundsAfter(
     ticket: Types.PipelineTicket,
     input: Types.PipelineInput,
     state: Types.PipelineState,
   ): number {
-    if (!this.isAtStation(state, ticket.station)) return 0;
+    if (!this.isAtStation(state, ticket.station) || this.hasPassedChecks(input)) return 0;
 
     const rounds: number = ticket.checks_rounds;
-    const after: number = input.type === 'checks_ended' ? rounds + 1 : rounds;
+    const after: number = this.isChecksEnded(input) ? rounds + 1 : rounds;
 
     return after;
+  }
+
+  private hasPassedChecks(input: Types.PipelineInput): boolean {
+    const passed: boolean = this.isChecksEnded(input) && this.isChecksPassed(input.result);
+
+    return passed;
+  }
+
+  private isChecksEnded(input: Types.PipelineInput): input is Types.ChecksEndedInput {
+    const ended: boolean = input.type === 'checks_ended';
+
+    return ended;
   }
 
   private toMoved(state: Types.PipelineState): Types.MovedState {
@@ -1881,6 +1968,7 @@ export class TicketsService {
       maxAttempts: _maxAttempts,
       overCap: _overCap,
       canFixChecks: _canFixChecks,
+      needsUiCheck: _needsUiCheck,
       payers: _payers,
       postsToSlack: _postsToSlack,
       ...moved
@@ -1940,10 +2028,43 @@ export class TicketsService {
     const budget: Types.TicketBudget | undefined = await this.readBudget(model, ticket);
     const overCap: boolean = this.isOverCap(budget);
     const payers: Types.StationPayers | undefined = await this.choosePayers(model, ticket);
-    const state: Types.PipelineState = this.toState(ticket, overCap, payers);
+    const needsUiCheck: boolean = await this.readNeedsUiCheck(model, ticket);
+    const state: Types.PipelineState = this.toState(ticket, overCap, needsUiCheck, payers);
     const read: Types.BudgetedState = { state, ...(budget && { budget }) };
 
     return read;
+  }
+
+  // NOTE: a build with screenshots, unless a person approved them and none was saved since
+  private async readNeedsUiCheck(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<boolean> {
+    const { uiCheck }: Types.RiskPipeline = this.pipelineOf(ticket.copy, ticket.risk?.level);
+
+    if (!uiCheck || !this.awaitsChecks(ticket)) return false;
+
+    const artifacts: ArtifactSummary[] = await model.listArtifacts(ticket.id);
+    const screenshots: ArtifactSummary[] = artifacts.filter((item) => this.isScreenshot(item));
+
+    if (isEmpty(screenshots)) return false;
+
+    const gates: Types.Gate[] = await model.listGates(ticket.id, 'ui_check');
+    const last: Types.Gate | undefined = gates.at(-1);
+
+    if (!last?.decided || !this.isApprovedStatus(last.status)) return true;
+
+    const approved: number = Date.parse(last.decided);
+    const hasNew: boolean = screenshots.some(({ created }) => Date.parse(created) > approved);
+
+    return hasNew;
+  }
+
+  // NOTE: an image without its screen, size and stage is one a person attached
+  private isScreenshot({ type, image }: ArtifactSummary): boolean {
+    const screenshot: boolean = type === 'image' && image !== undefined;
+
+    return screenshot;
   }
 
   // NOTE: undefined while AI plans are off; else always the creator's plan, whoever causes the run
@@ -2086,6 +2207,7 @@ export class TicketsService {
   private toState(
     ticket: Types.PipelineTicket,
     overCap: boolean,
+    needsUiCheck: boolean,
     payers?: Types.StationPayers,
   ): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
@@ -2103,6 +2225,7 @@ export class TicketsService {
       // NOTE: from the settings, not the ticket's copy, so fixing a wrong channel also helps a ticket already merged
       postsToSlack: this.slack !== undefined,
       canFixChecks,
+      needsUiCheck,
       ...(payers && { payers }),
     };
 
@@ -4438,6 +4561,7 @@ export class TicketsService {
 
   private checkDecision(gate: Types.Gate, input: Types.DecideGateInput): void {
     this.checkChoice(gate, input);
+    this.checkUiDecision(gate, input);
     this.checkBudgetDecision(gate, input);
   }
 
@@ -4475,6 +4599,24 @@ export class TicketsService {
     return planApproval;
   }
 
+  // NOTE: the comment is all the next build learns of what is wrong with the screens
+  private checkUiDecision(
+    { id, kind }: Types.Gate,
+    { status, comment = Constants.Common.EMPTY_STRING }: Types.DecideGateInput,
+  ): void {
+    if (!this.isUiCheck(kind) || !this.isChangesRequested(status)) return;
+
+    const text: string = comment.trim();
+
+    if (!text) throw new BadRequestError(`Gate '${id}' needs a comment that says what to change`);
+  }
+
+  private isUiCheck(kind?: Types.GateKind): boolean {
+    const uiCheck: boolean = kind === 'ui_check';
+
+    return uiCheck;
+  }
+
   // NOTE: a budget gate holds a run that has not started, so there is nothing for an agent to change
   private checkBudgetDecision({ id, kind }: Types.Gate, { status }: Types.DecideGateInput): void {
     if (!this.isBudget(kind)) return;
@@ -4486,7 +4628,7 @@ export class TicketsService {
     }
   }
 
-  private isChangesRequested(status: Types.GateDecision): boolean {
+  private isChangesRequested(status: Types.GateStatus): boolean {
     const changesRequested: boolean = status === 'changes_requested';
 
     return changesRequested;
@@ -4685,7 +4827,8 @@ export class TicketsService {
 
   // NOTE: the gates a ticket the merge fits can wait at, at build or review
   private isClosedByMerge(gate?: Types.OpenGate): gate is Types.OpenGate {
-    const closed: boolean = this.isCodeReview(gate) || this.isBudgetGate(gate);
+    const closed: boolean =
+      this.isUiCheck(gate?.kind) || this.isCodeReview(gate) || this.isBudgetGate(gate);
 
     return closed;
   }
@@ -6091,6 +6234,12 @@ export class TicketsService {
 
   private hasPlanApproval(gates: string[]): boolean {
     const has: boolean = gates.includes('plan_approval');
+
+    return has;
+  }
+
+  private hasUiCheck(gates: string[]): boolean {
+    const has: boolean = gates.includes('ui_check');
 
     return has;
   }

@@ -4,7 +4,7 @@ import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types'
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
-import { buildInstructions } from './builders';
+import { buildInstructions, buildImageInput } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
 import { vi } from 'vitest';
@@ -461,8 +461,30 @@ export async function doneTicket(tags: string[] = []): Promise<Types.Ticket> {
   return done;
 }
 
+// NOTE: a build run's result that opened these pull requests and saved a screenshot of the board
+export function shownCodeResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
+  const result: Record<string, unknown> = {
+    ...codeResultOf(pulls),
+    artifacts: [buildImageInput()],
+  };
+
+  return result;
+}
+
+// NOTE: an R1 ticket whose build opened these pull requests and saved a screenshot, waiting at its ui_check gate
+export async function atUiCheck(
+  pulls: PullRequestRef[] = [newPullRequest()],
+): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+  const waiting: Types.Ticket = await succeed(planned, 'code', shownCodeResultOf(pulls));
+
+  return waiting;
+}
+
 const gateTickets: Record<Types.GateKind, () => Promise<Types.Ticket>> = {
   plan_approval: atPlanApproval,
+  ui_check: () => atUiCheck(),
   code_review: () => atCodeReview(),
   budget: atBudgetGate,
 };

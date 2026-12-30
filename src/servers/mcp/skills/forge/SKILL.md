@@ -80,6 +80,8 @@ A gate is a person's decision. You carry it out; you never make it.
 
 1. `show_ticket`, for the open gate and its ID.
 2. Show what is being decided. For `plan_approval`: the plan, with its open questions and risks first.
+   For `ui_check`: the link to the ticket in Forge, where the user sees the screenshots before and after, and
+   the links to its pull requests. `get_artifact` shows a screenshot to you, not always to the user.
    For `code_review`: the links to the pull requests, and the review run's summary from `get_run`.
    For `budget`: what the ticket has cost so far, and which station waits to run.
 3. Ask for the decision, unless the user already gave it for this ticket and this gate after seeing that.
@@ -88,9 +90,12 @@ A gate is a person's decision. You carry it out; you never make it.
 - **Approving `code_review` merges the pull requests.** Say so before you do it, and which ones.
 - **It can be for only some of them**, in `pull_requests`, when the user names which. Forge merges
   exactly those, and the ticket then waits at a new gate, with a new ID, for the rest. Say that too.
-- **Rejecting cancels the ticket**, and closes its pull requests at `code_review`.
+- **Rejecting cancels the ticket**, and closes its pull requests at `ui_check` and `code_review`.
 - **Approving `budget` spends more money**: the ticket reached its cap, and gets as much again. It can only
   be approved or rejected.
+- **Approving `ui_check` starts the review.** `changes_requested` there runs the build again on the same pull
+  requests and needs a comment. Give each screenshot it is about a heading, such as `### Board, desktop`, and
+  put the rest under `### Anything else`.
 - `changes_requested` sends the agents back to work, and they read the comment: write there exactly
   what should change.
 - "Looks good" about one ticket is not a decision about another. For several tickets, ask for each.
