@@ -16,6 +16,7 @@ import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { toMergedMessage } from '../../integrations/slack/slack.message';
+import { isDecidedByForge, isRequestChanges } from '../../helpers/utils';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { McpServersService } from '../mcp-servers/mcp-servers.service';
 import { ChecksStatus } from '../../integrations/github/github.types';
@@ -913,7 +914,7 @@ export class TicketsService {
       'changes_requested',
     );
 
-    const asked: Types.Gate[] = decisions.filter((gate) => !this.isDecidedByForge(gate));
+    const asked: Types.Gate[] = decisions.filter((gate) => !isDecidedByForge(gate));
 
     return asked;
   }
@@ -1700,7 +1701,7 @@ export class TicketsService {
   private isJudged(verdicts: readonly Types.JudgedVerdict[]): boolean {
     const judged: boolean =
       !isEmpty(verdicts) &&
-      verdicts.every((verdict) => this.isApprove(verdict) || this.isRequestChanges(verdict));
+      verdicts.every((verdict) => this.isApprove(verdict) || isRequestChanges(verdict));
 
     return judged;
   }
@@ -3209,12 +3210,6 @@ export class TicketsService {
     return onGitHub;
   }
 
-  private isDecidedByForge({ decided_by }: Types.Gate): boolean {
-    const byForge: boolean = decided_by === Constants.Tickets.DECIDED_BY_FORGE;
-
-    return byForge;
-  }
-
   // NOTE: whatever commit it was of: one pushed since does not answer it
   private isUnmet(review: PullRequestReview, answered: number): boolean {
     const unmet: boolean = this.asksForChanges(review) && review.submitted > answered;
@@ -4097,7 +4092,7 @@ export class TicketsService {
 
   // NOTE: the gates forge closed since anyone else last decided one
   private countConflictRounds(decided: Types.Gate[]): number {
-    const last: number = decided.findLastIndex((gate) => !this.isDecidedByForge(gate));
+    const last: number = decided.findLastIndex((gate) => !isDecidedByForge(gate));
     const rounds: number = decided.length - 1 - last;
 
     return rounds;
@@ -6379,12 +6374,6 @@ export class TicketsService {
     const approve: boolean = verdict === 'approve';
 
     return approve;
-  }
-
-  private isRequestChanges(verdict: Types.JudgedVerdict): boolean {
-    const requestChanges: boolean = verdict === 'request_changes';
-
-    return requestChanges;
   }
 
   private isOpenGateAction({ type }: Types.PipelineAction): boolean {

@@ -10,11 +10,12 @@ import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipel
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { ImageMimeType, ImageContent, ArtifactType } from '../servers/artifacts/artifacts.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
-import { PullRequestKey, CountedGate, CountedRun } from '../servers/tickets/tickets.types';
+import { PullRequestKey, JudgedVerdict, CountedGate } from '../servers/tickets/tickets.types';
 import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
+import { CountedRun } from '../servers/tickets/tickets.types';
 import { WAIT_TEXTS, Artifacts, Tickets } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
@@ -379,10 +380,16 @@ function isChangesRequested({ status }: CountedGate): boolean {
   return changesRequested;
 }
 
-function isDecidedByForge({ decided_by }: CountedGate): boolean {
+export function isDecidedByForge({ decided_by }: Pick<CountedGate, 'decided_by'>): boolean {
   const byForge: boolean = decided_by === Tickets.DECIDED_BY_FORGE;
 
   return byForge;
+}
+
+export function isRequestChanges(verdict: JudgedVerdict): boolean {
+  const requestChanges: boolean = verdict === 'request_changes';
+
+  return requestChanges;
 }
 
 function isBuildRun({ station }: CountedRun): boolean {

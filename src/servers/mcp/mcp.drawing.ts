@@ -11,13 +11,13 @@ import {
 import { TicketSummary, PlanComment, GateStatus, GateKind } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
 import { reviewOutputSchema, PullRequestReview } from '../tickets/tickets.types';
+import { isRequestChanges, toWaitText, isEmpty } from '../../helpers/utils';
 import { isSamePullRequest, isSucceededReview } from '../../helpers/utils';
 import { countReviewRounds, isCodeReviewGate } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { LinkedTicket, ReviewOutput } from '../tickets/tickets.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
 import { Station, Ticket } from '../tickets/tickets.types';
-import { toWaitText, isEmpty } from '../../helpers/utils';
 
 // NOTE: a stop on the ticket's way: a station, or the gate after it
 interface Step {
@@ -439,15 +439,11 @@ function toRefusals(runs: readonly ShownRun[]): PullRequestReview[] {
     review?.result,
   );
 
-  const refused: PullRequestReview[] = (data?.reviews ?? []).filter((given) => isRefusal(given));
+  const refused: PullRequestReview[] = (data?.reviews ?? []).filter(({ verdict }) =>
+    isRequestChanges(verdict),
+  );
 
   return refused;
-}
-
-function isRefusal({ verdict }: PullRequestReview): boolean {
-  const refusal: boolean = verdict === 'request_changes';
-
-  return refusal;
 }
 
 function isZero(count: number): boolean {
