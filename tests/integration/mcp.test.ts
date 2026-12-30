@@ -220,6 +220,15 @@ describe('MCP server', function () {
       pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
     });
 
+    const mistyped: ToolAnswer = await call(token, 'decide_gate', {
+      ...decision,
+      gate: 'plan_approval',
+      pullRequests: [{ repository: 'grey-mother/forge', number: 7 }],
+    });
+
+    const unchanged: ToolAnswer = await call(token, 'get_ticket', { ticket: key });
+    const { gate: undecided }: Ticket = JSON.parse(unchanged.text);
+
     const decided: ToolAnswer = await call(token, 'decide_gate', {
       ...decision,
       gate: 'plan_approval',
@@ -240,6 +249,12 @@ describe('MCP server', function () {
       text: `Gate '${gate?.id}' is a plan_approval gate; pull requests can only be chosen at a code_review gate`,
     });
 
+    expect(mistyped).toEqual({
+      isError: true,
+      text: 'Input validation error: Invalid arguments for tool decide_gate: Unrecognized key: "pullRequests"',
+    });
+
+    expect(undecided).toEqual(gate);
     expect(decided.text).toContain(`- ✓ Approve plan · approved by ${approver.user.email}`);
     expect(decided.text).toContain('- ● **build**');
     expect(board.text).toContain(key);

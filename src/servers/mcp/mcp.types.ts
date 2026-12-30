@@ -114,7 +114,7 @@ export const listArtifactsInput = z.object({
 });
 
 // NOTE: the kind and the ticket are what the person reads when asked to allow the call; the ID alone says nothing
-export const decideGateInput = z.object({
+export const decideGateInput = z.strictObject({
   ticket,
   gate: z.enum(GATE_KINDS).describe('Which gate it is, as show_ticket names it'),
   gate_id: z.uuid().describe('The ID of the open gate, from show_ticket'),
@@ -127,7 +127,7 @@ export const decideGateInput = z.object({
     .array(pullRequestKeySchema)
     .optional()
     .describe(
-      'Only with approved at code_review: the pull requests to merge, as show_ticket names them. The ticket keeps waiting for the rest. Leave it out to merge all.',
+      'Only with approved at code_review: the pull requests to merge, each by its `repository` and `number` from get_ticket. The ticket keeps waiting for the rest. Leave it out to merge all.',
     ),
 });
 
