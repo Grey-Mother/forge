@@ -310,9 +310,12 @@ paths:
           not exist is 400, and so is the ticket itself. On a ticket that is not in the backlog it is
           409: `Ticket '<id>' is <status>; what it waits for can change only in the backlog`.
         - `parts_paused` pauses an epic or takes the pause away. On a ticket without tasks it is 409:
-          `Ticket '<id>' has no parts; only an epic can be paused`.
+          `Ticket '<id>' has no parts; only an epic can be paused`. While it is paused forge starts
+          none of its tasks; those that run go on, and a person can still start one. false starts
+          the tasks that are ready.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
-          with one requested run, as after `POST /v1/tickets`. While a ticket it waits for is not
+          with one requested run, as after `POST /v1/tickets`. A task of an epic starts at build
+          instead, as it has the epic's plan. While a ticket it waits for is not
           done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
           again never is. On a stopped ticket (failed, or
           waiting with no open `gate`) it tries again: one new run of the station it stopped at.
@@ -3267,7 +3270,9 @@ components:
           example: false
         parts_paused:
           type: boolean
-          description: Whether the epic is paused. Only on an epic that is not done or cancelled.
+          description: >-
+            Whether the epic is paused: forge then starts none of its tasks. Only on an epic that is
+            not done or cancelled.
           example: true
       additionalProperties: false
 

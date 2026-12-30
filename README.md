@@ -50,7 +50,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
-- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, and `pull_requests` to approve only some at `code_review`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, or without a comment on a `ui_check` gate, or a choice of pull requests that cannot be made. `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, `pull_requests` to approve only some at `code_review`, and `split` to say how to build a plan with tasks) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, or without a comment on a `ui_check` gate, or a choice of pull requests that cannot be made, or a `split` that is missing or sent [where it does not belong](#epics). `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
 - `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
 - `POST /v1/hooks/github`: The webhook of every GitHub App forge has, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
@@ -308,19 +308,21 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   key or ID, of any organization. On `PATCH` it replaces the whole list, and only in the backlog. The
   ticket and the list show it, with `waited_for_by` for the other side. Starting the ticket while one of
   them is not `done` is a `409` that lists them in `unfinished`, and saves nothing; `start_anyway: true`
-  starts it all the same. Trying a stopped ticket again never warns, and forge starts no ticket because
-  of a link.
+  starts it all the same. Trying a stopped ticket again never warns. Forge itself starts only the tasks of
+  an [epic](#epics) once what they wait for is done; it starts no other ticket because of a link.
 - **Epics and tasks:** a ticket is an epic when others have it as their parent, and those are its tasks;
   code and API say `parent` and `parts`. A task shows its `parent`, its `part_number`, and `start_by_hand`
   when a person starts it. An epic shows `parts_paused` and `parts_progress`: how many tasks it has, how
   many are done, cancelled, running or need a person, and what they and its own runs cost.
   `GET /v1/tickets/:id` also has its `parts`. A task needs a person when it is `failed` or `waiting`, or
   when it is in the backlog and either a ticket it waits for is `cancelled`, or it is started by hand and
-  everything it waits for is `done`. On any other ticket these fields are left out. No API makes a task yet.
+  everything it waits for is `done`. On any other ticket these fields are left out.
+  Tasks are made by approving a plan with `split: true`, see [Epics](#epics).
 - **Proposed parts:** `proposed_parts` has the parts of the latest succeeded plan, only while the ticket
   waits at its `plan_approval` gate.
 - **Pause:** `PATCH /v1/tickets/:id` with `parts_paused` pauses an epic or takes the pause away; a ticket
-  without tasks is a `409`. The value is only stored for now: nothing acts on it yet.
+  without tasks is a `409`. While it is paused forge starts none of its
+  tasks; those that run go on, and a person can still start one. Taking the pause away starts what is ready.
 - **Read-only:** fields such as `key`, `pipeline`, `station` and `runs` are set by Forge;
   sending one is a `400`. `status` takes only `ready` and `in_progress` on submit, and `in_progress`
   and `cancelled` on `PATCH`.
@@ -417,7 +419,11 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Created, or a backlog ticket started              | Request plan                                                                                  |
 | A stopped ticket tried again                      | Request a run of its station                                                                  |
 | Tried again after a review that did not approve   | Open a `code_review` gate and wait, `R0` too                                                  |
-| Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build                      |
+| Plan succeeded                                    | `R2`/`R3`, or it has tasks: open a `plan_approval` gate and wait. Otherwise request build     |
+| Plan approved                                     | Request build                                                                                 |
+| Plan with tasks approved with `split: true`       | Create the tasks and stay at plan, `in_progress` with no run, as an [epic](#epics)            |
+| A task of an epic started, by forge or a person   | Request build, never plan: it has the plan of its epic                                        |
+| Every task of an epic done or cancelled           | Post to [Slack](#slack) and done, or cancelled when no task is done                           |
 | Build succeeded                                   | Wait for the [checks](#waiting-for-checks) of its pull requests                               |
 | Checks passed, or there are none                  | Request review. `R1`+ with new screenshots: open a [`ui_check`](#check-the-ui) gate and wait  |
 | Checks failed                                     | Request build to fix them, up to `CHECKS_MAX_ROUNDS` times in a row                           |
@@ -457,6 +463,7 @@ stateDiagram-v2
 
     plan: plan · in_progress
     planGate: plan · waiting<br/>plan_approval gate open
+    epic: plan · in_progress<br/>no run, its tasks are built
     build: build · in_progress
     checks: build · in_progress<br/>no run, waiting for checks
     uiGate: build · waiting<br/>ui_check gate open
@@ -470,14 +477,18 @@ stateDiagram-v2
     [*] --> plan: created
     [*] --> backlog: created, status ready
     backlog --> plan: started
+    backlog --> build: started, a task of an epic
 
-    plan --> planGate: succeeded, R2 R3 or no risk
+    plan --> planGate: succeeded, R2 R3 or no risk, or a plan with tasks
     plan --> build: succeeded, R0 R1
     plan --> plan: first miss, retry
     plan --> failed: second miss, agent failed
     plan --> person: second miss, incomplete or timeout
 
-    planGate --> build: approved (GM-025)
+    planGate --> build: approved, as one (GM-025)
+    planGate --> epic: approved with split (GM-044)
+    epic --> done: every task done or cancelled, one done at least (GM-044)
+    epic --> cancelled: every task cancelled (GM-044)
     planGate --> plan: changes requested, comment goes in the task (GM-025)
     planGate --> cancelled: rejected (GM-025)
 
@@ -653,7 +664,7 @@ and `station.requested` events that never reached Kafka. It looks only at runs o
 waits for the next tick, and under that lock it skips a run that ended or started since it was
 listed, so several replicas can sweep at once. One sweep fails at most 100 runs; the next takes the
 rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
-between runs. The same sweep ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
+between runs. The same sweep starts the ready tasks of [epics](#epics), and ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
 their run ended. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
 cannot hold a request or the sweep for minutes. While the month's budget is used up the sweep does
 not fail LiteLLM runs still `requested`; those on an AI plan and running runs time out as before (see [Budget](#budget)). The
@@ -881,11 +892,42 @@ already.
   [effort page](https://platform.claude.com/docs/en/build-with-claude/effort) and the `claude-api` skill of
   [anthropics/skills](https://github.com/anthropics/skills).
 
+## Epics
+
+A plan may propose 2 to 6 tasks (`result.parts`). Such a plan waits at its `plan_approval` gate on every risk
+level, `R0` too, as a person chooses how it is built:
+
+- **The choice.** `PATCH /v1/gates/:id` with `status: approved` needs `split`. `false` builds the ticket as one,
+  as a plan without tasks. `true` makes one ticket per task and the ticket becomes their epic. The choice is not
+  kept on the gate.
+- **A refused `split`** is a `400` that saves nothing: it is missing for a plan with tasks, or it is sent for a
+  plan without tasks, with another decision, or at another kind of gate, `false` too.
+- **What a task gets.** From the plan: its title, description, `dod` (its `done` items), repositories, what it
+  waits for and `start_by_hand`. From the epic: creator, organization, origin, type, risk, tags, priority,
+  project and its copy of the pipeline. Its description starts by saying which task of the plan to build. It
+  has the epic's latest plan and its other artifacts attached, but no older plan. All tasks are made in the
+  transaction of the decision, or none.
+- **Starting.** A task starts at `build`, also when a person starts it, and never has a plan run. Forge starts
+  one when all it waits for is `done`, unless the epic is paused, cancelled or the task is `start_by_hand`. Only
+  `done` counts: a task at a `ui_check`, in a fix for its review, or with one of two pull requests merged holds
+  back those behind it.
+- **When.** Right after the split, after a task ends, when the pause is taken away, and at every sweep, which
+  covers a start that failed or was cut short. The epic's row is locked first, so two tasks that end together
+  start the next one once.
+- **A task that failed or stopped** keeps the epic open until a person tries it again or cancels it. A task
+  behind a cancelled one never starts by itself: start it with `start_anyway`, or cancel it.
+- **The end.** The epic is done when all its tasks are done or cancelled and one at least is done, and cancelled
+  when all are cancelled, also while it is paused. Cancelling the epic stops further starts; its running tasks go
+  on. Each task has its own cap (`BUDGET_TICKET_CAP_USD`).
+- **Deleted.** The tasks of a deleted epic are ordinary tickets. When all tasks of an open epic are deleted,
+  nothing ends it: a person cancels it.
+
 ## Slack
 
 With `SLACK_CHANNEL` and `SLACK_BOT_TOKEN` set, a ticket whose pull requests are all merged goes to the
 `deploy` station and forge posts it to that channel: its key and title, its risk and its pull requests. The
-ticket is done once the message is posted or has failed. Without a channel it is done at once. Releasing,
+ticket is done once the message is posted or has failed. A done [epic](#epics) is posted with how many of its
+tasks were merged and cancelled instead; a cancelled one is not posted. Without a channel it is done at once. Releasing,
 rolling out and monitoring come later; forge does not deploy anything yet.
 
 - **Setup.** Create a Slack app with the bot scope `chat:write`, install it, invite it to the channel and
@@ -1808,22 +1850,22 @@ the `Postgres` instance through their constructor. Timestamps are stored as epoc
 
 Tables are defined in `postgres.definitions.ts`; row types come from them in `postgres.types.ts`.
 
-| Table              | Holds                                                                                                                                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tickets`          | One row per ticket                                                                                                                                                                               | `key` is unique. No foreign keys to projects yet. `organization` is a GitHub login in lower case (a CHECK), null only until forge's next start fills it. `pipeline` (jsonb) is the resolved pipeline the ticket was created under. `parent_id` references `tickets.id`, `ON DELETE SET NULL`, and is indexed; with `part_number` it makes the ticket a task of an epic. |
-| `runs`             | One row per run (attempt of a station), its id the `run_id`: its `station`, `status`, `output`, `reason`, job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Unique on (`ticket_id`, `station`, `attempt`), and on `ticket_id` for open runs. Indexed on `finished`.                                                                                                                                                                 |
-| `run_events`       | One row per thing a run's agent did: a `step`, a `tool` call or an `error`, with a short `text`                                                                                                  | Primary key (`run_id`, `seq`). `run_id` references `runs.id`, `ON DELETE CASCADE`. Indexed on `created`: the sweep deletes the old ones.                                                                                                                                                                                                                                |
-| `gates`            | One row per human decision point on a ticket                                                                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                                                                                                                                                                                        |
-| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                                                                                                                                                                                             |
-| `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                                                                                                                                                                    |
-| `oauth_records`    | What `oidc-provider` keeps of the sign-ins of AI clients: a `Grant` is a connected app, the other kinds are its codes and tokens and the sign-ins under way                                      | The key is `kind` and `hash`, the sha256 of the code or token, which is stored nowhere. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go when an app next gets or renews a token.                                                                                                                                                                  |
-| `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                                                                                                                                                               |
-| `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                                                                                                                                                             |
-| `mcp_servers`      | One row per MCP server of the agents: its `name`, `url` and header, the encrypted token (`secret`), and which runs get it (`enabled`, `organizations`, `stations`)                               | `name` is unique. CHECKs refuse no station, an organization not in lower case, and an `auth_header` that does not fit `auth_type`. See [MCP servers of the agents](#mcp-servers-of-the-agents).                                                                                                                                                                         |
-| `model_settings`   | One row per agent an admin saved a `model` or an `effort` for, with who saved it last (`modified_by`) and when                                                                                   | `agent` is the primary key: the agent's name in the pipeline. A row with neither value is deleted. See [Models and effort](#models-and-effort).                                                                                                                                                                                                                         |
-| `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                                                                                                                                                         |
-| `ticket_waits`     | One row per link between a ticket and one it waits for, and who set it                                                                                                                           | Primary key (`ticket_id`, `waits_for_id`). Both reference `tickets.id`, `ON DELETE CASCADE`. Indexed on `waits_for_id`. A CHECK refuses a ticket that waits for itself.                                                                                                                                                                                                 |
-| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                                                                                                                                                                   |
+| Table              | Holds                                                                                                                                                                                            | Notes                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tickets`          | One row per ticket                                                                                                                                                                               | `key` is unique. No foreign keys to projects yet. `organization` is a GitHub login in lower case (a CHECK), null only until forge's next start fills it. `pipeline` (jsonb) is the resolved pipeline the ticket was created under. `parent_id` references `tickets.id`, `ON DELETE SET NULL`; with `part_number` it makes the ticket a task of an epic. The pair is unique, and a CHECK refuses a parent without a number from 1. |
+| `runs`             | One row per run (attempt of a station), its id the `run_id`: its `station`, `status`, `output`, `reason`, job name, model, token counts, `cost_usd` (`numeric(12, 6)`), `started` and `finished` | `ticket_id` references `tickets.id`, `ON DELETE SET NULL`; `ticket_key` keeps the ticket's key. Unique on (`ticket_id`, `station`, `attempt`), and on `ticket_id` for open runs. Indexed on `finished`.                                                                                                                                                                                                                           |
+| `run_events`       | One row per thing a run's agent did: a `step`, a `tool` call or an `error`, with a short `text`                                                                                                  | Primary key (`run_id`, `seq`). `run_id` references `runs.id`, `ON DELETE CASCADE`. Indexed on `created`: the sweep deletes the old ones.                                                                                                                                                                                                                                                                                          |
+| `gates`            | One row per human decision point on a ticket                                                                                                                                                     | `ticket_id` references `tickets.id`, `ON DELETE CASCADE`. Indexed on (`ticket_id`, `kind`, `status`, `created`).                                                                                                                                                                                                                                                                                                                  |
+| `users`            | One row per person who was invited or is in `ADMIN_EMAILS`: `email`, `nickname`, `role`, `status` and the provider's `subject`                                                                   | `email` is unique, in lower case (a CHECK).                                                                                                                                                                                                                                                                                                                                                                                       |
+| `sessions`         | One row per signed-in browser                                                                                                                                                                    | `id` is the sha256 of the cookie's token. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go at the next sign-in.                                                                                                                                                                                                                                                                                              |
+| `oauth_records`    | What `oidc-provider` keeps of the sign-ins of AI clients: a `Grant` is a connected app, the other kinds are its codes and tokens and the sign-ins under way                                      | The key is `kind` and `hash`, the sha256 of the code or token, which is stored nowhere. `user_id` references `users.id`, `ON DELETE CASCADE`. Expired rows go when an app next gets or renews a token.                                                                                                                                                                                                                            |
+| `api_tokens`       | One row per personal token: its `name`, `access`, `expires` and `last_used`                                                                                                                      | `hash`, the sha256 of the token, is unique. `user_id` references `users.id`, `ON DELETE CASCADE`, and is indexed. Rows that expired over 30 days ago go when their owner creates another.                                                                                                                                                                                                                                         |
+| `ai_credentials`   | One row per person and AI provider: the encrypted token (`secret`), its `problem` and when a run last had it (`last_failed`)                                                                     | Primary key (`user_id`, `provider`). `user_id` references `users.id`, `ON DELETE CASCADE`; removing a person deletes theirs too. See [AI plans](#ai-plans).                                                                                                                                                                                                                                                                       |
+| `mcp_servers`      | One row per MCP server of the agents: its `name`, `url` and header, the encrypted token (`secret`), and which runs get it (`enabled`, `organizations`, `stations`)                               | `name` is unique. CHECKs refuse no station, an organization not in lower case, and an `auth_header` that does not fit `auth_type`. See [MCP servers of the agents](#mcp-servers-of-the-agents).                                                                                                                                                                                                                                   |
+| `model_settings`   | One row per agent an admin saved a `model` or an `effort` for, with who saved it last (`modified_by`) and when                                                                                   | `agent` is the primary key: the agent's name in the pipeline. A row with neither value is deleted. See [Models and effort](#models-and-effort).                                                                                                                                                                                                                                                                                   |
+| `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `ticket_waits`     | One row per link between a ticket and one it waits for, and who set it                                                                                                                           | Primary key (`ticket_id`, `waits_for_id`). Both reference `tickets.id`, `ON DELETE CASCADE`. Indexed on `waits_for_id`. A CHECK refuses a ticket that waits for itself.                                                                                                                                                                                                                                                           |
+| `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                                                                                                                                                                                                                             |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -1941,7 +1983,7 @@ src/
     kafka/               # Kafka producer
     oidc/                # OpenID Connect client for sign-in
     oauth/               # Forge as the sign-in server of AI clients (oidc-provider)
-    slack/               # Slack client and the message of a merged ticket
+    slack/               # Slack client and the messages of a merged ticket and a done epic
     llm/                 # Client of the LLM gateway, which lists its Claude models
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), challenge (tells an AI client where to sign in), allow (role checks), ticket-by-id, paginate
   servers/
