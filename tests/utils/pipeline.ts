@@ -242,12 +242,15 @@ export function shownPullRequestOf(
   return shown;
 }
 
-// NOTE: a review run's result that approves each of these pull requests
-export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
+// NOTE: a review run's result that gives each of these pull requests this verdict
+export function reviewResultOf(
+  pulls: PullRequestRef[],
+  verdict: Types.ReviewVerdict = 'approve',
+): Record<string, unknown> {
   const reviews: Record<string, unknown>[] = pulls.map(({ repository, number }) => ({
     repository,
     number,
-    verdict: 'approve',
+    verdict,
   }));
 
   const result: Record<string, unknown> = { reviews };
