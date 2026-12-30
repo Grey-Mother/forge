@@ -4,6 +4,7 @@ import type { AuthType } from '../servers/mcp-servers/mcp-servers.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import type { ModelEfforts } from '../servers/models/models.types';
+import type { Weekday } from '../servers/reports/reports.types';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -107,6 +108,10 @@ export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 's
 // NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
 const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
 
+// NOTE: as Intl names them in English, in lower case
+export const Weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const DAILY_REPORT_DAYS: Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu'];
+
 // NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
 export const EnvDefaults = {
   CLUSTER: Common.CLUSTER.PRODUCTION,
@@ -135,6 +140,10 @@ export const EnvDefaults = {
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
   SLACK_API_URL: 'https://slack.com/api',
+  DAILY_REPORT_ENABLED: false,
+  DAILY_REPORT_DAYS,
+  DAILY_REPORT_TIME: '17:00',
+  DAILY_REPORT_TIME_ZONE: 'Asia/Jerusalem',
   LLM_BASE_URL: 'http://litellm.litellm.svc:4000/v1',
   LLM_TIMEOUT: 10_000,
   AUTH_DISABLED: false,
@@ -802,6 +811,11 @@ export const Llm = {
   NO_KEY: 'LLM_API_KEY is not set',
   NO_LIST: 'The LLM gateway answered no model list',
 };
+
+// NOTE: the daily report in Slack
+export const Reports = {
+  TIME: /^([01]\d|2[0-3]):[0-5]\d$/,
+} as const;
 
 export const GitHub = {
   API_VERSION: '2022-11-28',
