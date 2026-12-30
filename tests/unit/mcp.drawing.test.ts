@@ -440,10 +440,14 @@ describe('a code_review gate after the reviewer asked for changes', function () 
     return runs;
   }
 
+  function isMergeGate({ label }: TicketCard['steps'][number]): boolean {
+    const mergeGate: boolean = label === 'Check and merge';
+
+    return mergeGate;
+  }
+
   function detailsOf(card: TicketCard): Detail[] {
-    const details: Detail[] = card.steps.flatMap((step) =>
-      step.label === 'Check and merge' ? step.details : [],
-    );
+    const details: Detail[] = card.steps.flatMap((step) => (isMergeGate(step) ? step.details : []));
 
     return details;
   }

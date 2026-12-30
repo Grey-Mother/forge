@@ -138,6 +138,12 @@ describe('When counting the rounds that fix what the reviewer refused', function
       gates: [gateAt(2_500, { kind: 'budget', status: 'approved' })],
       rounds: 1,
     },
+    {
+      name: 'a fix build whose screens a person asked to change at ui_check',
+      runs: [...ONE, { ...FIX, created: 3_600 }],
+      gates: [gateAt(3_500, { kind: 'ui_check' })],
+      rounds: 1,
+    },
     { name: 'a build a person asked for in forge', runs: ONE, gates: [gateAt(2_500)], rounds: 0 },
     {
       name: 'a build a person asked for on GitHub',
