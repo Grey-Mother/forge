@@ -35,7 +35,8 @@ describe('MCP server', function () {
 
     const response: Response = await handler.fetch(request);
     const event: string = await response.text();
-    const { result }: { result: object } = JSON.parse(event.split('data: ')[1]);
+    const data: string = event.split('data: ')[1];
+    const { result }: { result: object } = JSON.parse(data);
 
     return result;
   }

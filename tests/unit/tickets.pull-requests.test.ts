@@ -1,17 +1,17 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { buildPullRequest, buildPipeline, buildTicket, buildGate } from '../utils/builders';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { PipelineTicket, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { buildPipelineTicket, buildRunSummary } from '../utils/builders';
 import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { PipelineTicket, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { Gate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
-import { buildPipelineTicket, buildRunSummary } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
@@ -712,6 +712,7 @@ describe('TicketsPullRequests', function () {
     );
 
     it('should merge nothing from the sweep when the first merge ended after the sweep claimed the ticket', async function () {
+      const cutoff: number = Date.now();
       const open: Gate = buildGate({ kind: 'code_review' });
       const modified: string = new Date(Date.now() - 60_000).toISOString();
       const claimed: PipelineTicket = buildPipelineTicket({
@@ -734,7 +735,7 @@ describe('TicketsPullRequests', function () {
         model.getByIdForUpdate.mockResolvedValue({ ...claimed, status: 'waiting', gate });
       });
 
-      await pullRequests.sweep(Date.now());
+      await pullRequests.sweep(cutoff);
 
       expect(model.touch).toHaveBeenCalledExactlyOnceWith(ticketId);
       expect(model.getById).toHaveBeenCalledExactlyOnceWith(ticketId);
