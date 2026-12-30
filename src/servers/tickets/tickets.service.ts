@@ -364,8 +364,7 @@ export class TicketsService {
     return part;
   }
 
-  // NOTE: the one rule of when a task waits for a person, for the list and the ticket alike: it stopped, or nothing but
-  // a person will start it
+  // NOTE: one rule for the list and the ticket: a task stopped, or only a person will start it
   private needsPerson(row: Types.PartRow): boolean {
     const { status, start_by_hand, waits }: Types.PartRow = row;
 

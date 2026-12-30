@@ -605,6 +605,10 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
         parts: [buildReportedPart(), buildReportedPart({ repositories: [] })],
       },
       {
+        name: 'an empty repository name',
+        parts: [buildReportedPart(), buildReportedPart({ repositories: [''] })],
+      },
+      {
         name: 'a repository outside the plan',
         parts: [buildReportedPart(), buildReportedPart({ repositories: ['Grey-Mother/billing'] })],
       },

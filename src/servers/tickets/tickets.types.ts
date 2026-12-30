@@ -1060,8 +1060,7 @@ export interface TicketLinks {
   waited_for_by: LinkRow[];
 }
 
-// NOTE: a task of an epic as the model reads it, with its cost and what it waits for, whose part_number is null for a
-// ticket outside the epic; parts_paused is the epic's
+// NOTE: parts_paused is the epic's; a wait's part_number is null for a ticket outside the epic
 const partRowSchema = ticketPartSchema.omit({ waits_for: true, needs_person: true }).extend({
   epic_id: z.uuid(),
   parts_paused: z.boolean(),
