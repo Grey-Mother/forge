@@ -1,4 +1,16 @@
 import {
+  NewPullRequestRow,
+  TicketArtifactRow,
+  PlanCommentRow,
+  PullRequestRow,
+  TicketWaitRow,
+  NewTicketRow,
+  RunEventRow,
+  TicketRow,
+  GateRow,
+  RunRow,
+} from '../../integrations/postgres/postgres.types';
+import {
   artifactSummaryColumns,
   webhookDeliveries,
   ticketArtifacts,
@@ -10,22 +22,11 @@ import {
   gates,
   runs,
 } from '../../integrations/postgres/postgres.definitions';
-import {
-  NewPullRequestRow,
-  TicketArtifactRow,
-  PullRequestRow,
-  TicketWaitRow,
-  NewTicketRow,
-  RunEventRow,
-  TicketRow,
-  GateRow,
-  RunRow,
-} from '../../integrations/postgres/postgres.types';
 import { arrayContains, isNotNull, notExists, inArray, isNull, exists, desc } from 'drizzle-orm';
+import { planComments, ticketWaits } from '../../integrations/postgres/postgres.definitions';
 import { getTableColumns, SQLWrapper, sql, SQL, and, asc, eq, ne, or } from 'drizzle-orm';
 import { aiCredentials, users } from '../../integrations/postgres/postgres.definitions';
 import { SealedToken, AiProvider } from '../ai-credentials/ai-credentials.types';
-import { ticketWaits } from '../../integrations/postgres/postgres.definitions';
 import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
@@ -376,7 +377,7 @@ export class TicketsModel {
   }
 
   // NOTE: the ticket's artifacts in the order they were attached, without their content; ties are ordered by artifact id
-  private async listArtifacts(ticketId: string): Promise<ArtifactSummary[]> {
+  async listArtifacts(ticketId: string): Promise<ArtifactSummary[]> {
     const on: SQL = eq(artifacts.id, ticketArtifacts.artifact_id);
     const where: SQL = eq(ticketArtifacts.ticket_id, ticketId);
 
@@ -1381,6 +1382,134 @@ export class TicketsModel {
     return listed;
   }
 
+  // NOTE: every one, or only those sent or not sent yet, the oldest first
+  async listPlanComments(
+    ticketId: string,
+    { sent }: Types.PlanCommentFilters,
+  ): Promise<Types.StoredPlanComment[]> {
+    const conditions: SQL[] = [eq(planComments.ticket_id, ticketId)];
+
+    if (sent !== undefined) {
+      const bySent: SQL = sent ? isNotNull(planComments.sent) : isNull(planComments.sent);
+
+      conditions.push(bySent);
+    }
+
+    const where: SQL | undefined = and(...conditions);
+    const byCreated: SQL = asc(planComments.created);
+    const byId: SQL = asc(planComments.id);
+
+    const rows: PlanCommentRow[] = await this.db
+      .select()
+      .from(planComments)
+      .where(where)
+      .orderBy(byCreated, byId);
+
+    const listed: Types.StoredPlanComment[] = rows.map((row) => this.toPlanComment(row));
+
+    return listed;
+  }
+
+  // NOTE: undefined when the ticket has no comment with the id
+  async getPlanComment(
+    ticketId: string,
+    commentId: string,
+  ): Promise<Types.StoredPlanComment | undefined> {
+    const where: SQL | undefined = and(
+      eq(planComments.id, commentId),
+      eq(planComments.ticket_id, ticketId),
+    );
+
+    const [row]: PlanCommentRow[] = await this.db.select().from(planComments).where(where);
+    const comment: Types.StoredPlanComment | undefined = row ? this.toPlanComment(row) : undefined;
+
+    return comment;
+  }
+
+  async countUnsentComments(ticketId: string): Promise<number> {
+    const where: SQL | undefined = this.whereUnsent(ticketId);
+    const count: number = await this.db.$count(planComments, where);
+
+    return count;
+  }
+
+  async createPlanComment({
+    version,
+    ...fields
+  }: Types.NewPlanComment): Promise<Types.StoredPlanComment> {
+    const id: string = randomUUID();
+    const plan_version: number = Date.parse(version);
+    const created: number = Date.now();
+
+    const [row]: PlanCommentRow[] = await this.db
+      .insert(planComments)
+      .values({ ...fields, id, plan_version, created, modified: created })
+      .returning();
+
+    const comment: Types.StoredPlanComment = this.toPlanComment(row);
+
+    return comment;
+  }
+
+  // NOTE: undefined unless the person wrote it and it is not sent, checked by the same statement that writes
+  async updatePlanComment(
+    own: Types.OwnPlanComment,
+    body: string,
+  ): Promise<Types.StoredPlanComment | undefined> {
+    const where: SQL | undefined = this.whereOwnUnsent(own);
+    const modified: number = Date.now();
+
+    const [row]: PlanCommentRow[] = await this.db
+      .update(planComments)
+      .set({ body, modified })
+      .where(where)
+      .returning();
+
+    const comment: Types.StoredPlanComment | undefined = row ? this.toPlanComment(row) : undefined;
+
+    return comment;
+  }
+
+  // NOTE: false unless the person wrote it and it is not sent, as in updatePlanComment
+  async deletePlanComment(own: Types.OwnPlanComment): Promise<boolean> {
+    const where: SQL | undefined = this.whereOwnUnsent(own);
+    const { rowCount }: QueryResult = await this.db.delete(planComments).where(where);
+    const isDeleted: boolean = Boolean(rowCount);
+
+    return isDeleted;
+  }
+
+  // NOTE: every unsent comment of the ticket goes with the decision; the caller holds the ticket's lock
+  async sendPlanComments(ticketId: string, gateId: string): Promise<void> {
+    const where: SQL | undefined = this.whereUnsent(ticketId);
+    const sent: number = Date.now();
+
+    await this.db
+      .update(planComments)
+      .set({ sent, sent_gate_id: gateId, modified: sent })
+      .where(where);
+  }
+
+  private whereUnsent(ticketId: string): SQL | undefined {
+    const where: SQL | undefined = and(
+      eq(planComments.ticket_id, ticketId),
+      isNull(planComments.sent),
+    );
+
+    return where;
+  }
+
+  private whereOwnUnsent({ id, ticket_id, user_id }: Types.OwnPlanComment): SQL | undefined {
+    const where: SQL | undefined = and(
+      eq(planComments.id, id),
+      eq(planComments.ticket_id, ticket_id),
+      eq(planComments.user_id, user_id),
+      isNull(planComments.sent),
+    );
+
+    return where;
+  }
+
   // NOTE: runs of a cancelled or waiting ticket, or of a station it left, cannot move it; done stays in
   async listOverdueRuns({
     requested,
@@ -1590,6 +1719,23 @@ export class TicketsModel {
     });
 
     return gate;
+  }
+
+  private toPlanComment(row: PlanCommentRow): Types.StoredPlanComment {
+    const { plan_version, section, anchor, sent, sent_gate_id, ...rest }: PlanCommentRow = row;
+
+    const comment: Types.StoredPlanComment = Types.storedPlanCommentSchema.parse({
+      ...rest,
+      version: new Date(plan_version).toISOString(),
+      ...(section && { section }),
+      ...(anchor && { anchor }),
+      ...(sent && { sent: new Date(sent).toISOString() }),
+      ...(sent_gate_id && { gate_id: sent_gate_id }),
+      created: new Date(rest.created).toISOString(),
+      modified: new Date(rest.modified).toISOString(),
+    });
+
+    return comment;
   }
 
   private toOpenGate(row: GateRow | null): Types.OpenGate | undefined {

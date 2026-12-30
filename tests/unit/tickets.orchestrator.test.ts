@@ -103,6 +103,7 @@ describe('TicketsOrchestrator', function () {
     updateRisk: vi.fn(),
     updateRepositories: vi.fn(),
     decideGate: vi.fn(),
+    sendPlanComments: vi.fn(),
     listMergePending: vi.fn(),
     touch: vi.fn(),
     saveDelivery: vi.fn(),
@@ -3092,6 +3093,53 @@ describe('TicketsOrchestrator', function () {
         { status: 'done', station: 'deploy', risk: 'R2' },
       ]);
     });
+
+    it('should send the plan comments with changes requested, in the transaction that requests the replan', async function () {
+      const { gate, ticket } = waitingAt('plan_approval');
+
+      await orchestrator.decideGate(decisionFor(gate), { status: 'changes_requested' });
+
+      expect(model.transaction).toHaveBeenCalledOnce();
+      expect(model.sendPlanComments).toHaveBeenCalledExactlyOnceWith(ticket.id, gate.id);
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        ticket.key,
+        'plan',
+        2,
+        undefined,
+      );
+    });
+
+    it('should not decide when the plan comments cannot be sent', async function () {
+      const { gate } = waitingAt('plan_approval');
+      const err: Error = new Error('Connection lost');
+
+      model.sendPlanComments.mockRejectedValueOnce(err);
+
+      await expect(
+        orchestrator.decideGate(decisionFor(gate), { status: 'changes_requested' }),
+      ).rejects.toBe(err);
+
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { kind: 'plan_approval', status: 'approved' },
+      { kind: 'plan_approval', status: 'rejected' },
+      { kind: 'code_review', status: 'changes_requested' },
+      { kind: 'budget', status: 'approved' },
+    ] as const)(
+      'should leave the plan comments unsent on $status at $kind',
+      async function ({ kind, status }) {
+        const { gate } = waitingAt(kind);
+
+        await orchestrator.decideGate(decisionFor(gate), { status });
+
+        expect(model.decideGate).toHaveBeenCalledOnce();
+        expect(model.sendPlanComments).not.toHaveBeenCalled();
+      },
+    );
 
     it('should answer not found when the ticket was deleted since the gate was read', async function () {
       const { gate } = waitingAt('plan_approval');

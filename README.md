@@ -26,8 +26,12 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its runs, gates and artifacts; `404` when it does not exist
 - `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change or it is started while a ticket it waits for is not done
 - `DELETE /v1/tickets/:id`: Delete a ticket with its gates and its links to artifacts and other tickets, keeping its runs' cost records; `204`, or `404` when it does not exist
-- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
+- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 50 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
+- `GET /v1/tickets/:id/plan-comments`: List the comments on the ticket's plans, the oldest first, or only the unsent or sent ones with `?sent=false` or `?sent=true`; `200` with `{ metadata, data }`, not paged; see [Plan comments](#plan-comments)
+- `POST /v1/tickets/:id/plan-comments`: Comment on lines of the latest plan; `201` with the comment, `400` for lines the plan does not have, `409` for another version of the plan, a ticket that does not wait at `plan_approval` or one with 100 unsent comments
+- `PATCH /v1/tickets/:id/plan-comments/:comment_id`: Change the text of your own unsent comment; `200` with the comment, `403` for someone else's, `409` for a sent one
+- `DELETE /v1/tickets/:id/plan-comments/:comment_id`: Delete your own unsent comment; `204`, with the same refusals
 - `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model` and `effort`, when they are set; `context`, what the run reads besides its task (the ticket with its pull requests and its artifacts without their content); `task`, what to do in this run, from the pipeline's task wording and the ticket; `system_prompt`, who the agent is, from the ticket's pipeline; and `subagents`, the model and effort of each check and advisor (agent pod)
 - `GET /v1/tickets/:id/runs`: List a ticket's runs, the oldest first, or one station's with `?station=build`; `200` with `{ data }`, not paged
 - `GET /v1/tickets/:id/runs/:run_id`: Retrieve one of the ticket's runs, open or ended, with its result, summary, usage, cost and times; `404` when the ticket does not exist or the run is not its
@@ -46,7 +50,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
-- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate. `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
 - `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
 - `POST /v1/hooks/github`: The webhook of every GitHub App forge has, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
@@ -243,7 +247,10 @@ its version is pinned, as the part that reads client documents is still experime
 | `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                          |
 | `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                     |
 | `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
-| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, and any artifact                                                                                            |
+| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, with `lines` numbered and with its comments beside them, and any artifact                                   |
+| `list_plan_comments`                         | Reads the comments on a ticket's plans, or only the unsent ones                                                                          |
+| `add_plan_comment`                           | Comments on lines of the latest plan, as the token's owner. Needs a `write` token                                                        |
+| `edit_plan_comment`, `delete_plan_comment`   | Change or delete the caller's own unsent comment. Need a `write` token                                                                   |
 | `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several, and `waits_for`       |
 | `update_ticket`                              | Changes fields, `waits_for` included, never the status                                                                                   |
 | `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again. Refused while it waits for others, unless sent `start_anyway`                     |
@@ -362,6 +369,30 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   and combine with AND. `sort` is `-created` (default), `created`, `-modified`, `modified` or `rank`
   (the board's order, lowest first), with ties ordered by `id`. `page` starts at 1 and is at most 10000; `limit` defaults to 25 and is at most 50. Items carry no `runs`, `gates` or `artifacts`, and `metadata.total` counts the matching tickets over all pages.
 - **Timestamps:** `created` and `modified` are ISO date-times in the API and epoch ms in Postgres.
+
+### Plan comments
+
+People and AI clients comment on lines of a ticket's plan, and see each other's comments. They are saved
+in `plan_comments`; the rules are in `src/servers/tickets/tickets.service.ts`.
+
+- **On which plan:** only the ticket's latest one, and only while the ticket waits at `plan_approval`. A
+  comment names the exact version: the artifact's id and its `modified`. An edit of the artifact, even of
+  its name, is a new version. `current` says whether a comment is on the latest one; only then do its lines
+  mean anything.
+- **Lines** are those of the plan's Markdown, from 1; a line break at the very end starts no new line.
+  Without a `quote`, forge quotes the lines. It also saves the heading they are under as `section`.
+  `anchor` is where forge-ui drew the picked words; forge only keeps it.
+- **Who:** adding needs `tickets:write`; anyone signed in may read. Only the author changes or deletes a
+  comment, and only while it is unsent; an admin cannot either.
+- **Sending:** `changes_requested` at `plan_approval` sends every unsent comment of the ticket, also one on
+  an earlier version, in the transaction of the decision: they get `sent` and `gate_id`, and go into the
+  next plan task with the decision's own `comment` (see “A run's task” in [Pipeline config](#pipeline-config)). Approving or
+  rejecting leaves them unsent.
+- **What a comment never does:** decide a gate, start a run or publish an event. Its text is data, which the
+  MCP tools say next to it.
+- **Limits:** a comment and a quote have up to 10,000 characters each. A ticket
+  has at most 100 unsent comments (`Tickets.MAX_UNSENT_COMMENTS`): one more is a `409` until the plan is sent
+  back or one is deleted. Sent ones do not count.
 
 ## TicketsService
 
@@ -570,7 +601,7 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   when the report that ends it is, or when the sweep times it out.
 - **Artifacts of a run:** a report never creates an artifact. The agent creates each one first with
   `POST /v1/artifacts`, with its content, and a report that ends the run (`succeeded`,
-  `incomplete` or `failed`) carries only their ids in `result.artifacts`, a list of 0 to 20 items
+  `incomplete` or `failed`) carries only their ids in `result.artifacts`, a list of 0 to 50 items
   that are `{ "id" }` and nothing else. Example:
   `{ "status": "succeeded", "result": { "artifacts": [{ "id": "9c2f4b1e-..." }] } }`.
   In the transaction that records the report, each artifact is attached to the ticket unless the
@@ -579,7 +610,7 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   `GET /v1/artifacts/:id`. An item that is not valid (any field but `id`, or an `id` that is not a
   uuid) is a `400`, and so is an id that is no artifact: nothing is saved and the run stays open.
   A `running` report that has `result.artifacts`, an empty list included, is a `400` too. A report
-  that would leave the ticket with more than 20 artifacts is a `409`: nothing is saved, the report
+  that would leave the ticket with more than 50 artifacts is a `409`: nothing is saved, the report
   is not recorded and the run stays open, so the pod can send it again after a person removes
   artifacts from the ticket. A run that ends after its ticket is done is recorded, so its
   artifacts are attached too. The rest of `result`, beyond
@@ -744,6 +775,18 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   - Split the migration into two steps (2026-12-16T09:30:00.000Z)
   ```
 
+  For the plan task, the [plan comments](#plan-comments) sent with a decision follow in its item, by
+  line, each with the heading it is under and its quote. `(on an earlier version)` marks one whose lines
+  are not those of the plan in this task:
+
+  ```
+  - (no comment) (2026-12-29T10:00:00.000Z)
+    - Lines 12-14 · Data model (on an earlier version), quoting:
+      > Add a column `sent`
+      > and backfill it
+      Split this into two migrations
+  ```
+
   A build run then gets the entry's `conflicts` while an unmerged pull request of the ticket
   conflicts with its base branch (see [Merge conflicts](#merge-conflicts)), and last its
   `failed_checks` while one has failed checks. `{conflicts}` is one item per pull request:
@@ -761,7 +804,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   build needs the plan's repositories. A copy stamped while `R0` still had `skip: [plan]` keeps
   that line, and forge ignores it. A build or a review run of a ticket with no plan artifact
   still gets its task, and forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
-  for one over 200 KB and still answers.
+  for one over 200 KB and still answers. It also logs one when a plan task has no `changes`, so the sent
+  plan comments did not reach the agent.
 
 - **A run's model and effort** are looked up when its instructions are read, not in the ticket's copy
   (see [Models and effort](#models-and-effort)). The chart's pipeline sets
@@ -1165,11 +1209,11 @@ reaches only forge, so forge holds the content. The contract lives in `src/docs/
 ### Artifacts on a ticket
 
 A link between a ticket and an artifact is a row of `ticket_artifacts`. One artifact can be on many
-tickets, and a ticket has at most 20 artifacts.
+tickets, and a ticket has at most 50 artifacts.
 
 - **Attach:** `POST /v1/tickets/:id/artifacts` with `{ id }`. A new link answers `201` with
   the artifact, without its content, and saves the signed-in person as who attached it. An artifact the ticket already has
-  answers `200` and changes nothing. A new link on a ticket with 20 artifacts is a `409`. An unknown
+  answers `200` and changes nothing. A new link on a ticket with 50 artifacts is a `409`. An unknown
   ticket or artifact is a `404`. On a ticket whose risk opens no gate (`R0`), a `member` gets a `403`
   (see [Signing in and roles](#signing-in-and-roles)). The attach runs under the ticket's row lock, so
   parallel attaches cannot pass the limit.

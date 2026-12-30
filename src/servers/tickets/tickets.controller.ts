@@ -77,6 +77,37 @@ export class TicketsController {
     ctx.status = HttpStatusCodes.OK;
   }
 
+  async listPlanComments(ctx: Context): Promise<void> {
+    const filters: Types.PlanCommentFilters = Types.planCommentFiltersSchema.parse(ctx.query);
+
+    ctx.body = await this.ticketsService.listPlanComments(ctx, filters);
+    ctx.status = HttpStatusCodes.OK;
+  }
+
+  async createPlanComment(ctx: Context): Promise<void> {
+    const input: Types.CreatePlanCommentInput = Types.createPlanCommentSchema.parse(
+      ctx.request.body,
+    );
+
+    ctx.body = await this.ticketsService.createPlanComment(ctx, input);
+    ctx.status = HttpStatusCodes.CREATED;
+  }
+
+  async updatePlanComment(ctx: Context): Promise<void> {
+    const input: Types.UpdatePlanCommentInput = Types.updatePlanCommentSchema.parse(
+      ctx.request.body,
+    );
+
+    ctx.body = await this.ticketsService.updatePlanComment(ctx, input);
+    ctx.status = HttpStatusCodes.OK;
+  }
+
+  async deletePlanComment(ctx: Context): Promise<void> {
+    await this.ticketsService.deletePlanComment(ctx);
+
+    ctx.status = HttpStatusCodes.NO_CONTENT;
+  }
+
   async getRunAiCredential(ctx: Context): Promise<void> {
     const { provider }: AiProviderInput = aiProviderSchema.parse(ctx.params);
 
