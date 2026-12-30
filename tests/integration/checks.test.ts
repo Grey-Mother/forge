@@ -2,6 +2,9 @@ import { codeResultOf, getInstructions, getTicket, succeed, stateOf } from '../u
 import { PullRequestRef, newPullRequest, reviewResultOf, atBuild } from '../utils/pipeline';
 import { headers, openGateOf, waitsForChecks, createTicket, atCodeReview } from '../utils/pipeline';
 import { RunInstructions, Checks, Ticket } from '../../src/servers/tickets/tickets.types';
+import { atUiCheck, shownCodeResultOf } from '../utils/pipeline';
+import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { getPipeline } from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import githubFake, { checkRun, review } from '../utils/github';
@@ -108,6 +111,115 @@ describe('Waiting for the checks of a build', function () {
 
     expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
     expect(githubFake.mergesOf(pull)).toEqual([expect.objectContaining({ sha: 'a'.repeat(40) })]);
+  });
+
+  describe('and the build saved screenshots', function () {
+    const comment: string = '### Board, desktop\nToo wide\n\n### Anything else\nUse the grey';
+
+    async function taskOf({ id, runs }: Ticket): Promise<string> {
+      const { id: runId }: Ticket['runs'][number] = runs[runs.length - 1];
+      const { data }: AxiosResponse<RunInstructions> = await API.getRunInstructions(id, runId);
+      const { task }: RunInstructions = data;
+
+      return task;
+    }
+
+    it('should wait at ui_check, build again with the comment, wait again, and review once approved', async function () {
+      const waiting: Ticket = await atUiCheck([pull]);
+
+      expect(stationsOf(waiting)).toEqual(['plan', 'build']);
+      expect(stateOf(waiting)).toMatchObject({
+        status: 'waiting',
+        station: 'build',
+        gate: { kind: 'ui_check' },
+      });
+
+      await API.decideGate(
+        openGateOf(waiting).id,
+        { status: 'changes_requested', comment },
+        headers(),
+      );
+
+      const fixing: Ticket = await getTicket(waiting.id);
+      const fixTask: string = await taskOf(fixing);
+
+      expect(stationsOf(fixing)).toEqual(['plan', 'build', 'build']);
+      expect(fixTask).toContain(
+        '## Changes requested at Check the UI\n' +
+          '- ### Board, desktop\n  Too wide\n  \n  ### Anything else\n  Use the grey (',
+      );
+
+      const again: Ticket = await succeed(fixing, 'code', shownCodeResultOf([pull]));
+
+      expect(stateOf(again)).toMatchObject({ status: 'waiting', gate: { kind: 'ui_check' } });
+      expect(openGateOf(again).id).not.toBe(openGateOf(waiting).id);
+      expect(again.gates.map(({ status }) => status)).toEqual(['changes_requested', 'open']);
+
+      await API.decideGate(openGateOf(again).id, { status: 'approved' }, headers());
+
+      const reviewing: Ticket = await getTicket(waiting.id);
+      const reviewTask: string = await taskOf(reviewing);
+
+      expect(stationsOf(reviewing)).toEqual(['plan', 'build', 'build', 'review']);
+      expect(reviewing.pull_requests).toHaveLength(1);
+      expect(reviewTask).not.toContain('Too wide');
+    });
+
+    it('should wait at ui_check again after a fix run with no new screenshots', async function () {
+      const waiting: Ticket = await atUiCheck([pull]);
+
+      await API.decideGate(
+        openGateOf(waiting).id,
+        { status: 'changes_requested', comment },
+        headers(),
+      );
+
+      const fixing: Ticket = await getTicket(waiting.id);
+      const again: Ticket = await succeed(fixing, 'code', codeResultOf([pull]));
+
+      expect(stateOf(again)).toMatchObject({ status: 'waiting', gate: { kind: 'ui_check' } });
+      expect(again.artifacts).toHaveLength(waiting.artifacts.length);
+    });
+
+    it('should open one gate for a build report sent twice', async function () {
+      const waiting: Ticket = await atUiCheck([pull]);
+
+      await API.reportRun(waiting.id, waiting.runs[1].id, {
+        status: 'succeeded',
+        result: shownCodeResultOf([pull]),
+      });
+      // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep would have opened a second one
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+      const after: Ticket = await getTicket(waiting.id);
+
+      expect(after.gates).toEqual(waiting.gates);
+      expect(stationsOf(after)).toEqual(['plan', 'build']);
+    });
+
+    it('should review an R0 ticket at once', async function () {
+      const built: Ticket = await succeed(await atBuild(), 'code', shownCodeResultOf([pull]));
+
+      expect(stationsOf(built)).toEqual(['plan', 'build', 'review']);
+      expect(built.gates).toEqual([]);
+    });
+
+    it('should review a ticket stamped before the gate existed at once', async function () {
+      const created: Ticket = await createTicket('R1');
+      const loaded: Pipeline = await getPipeline();
+
+      // NOTE: straight to Postgres: no API changes the copy a ticket was stamped with
+      await DB.setTicketPipeline(created.id, {
+        ...loaded,
+        risks: { ...loaded.risks, R1: { gates: ['code_review'] } },
+      });
+
+      const planned: Ticket = await succeed(created, 'plan');
+      const built: Ticket = await succeed(planned, 'code', shownCodeResultOf([pull]));
+
+      expect(stationsOf(built)).toEqual(['plan', 'build', 'review']);
+      expect(built.gates).toEqual([]);
+    });
   });
 
   it('should mark a draft ready before it trusts its checks, as a repo may skip some on drafts', async function () {

@@ -71,7 +71,7 @@ function at(
     ...(copy && { copy }),
   });
 
-  const state: PipelineState = service['toState'](ticket, false);
+  const state: PipelineState = service['toState'](ticket, false, false);
 
   return state;
 }
@@ -314,6 +314,7 @@ describe('When moving a ticket through the pipeline', function () {
 
   describe('When a person decides a gate', function () {
     const planGate: PipelineState = at('plan', 'R2', 'waiting');
+    const uiGate: PipelineState = at('build', 'R1', 'waiting');
     const reviewGate: PipelineState = at('review', 'R1', 'waiting');
 
     it.each<Row>([
@@ -334,6 +335,39 @@ describe('When moving a ticket through the pipeline', function () {
         state: planGate,
         input: { type: 'gate_decided', kind: 'plan_approval', decision: 'rejected' },
         expected: ended(planGate, 'cancelled'),
+      },
+      {
+        name: 'an approved UI requests review',
+        state: uiGate,
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'approved' },
+        expected: requested(uiGate, 'review'),
+      },
+      {
+        name: 'a UI with changes requested requests build again',
+        state: uiGate,
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'changes_requested' },
+        expected: requested(uiGate, 'build'),
+      },
+      {
+        name: 'a rejected UI cancels the ticket and closes its pull requests',
+        state: uiGate,
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'rejected' },
+        expected: {
+          state: { ...uiGate, status: 'cancelled' },
+          actions: [{ type: 'close_pull_requests' }],
+        },
+      },
+      {
+        name: 'a UI check on a ticket at review is refused',
+        state: reviewGate,
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'approved' },
+        expected: undefined,
+      },
+      {
+        name: 'a UI check on a ticket that is not waiting is refused',
+        state: at('build', 'R1'),
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'approved' },
+        expected: undefined,
       },
       {
         name: 'an approved code review merges',
@@ -552,6 +586,8 @@ describe('When moving a ticket through the pipeline', function () {
       ...RISKS.flatMap((risk): Row[] => {
         const build: PipelineState = at('build', risk);
         const noRounds: PipelineState = { ...build, canFixChecks: false };
+        const unseen: PipelineState = { ...build, needsUiCheck: true };
+        const unseenNoRounds: PipelineState = { ...unseen, canFixChecks: false };
         const name: string = risk ?? 'no risk';
 
         return [
@@ -579,6 +615,30 @@ describe('When moving a ticket through the pipeline', function () {
             input: { type: 'checks_ended', result: 'timed_out' },
             expected: atCodeReview(build),
           },
+          {
+            name: `passed on ${name} opens ui_check while a person must see the screenshots`,
+            state: unseen,
+            input: { type: 'checks_ended', result: 'passed' },
+            expected: waiting(unseen, 'ui_check'),
+          },
+          {
+            name: `failed on ${name} requests build, whatever a person must see`,
+            state: unseen,
+            input: { type: 'checks_ended', result: 'failed' },
+            expected: requested(unseen, 'build'),
+          },
+          {
+            name: `failed on ${name} opens code_review once none are left, whatever a person must see`,
+            state: unseenNoRounds,
+            input: { type: 'checks_ended', result: 'failed' },
+            expected: atCodeReview(unseenNoRounds),
+          },
+          ...(['timed_out', 'closed'] as const).map((result): Row => ({
+            name: `${result} on ${name} opens code_review, whatever a person must see`,
+            state: unseen,
+            input: { type: 'checks_ended', result },
+            expected: atCodeReview(unseen),
+          })),
         ];
       }),
       {
@@ -625,16 +685,16 @@ describe('When moving a ticket through the pipeline', function () {
     ])('should not fix checks when $name', function ({ overrides }) {
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', ...overrides });
 
-      expect(service['toState'](ticket, false).canFixChecks).toBe(false);
+      expect(service['toState'](ticket, false, false).canFixChecks).toBe(false);
     });
   });
 
   describe('When reading the state of a ticket', function () {
     it.each([
-      { risk: 'R0', pipeline: { planApproval: false, codeReview: false } },
-      { risk: 'R1', pipeline: { planApproval: false, codeReview: true } },
-      { risk: 'R2', pipeline: { planApproval: true, codeReview: true } },
-      { risk: 'R3', pipeline: { planApproval: true, codeReview: true } },
+      { risk: 'R0', pipeline: { planApproval: false, uiCheck: false, codeReview: false } },
+      { risk: 'R1', pipeline: { planApproval: false, uiCheck: true, codeReview: true } },
+      { risk: 'R2', pipeline: { planApproval: true, uiCheck: true, codeReview: true } },
+      { risk: 'R3', pipeline: { planApproval: true, uiCheck: true, codeReview: true } },
     ] as const)(
       "should carry what the ticket's copy turns on for $risk",
       function ({ risk, pipeline }) {
@@ -647,6 +707,7 @@ describe('When moving a ticket through the pipeline', function () {
           overCap: false,
           postsToSlack: false,
           canFixChecks: true,
+          needsUiCheck: false,
         };
 
         expect(at('plan', risk)).toEqual(expected);
@@ -657,11 +718,12 @@ describe('When moving a ticket through the pipeline', function () {
       const expected: PipelineState = {
         status: 'in_progress',
         station: 'plan',
-        pipeline: { planApproval: true, codeReview: true },
+        pipeline: { planApproval: true, uiCheck: true, codeReview: true },
         maxAttempts: 2,
         overCap: false,
         postsToSlack: false,
         canFixChecks: true,
+        needsUiCheck: false,
       };
 
       expect(at('plan')).toEqual(expected);
@@ -682,11 +744,12 @@ describe('When moving a ticket through the pipeline', function () {
         status: 'in_progress',
         station: 'build',
         risk: 'R1',
-        pipeline: { planApproval: true, codeReview: false },
+        pipeline: { planApproval: true, uiCheck: false, codeReview: false },
         maxAttempts: 4,
         overCap: false,
         postsToSlack: false,
         canFixChecks: true,
+        needsUiCheck: false,
       };
 
       expect(at('build', 'R1', 'in_progress', copy)).toEqual(expected);
@@ -781,6 +844,24 @@ describe('When moving a ticket through the pipeline', function () {
         state: over(at('build', 'R1')),
         input: { type: 'run_ended', station: 'build', status: 'failed', failures: 1 },
         expected: heldAt(over(at('build', 'R1')), 'build'),
+      },
+      {
+        name: 'passed checks with screenshots to see open ui_check, which requests no run',
+        state: over({ ...at('build', 'R1'), needsUiCheck: true }),
+        input: { type: 'checks_ended', result: 'passed' },
+        expected: waiting(over({ ...at('build', 'R1'), needsUiCheck: true }), 'ui_check'),
+      },
+      {
+        name: 'an approved UI waits at a budget gate at review',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'approved' },
+        expected: heldAt(over(at('build', 'R1', 'waiting')), 'review'),
+      },
+      {
+        name: 'a UI with changes requested waits at a budget gate at build',
+        state: over(at('build', 'R1', 'waiting')),
+        input: { type: 'gate_decided', kind: 'ui_check', decision: 'changes_requested' },
+        expected: heldAt(over(at('build', 'R1', 'waiting')), 'build'),
       },
       {
         name: 'a code review with changes requested waits at a budget gate at build',
