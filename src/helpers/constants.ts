@@ -131,6 +131,7 @@ export const EnvDefaults = {
   CHECKS_TIMEOUT: 3_600_000,
   CHECKS_GRACE: 120_000,
   CONFLICTS_MAX_ROUNDS: 2,
+  REVIEW_MAX_ROUNDS: 2,
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
   SLACK_API_URL: 'https://slack.com/api',
@@ -139,7 +140,7 @@ export const EnvDefaults = {
   AUTH_DISABLED: false,
 };
 
-// NOTE: the lowest value of each run, checks, conflicts and LLM setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
+// NOTE: the lowest value of each run, checks, conflicts, review and LLM setting of src/helpers/env.ts; the highest is MAX_TIMER_DELAY, CHECKS_ROUNDS_LIMIT for rounds, or RUN_EVENTS_TTL_LIMIT for days
 export const EnvBounds = {
   RUN_SWEEP_INTERVAL: 1_000,
   RUN_REQUESTED_TIMEOUT: 60_000,
@@ -150,6 +151,7 @@ export const EnvBounds = {
   CHECKS_TIMEOUT: 60_000,
   CHECKS_GRACE: 0,
   CONFLICTS_MAX_ROUNDS: 0,
+  REVIEW_MAX_ROUNDS: 0,
   LLM_TIMEOUT: 1_000,
 };
 

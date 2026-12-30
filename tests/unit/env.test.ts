@@ -42,6 +42,7 @@ describe('When loading the environment', function () {
     CHECKS_TIMEOUT: undefined,
     CHECKS_GRACE: undefined,
     CONFLICTS_MAX_ROUNDS: undefined,
+    REVIEW_MAX_ROUNDS: undefined,
     GITHUB_API_URL: undefined,
     GITHUB_WEBHOOK_SECRET: undefined,
     GITHUB_APPS_DIR: undefined,
@@ -82,6 +83,7 @@ describe('When loading the environment', function () {
     CHECKS_TIMEOUT: '3600000',
     CHECKS_GRACE: '120000',
     CONFLICTS_MAX_ROUNDS: '2',
+    REVIEW_MAX_ROUNDS: '2',
     GITHUB_API_URL: 'http://localhost:4501',
     GITHUB_WEBHOOK_SECRET: 'local-webhook-secret',
     BUDGET_MONTHLY_USD: '500',
@@ -115,6 +117,7 @@ describe('When loading the environment', function () {
     CHECKS_TIMEOUT: 3_600_000,
     CHECKS_GRACE: 120_000,
     CONFLICTS_MAX_ROUNDS: 2,
+    REVIEW_MAX_ROUNDS: 2,
     GITHUB_API_URL: 'https://api.github.com',
     GITHUB_WEBHOOK_SECRET: undefined,
     GITHUB_APPS_DIR: undefined,
@@ -258,6 +261,17 @@ describe('When loading the environment', function () {
 
     await expect(loadEnv({ CONFLICTS_MAX_ROUNDS })).resolves.toMatchObject({
       CONFLICTS_MAX_ROUNDS: rounds,
+    });
+  });
+
+  it.each([
+    { name: 'off', rounds: 0 },
+    { name: 'at the most', rounds: 10 },
+  ])('should accept REVIEW_MAX_ROUNDS $name', async function ({ rounds }) {
+    const REVIEW_MAX_ROUNDS: string = String(rounds);
+
+    await expect(loadEnv({ REVIEW_MAX_ROUNDS })).resolves.toMatchObject({
+      REVIEW_MAX_ROUNDS: rounds,
     });
   });
 
@@ -483,6 +497,9 @@ describe('When loading the environment', function () {
     { name: 'more than 10 CHECKS_MAX_ROUNDS', overrides: { CHECKS_MAX_ROUNDS: '11' } },
     { name: 'more than 10 CONFLICTS_MAX_ROUNDS', overrides: { CONFLICTS_MAX_ROUNDS: '11' } },
     { name: 'a negative CONFLICTS_MAX_ROUNDS', overrides: { CONFLICTS_MAX_ROUNDS: '-1' } },
+    { name: 'more than 10 REVIEW_MAX_ROUNDS', overrides: { REVIEW_MAX_ROUNDS: '11' } },
+    { name: 'a negative REVIEW_MAX_ROUNDS', overrides: { REVIEW_MAX_ROUNDS: '-1' } },
+    { name: 'a REVIEW_MAX_ROUNDS that is no number', overrides: { REVIEW_MAX_ROUNDS: 'two' } },
     { name: 'an LLM_TIMEOUT under 1s', overrides: { LLM_TIMEOUT: '999' } },
     { name: 'an LLM_BASE_URL that is not a URL', overrides: { LLM_BASE_URL: 'litellm' } },
     { name: 'an empty DATABASE_URL', overrides: { DATABASE_URL: '' } },
