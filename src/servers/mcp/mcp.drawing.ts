@@ -11,7 +11,8 @@ import {
 import { TicketSummary, PlanComment, GateStatus, GateKind } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
 import { reviewOutputSchema, PullRequestReview } from '../tickets/tickets.types';
-import { countReviewRounds, isSucceededReview } from '../../helpers/utils';
+import { isSamePullRequest, isSucceededReview } from '../../helpers/utils';
+import { countReviewRounds, isCodeReviewGate } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { LinkedTicket, ReviewOutput } from '../tickets/tickets.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
@@ -389,7 +390,7 @@ function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
 }
 
 function gateDetails(view: TicketView, kind: GateKind, offset: number): Detail[] {
-  const isHere: boolean = offset === 0 && isCodeReview(kind);
+  const isHere: boolean = isZero(offset) && isCodeReviewGate({ kind });
 
   if (!isHere || !isOpenedByReview(view.ticket)) return [];
 
@@ -401,7 +402,7 @@ function gateDetails(view: TicketView, kind: GateKind, offset: number): Detail[]
   const refused: PullRequestReview[] = toRefusals(runs);
   const text: string = `the reviewer still asks for changes after ${rounds} ${isOne(rounds) ? 'round' : 'rounds'}`;
   const details: Detail[] = ticket.pull_requests
-    .filter((pull) => !pull.merged && refused.some((review) => isReviewOf(review, pull)))
+    .filter((pull) => !pull.merged && refused.some((review) => isSamePullRequest(review, pull)))
     .map(({ url }) => ({ url, text }));
 
   return details;
@@ -415,10 +416,10 @@ function isOpenedByReview({ gate, gates, runs }: Ticket): boolean {
 
   const reviewed: number = Date.parse(last.created);
   const since: Ticket['gates'] = gates.filter(
-    ({ kind, created }) => isCodeReview(kind) && Date.parse(created) >= reviewed,
+    (opened) => isCodeReviewGate(opened) && Date.parse(opened.created) >= reviewed,
   );
 
-  const isOnly: boolean = isOne(since.length) && since[0].id === gate.id;
+  const isOnly: boolean = isOne(since.length);
 
   return isOnly;
 }
@@ -434,25 +435,10 @@ function toRefusals(runs: readonly ShownRun[]): PullRequestReview[] {
   return refused;
 }
 
-function isReviewOf(review: PullRequestReview, pull: Ticket['pull_requests'][number]): boolean {
-  const isSameRepository: boolean =
-    review.repository.toLowerCase() === pull.repository.toLowerCase();
-
-  const isOf: boolean = isSameRepository && review.number === pull.number;
-
-  return isOf;
-}
-
 function isRefusal({ verdict }: PullRequestReview): boolean {
   const refusal: boolean = verdict === 'request_changes';
 
   return refusal;
-}
-
-function isCodeReview(kind: GateKind): boolean {
-  const codeReview: boolean = kind === 'code_review';
-
-  return codeReview;
 }
 
 function isZero(count: number): boolean {

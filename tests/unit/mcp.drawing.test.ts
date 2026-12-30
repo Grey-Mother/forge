@@ -437,6 +437,15 @@ describe('a code_review gate after the reviewer asked for changes', function () 
       },
     },
     {
+      name: 'the checks of a later build opened the gate',
+      ticket: {
+        runs: [
+          ...(waiting(2).runs ?? []),
+          buildRunSummary({ station: 'build', status: 'succeeded', created: at(7) }),
+        ],
+      },
+    },
+    {
       name: 'the result cannot be read',
       runs: [{ station: 'review', status: 'succeeded', result: { reviews: 'none' } }],
     },

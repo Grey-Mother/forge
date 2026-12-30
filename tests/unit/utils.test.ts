@@ -1,7 +1,7 @@
 import { stripNulFromDocument, toImageContent, stripNul } from '../../src/helpers/utils';
+import { CountedGate, CountedRun } from '../../src/servers/tickets/tickets.types';
 import { ArtifactRow } from '../../src/integrations/postgres/postgres.types';
 import { ImageContent } from '../../src/servers/artifacts/artifacts.types';
-import { CountedGate, CountedRun } from '../../src/servers/tickets/tickets.types';
 import { toArtifactSummary, toArtifact } from '../../src/helpers/utils';
 import { buildImageContent, IMAGE_DATA } from '../utils/builders';
 import { countReviewRounds } from '../../src/helpers/utils';
@@ -150,6 +150,12 @@ describe('When counting the rounds that fix what the reviewer refused', function
       runs: ONE,
       gates: [gateAt(3_000)],
       rounds: 0,
+    },
+    {
+      name: 'a build after a gate forge decided in the same millisecond as the review',
+      runs: ONE,
+      gates: [gateAt(2_000, { decided_by: 'forge' })],
+      rounds: 1,
     },
     {
       name: 'a round, then a build a person asked for',

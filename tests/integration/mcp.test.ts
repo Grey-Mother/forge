@@ -10,15 +10,15 @@ import { SignInForge, SignedIn } from '../utils/sign-in';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
 import { OidcFake } from '../utils/oidc';
 import Koa, { Middleware, Context, Next } from 'koa';
+import { deleteCreated } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
+import * as Pipeline from '../utils/pipeline';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 import { Pool } from 'pg';
-import { bearer } from '../utils/sign-in';
-import { deleteCreated } from '../utils/teardown';
-import * as Pipeline from '../utils/pipeline';
 import githubFake from '../utils/github';
+import { bearer } from '../utils/sign-in';
 import DB from '../utils/db';
 
 const signIn: Record<string, unknown> = vi.hoisted(() => ({}));

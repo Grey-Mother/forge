@@ -10,9 +10,9 @@ import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipel
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { ImageMimeType, ImageContent, ArtifactType } from '../servers/artifacts/artifacts.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
+import { PullRequestKey, CountedGate, CountedRun } from '../servers/tickets/tickets.types';
 import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
-import { CountedGate, CountedRun } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { WAIT_TEXTS, Artifacts, Tickets } from './constants';
@@ -367,7 +367,7 @@ function toDecidedTimes(gates: CountedGate[]): number[] {
   return times;
 }
 
-function isCodeReviewGate({ kind }: CountedGate): boolean {
+export function isCodeReviewGate({ kind }: Pick<CountedGate, 'kind'>): boolean {
   const codeReview: boolean = kind === 'code_review';
 
   return codeReview;
@@ -397,8 +397,15 @@ export function isSucceededReview({ station, status }: Omit<CountedRun, 'created
   return succeededReview;
 }
 
-// NOTE: the build runs forge started by itself after its reviewer asked for changes, since a person last did. A
-// code_review gate decided between the review and the build started that build, so it is no round
+// NOTE: repositories are named in any case, by agents and people
+export function isSamePullRequest(one: PullRequestKey, other: PullRequestKey): boolean {
+  const isSameRepository: boolean = one.repository.toLowerCase() === other.repository.toLowerCase();
+  const same: boolean = isSameRepository && one.number === other.number;
+
+  return same;
+}
+
+// NOTE: the builds forge started after a refused review since a person last asked; one a gate started is no round
 export function countReviewRounds(
   runs: readonly CountedRun[],
   gates: readonly CountedGate[],
@@ -409,7 +416,8 @@ export function countReviewRounds(
     (gate) => isChangesRequested(gate) && !isDecidedByForge(gate),
   );
 
-  const lastAsked: number = Math.max(0, ...toDecidedTimes(asked));
+  const askedTimes: number[] = toDecidedTimes(asked);
+  const lastAsked: number = Math.max(0, ...askedTimes);
 
   const rounds: CountedRun[] = runs.filter((run, index) => {
     const before: CountedRun | undefined = runs[index - 1];
@@ -424,7 +432,9 @@ export function countReviewRounds(
     return isRound;
   });
 
-  return rounds.length;
+  const count: number = rounds.length;
+
+  return count;
 }
 
 export function isPersonalToken(token: string): boolean {

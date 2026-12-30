@@ -3,6 +3,7 @@ import { PullRequestChecks, PullState, Mergeable } from '../../integrations/gith
 import { PipelineStation, PipelineRisk, StationKey, Pipeline } from '../pipeline/pipeline.types';
 import { PullRequestReviews, PullRequestReview } from '../../integrations/github/github.types';
 import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
+import { countReviewRounds, isSamePullRequest, isSucceededReview } from '../../helpers/utils';
 import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
 import { PullRequestRow, RunEventRow } from '../../integrations/postgres/postgres.types';
@@ -12,7 +13,6 @@ import { isForeignKeyViolation } from '../../integrations/postgres/postgres.erro
 import { toSystemPrompt, toWaitText, isNumber, fill } from '../../helpers/utils';
 import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
-import { countReviewRounds, isSucceededReview } from '../../helpers/utils';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { toMergedMessage } from '../../integrations/slack/slack.message';
@@ -1634,8 +1634,7 @@ export class TicketsService {
     return next;
   }
 
-  // NOTE: refused code goes back to the build while rounds are left; then, or when the review could not judge every pull
-  // request (comment, missing), a person decides, on R0 too
+  // NOTE: a person decides, on R0 too, when no rounds are left or the review could not judge every pull request
   private onReviewed(
     state: Types.PipelineState,
     { verdicts = [], unchecked = false, canFixReview = false }: Types.RunEndedInput,
@@ -2731,14 +2730,14 @@ export class TicketsService {
   }
 
   private isReviewed(reviews: Types.PullRequestReview[], pull: PullRequestRow): boolean {
-    const reviewed: boolean = reviews.some((review) => this.isOf(review, pull));
+    const reviewed: boolean = reviews.some((review) => isSamePullRequest(review, pull));
 
     return reviewed;
   }
 
   private verdictOf(reviews: Types.PullRequestReview[], pull: PullRequestRow): Types.JudgedVerdict {
     const given: Types.ReviewVerdict[] = reviews
-      .filter((review) => this.isOf(review, pull))
+      .filter((review) => isSamePullRequest(review, pull))
       .map(({ verdict }) => verdict);
 
     if (isEmpty(given)) return Constants.MISSING_REVIEW_VERDICT;
@@ -2755,12 +2754,6 @@ export class TicketsService {
       Constants.REVIEW_VERDICT_RANKS[verdict] > Constants.REVIEW_VERDICT_RANKS[than];
 
     return worse;
-  }
-
-  private isOf({ repository, number }: Types.PullRequestKey, pull: PullRequestRow): boolean {
-    const same: boolean = repository.toLowerCase() === pull.repository && number === pull.number;
-
-    return same;
   }
 
   // NOTE: why a build run's pull requests cannot be taken, or undefined when they can
@@ -2927,7 +2920,7 @@ export class TicketsService {
 
   // NOTE: none named means all of them
   private isChosen(pull: PullRequestRow, chosen?: Types.PullRequestKey[]): boolean {
-    const isNamed: boolean = !chosen || chosen.some((key) => this.isOf(key, pull));
+    const isNamed: boolean = !chosen || chosen.some((key) => isSamePullRequest(key, pull));
 
     return isNamed;
   }
@@ -4476,7 +4469,7 @@ export class TicketsService {
   }
 
   private assertChoosable(key: Types.PullRequestKey, pulls: PullRequestRow[]): void {
-    const pull: PullRequestRow | undefined = pulls.find((row) => this.isOf(key, row));
+    const pull: PullRequestRow | undefined = pulls.find((row) => isSamePullRequest(key, row));
 
     if (!pull)
       throw new BadRequestError(`${this.toPullKey(key)} is not a pull request of this ticket`);
@@ -5628,7 +5621,7 @@ export class TicketsService {
 
     const held: PullRequestRow[] = await model.listHeldByLiveTickets(ticket.id, inRepositories);
     const pulls: Types.ReportedPullRequest[] = inRepositories.filter(
-      (pull) => !held.some((row) => this.isOf(pull, row)),
+      (pull) => !held.some((row) => isSamePullRequest(pull, row)),
     );
 
     return pulls;

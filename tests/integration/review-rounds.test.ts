@@ -1,14 +1,14 @@
 import { RunSummary, RiskLevel, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { deliver, pullRequestEvent } from '../utils/hooks';
 import githubFake, { checkRun, review } from '../utils/github';
+import { deliver, pullRequestEvent } from '../utils/hooks';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import API from '../utils/api';
-import { vi } from 'vitest';
 import DB from '../utils/db';
+import { vi } from 'vitest';
 
 beforeAll(async function () {
   await githubFake.serve();
@@ -57,64 +57,6 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
     return moved;
   }
 
-  async function inReview(level: RiskLevel): Promise<Ticket> {
-    const created: Ticket = await Pipeline.createTicket(level);
-    const planned: Ticket = await Pipeline.succeed(created, 'plan');
-    const reviewing: Ticket = await build(planned);
-
-    return reviewing;
-  }
-
-  async function build(building: Ticket): Promise<Ticket> {
-    const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
-    const reviewing: Ticket = await Pipeline.succeed(building, 'code', result);
-
-    return reviewing;
-  }
-
-  async function refuse(reviewing: Ticket): Promise<Ticket> {
-    const result: Record<string, unknown> = Pipeline.reviewResultOf([pull], 'request_changes');
-    const next: Ticket = await Pipeline.succeed(reviewing, 'review', result);
-
-    return next;
-  }
-
-  // NOTE: a ticket whose first review asked for changes, with its fix build requested
-  async function refusedOnce(level: RiskLevel): Promise<Ticket> {
-    const reviewing: Ticket = await inReview(level);
-    const fixing: Ticket = await refuse(reviewing);
-
-    return fixing;
-  }
-
-  // NOTE: a fix build and the review that refuses it again
-  async function refuseAgain(fixing: Ticket): Promise<Ticket> {
-    const reviewing: Ticket = await build(fixing);
-    const next: Ticket = await refuse(reviewing);
-
-    return next;
-  }
-
-  // NOTE: a ticket whose two rounds are used up, waiting at its code_review gate
-  async function refusedThrice(): Promise<Ticket> {
-    const first: Ticket = await refusedOnce('R0');
-    const second: Ticket = await refuseAgain(first);
-    const waiting: Ticket = await refuseAgain(second);
-
-    return waiting;
-  }
-
-  async function approveGate(ticket: Ticket): Promise<Ticket> {
-    const { id }: OpenGate = Pipeline.openGateOf(ticket);
-    const sent: Record<string, string> = Pipeline.headers();
-
-    await API.decideGate(id, { status: 'approved' }, sent);
-
-    const next: Ticket = await Pipeline.getTicket(ticket.id);
-
-    return next;
-  }
-
   beforeEach(function () {
     pull = Pipeline.newPullRequest();
     other = Pipeline.newPullRequest('Grey-Mother/agent');
@@ -126,13 +68,13 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
   ])(
     'should fix it on $level with nobody asked, review it again, and go on as usual once approved',
     async function ({ level, next, merges }) {
-      const fixing: Ticket = await refusedOnce(level);
+      const fixing: Ticket = await Pipeline.refusedOnce([pull], level);
 
       expect(Pipeline.stateOf(fixing)).toEqual({ status: 'in_progress', station: 'build' });
       expect(stationsOf(fixing)).toEqual([...FIRST, 'build']);
       expect(fixing.gates).toEqual([]);
 
-      const reviewing: Ticket = await build(fixing);
+      const reviewing: Ticket = await Pipeline.build(fixing, [pull]);
 
       expect(Pipeline.stateOf(reviewing)).toEqual({ status: 'in_progress', station: 'review' });
 
@@ -146,7 +88,7 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
   );
 
   it('should wait at a gate after two rounds, start no build there, and merge only once a person approves', async function () {
-    const waiting: Ticket = await refusedThrice();
+    const waiting: Ticket = await Pipeline.refusedThrice([pull]);
     const stations: string[] = [...FIRST, ...ROUND, ...ROUND];
 
     expect(Pipeline.stateOf(waiting)).toEqual(AT_GATE);
@@ -177,7 +119,7 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
       expect(read.pull_requests[0]).not.toHaveProperty('conflicts_with');
     }, WAIT);
 
-    const done: Ticket = await approveGate(held);
+    const done: Ticket = await Pipeline.approveGate(held);
 
     expect(Pipeline.stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
     expect(githubFake.mergesOf(pull)).toHaveLength(1);
@@ -202,15 +144,15 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
       },
     },
   ])('should have two rounds again once a person asks for changes $name', async function ({ ask }) {
-    const waiting: Ticket = await refusedThrice();
+    const waiting: Ticket = await Pipeline.refusedThrice([pull]);
     const stations: string[] = stationsOf(waiting);
 
     await ask(waiting);
 
     const asked: Ticket = await reaches(waiting.id, [...stations, 'build']);
-    const first: Ticket = await refuseAgain(asked);
-    const second: Ticket = await refuseAgain(first);
-    const last: Ticket = await refuseAgain(second);
+    const first: Ticket = await Pipeline.refuseAgain(asked, [pull]);
+    const second: Ticket = await Pipeline.refuseAgain(first, [pull]);
+    const last: Ticket = await Pipeline.refuseAgain(second, [pull]);
 
     expect(Pipeline.stateOf(first)).toEqual({ status: 'in_progress', station: 'build' });
     expect(Pipeline.stateOf(second)).toEqual({ status: 'in_progress', station: 'build' });
@@ -239,29 +181,29 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
   });
 
   it('should not count the builds that fix failed checks as rounds, nor start the count again', async function () {
-    const fixing: Ticket = await refusedOnce('R0');
+    const fixing: Ticket = await Pipeline.refusedOnce([pull]);
 
     githubFake.setPull(pull.repository, pull.number, {
       checks: { contexts: [checkRun('lint', 'FAILURE')] },
     });
 
-    const red: Ticket = await build(fixing);
+    const red: Ticket = await Pipeline.build(fixing, [pull]);
 
     expect(stationsOf(red)).toEqual([...FIRST, 'build', 'build']);
 
     githubFake.setPull(pull.repository, pull.number, { checks: { contexts: [checkRun('lint')] } });
 
-    const second: Ticket = await refuseAgain(red);
+    const second: Ticket = await Pipeline.refuseAgain(red, [pull]);
 
     expect(stationsOf(second)).toEqual([...FIRST, 'build', ...ROUND, 'build']);
 
-    const waiting: Ticket = await refuseAgain(second);
+    const waiting: Ticket = await Pipeline.refuseAgain(second, [pull]);
 
     expect(Pipeline.stateOf(waiting)).toEqual(AT_GATE);
   });
 
   it('should hold the build at a budget gate over the cap, and count it once approved', async function () {
-    const reviewing: Ticket = await inReview('R0');
+    const reviewing: Ticket = await Pipeline.inReview([pull]);
     const result: Record<string, unknown> = Pipeline.reviewResultOf([pull], 'request_changes');
     const held: Ticket = await Pipeline.succeedOverCap(reviewing, 'review', result);
 
@@ -272,46 +214,52 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
     });
     expect(stationsOf(held)).toEqual(FIRST);
 
-    const fixing: Ticket = await approveGate(held);
+    const fixing: Ticket = await Pipeline.approveGate(held);
 
     expect(stationsOf(fixing)).toEqual([...FIRST, 'build']);
 
-    const second: Ticket = await refuseAgain(fixing);
-    const waiting: Ticket = await refuseAgain(second);
+    const second: Ticket = await Pipeline.refuseAgain(fixing, [pull]);
+    const waiting: Ticket = await Pipeline.refuseAgain(second, [pull]);
 
     expect(stationsOf(waiting)).toEqual([...FIRST, ...ROUND, ...ROUND]);
     expect(Pipeline.stateOf(waiting)).toEqual(AT_GATE);
   });
 
   it('should start one build when the same report is sent twice at once, and again later', async function () {
-    const reviewing: Ticket = await inReview('R0');
+    const reviewing: Ticket = await Pipeline.inReview([pull]);
     const { id }: RunSummary = reviewing.runs[2];
-    const body: Record<string, unknown> = {
-      status: 'succeeded',
-      result: Pipeline.reviewResultOf([pull], 'request_changes'),
-    };
-
-    const answers: AxiosResponse<unknown>[] = await Promise.all([
-      API.reportRun(reviewing.id, id, body),
-      API.reportRun(reviewing.id, id, body),
+    const result: Record<string, unknown> = Pipeline.reviewResultOf([pull], 'request_changes');
+    const report: Record<string, unknown> = { status: 'succeeded', result };
+    const together: AxiosResponse<unknown>[] = await Promise.all([
+      API.reportRun(reviewing.id, id, report),
+      API.reportRun(reviewing.id, id, report),
     ]);
 
-    answers.push(await API.reportRun(reviewing.id, id, body));
+    const later: AxiosResponse<unknown> = await API.reportRun(reviewing.id, id, report);
+    const answers: { status: number; body: unknown }[] = [...together, later].map(
+      ({ status, data: body }) => ({ status, body }),
+    );
+
+    const recorded: Record<string, unknown> = {
+      status: HttpStatusCodes.OK,
+      body: expect.objectContaining({ id, ...report }),
+    };
 
     const fixing: Ticket = await Pipeline.getTicket(reviewing.id);
 
-    expect(answers.map(({ status }) => status)).toEqual([
-      HttpStatusCodes.OK,
-      HttpStatusCodes.OK,
-      HttpStatusCodes.OK,
-    ]);
+    expect(answers).toEqual([recorded, recorded, recorded]);
     expect(stationsOf(fixing)).toEqual([...FIRST, 'build']);
   });
 
   it('should finish the ticket when it is merged on GitHub during a fix build', async function () {
-    const fixing: Ticket = await refusedOnce('R0');
+    const fixing: Ticket = await Pipeline.refusedOnce([pull]);
 
-    await deliver(pullRequestEvent(pull, `octocat-${randomUUID()}`));
+    const merged: ReturnType<typeof pullRequestEvent> = pullRequestEvent(
+      pull,
+      `octocat-${randomUUID()}`,
+    );
+
+    await deliver(merged);
 
     const done: Ticket = await Pipeline.getTicket(fixing.id);
 
@@ -319,9 +267,11 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
   });
 
   it('should cancel the ticket during a fix build', async function () {
-    const fixing: Ticket = await refusedOnce('R0');
+    const fixing: Ticket = await Pipeline.refusedOnce([pull]);
 
-    await API.updateTicket(fixing.id, { status: 'cancelled' }, Pipeline.headers());
+    const sent: Record<string, string> = Pipeline.headers();
+
+    await API.updateTicket(fixing.id, { status: 'cancelled' }, sent);
 
     const cancelled: Ticket = await Pipeline.getTicket(fixing.id);
 
@@ -330,7 +280,7 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
   });
 
   it('should run a fix build that timed out again, in the same round', async function () {
-    const fixing: Ticket = await refusedOnce('R0');
+    const fixing: Ticket = await Pipeline.refusedOnce([pull]);
     const { id }: RunSummary = fixing.runs[3];
 
     await API.reportRun(fixing.id, id, { status: 'running' });
@@ -338,17 +288,17 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
     await DB.backdateRun(id, RUNNING_OVERDUE, ['modified']);
 
     const retried: Ticket = await reaches(fixing.id, [...FIRST, 'build', 'build']);
-    const second: Ticket = await refuseAgain(retried);
+    const second: Ticket = await Pipeline.refuseAgain(retried, [pull]);
 
     expect(Pipeline.stateOf(second)).toEqual({ status: 'in_progress', station: 'build' });
 
-    const waiting: Ticket = await refuseAgain(second);
+    const waiting: Ticket = await Pipeline.refuseAgain(second, [pull]);
 
     expect(Pipeline.stateOf(waiting)).toEqual(AT_GATE);
   });
 
   it('should leave a ticket that waits at review with no gate alone until Start opens its gate', async function () {
-    const waiting: Ticket = await refusedThrice();
+    const waiting: Ticket = await Pipeline.refusedThrice([pull]);
 
     // NOTE: such a ticket was stored before the rounds existed; no API makes one now
     await DB.deleteOpenGate(waiting.id);
@@ -359,7 +309,9 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
     expect(Pipeline.stateOf(stuck)).toEqual({ status: 'waiting', station: 'review' });
     expect(stationsOf(stuck)).toEqual(stationsOf(waiting));
 
-    await API.updateTicket(waiting.id, { status: 'in_progress' }, Pipeline.headers());
+    const sent: Record<string, string> = Pipeline.headers();
+
+    await API.updateTicket(waiting.id, { status: 'in_progress' }, sent);
 
     const started: Ticket = await Pipeline.getTicket(waiting.id);
 
