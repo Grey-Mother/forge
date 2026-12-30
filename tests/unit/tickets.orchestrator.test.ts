@@ -886,8 +886,9 @@ describe('TicketsOrchestrator', function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
       const risk: Risk = { level: 'R0', reason: 'Copy only' };
       const input: UpdateTicketInput = { status: 'in_progress', risk, rank: 7 };
+      const ranked: Ticket = buildTicket({ id: ticket.id });
 
-      model.setRank.mockResolvedValue(buildTicket({ id: ticket.id }));
+      model.setRank.mockResolvedValue(ranked);
 
       await update(ticket, input);
 

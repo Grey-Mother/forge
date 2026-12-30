@@ -137,11 +137,15 @@ describe('When the model reads epics and their tasks', function () {
 
   beforeEach(function () {
     answers = [];
-    model = new TicketsModel(chainOf());
+
+    const db: Postgres = chainOf();
+
+    model = new TicketsModel(db);
   });
 
   it('should show none of the fields on an ordinary ticket', async function () {
-    const [ticket]: Types.TicketSummary[] = await list([countedOf()]);
+    const row: Types.CountedTicket = countedOf();
+    const [ticket]: Types.TicketSummary[] = await list([row]);
     const shown: string[] = Object.keys(ticket);
 
     expect(shown).toEqual(
@@ -159,7 +163,9 @@ describe('When the model reads epics and their tasks', function () {
 
   // NOTE: the answer is left, so no query followed the page's own four
   it('should read nothing more for a page without tasks and plan gates', async function () {
-    await list([countedOf(), countedOf()], [{ unread: true }]);
+    const rows: Types.CountedTicket[] = [countedOf(), countedOf()];
+
+    await list(rows, [{ unread: true }]);
 
     expect(answers).toEqual([[{ unread: true }]]);
   });
@@ -246,7 +252,9 @@ describe('When the model reads epics and their tasks', function () {
   });
 
   it('should read no plan of a ticket at another gate', async function () {
-    await list([countedOf({}, { kind: 'budget' })], [{ unread: true }]);
+    const row: Types.CountedTicket = countedOf({}, { kind: 'budget' });
+
+    await list([row], [{ unread: true }]);
 
     expect(answers).toEqual([[{ unread: true }]]);
   });
@@ -272,7 +280,8 @@ describe('When the model reads epics and their tasks', function () {
 
     answers = [[row], [{ unread: true }]];
 
-    const parts: Types.PartRow[] = await model.listParts([randomUUID(), randomUUID()]);
+    const epicIds: string[] = [randomUUID(), randomUUID()];
+    const parts: Types.PartRow[] = await model.listParts(epicIds);
 
     expect(parts).toEqual([row]);
     expect(answers).toEqual([[{ unread: true }]]);
@@ -288,7 +297,9 @@ describe('When the model reads epics and their tasks', function () {
   });
 
   it('should name every table in the waits of a task, as "id" alone would mean the inner one', async function () {
-    await model.listParts([randomUUID()]);
+    const epicId: string = randomUUID();
+
+    await model.listParts([epicId]);
 
     const { sql: waits }: Query = dialect.sqlToQuery(selected.waits);
 
@@ -302,7 +313,8 @@ describe('When the model reads epics and their tasks', function () {
   ])('should say $expected for hasParts of $name', async function ({ rows, expected }) {
     answers = [rows];
 
-    const hasParts: boolean = await model.hasParts(randomUUID());
+    const ticketId: string = randomUUID();
+    const hasParts: boolean = await model.hasParts(ticketId);
 
     expect(hasParts).toBe(expected);
   });

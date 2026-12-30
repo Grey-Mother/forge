@@ -34,11 +34,11 @@ import { artifactTicketColumns } from '../artifacts/artifacts.model';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
+import { BuildAliasTable, alias } from 'drizzle-orm/pg-core';
 import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import { ModelsModel } from '../models/models.model';
-import { alias } from 'drizzle-orm/pg-core';
 import { lte, gt, lt } from 'drizzle-orm';
 import * as Types from './tickets.types';
 import { ZodSafeParseResult } from 'zod';
@@ -95,7 +95,7 @@ const highestPart: string = `select max("part"."part_number") from "tickets" as 
 const partsTotal: SQL<number | null> = sql<number | null>`(${sql.raw(highestPart)})`;
 
 // NOTE: the epic of a task, as both are rows of one table
-const epics = alias(tickets, 'epic');
+const epics: BuildAliasTable<typeof tickets, 'epic'> = alias(tickets, 'epic');
 
 // NOTE: a ticket is a task with both an epic and a number
 function isPartOf(epicIds: string[]): SQL | undefined {

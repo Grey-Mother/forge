@@ -81,6 +81,9 @@ describe('When a plan run reports parts', function () {
     return names;
   }
 
+  const manyForge: string[] = repeated(FORGE);
+  const manyUi: string[] = repeated(UI);
+
   it.each<BadPlan>([
     { name: 'null', parts: null, rule: 'count' },
     { name: 'a text', parts: 'two parts', rule: 'count' },
@@ -231,7 +234,7 @@ describe('When a plan run reports parts', function () {
     {
       // NOTE: compared name by name this takes minutes, far past the time a test may take
       name: 'two parts that each repeat their repository 200,000 times',
-      parts: [partOf(repeated(FORGE)), partOf(repeated(UI))],
+      parts: [partOf(manyForge), partOf(manyUi)],
       repositories: [FORGE, UI],
     },
     {
@@ -375,7 +378,8 @@ describe('When the service shows an epic', function () {
       buildPartRow(epic.id, { status: 'failed', station: 'build' }),
     ];
 
-    const other: Types.PartRow = buildPartRow(randomUUID(), { status: 'failed', cost_usd: 5 });
+    const otherId: string = randomUUID();
+    const other: Types.PartRow = buildPartRow(otherId, { status: 'failed', cost_usd: 5 });
     const ticket: Types.Ticket = await read(rows);
     const [summary]: Types.TicketSummary[] = await listed([epic], [...rows, other]);
     const expected: Types.EpicFields = {
