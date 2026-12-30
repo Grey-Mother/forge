@@ -278,9 +278,106 @@ export class TicketsService {
     const pagination: Pagination = ctx.state.pagination;
     const { page, limit }: Pagination = pagination;
     const { data, total }: Types.TicketPage = await this.ticketsModel.list(filters, pagination);
-    const list: Types.TicketList = { metadata: { limit, page, total }, data };
+    const ids: string[] = data.map(({ id }) => id);
+    const rows: Types.PartRow[] = await this.ticketsModel.listParts(ids);
+    const shown: Types.TicketSummary[] = data.map((ticket) => ({
+      ...ticket,
+      ...this.toEpicFields(ticket, rows),
+    }));
+
+    const list: Types.TicketList = { metadata: { limit, page, total }, data: shown };
 
     return list;
+  }
+
+  async getTicket(ctx: Context): Promise<Types.Ticket> {
+    const ticket: Types.Ticket = await this.withParts(this.ticketsModel, ctx.state.ticket);
+
+    return ticket;
+  }
+
+  // NOTE: the ticket as the API answers it: the model reads an epic without its tasks
+  private async withParts(model: TicketsModel, ticket: Types.Ticket): Promise<Types.Ticket> {
+    const rows: Types.PartRow[] = await model.listParts([ticket.id]);
+    const parts: Types.TicketPart[] = rows.map((row) => this.toPart(row));
+    const shown: Types.Ticket = {
+      ...ticket,
+      ...this.toEpicFields(ticket, rows),
+      ...(!isEmpty(parts) && { parts }),
+    };
+
+    return shown;
+  }
+
+  // NOTE: `rows` may hold the tasks of other epics too, as the list reads them all at once
+  private toEpicFields(
+    { id, cost_usd }: Types.TicketSummary,
+    rows: Types.PartRow[],
+  ): Types.EpicFields {
+    const own: Types.PartRow[] = rows.filter(({ epic_id }) => epic_id === id);
+
+    if (isEmpty(own)) return {};
+
+    const [{ parts_paused }]: Types.PartRow[] = own;
+    const parts_progress: Types.PartsProgress = this.toPartsProgress(own, cost_usd);
+
+    return { parts_paused, parts_progress };
+  }
+
+  private toPartsProgress(rows: Types.PartRow[], ownCost: number): Types.PartsProgress {
+    const cost: number = rows.reduce((sum, { cost_usd }) => sum + cost_usd, ownCost);
+    const rounded: string = cost.toFixed(Constants.Database.COST_USD.scale);
+
+    const progress: Types.PartsProgress = {
+      total: rows.length,
+      done: rows.filter((row) => this.isDone(row)).length,
+      cancelled: rows.filter((row) => this.isCancelled(row)).length,
+      running: rows.filter(({ status }) => this.isInProgress(status)).length,
+      needs_person: rows.filter((row) => this.needsPerson(row)).length,
+      cost_usd: Number(rounded),
+    };
+
+    return progress;
+  }
+
+  private toPart(row: Types.PartRow): Types.TicketPart {
+    const { number, id, key, title, status, station }: Types.PartRow = row;
+    const { repositories, start_by_hand, waits }: Types.PartRow = row;
+    const waits_for: number[] = waits
+      .map(({ part_number }) => part_number)
+      .filter((part_number) => part_number !== null)
+      .toSorted((first, second) => first - second);
+
+    const part: Types.TicketPart = {
+      number,
+      id,
+      key,
+      title,
+      status,
+      station,
+      repositories,
+      waits_for,
+      start_by_hand,
+      needs_person: this.needsPerson(row),
+    };
+
+    return part;
+  }
+
+  // NOTE: the one rule of when a task waits for a person, for the list and the ticket alike: it stopped, or nothing but
+  // a person will start it
+  private needsPerson(row: Types.PartRow): boolean {
+    const { status, start_by_hand, waits }: Types.PartRow = row;
+
+    if (this.isFailed(status) || this.isWaiting(status)) return true;
+
+    if (!this.isBacklog(row)) return false;
+
+    const isBlocked: boolean = waits.some((wait) => this.isCancelled(wait));
+    const isReady: boolean = start_by_hand && waits.every((wait) => this.isDone(wait));
+    const needsPerson: boolean = isBlocked || isReady;
+
+    return needsPerson;
   }
 
   // NOTE: under the ticket's lock, so no run opens between finishing its runs and the delete
@@ -1817,7 +1914,7 @@ export class TicketsService {
     return gate;
   }
 
-  private isDone(ticket: Types.TicketState): boolean {
+  private isDone(ticket: Pick<Types.TicketState, 'status'>): boolean {
     const done: boolean = ticket.status === 'done';
 
     return done;
@@ -4097,7 +4194,7 @@ export class TicketsService {
     return decidedBy;
   }
 
-  private isCancelled(ticket: Types.TicketState): boolean {
+  private isCancelled(ticket: Pick<Types.TicketState, 'status'>): boolean {
     const cancelled: boolean = ticket.status === 'cancelled';
 
     return cancelled;
@@ -4186,8 +4283,10 @@ export class TicketsService {
 
     const updated: Types.UpdatedTicket = await this.ticketsModel.transaction(async (model) => {
       const result: Types.UpdatedTicket = await this.updateLocked(model, ctx, input);
+      const ticket: Types.Ticket = await this.withParts(model, result.ticket);
+      const shown: Types.UpdatedTicket = { ...result, ticket };
 
-      return result;
+      return shown;
     });
 
     this.logUpdate(context, updated.previous, input);

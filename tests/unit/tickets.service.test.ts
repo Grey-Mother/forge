@@ -1389,7 +1389,8 @@ describe("When getting the instructions of a run from the chart's pipeline.yaml"
 
 describe('When listing tickets', function () {
   const list = vi.fn();
-  const ticketsModel = { list } as unknown as TicketsModel;
+  const listParts: Mock = vi.fn();
+  const ticketsModel = { list, listParts } as unknown as TicketsModel;
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     {} as ArtifactsModel,
@@ -1418,6 +1419,7 @@ describe('When listing tickets', function () {
     total = 7;
 
     list.mockResolvedValue({ data, total });
+    listParts.mockResolvedValue([]);
   });
 
   it('should list with the filters and the pagination and build the metadata', async function () {

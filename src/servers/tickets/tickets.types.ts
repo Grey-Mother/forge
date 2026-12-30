@@ -1060,28 +1060,20 @@ export interface TicketLinks {
   waited_for_by: LinkRow[];
 }
 
-// NOTE: a ticket a task waits for; part_number is null for one outside the task's epic
-export interface PartWait {
-  status: string;
-  part_number: number | null;
-}
+// NOTE: a task of an epic as the model reads it, with its cost and what it waits for, whose part_number is null for a
+// ticket outside the epic; parts_paused is the epic's
+const partRowSchema = ticketPartSchema.omit({ waits_for: true, needs_person: true }).extend({
+  epic_id: z.uuid(),
+  parts_paused: z.boolean(),
+  cost_usd: z.number(),
+  waits: z.array(
+    z.object({ status: z.enum(TICKET_STATUSES), part_number: z.number().int().nullable() }),
+  ),
+});
 
-// NOTE: a task of an epic, with its cost and what it waits for
-export interface PartRow extends Pick<
-  TicketRow,
-  | 'id'
-  | 'key'
-  | 'title'
-  | 'status'
-  | 'station'
-  | 'repositories'
-  | 'parent_id'
-  | 'part_number'
-  | 'start_by_hand'
-> {
-  cost_usd: number;
-  waits: PartWait[];
-}
+export const partRowsSchema = z.array(partRowSchema);
+
+export type PartRow = z.infer<typeof partRowSchema>;
 
 // NOTE: the epic of a task
 export interface ParentRow extends Pick<TicketRow, 'id' | 'key' | 'title' | 'status'> {
@@ -1094,18 +1086,20 @@ export interface ProposedRow {
   parts: unknown;
 }
 
-// NOTE: what makes the tickets of a page epics and tasks, read for all of them at once
+// NOTE: the epics and the proposed parts of the tickets of a page, read for all of them at once
 export interface TicketFamily {
-  parts: PartRow[];
   parents: ParentRow[];
   proposed: ProposedRow[];
 }
 
-// NOTE: the fields only an epic, a task or a ticket at its plan gate has
+// NOTE: the fields only a task or a ticket at its plan gate has
 export type FamilyFields = Pick<
   TicketSummary,
-  'parent' | 'part_number' | 'start_by_hand' | 'parts_paused' | 'parts_progress' | 'proposed_parts'
+  'parent' | 'part_number' | 'start_by_hand' | 'proposed_parts'
 >;
+
+// NOTE: the fields only an epic has, which the service adds to what the model reads
+export type EpicFields = Pick<TicketSummary, 'parts_paused' | 'parts_progress'>;
 
 // NOTE: the id of a webhook delivery an insert saved
 export interface SavedDelivery {

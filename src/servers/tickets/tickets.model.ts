@@ -37,6 +37,7 @@ import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import { ModelsModel } from '../models/models.model';
+import { alias } from 'drizzle-orm/pg-core';
 import { lte, gt, lt } from 'drizzle-orm';
 import * as Types from './tickets.types';
 import { ZodSafeParseResult } from 'zod';
@@ -85,12 +86,15 @@ const waitsOfPart: string = `select json_agg(json_build_object('status', "waited
   from "ticket_waits" join "tickets" as "waited" on "waited"."id" = "ticket_waits"."waits_for_id"
   where "ticket_waits"."ticket_id" = "tickets"."id"`;
 
-const partWaits: SQL<Types.PartWait[]> = sql<
-  Types.PartWait[]
+const partWaits: SQL<Types.PartRow['waits']> = sql<
+  Types.PartRow['waits']
 >`coalesce((${sql.raw(waitsOfPart)}), '[]'::json)`;
 
 const highestPart: string = `select max("part"."part_number") from "tickets" as "part" where "part"."parent_id" = "tickets"."id"`;
 const partsTotal: SQL<number | null> = sql<number | null>`(${sql.raw(highestPart)})`;
+
+// NOTE: the epic of a task, as both are rows of one table
+const epics = alias(tickets, 'epic');
 
 // NOTE: a ticket is a task with both an epic and a number
 function isPartOf(epicIds: string[]): SQL | undefined {
@@ -483,8 +487,14 @@ export class TicketsModel {
   }
 
   async hasParts(ticketId: string): Promise<boolean> {
-    const count: number = await this.db.$count(tickets, isPartOf([ticketId]));
-    const hasParts: boolean = count > 0;
+    const where: SQL | undefined = isPartOf([ticketId]);
+    const rows: Pick<TicketRow, 'id'>[] = await this.db
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(where)
+      .limit(1);
+
+    const hasParts: boolean = !isEmpty(rows);
 
     return hasParts;
   }
@@ -608,9 +618,8 @@ export class TicketsModel {
     return ticket;
   }
 
-  // NOTE: at most three queries for any number of tickets, and one when none is a task or at its plan gate
+  // NOTE: at most two queries for any number of tickets, and none when none is a task or at its plan gate
   private async listFamily(rows: Types.TicketWithGate[]): Promise<Types.TicketFamily> {
-    const ids: string[] = rows.map(({ ticket }) => ticket.id);
     const parentIds: string[] = rows
       .map(({ ticket }) => ticket.parent_id)
       .filter((id) => id !== null);
@@ -619,10 +628,9 @@ export class TicketsModel {
       .filter(({ gate }) => this.isPlanGate(gate))
       .map(({ ticket }) => ticket.id);
 
-    const parts: Types.PartRow[] = await this.listPartRows(ids);
     const parents: Types.ParentRow[] = await this.listParentRows(parentIds);
     const proposed: Types.ProposedRow[] = await this.listProposedRows(planned);
-    const family: Types.TicketFamily = { parts, parents, proposed };
+    const family: Types.TicketFamily = { parents, proposed };
 
     return family;
   }
@@ -633,32 +641,38 @@ export class TicketsModel {
     return isPlanGate;
   }
 
-  // NOTE: every task of these epics, by number
-  private async listPartRows(epicIds: string[]): Promise<Types.PartRow[]> {
+  // NOTE: every task of these epics in one query, by number; the service makes `parts` and `parts_progress` of them
+  async listParts(epicIds: string[]): Promise<Types.PartRow[]> {
     if (isEmpty(epicIds)) return [];
 
     const { id, key, title, status, station }: typeof tickets = tickets;
     const { repositories, parent_id, part_number, start_by_hand }: typeof tickets = tickets;
+    const on: SQL = eq(epics.id, parent_id);
+    const where: SQL | undefined = isPartOf(epicIds);
 
-    const rows: Types.PartRow[] = await this.db
+    const rows: unknown[] = await this.db
       .select({
+        number: part_number,
         id,
         key,
         title,
         status,
         station,
         repositories,
-        parent_id,
-        part_number,
         start_by_hand,
+        epic_id: epics.id,
+        parts_paused: epics.parts_paused,
         cost_usd: ticketCost,
         waits: partWaits,
       })
       .from(tickets)
-      .where(isPartOf(epicIds))
+      .innerJoin(epics, on)
+      .where(where)
       .orderBy(asc(part_number), asc(id));
 
-    return rows;
+    const parts: Types.PartRow[] = Types.partRowsSchema.parse(rows);
+
+    return parts;
   }
 
   private async listParentRows(parentIds: string[]): Promise<Types.ParentRow[]> {
@@ -1617,14 +1631,12 @@ export class TicketsModel {
   ): Types.Ticket {
     const summaries: Types.RunSummary[] = runs.map((run) => this.toRunSummary(run));
     const summary: Types.TicketSummary = this.toSummary(row, pulls, links, family);
-    const parts: Types.TicketPart[] = this.toParts(family.parts);
 
     const ticket: Types.Ticket = Types.ticketSchema.parse({
       ...summary,
       runs: summaries,
       gates: gateRows.map((gateRow) => this.toGate(gateRow)),
       artifacts: attached,
-      ...(!isEmpty(parts) && { parts }),
     });
 
     return ticket;
@@ -1648,7 +1660,6 @@ export class TicketsModel {
       waits_for: this.linkedOf(ticketId, links.waits_for),
       waited_for_by: this.linkedOf(ticketId, links.waited_for_by),
       ...this.toTaskFields(row, family.parents),
-      ...this.toEpicFields(row, family.parts),
       ...this.toProposedFields(row, family.proposed),
       cost_usd: row.cost_usd,
     };
@@ -1670,105 +1681,6 @@ export class TicketsModel {
     const parent: Types.TicketParent = Types.ticketParentSchema.parse(row);
 
     return { parent, part_number, ...(start_by_hand && { start_by_hand }) };
-  }
-
-  private toEpicFields(
-    { ticket, cost_usd }: Types.CostedTicket,
-    rows: Types.PartRow[],
-  ): Types.FamilyFields {
-    const own: Types.PartRow[] = rows.filter(({ parent_id }) => parent_id === ticket.id);
-
-    if (isEmpty(own)) return {};
-
-    const parts_progress: Types.PartsProgress = this.toPartsProgress(own, cost_usd);
-
-    return { parts_paused: ticket.parts_paused, parts_progress };
-  }
-
-  // NOTE: needs_person is counted over the mapped parts, so the list and the ticket cannot differ
-  private toPartsProgress(rows: Types.PartRow[], ownCost: number): Types.PartsProgress {
-    const parts: Types.TicketPart[] = this.toParts(rows);
-    const cost: number = rows.reduce((sum, { cost_usd }) => sum + cost_usd, ownCost);
-    const countOf: (status: Types.TicketStatus) => number = (status) => {
-      const count: number = parts.filter((part) => part.status === status).length;
-
-      return count;
-    };
-
-    const progress: Types.PartsProgress = {
-      total: parts.length,
-      done: countOf('done'),
-      cancelled: countOf('cancelled'),
-      running: countOf('in_progress'),
-      needs_person: parts.filter(({ needs_person }) => needs_person).length,
-      cost_usd: Number(cost.toFixed(Database.COST_USD.scale)),
-    };
-
-    return progress;
-  }
-
-  private toParts(rows: Types.PartRow[]): Types.TicketPart[] {
-    const parts: Types.TicketPart[] = rows.map((row) => {
-      const { id, key, title, status, station, repositories, start_by_hand }: Types.PartRow = row;
-      const waits_for: number[] = row.waits
-        .map(({ part_number }) => part_number)
-        .filter((number) => number !== null)
-        .toSorted((first, second) => first - second);
-
-      const part: Types.TicketPart = Types.ticketPartSchema.parse({
-        number: row.part_number,
-        id,
-        key,
-        title,
-        status,
-        station,
-        repositories,
-        waits_for,
-        start_by_hand,
-        needs_person: this.needsPerson(row),
-      });
-
-      return part;
-    });
-
-    return parts;
-  }
-
-  // NOTE: the one rule of when a task waits for a person: it stopped, or nothing but a person will start it
-  private needsPerson({ status, station, start_by_hand, waits }: Types.PartRow): boolean {
-    if (this.isStopped(status)) return true;
-
-    if (!this.isInBacklog(status, station)) return false;
-
-    const isBlocked: boolean = waits.some((wait) => this.isCancelled(wait));
-    const isReady: boolean = start_by_hand && waits.every((wait) => this.isDone(wait));
-    const needsPerson: boolean = isBlocked || isReady;
-
-    return needsPerson;
-  }
-
-  private isStopped(status: string): boolean {
-    const isStopped: boolean = status === 'failed' || status === 'waiting';
-
-    return isStopped;
-  }
-
-  private isInBacklog(status: string, station: string): boolean {
-    const isInBacklog: boolean = status === 'ready' && station === 'intake';
-
-    return isInBacklog;
-  }
-
-  private isCancelled({ status }: Types.PartWait): boolean {
-    const isCancelled: boolean = status === 'cancelled';
-
-    return isCancelled;
-  }
-
-  private isDone({ status }: Types.PartWait): boolean {
-    const isDone: boolean = status === 'done';
-
-    return isDone;
   }
 
   // NOTE: a stored value that does not fit shows nothing, so it never breaks the read

@@ -21,8 +21,8 @@ export class TicketsController {
     ctx.status = HttpStatusCodes.OK;
   }
 
-  getTicketById(ctx: Context): void {
-    ctx.body = ctx.state.ticket;
+  async getTicketById(ctx: Context): Promise<void> {
+    ctx.body = await this.ticketsService.getTicket(ctx);
     ctx.status = HttpStatusCodes.OK;
   }
 

@@ -534,6 +534,30 @@ export function buildTicketColumns(
   return row;
 }
 
+// NOTE: a task of this epic as the model reads it: the first one, in the backlog and waiting for nothing
+export function buildPartRow(
+  epic_id: string,
+  overrides: Partial<Types.PartRow> = {},
+): Types.PartRow {
+  const row: Types.PartRow = {
+    number: 1,
+    id: randomUUID(),
+    key: 'GM-50',
+    title: 'Store the parts of a ticket',
+    status: 'ready',
+    station: 'intake',
+    repositories: ['Grey-Mother/forge'],
+    start_by_hand: false,
+    epic_id,
+    parts_paused: false,
+    cost_usd: 0,
+    waits: [],
+    ...overrides,
+  };
+
+  return row;
+}
+
 // NOTE: a part of a plan as a plan run reports it, with the two optional fields left out
 export function buildReportedPart(
   overrides: Record<string, unknown> = {},

@@ -2,16 +2,18 @@ import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-creden
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
-import { PartsProblem, PartsRule } from '../../src/servers/tickets/tickets.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { buildReportedParts, buildReportedPart } from '../utils/builders';
+import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
+import { buildGitHubApps, buildPipeline, buildTicket } from '../utils/builders';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
-import { buildGitHubApps, buildPipeline } from '../utils/builders';
+import * as Types from '../../src/servers/tickets/tickets.types';
 import { buildModelsService } from '../utils/models';
-import { vi } from 'vitest';
+import { randomUUID } from 'crypto';
+import { Mock, vi } from 'vitest';
+import { Context } from 'koa';
 
 // NOTE: env.ts hard-exits when a var is missing (no .env in CI)
 vi.mock('../../src/helpers/env', () => ({ env: { LOG_LEVEL: 'silent' } }));
@@ -28,7 +30,7 @@ describe('When a plan run reports parts', function () {
   }
 
   interface BadPlan extends PlanCase {
-    rule: PartsRule;
+    rule: Types.PartsRule;
     part?: number;
   }
 
@@ -44,8 +46,11 @@ describe('When a plan run reports parts', function () {
     buildModelsService(buildPipeline()),
   );
 
-  function find(result: Record<string, unknown>, repositories: string[]): PartsProblem | undefined {
-    const problem: PartsProblem | undefined = service['checkParts'](
+  function find(
+    result: Record<string, unknown>,
+    repositories: string[],
+  ): Types.PartsProblem | undefined {
+    const problem: Types.PartsProblem | undefined = service['checkParts'](
       { status: 'succeeded', output: { result } },
       repositories,
     );
@@ -200,7 +205,7 @@ describe('When a plan run reports parts', function () {
       part: 3,
     },
   ])('should refuse $name', function ({ parts, repositories = [FORGE], rule, part }) {
-    const problem: PartsProblem | undefined = find({ parts }, repositories);
+    const problem: Types.PartsProblem | undefined = find({ parts }, repositories);
 
     expect(problem).toEqual({ rule, ...(part && { part }), detail: expect.any(String) });
   });
@@ -240,13 +245,13 @@ describe('When a plan run reports parts', function () {
       repositories: [FORGE, UI, AGENT],
     },
   ])('should take $name', function ({ parts, repositories = [FORGE] }) {
-    const problem: PartsProblem | undefined = find({ parts }, repositories);
+    const problem: Types.PartsProblem | undefined = find({ parts }, repositories);
 
     expect(problem).toBeUndefined();
   });
 
   it('should check nothing for a plan without parts', function () {
-    const problem: PartsProblem | undefined = find({}, [FORGE]);
+    const problem: Types.PartsProblem | undefined = find({}, [FORGE]);
 
     expect(problem).toBeUndefined();
   });
@@ -276,9 +281,228 @@ describe('When a plan run reports parts', function () {
   ])(
     'should tell of $name in a fixed text, without what the agent wrote',
     function ({ parts, repositories = [FORGE], rule, part, detail }) {
-      const problem: PartsProblem | undefined = find({ parts }, repositories);
+      const problem: Types.PartsProblem | undefined = find({ parts }, repositories);
 
       expect(problem).toEqual({ rule, ...(part && { part }), detail });
+    },
+  );
+});
+
+describe('When the service shows an epic', function () {
+  const listParts: Mock = vi.fn();
+  const list: Mock = vi.fn();
+  const service: TicketsService = new TicketsService(
+    { list, listParts } as unknown as TicketsModel,
+    {} as ArtifactsModel,
+    {} as KafkaProducer,
+    buildGitHubApps(),
+    buildPipeline(),
+    {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
+    buildModelsService(buildPipeline()),
+  );
+
+  let epic: Types.Ticket;
+
+  // NOTE: the ticket as GET /v1/tickets/:id answers it, with these tasks
+  async function read(rows: Types.PartRow[]): Promise<Types.Ticket> {
+    const ctx: Context = { state: { ticket: epic } } as Context;
+
+    listParts.mockResolvedValue(rows);
+
+    const ticket: Types.Ticket = await service.getTicket(ctx);
+
+    return ticket;
+  }
+
+  async function listed(
+    tickets: Types.TicketSummary[],
+    rows: Types.PartRow[],
+  ): Promise<Types.TicketSummary[]> {
+    const ctx: Context = { state: { pagination: { page: 1, limit: 25 } } } as Context;
+
+    list.mockResolvedValue({ data: tickets, total: tickets.length });
+    listParts.mockResolvedValue(rows);
+
+    const { data }: Types.TicketList = await service.listTickets(ctx, {});
+
+    return data;
+  }
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+
+    epic = buildTicket({ cost_usd: 0.4 });
+  });
+
+  it('should leave a ticket without tasks as it is, in the list and the ticket', async function () {
+    const ticket: Types.Ticket = await read([]);
+    const summaries: Types.TicketSummary[] = await listed([epic], []);
+
+    expect(ticket).toEqual(epic);
+    expect(summaries).toEqual([epic]);
+  });
+
+  it.each<{ name: string; count: number }>([
+    { name: 'one epic', count: 1 },
+    { name: 'five epics', count: 5 },
+  ])(
+    'should read the tasks of a page with $name in one query, each with its own',
+    async function ({ count }) {
+      const epics: Types.Ticket[] = Array.from({ length: count }, () => buildTicket());
+      const ids: string[] = epics.map(({ id }) => id);
+      const rows: Types.PartRow[] = ids.map((id) => buildPartRow(id));
+      const page: Types.TicketSummary[] = await listed(epics, rows);
+      const totals: (number | undefined)[] = page.map((ticket) => ticket.parts_progress?.total);
+      const expected: number[] = ids.map(() => 1);
+
+      expect(totals).toEqual(expected);
+      expect(listParts).toHaveBeenCalledExactlyOnceWith(ids);
+    },
+  );
+
+  it('should count the tasks of an epic and add their cost to its own, the same in the list and the ticket', async function () {
+    const rows: Types.PartRow[] = [
+      buildPartRow(epic.id, {
+        status: 'done',
+        station: 'deploy',
+        cost_usd: 0.1,
+        parts_paused: true,
+      }),
+      buildPartRow(epic.id, { status: 'cancelled', cost_usd: 0.2 }),
+      buildPartRow(epic.id, { status: 'in_progress', station: 'build' }),
+      buildPartRow(epic.id, { status: 'failed', station: 'build' }),
+    ];
+
+    const other: Types.PartRow = buildPartRow(randomUUID(), { status: 'failed', cost_usd: 5 });
+    const ticket: Types.Ticket = await read(rows);
+    const [summary]: Types.TicketSummary[] = await listed([epic], [...rows, other]);
+    const expected: Types.EpicFields = {
+      parts_paused: true,
+      parts_progress: {
+        total: 4,
+        done: 1,
+        cancelled: 1,
+        running: 1,
+        needs_person: 1,
+        cost_usd: 0.7,
+      },
+    };
+
+    expect(summary).toEqual({ ...epic, ...expected });
+    expect(ticket).toEqual({ ...epic, ...expected, parts: expect.any(Array) });
+  });
+
+  it('should round the sum of the costs, as a sum of floats drifts', async function () {
+    epic = buildTicket({ cost_usd: 0 });
+
+    const rows: Types.PartRow[] = [
+      buildPartRow(epic.id, { cost_usd: 0.1 }),
+      buildPartRow(epic.id, { cost_usd: 0.2 }),
+    ];
+
+    const { parts_progress }: Types.Ticket = await read(rows);
+
+    expect(parts_progress?.cost_usd).toBe(0.3);
+  });
+
+  it('should show a task with what it waits for by number, without the tickets outside the epic', async function () {
+    const waits: Types.PartRow['waits'] = [
+      { status: 'done', part_number: 3 },
+      { status: 'done', part_number: null },
+      { status: 'done', part_number: 1 },
+    ];
+
+    const row: Types.PartRow = buildPartRow(epic.id, { number: 4, waits });
+    const { parts }: Types.Ticket = await read([row]);
+
+    expect(parts).toEqual([
+      {
+        number: 4,
+        id: row.id,
+        key: row.key,
+        title: row.title,
+        status: 'ready',
+        station: 'intake',
+        repositories: row.repositories,
+        waits_for: [1, 3],
+        start_by_hand: false,
+        needs_person: false,
+      },
+    ]);
+  });
+
+  it.each<{ name: string; part: Partial<Types.PartRow>; expected: boolean }>([
+    { name: 'failed', part: { status: 'failed', station: 'build' }, expected: true },
+    { name: 'waiting', part: { status: 'waiting', station: 'review' }, expected: true },
+    {
+      name: 'in the backlog, waiting for a cancelled one',
+      part: {
+        waits: [
+          { status: 'done', part_number: 1 },
+          { status: 'cancelled', part_number: 2 },
+        ],
+      },
+      expected: true,
+    },
+    {
+      name: 'started by hand, waiting for a cancelled one',
+      part: { start_by_hand: true, waits: [{ status: 'cancelled', part_number: 1 }] },
+      expected: true,
+    },
+    {
+      name: 'in the backlog, waiting for a cancelled one outside the epic',
+      part: { waits: [{ status: 'cancelled', part_number: null }] },
+      expected: true,
+    },
+    {
+      name: 'started by hand, with everything it waits for done',
+      part: { start_by_hand: true, waits: [{ status: 'done', part_number: 1 }] },
+      expected: true,
+    },
+    { name: 'started by hand, waiting for none', part: { start_by_hand: true }, expected: true },
+    {
+      name: 'started by hand, waiting for one that is not done',
+      part: {
+        start_by_hand: true,
+        waits: [
+          { status: 'done', part_number: 1 },
+          { status: 'in_progress', part_number: null },
+        ],
+      },
+      expected: false,
+    },
+    {
+      name: 'not started by hand, with everything it waits for done',
+      part: { waits: [{ status: 'done', part_number: 1 }] },
+      expected: false,
+    },
+    {
+      name: 'in progress',
+      part: {
+        status: 'in_progress',
+        station: 'build',
+        start_by_hand: true,
+        waits: [{ status: 'cancelled', part_number: 1 }],
+      },
+      expected: false,
+    },
+    {
+      name: 'done',
+      part: { status: 'done', station: 'deploy', start_by_hand: true },
+      expected: false,
+    },
+    { name: 'cancelled', part: { status: 'cancelled', start_by_hand: true }, expected: false },
+  ])(
+    'should say $expected for needs_person of a task that is $name, and count it alike',
+    async function ({ part, expected }) {
+      const row: Types.PartRow = buildPartRow(epic.id, part);
+      const { parts, parts_progress }: Types.Ticket = await read([row]);
+      const count: number = Number(expected);
+
+      expect(parts).toMatchObject([{ needs_person: expected }]);
+      expect(parts_progress).toMatchObject({ needs_person: count });
     },
   );
 });

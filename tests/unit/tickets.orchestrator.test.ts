@@ -43,8 +43,9 @@ import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
 import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
+import { PartRow } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
-import { buildReportedParts, buildReportedPart } from '../utils/builders';
+import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
@@ -136,6 +137,7 @@ describe('TicketsOrchestrator', function () {
     replaceWaits: vi.fn(),
     findLinked: vi.fn(),
     hasParts: vi.fn(),
+    listParts: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -240,6 +242,7 @@ describe('TicketsOrchestrator', function () {
     model.listMergeable.mockResolvedValue([]);
     model.listGates.mockResolvedValue([]);
     model.listWaitsFor.mockResolvedValue([]);
+    model.listParts.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
     github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
@@ -584,6 +587,19 @@ describe('TicketsOrchestrator', function () {
       },
     );
 
+    it('should answer an epic with its tasks, as the ticket read does', async function () {
+      const ticket: PipelineTicket = locks();
+      const part: PartRow = buildPartRow(ticket.id);
+
+      model.listParts.mockResolvedValue([part]);
+
+      const updated: Ticket = await update(ticket, { title: 'New title' });
+
+      expect(model.listParts).toHaveBeenCalledExactlyOnceWith([ticket.id]);
+      expect(updated.parts_progress?.total).toBe(1);
+      expect(updated.parts).toMatchObject([{ id: part.id, number: part.number }]);
+    });
+
     it('should refuse with 409 to pause a ticket without tasks, and save nothing', async function () {
       const ticket: PipelineTicket = locks();
 
@@ -869,6 +885,8 @@ describe('TicketsOrchestrator', function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
       const risk: Risk = { level: 'R0', reason: 'Copy only' };
       const input: UpdateTicketInput = { status: 'in_progress', risk, rank: 7 };
+
+      model.setRank.mockResolvedValue(buildTicket({ id: ticket.id }));
 
       await update(ticket, input);
 

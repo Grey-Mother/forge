@@ -41,6 +41,18 @@ describe('Epics and their tasks', function () {
     return found;
   }
 
+  function familyFieldsOf(ticket: object): string[] {
+    const fields: string[] = Object.keys(ticket);
+    const shown: string[] = fields.filter((field) => FAMILY_FIELDS.includes(field));
+
+    return shown;
+  }
+
+  // NOTE: in the database directly: no API ends a ticket, as it is done only once GitHub merged its pull requests
+  async function finish({ id }: Types.Ticket): Promise<void> {
+    await DB.finishTicket(id);
+  }
+
   async function cancel({ id }: Types.Ticket): Promise<void> {
     await API.updateTicket(id, { status: 'cancelled' }, Pipeline.headers());
   }
@@ -121,10 +133,10 @@ describe('Epics and their tasks', function () {
 
     it('should show none of the fields on an ordinary ticket', async function () {
       const summary: Types.TicketSummary | undefined = await listed(epic);
-      const shown: string[] = [...Object.keys(epic), ...Object.keys(summary ?? {})];
+      const shown: string[] = [...familyFieldsOf(epic), ...familyFieldsOf(summary ?? {})];
 
       expect(summary).toBeDefined();
-      expect(shown.filter((field) => FAMILY_FIELDS.includes(field))).toEqual([]);
+      expect(shown).toEqual([]);
     });
 
     it('should keep the highest number as the total of a task when a lower one is deleted', async function () {
@@ -147,6 +159,7 @@ describe('Epics and their tasks', function () {
       const first: Types.Ticket = await Pipeline.succeedWithCost(0.2);
       const second: Types.Ticket = await Pipeline.succeedWithCost(0.1);
 
+      // NOTE: in the database directly: no API makes a ticket a task yet
       await DB.setPart(first.id, { parent_id: costly.id, part_number: 1 });
       await DB.setPart(second.id, { parent_id: costly.id, part_number: 2 });
 
@@ -182,8 +195,9 @@ describe('Epics and their tasks', function () {
       await Pipeline.deleteTicket(epic);
 
       const read: Types.Ticket = await Pipeline.getTicket(task.id);
+      const shown: string[] = familyFieldsOf(read);
 
-      expect(Object.keys(read).filter((field) => FAMILY_FIELDS.includes(field))).toEqual([]);
+      expect(shown).toEqual([]);
     });
 
     it('should count for needs_person a cancelled ticket a task waits for, outside the epic too', async function () {
@@ -198,9 +212,11 @@ describe('Epics and their tasks', function () {
 
       const { parts = [], parts_progress }: Types.Ticket = await Pipeline.getTicket(epic.id);
       const summary: Types.TicketSummary | undefined = await listed(epic);
+      const needing: boolean[] = parts.map(({ needs_person }) => needs_person);
+      const waiting: number[][] = parts.map(({ waits_for }) => waits_for);
 
-      expect(parts.map(({ needs_person }) => needs_person)).toEqual([false, true, true, false]);
-      expect(parts.map(({ waits_for }) => waits_for)).toEqual([[], [1], [], []]);
+      expect(needing).toEqual([false, true, true, false]);
+      expect(waiting).toEqual([[], [1], [], []]);
       expect(parts_progress).toMatchObject({ total: 4, cancelled: 1, needs_person: 2 });
       expect(summary?.parts_progress).toEqual(parts_progress);
     });
@@ -291,7 +307,7 @@ describe('Epics and their tasks', function () {
       );
 
       const summary: Types.TicketSummary | undefined = await listed(epic);
-      const { data: resumed }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+      const { status: again, data: resumed }: AxiosResponse<Types.Ticket> = await API.updateTicket(
         epic.id,
         { parts_paused: false },
         Pipeline.headers(),
@@ -303,7 +319,10 @@ describe('Epics and their tasks', function () {
       });
 
       expect(summary?.parts_paused).toBe(true);
-      expect(resumed.parts_paused).toBe(false);
+      expect({ status: again, body: resumed }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { ...before, parts_paused: false, modified: expect.any(String) },
+      });
     });
 
     it('should refuse a ticket without tasks with 409, and save no other field', async function () {
@@ -325,7 +344,7 @@ describe('Epics and their tasks', function () {
 
     it.each<{ name: string; close: (ticket: Types.Ticket) => Promise<void> }>([
       { name: 'cancelled', close: cancel },
-      { name: 'done', close: ({ id }) => DB.finishTicket(id) },
+      { name: 'done', close: finish },
     ])('should refuse a $name epic with 409', async function ({ name, close }) {
       await Pipeline.addTask(epic, 1);
       await close(epic);
@@ -381,7 +400,7 @@ describe('Epics and their tasks', function () {
     it.each<{ name: string; end?: (ticket: Types.Ticket) => Promise<void>; expected: number[] }>([
       { name: 'an unfinished', expected: [2] },
       { name: 'a cancelled', end: cancel, expected: [2] },
-      { name: 'a done', end: ({ id }) => DB.finishTicket(id), expected: [] },
+      { name: 'a done', end: finish, expected: [] },
     ])(
       'should let a person start $expected after the delete of $name task',
       async function ({ end, expected }) {
