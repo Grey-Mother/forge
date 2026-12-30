@@ -907,10 +907,10 @@ With `DAILY_REPORT_ENABLED` on, forge posts one report a day to `SLACK_CHANNEL`,
 of the `DAILY_REPORT_*` settings: Sunday to Thursday at 17:00 in Israel, unless set otherwise. No agent makes
 it and it needs no other Slack scope or GitHub permission.
 
-- **What it says.** The releases of the `Grey-Mother/grey-mother` repository with the components whose version
-  changed, the tickets that became done with the first sentences of a pull request's `## Summary`, the tickets
-  agents work on, and the gates that wait for a person. An empty section is left out. A section shows 20 items
-  at most; the rest is counted and linked to the board.
+- **What it says.** The releases of Forge with the components whose version changed, the tickets that became
+  done with the first sentences of a pull request's `## Summary`, the tickets agents work on, and the gates
+  that wait for a person. An empty section is left out. A section shows 20 items at most; the rest is counted
+  and linked to the board.
 - **What it covers.** Everything since the last report that was posted; the first one covers 24 hours. It ends
   2 minutes before it is made, so a ticket saved at that moment falls in one report and never between two.
 - **A quiet day.** With nothing released or merged nothing is posted, and the next report covers that time too.
