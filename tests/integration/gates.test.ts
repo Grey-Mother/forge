@@ -823,13 +823,25 @@ describe('PATCH /v1/gates/:id', function () {
       });
     });
 
-    it.each([
-      { name: 'no comment', sent: {} },
-      { name: 'an empty comment', sent: { comment: '' } },
-      { name: 'a comment of only spaces', sent: { comment: ' \n ' } },
+    it.each<{ name: string; sent: { comment?: string }; description: (id: string) => string }>([
+      {
+        name: 'no comment',
+        sent: {},
+        description: (id) => `Gate '${id}' needs a comment that says what to change`,
+      },
+      {
+        name: 'an empty comment',
+        sent: { comment: '' },
+        description: () => '["body/comment should NOT be shorter than 1 characters"]',
+      },
+      {
+        name: 'a comment of only spaces',
+        sent: { comment: ' \n ' },
+        description: (id) => `Gate '${id}' needs a comment that says what to change`,
+      },
     ])(
       'should reject changes_requested at ui_check with $name with 400 and leave the gate open',
-      async function ({ sent }) {
+      async function ({ sent, description }) {
         const waiting: Ticket = await Pipeline.atUiCheck();
         const gate: OpenGate = Pipeline.openGateOf(waiting);
         const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
@@ -840,7 +852,7 @@ describe('PATCH /v1/gates/:id', function () {
 
         expect({ status, body }).toEqual({
           status: HttpStatusCodes.BAD_REQUEST,
-          body: { description: `Gate '${gate.id}' needs a comment that says what to change` },
+          body: { description: description(gate.id) },
         });
 
         expect(await Pipeline.getTicket(waiting.id)).toEqual(waiting);
