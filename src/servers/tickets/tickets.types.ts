@@ -101,7 +101,15 @@ export const openGateSchema = z
 
 export type OpenGate = z.infer<typeof openGateSchema>;
 
-// NOTE: decided_by and decided are left out until the gate is decided, comment when it has none
+// NOTE: what names a pull request on GitHub
+export const pullRequestKeySchema = z
+  .object({ repository: z.string(), number: z.number() })
+  .strict();
+
+export type PullRequestKey = z.infer<typeof pullRequestKeySchema>;
+
+// NOTE: decided_by and decided are left out until the gate is decided, comment when it has none, and pull_requests
+// on all but an approved code_review
 export const gateSchema = z
   .object({
     id: z.uuid(),
@@ -111,6 +119,7 @@ export const gateSchema = z
     decided_by: z.string().optional(),
     decided: z.iso.datetime().optional(),
     comment: z.string().optional(),
+    pull_requests: z.array(pullRequestKeySchema).optional(),
     created: z.iso.datetime(),
     modified: z.iso.datetime(),
   })
@@ -122,6 +131,7 @@ export type Gate = z.infer<typeof gateSchema>;
 export const decideGateSchema = z.object({
   status: z.enum(GATE_STATUSES).exclude(['open']),
   comment: z.string().optional(),
+  pull_requests: z.array(pullRequestKeySchema).optional(),
 });
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
@@ -499,12 +509,6 @@ export interface LatePullRequests {
   pulls: ReportedPullRequest[];
   // NOTE: the late report's output, kept on the run so a repeat of it is skipped
   output: Record<string, unknown>;
-}
-
-// NOTE: what names a pull request on GitHub
-export interface PullRequestKey {
-  repository: string;
-  number: number;
 }
 
 // NOTE: mirrors AttachArtifact in swagger.yaml, which already validated the body; parsing only narrows the type
@@ -941,6 +945,13 @@ export interface ReviewedPullRequest extends PullRequestReviews {
 export interface ReviewDecision {
   input: DecideGateInput;
   decidedBy: string;
+}
+
+// NOTE: what tells whether a merge of the ticket is pending
+export interface MergingTicket {
+  status: TicketStatus;
+  station: Station;
+  runs: Pick<Run, 'status'>[];
 }
 
 // NOTE: a pull request and its ticket, locked

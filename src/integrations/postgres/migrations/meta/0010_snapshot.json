@@ -1,5 +1,5 @@
 {
-  "id": "40f8da0a-dab0-4077-a954-80876c668ac3",
+  "id": "08d0aa31-6d86-4ea8-aa5d-1de42080fdbc",
   "prevId": "2c7ecad2-b0ad-499b-a57d-1cfb18fa8283",
   "version": "7",
   "dialect": "postgresql",
@@ -278,6 +278,12 @@
         "comment": {
           "name": "comment",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pull_requests": {
+          "name": "pull_requests",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -1769,32 +1775,6 @@
           "notNull": true,
           "default": 0
         },
-        "parent_id": {
-          "name": "parent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "part_number": {
-          "name": "part_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "start_by_hand": {
-          "name": "start_by_hand",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "parts_paused": {
-          "name": "parts_paused",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "created": {
           "name": "created",
           "type": "bigint",
@@ -1808,38 +1788,8 @@
           "notNull": true
         }
       },
-      "indexes": {
-        "tickets_parent_id_idx": {
-          "name": "tickets_parent_id_idx",
-          "columns": [
-            {
-              "expression": "parent_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "tickets_parent_id_tickets_id_fk": {
-          "name": "tickets_parent_id_tickets_id_fk",
-          "tableFrom": "tickets",
-          "tableTo": "tickets",
-          "columnsFrom": [
-            "parent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "tickets_key_unique": {

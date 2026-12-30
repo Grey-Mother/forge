@@ -1,7 +1,7 @@
+import { PlanComment, PullRequestKey, Ticket, Gate } from '../../src/servers/tickets/tickets.types';
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
 import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
 import { buildPlanComment, buildImageInput, IMAGE_DATA } from '../utils/builders';
-import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
 import { randomUUID } from 'crypto';
@@ -245,6 +245,42 @@ describe('ForgeClient', function () {
     await expect(deciding).rejects.toThrow(/may be saved.*merged: do not decide again/);
 
     expect(timeout).toHaveBeenLastCalledWith(Mcp.DECISION_TIMEOUT_MS);
+  });
+
+  it.each<{ name: string; pull_requests?: PullRequestKey[]; body: object }>([
+    {
+      name: 'the chosen pull requests',
+      pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+      body: {
+        status: 'approved',
+        pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+      },
+    },
+    {
+      name: 'an empty choice, for forge to refuse',
+      pull_requests: [],
+      body: { status: 'approved', pull_requests: [] },
+    },
+    { name: 'no choice when there is none', body: { status: 'approved' } },
+  ])('should send $name with a decision', async function ({ pull_requests, body }) {
+    const gate: Gate = buildGate({ kind: 'code_review', ticket_id: ticket.id });
+
+    answerWith({
+      [`GET /v1/gates/${gate.id}`]: { body: gate },
+      [`PATCH /v1/gates/${gate.id}`]: { body: gate },
+    });
+
+    await client.decideGate({
+      ticket: ticket.id,
+      gate: 'code_review',
+      gate_id: gate.id,
+      decision: 'approved',
+      pull_requests,
+    });
+
+    const [, { body: sent }]: Parameters<Mock> = api.mock.lastCall ?? [];
+
+    expect(JSON.parse(sent)).toEqual(body);
   });
 
   it('should take the pictures out of an artifact, and keep the rest of it', async function () {

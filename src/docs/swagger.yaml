@@ -1279,8 +1279,10 @@ paths:
           marked sent, through `{comments}`; it does not count
           as a failure. rejected: the ticket is
           cancelled. Plan comments stay unsent when it is approved or rejected.
-        - `code_review` approved: forge merges the run's pull requests, and the response waits for
-          GitHub; sending the decision again after a timeout is a 409 and changes nothing. rejected: the ticket is
+        - `code_review` approved: forge merges the ticket's unmerged pull requests, or only those in
+          `pull_requests`, and the response waits for GitHub; sending the decision again after a
+          timeout is a 409 and changes nothing. While one is left unmerged, the ticket waits at a new
+          `code_review` gate. rejected: the ticket is
           cancelled and forge closes the run's unmerged pull requests the App opened. changes_requested: build is
           requested, its `task` carries the decision, through `{comments}`, and the build agent pushes its fixes to the same
           pull requests; it does not count as a failure. Review runs again after it. When it approves, a
@@ -1290,6 +1292,10 @@ paths:
           plus `BUDGET_TICKET_CAP_USD`. rejected: the ticket is cancelled and forge closes its
           unmerged pull requests the App opened; 409 once one of them is merged. changes_requested
           is 400.
+
+        `pull_requests` is 400, and nothing is merged, on another kind of gate, with another decision,
+        when it is empty, and when it names a pull request that is not the ticket's or is already
+        merged.
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
@@ -3615,6 +3621,14 @@ components:
           type: string
           description: Why it was decided so; left out when it was decided without one
           example: Split the migration into two steps
+        pull_requests:
+          type: array
+          description: >-
+            The pull requests an approval of `code_review` was for. Left out on a gate that is open,
+            of another kind or decided otherwise, on an approval by an older forge, which was for all
+            of them, and on a gate that closed because a person merged on GitHub
+          items:
+            $ref: '#/components/schemas/PullRequestKey'
         created:
           type: string
           format: date-time
@@ -3623,6 +3637,23 @@ components:
           type: string
           format: date-time
           example: '2026-12-08T11:00:00.000Z'
+      additionalProperties: false
+
+    PullRequestKey:
+      type: object
+      description: What names a pull request on GitHub
+      required:
+        - repository
+        - number
+      properties:
+        repository:
+          type: string
+          description: owner/name, in any case; saved lower-cased
+          example: grey-mother/forge
+        number:
+          type: integer
+          minimum: 1
+          example: 87
       additionalProperties: false
 
     DecideGate:
@@ -3645,6 +3676,13 @@ components:
             themselves, and are then marked sent: this one is on the plan as a whole, and can be left
             out.
           example: Split the migration into two steps
+        pull_requests:
+          type: array
+          description: >-
+            Only with an approval of `code_review`: the pull requests it is for, which are the only
+            ones merged. Left out, it is for every unmerged one. An empty list is refused
+          items:
+            $ref: '#/components/schemas/PullRequestKey'
       additionalProperties: false
 
     PlanAnchor:

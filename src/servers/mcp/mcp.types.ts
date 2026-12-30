@@ -3,6 +3,7 @@ import { TICKET_PRIORITIES, TICKET_STATUSES, RISK_LEVELS } from '../tickets/tick
 import { ticketSummarySchema, GATE_STATUSES, Ticket } from '../tickets/tickets.types';
 import { TEXT_ARTIFACT_TYPES, ARTIFACT_TYPES } from '../artifacts/artifacts.types';
 import { PipelineGate, PipelineRisk } from '../pipeline/pipeline.types';
+import { pullRequestKeySchema } from '../tickets/tickets.types';
 import { ImageContent } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import { RunResource } from '../tickets/tickets.types';
@@ -164,7 +165,7 @@ export const listArtifactsInput = z.object({
 });
 
 // NOTE: the kind and the ticket are what the person reads when asked to allow the call; the ID alone says nothing
-export const decideGateInput = z.object({
+export const decideGateInput = z.strictObject({
   ticket,
   gate: z.enum(GATE_KINDS).describe('Which gate it is, as show_ticket names it'),
   gate_id: z.uuid().describe('The ID of the open gate, from show_ticket'),
@@ -174,6 +175,12 @@ export const decideGateInput = z.object({
     .optional()
     .describe(
       'Why. With changes_requested, what the agents should change: they read it. Do not copy plan comments here: forge sends them itself.',
+    ),
+  pull_requests: z
+    .array(pullRequestKeySchema)
+    .optional()
+    .describe(
+      'Only with approved at code_review: the pull requests to merge, each by its `repository` and `number` from get_ticket. The ticket keeps waiting for the rest. Leave it out to merge all.',
     ),
 });
 

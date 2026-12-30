@@ -10,6 +10,7 @@ import {
   UpdateTicketInput,
   DecideGateInput,
   PipelineTicket,
+  PullRequestKey,
   RunReportBody,
   RunResource,
   RunArtifact,
@@ -4489,9 +4490,29 @@ describe('TicketsOrchestrator', function () {
       return { sha: 'abc', state, base: 'main', mergeable: 'MERGEABLE', reviews };
     }
 
-    function answers(status: GateStatus, decided_by: string): void {
+    // NOTE: what names each pull request, as an approval of them is saved
+    function toKeys(...pulls: PullRequestRow[]): PullRequestKey[] {
+      const keys: PullRequestKey[] = pulls.map(({ repository, number }) => ({
+        repository,
+        number,
+      }));
+
+      return keys;
+    }
+
+    function answers(
+      status: GateStatus,
+      decided_by: string,
+      pull_requests?: PullRequestKey[],
+    ): void {
       const decided: string = new Date(ANSWERED).toISOString();
-      const before: Gate = buildGate({ kind: 'code_review', status, decided, decided_by });
+      const before: Gate = buildGate({
+        kind: 'code_review',
+        status,
+        decided,
+        decided_by,
+        pull_requests,
+      });
 
       model.listGates.mockImplementation(
         async (_ticketId: string, _kind: string, listed: GateStatus) =>
@@ -4540,7 +4561,10 @@ describe('TicketsOrchestrator', function () {
       ]);
       expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
         gate.id,
-        { status: 'approved' },
+        {
+          status: 'approved',
+          pull_requests: toKeys(forge, agent),
+        },
         'github:hubot',
       );
       expect(pullRequests.merge).toHaveBeenCalledOnce();
@@ -4714,10 +4738,173 @@ describe('TicketsOrchestrator', function () {
       changesNothing();
     });
 
-    it('should drop an approved commit when a person decides in forge', async function () {
-      await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
+    it('should request a fix run for the changes an approval of the other did not answer', async function () {
+      const early: PullRequestReview = { ...request, submitted: ANSWERED - 2_000 };
 
-      expect(model.clearApproved).toHaveBeenCalledExactlyOnceWith(ticket.id);
+      answers('approved', randomUUID(), toKeys(forge));
+      github.getReviews.mockResolvedValue(reviewed([early]));
+
+      await orchestrator.sweepReviews();
+
+      expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+        gate.id,
+        { status: 'changes_requested', comment: 'grey-mother/forge#3: Rename it' },
+        'github:hubot',
+      );
+    });
+
+    it.each<{ name: string; toNamed: () => PullRequestKey[] | undefined }>([
+      { name: 'named them all', toNamed: () => toKeys(forge, agent) },
+      { name: 'was saved without a list', toNamed: () => undefined },
+    ])(
+      'should keep waiting when an approval in forge that $name answered the changes',
+      async function ({ toNamed }) {
+        const early: PullRequestReview = { ...request, submitted: ANSWERED - 2_000 };
+
+        answers('approved', randomUUID(), toNamed());
+        github.getReviews.mockResolvedValue(reviewed([early]));
+
+        await orchestrator.sweepReviews();
+
+        changesNothing();
+      },
+    );
+
+    describe('and a person decides it in forge', function () {
+      const gateId: string = randomUUID();
+
+      it.each<{ name: string; input: DecideGateInput; toIds: () => string[] | undefined }>([
+        {
+          name: 'the chosen one for an approval of it',
+          input: {
+            status: 'approved',
+            pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+          },
+          toIds: () => [forge.id],
+        },
+        {
+          name: 'every one for an approval of all',
+          input: { status: 'approved' },
+          toIds: () => [forge.id, agent.id],
+        },
+        {
+          name: 'every one for a request for changes',
+          input: { status: 'changes_requested' },
+          toIds: () => undefined,
+        },
+        {
+          name: 'every one for a rejection',
+          input: { status: 'rejected' },
+          toIds: () => undefined,
+        },
+      ])('should drop the approved commit of $name', async function ({ input, toIds }) {
+        await orchestrator.decideGate(decisionFor(gate), input);
+
+        expect(model.clearApproved).toHaveBeenCalledExactlyOnceWith(ticket.id, toIds());
+      });
+
+      it('should take a name in any letters, and one named twice once', async function () {
+        const named: PullRequestKey = { repository: 'Grey-Mother/Forge', number: 7 };
+
+        await orchestrator.decideGate(decisionFor(gate), {
+          status: 'approved',
+          pull_requests: [named, { ...named, repository: 'grey-mother/forge' }],
+        });
+
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          {
+            status: 'approved',
+            pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+          },
+          userId,
+        );
+      });
+
+      it('should save only the ones left to merge for an approval that names none', async function () {
+        model.listPullRequests.mockResolvedValue([{ ...forge, merged: Date.now() }, agent]);
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
+
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          {
+            status: 'approved',
+            pull_requests: toKeys(agent),
+          },
+          userId,
+        );
+      });
+
+      it.each<{ name: string; toPulls: () => PullRequestRow[] }>([
+        { name: 'has none', toPulls: () => [] },
+        { name: 'has only merged ones', toPulls: () => [{ ...forge, merged: Date.now() }] },
+      ])('should save no list when the ticket $name', async function ({ toPulls }) {
+        model.listPullRequests.mockResolvedValue(toPulls());
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved' });
+
+        expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
+          gate.id,
+          { status: 'approved' },
+          userId,
+        );
+      });
+
+      it.each<{ name: string; input: DecideGateInput; kind?: Gate['kind']; message: string }>([
+        {
+          name: 'one that is not of the ticket',
+          input: {
+            status: 'approved',
+            pull_requests: [
+              { repository: 'grey-mother/forge', number: 7 },
+              { repository: 'grey-mother/forge', number: 99 },
+            ],
+          },
+          message: 'grey-mother/forge#99 is not a pull request of this ticket',
+        },
+        {
+          name: 'one merged already',
+          input: {
+            status: 'approved',
+            pull_requests: [{ repository: 'grey-mother/forge', number: 3 }],
+          },
+          message: 'grey-mother/forge#3 is already merged',
+        },
+        {
+          name: 'an empty list',
+          input: { status: 'approved', pull_requests: [] },
+          message:
+            'Choose at least one pull request, or leave pull_requests out to approve all of them',
+        },
+        {
+          name: 'a choice with a rejection',
+          input: {
+            status: 'rejected',
+            pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+          },
+          message: 'Pull requests can only be chosen with an approval',
+        },
+        {
+          name: 'a choice at a budget gate',
+          input: {
+            status: 'approved',
+            pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+          },
+          kind: 'budget',
+          message: `Gate '${gateId}' is a budget gate; pull requests can only be chosen at a code_review gate`,
+        },
+      ])('should refuse $name, and decide nothing', async function ({ input, kind, message }) {
+        const decided: Gate = { ...gate, ...(kind && { id: gateId, kind }) };
+
+        model.listPullRequests.mockResolvedValue([forge, { ...agent, merged: Date.now() }]);
+
+        const deciding: Promise<Gate> = orchestrator.decideGate(decisionFor(decided), input);
+
+        await expect(deciding).rejects.toThrow(new BadRequestError(message));
+        expect(model.clearApproved).not.toHaveBeenCalled();
+        changesNothing();
+      });
     });
 
     describe('and one conflicts with its base branch', function () {
@@ -4962,7 +5149,7 @@ describe('TicketsOrchestrator', function () {
 
         expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
           gate.id,
-          { status: 'approved' },
+          { status: 'approved', pull_requests: toKeys(forge, agent) },
           'github:octocat',
         );
         expect(pullRequests.merge).toHaveBeenCalledOnce();
@@ -5067,7 +5254,7 @@ describe('TicketsOrchestrator', function () {
         expect(model.clearConflict).toHaveBeenCalledExactlyOnceWith(forge.id, false);
         expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(
           gate.id,
-          { status: 'approved' },
+          { status: 'approved', pull_requests: toKeys(forge, agent) },
           'github:octocat',
         );
         expect(pullRequests.merge).toHaveBeenCalledOnce();

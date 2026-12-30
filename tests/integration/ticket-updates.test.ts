@@ -820,7 +820,7 @@ describe('PATCH /v1/tickets/:id', function () {
         ...rest,
         status: 'done',
         station: 'deploy',
-        gates: Pipeline.gatesAfter(waiting, 'approved'),
+        gates: Pipeline.gatesAfter(waiting, 'approved', [Pipeline.keyOf(pull)]),
         pull_requests: [Pipeline.shownPullRequestOf(pull, { merged: expect.any(String) })],
         rank: expect.any(Number),
         modified: expect.any(String),

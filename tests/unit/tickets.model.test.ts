@@ -765,6 +765,79 @@ describe('When the model saves the merge conflict of a pull request', function (
   });
 });
 
+describe('When the model answers a gate', function () {
+  const model: TicketsModel = new TicketsModel({} as Postgres);
+  const pull_requests: Types.PullRequestKey[] = [{ repository: 'grey-mother/forge', number: 87 }];
+
+  it.each<{ name: string; saved: Types.PullRequestKey[] | null; expected: Partial<Types.Gate> }>([
+    {
+      name: 'the pull requests it was approved for',
+      saved: pull_requests,
+      expected: { pull_requests },
+    },
+    { name: 'none when none were saved', saved: null, expected: {} },
+  ])('should answer $name', function ({ saved, expected }) {
+    const now: number = Date.now();
+    const time: string = new Date(now).toISOString();
+    const named: Pick<GateRow, 'id' | 'ticket_id' | 'kind' | 'status'> = {
+      id: randomUUID(),
+      ticket_id: randomUUID(),
+      kind: 'code_review',
+      status: 'approved',
+    };
+
+    const gate: Types.Gate = model['toGate']({
+      ...named,
+      decided_by: 'octocat',
+      decided: now,
+      comment: null,
+      pull_requests: saved,
+      created: now,
+      modified: now,
+    });
+
+    expect(gate).toStrictEqual({
+      ...named,
+      decided_by: 'octocat',
+      decided: time,
+      ...expected,
+      created: time,
+      modified: time,
+    });
+  });
+});
+
+describe('When the model drops the commits approved on GitHub', function () {
+  const dialect: PgDialect = new PgDialect();
+  const ticketId: string = randomUUID();
+  const pullRequestId: string = randomUUID();
+  let where: SQL;
+
+  // NOTE: an update that keeps the WHERE it is given
+  function capture(): Postgres {
+    const chain: Record<'update' | 'set' | 'where', (value: SQL) => unknown> = {
+      update: () => chain,
+      set: () => chain,
+      where: async (condition: SQL): Promise<void> => {
+        where = condition;
+      },
+    };
+
+    return chain as unknown as Postgres;
+  }
+
+  it.each<{ name: string; ids?: string[]; expected: string[] }>([
+    { name: 'of every pull request', expected: [ticketId] },
+    { name: 'of only those given', ids: [pullRequestId], expected: [ticketId, pullRequestId] },
+  ])('should drop those $name', async function ({ ids, expected }) {
+    await new TicketsModel(capture()).clearApproved(ticketId, ids);
+
+    const { params }: Query = dialect.sqlToQuery(where);
+
+    expect(params).toEqual(expected);
+  });
+});
+
 describe('When the model lists the gates of a ticket', function () {
   // NOTE: the calls listGates makes on the database, each answering the chain
   interface Chain {

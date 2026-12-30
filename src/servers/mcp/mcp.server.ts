@@ -422,7 +422,7 @@ function registerGates(server: McpServer, forge: ForgeClient): void {
     'decide_gate',
     {
       description:
-        "Carry out the user's decision at the open gate of a ticket. Approving code_review MERGES its pull requests; approving budget lets the ticket spend up to its cap once more, and takes no changes_requested; rejecting cancels the ticket. At plan_approval, changes_requested also sends the plan's unsent line comments, which forge adds itself; the comment may be left out then. Only when the user, having seen the plan, the pull requests or the cost, decided it for this ticket. Needs a token with approve access.",
+        "Carry out the user's decision at the open gate of a ticket. Approving code_review MERGES all its unmerged pull requests, or only those in pull_requests, and the ticket then waits at a new gate for the rest; approving budget lets the ticket spend up to its cap once more, and takes no changes_requested; rejecting cancels the ticket. At plan_approval, changes_requested also sends the plan's unsent line comments, which forge adds itself; the comment may be left out then. Only when the user, having seen the plan, the pull requests or the cost, decided it for this ticket. Needs a token with approve access.",
       inputSchema: Inputs.decideGateInput,
       annotations: { readOnlyHint: false, destructiveHint: true },
       _meta: { ...Mcp.ASK_PERSON, ...CARD },

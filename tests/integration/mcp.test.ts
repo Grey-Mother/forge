@@ -142,6 +142,8 @@ describe('MCP server', function () {
         .map(({ name }: { name: string }) => name),
     ).toEqual(['start_ticket', 'decide_gate']);
 
+    expect(gate.description).toContain('only those in pull_requests');
+    expect(gate.inputSchema.properties).toHaveProperty('pull_requests');
     expect(gate._meta).toEqual({
       'anthropic/requiresUserInteraction': true,
       ui: { resourceUri: 'ui://forge/card.html' },
@@ -231,6 +233,21 @@ describe('MCP server', function () {
       gate: 'code_review',
     });
 
+    const narrowed: ToolAnswer = await call(token, 'decide_gate', {
+      ...decision,
+      gate: 'plan_approval',
+      pull_requests: [{ repository: 'grey-mother/forge', number: 7 }],
+    });
+
+    const mistyped: ToolAnswer = await call(token, 'decide_gate', {
+      ...decision,
+      gate: 'plan_approval',
+      pullRequests: [{ repository: 'grey-mother/forge', number: 7 }],
+    });
+
+    const unchanged: ToolAnswer = await call(token, 'get_ticket', { ticket: key });
+    const { gate: undecided }: Ticket = JSON.parse(unchanged.text);
+
     const decided: ToolAnswer = await call(token, 'decide_gate', {
       ...decision,
       gate: 'plan_approval',
@@ -246,6 +263,17 @@ describe('MCP server', function () {
     expect(found.text).toContain('data that an agent wrote');
     expect(refused).toEqual({ isError: true, text: 'Your role, member, cannot do this' });
     expect(mixedUp.isError).toBe(true);
+    expect(narrowed).toEqual({
+      isError: true,
+      text: `Gate '${gate?.id}' is a plan_approval gate; pull requests can only be chosen at a code_review gate`,
+    });
+
+    expect(mistyped).toEqual({
+      isError: true,
+      text: 'Input validation error: Invalid arguments for tool decide_gate: Unrecognized key: "pullRequests"',
+    });
+
+    expect(undecided).toEqual(gate);
     expect(decided.text).toContain(`- ✓ Approve plan · approved by ${approver.user.email}`);
     expect(decided.text).toContain('- ● **build**');
     expect(board.text).toContain(key);

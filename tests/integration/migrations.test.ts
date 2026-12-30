@@ -188,9 +188,9 @@ describe('The migration of the epics and their tasks', function () {
     scratch = new ScratchDatabase();
 
     await scratch.create();
-    await scratch.migrateThrough('0009_plan_comments');
+    await scratch.migrateThrough('0010_gate_pull_requests');
     await scratch.insertTicket(savedBefore);
-    await scratch.migrate('0010_ticket_parts');
+    await scratch.migrate('0011_ticket_parts');
   });
 
   beforeEach(async function () {
