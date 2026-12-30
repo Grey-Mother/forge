@@ -3,8 +3,8 @@ import { ReportsService } from '../../src/servers/reports/reports.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { SlackBlock } from '../../src/integrations/slack/slack.types';
 import { ReportedDay, ReportsDatabase } from '../utils/reports';
-import { AxiosError } from 'axios';
 import { Mocked, vi } from 'vitest';
+import { AxiosError } from 'axios';
 
 // NOTE: every day from midnight on, in UTC; the schedule has its own unit tests
 vi.mock('../../src/helpers/env', async function (importOriginal) {

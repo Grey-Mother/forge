@@ -161,7 +161,6 @@ describe('When the daily report is written for Slack', function () {
 
   it('should show 20 items, count them all and link the rest to the board', function () {
     const many: Types.WorkingTicket[] = Array.from({ length: 23 }, () => working);
-
     const text: string = textOf({ ...empty, working: many });
 
     expect(text).toContain('*Agents are working on (23)*');

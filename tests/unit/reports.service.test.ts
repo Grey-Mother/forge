@@ -1,15 +1,15 @@
 import { DailyReportRow } from '../../src/integrations/postgres/postgres.types';
 import { ReportsService } from '../../src/servers/reports/reports.service';
 import { GitHubRelease } from '../../src/integrations/github/github.types';
+import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { ReportsModel } from '../../src/servers/reports/reports.model';
 import { GitHubApps } from '../../src/integrations/github/github.apps';
-import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { SlackBlock } from '../../src/integrations/slack/slack.types';
 import * as Types from '../../src/servers/reports/reports.types';
 import { logger } from '../../src/helpers/logger';
 import { Mock, Mocked, vi } from 'vitest';
-import { AxiosError } from 'axios';
 import { randomUUID } from 'crypto';
+import { AxiosError } from 'axios';
 
 const env: Record<string, unknown> = vi.hoisted(() => ({}));
 
@@ -344,7 +344,10 @@ describe('ReportsService', function () {
       expect(model.claim).not.toHaveBeenCalled();
       expect(slack.post).not.toHaveBeenCalled();
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
-        { day: '2026-12-30', err: expect.any(TypeError) },
+        {
+          day: '2026-12-30',
+          err: new TypeError("Cannot read properties of undefined (reading 'replaceAll')"),
+        },
         'Failed to make the daily report or save how it went',
       );
     });

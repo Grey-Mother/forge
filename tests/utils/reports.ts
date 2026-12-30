@@ -2,8 +2,8 @@ import { pullRequests, dailyReports } from '../../src/integrations/postgres/post
 import { tickets, gates, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { DailyReportRow, Postgres } from '../../src/integrations/postgres/postgres.types';
 import { ReportsService } from '../../src/servers/reports/reports.service';
-import { ReportsModel } from '../../src/servers/reports/reports.model';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
+import { ReportsModel } from '../../src/servers/reports/reports.model';
 import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { ScratchDatabase } from './migrations';

@@ -200,7 +200,6 @@ function toSafe(text: string, max: number): string {
   const characters: string[] = [...line];
   const end: number = max - 1;
   const start: string = characters.slice(0, end).join('').trimEnd();
-
   const short: string = characters.length > max ? `${start}${Reports.ELLIPSIS}` : line;
   const safe: string = escape(short);
 
