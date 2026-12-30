@@ -2538,6 +2538,7 @@ export class TicketsService {
       total: `${total}`,
       key: epic.key,
     };
+
     const boundary: string = fill(Constants.Tickets.PART_BOUNDARY, values);
 
     const input: Types.CreateTicketInput = this.toPartInput(epic, part, boundary);

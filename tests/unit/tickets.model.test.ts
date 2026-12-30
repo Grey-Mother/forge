@@ -1,14 +1,11 @@
+import { PullRequestRow, NewTicketRow } from '../../src/integrations/postgres/postgres.types';
 import { buildLinkedTicket, buildPullRequest, buildTicketColumns } from '../utils/builders';
-import {
-  PullRequestRow,
-  NewTicketRow,
-  GateRow,
-} from '../../src/integrations/postgres/postgres.types';
+import { buildReportedPart, buildTicketInput, buildPipeline } from '../utils/builders';
+import { GateRow } from '../../src/integrations/postgres/postgres.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Postgres } from '../../src/integrations/postgres';
-import { buildReportedPart, buildTicketInput, buildPipeline } from '../utils/builders';
 import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/pg-proxy';

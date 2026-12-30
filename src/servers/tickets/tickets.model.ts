@@ -1642,7 +1642,6 @@ export class TicketsModel {
       .where(isNotNull(tickets.parent_id));
 
     const conditions: (SQL | undefined)[] = [this.whereIdle('plan'), inArray(tickets.id, parents)];
-
     const where: SQL | undefined = and(...conditions);
 
     const rows: Pick<TicketRow, 'id'>[] = await this.db

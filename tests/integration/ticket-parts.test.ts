@@ -492,7 +492,9 @@ describe('Epics and their tasks', function () {
       const creating: MockInstance<TicketsModel['create']> = vi
         .spyOn(TicketsModel.prototype, 'create')
         .mockImplementationOnce(function (this: TicketsModel, ...input) {
-          return create.apply(this, input);
+          const task: Promise<Types.PipelineTicket> = create.apply(this, input);
+
+          return task;
         })
         .mockRejectedValueOnce(err);
 
