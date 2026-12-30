@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Work with the Forge board, where Grey Mother's agents plan, build and review tickets. Shows what is open, what waits for a person, stats, and where a ticket is in its pipeline; reads plans and artifacts; creates and starts tickets; decides gates. Use when the user says "forge", names a ticket such as GM-123, asks "what's open", "what's waiting on me", "status", "stats", "show me the plan", or wants to approve, reject or ask for changes.
+description: Work with the Forge board, where Forge's agents plan, build and review tickets. Shows what is open, what waits for a person, stats, and where a ticket is in its pipeline; reads plans and artifacts; creates and starts tickets; decides gates. Use when the user says "forge", names a ticket such as GM-123, asks "what's open", "what's waiting on me", "status", "stats", "show me the plan", or wants to approve, reject or ask for changes.
 ---
 
 # Forge
