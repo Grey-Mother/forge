@@ -70,6 +70,12 @@ describe('When a plan run reports parts', function () {
     return part;
   }
 
+  function repeated(repository: string): string[] {
+    const names: string[] = Array.from({ length: 200_000 }, () => repository);
+
+    return names;
+  }
+
   it.each<BadPlan>([
     { name: 'null', parts: null, rule: 'count' },
     { name: 'a text', parts: 'two parts', rule: 'count' },
@@ -100,6 +106,18 @@ describe('When a plan run reports parts', function () {
     { name: 'an empty done item alone', parts: secondWith({ done: [''] }), rule: 'shape', part: 2 },
     { name: 'no repository', parts: secondWith({ repositories: [] }), rule: 'shape', part: 2 },
     {
+      name: 'an empty repository name alone',
+      parts: secondWith({ repositories: [''] }),
+      rule: 'shape',
+      part: 2,
+    },
+    {
+      name: 'an empty repository name before one outside the plan',
+      parts: secondWith({ repositories: ['', 'other/repo'] }),
+      rule: 'shape',
+      part: 2,
+    },
+    {
       name: 'a waits_for that is no list',
       parts: secondWith({ waits_for: 1 }),
       rule: 'shape',
@@ -123,6 +141,18 @@ describe('When a plan run reports parts', function () {
       repositories: [],
       rule: 'repository_outside_plan',
       part: 1,
+    },
+    {
+      name: 'a repository outside the plan after one of the plan',
+      parts: secondWith({ repositories: [FORGE, 'other/repo'] }),
+      rule: 'repository_outside_plan',
+      part: 2,
+    },
+    {
+      name: 'an empty repository name in the plan, which no part can have',
+      parts: buildReportedParts(2),
+      repositories: ['', FORGE],
+      rule: 'repository_unused',
     },
     {
       name: 'a repository of the plan in no part',
@@ -190,6 +220,16 @@ describe('When a plan run reports parts', function () {
       parts: secondWith({ repositories: [FORGE.toUpperCase()] }),
     },
     {
+      name: 'a repository named twice in one part, in other letters',
+      parts: secondWith({ repositories: [FORGE, FORGE.toUpperCase()] }),
+    },
+    {
+      // NOTE: compared name by name this takes minutes, far past the time a test may take
+      name: 'two parts that each repeat their repository 200,000 times',
+      parts: [partOf(repeated(FORGE)), partOf(repeated(UI))],
+      repositories: [FORGE, UI],
+    },
+    {
       name: 'two parts of one repository ordered through a third',
       parts: [partOf([FORGE]), partOf([UI], [1]), partOf([FORGE], [2])],
       repositories: [FORGE, UI],
@@ -200,32 +240,45 @@ describe('When a plan run reports parts', function () {
       repositories: [FORGE, UI, AGENT],
     },
   ])('should take $name', function ({ parts, repositories = [FORGE] }) {
-    expect(find({ parts }, repositories)).toBeUndefined();
+    const problem: PartsProblem | undefined = find({ parts }, repositories);
+
+    expect(problem).toBeUndefined();
   });
 
   it('should check nothing for a plan without parts', function () {
-    expect(find({}, [FORGE])).toBeUndefined();
+    const problem: PartsProblem | undefined = find({}, [FORGE]);
+
+    expect(problem).toBeUndefined();
   });
 
-  it('should name what broke the rule, never the text of a part', function () {
-    const outside: PartsProblem | undefined = find({ parts: secondWith({ repositories: [UI] }) }, [
-      FORGE,
-    ]);
-
-    const unordered: PartsProblem | undefined = find({ parts: secondWith({ waits_for: [] }) }, [
-      FORGE,
-    ]);
-
-    expect(outside).toEqual({
+  it.each<BadPlan & { detail: string }>([
+    {
+      name: 'a repository outside the plan',
+      parts: secondWith({ repositories: [UI] }),
       rule: 'repository_outside_plan',
       part: 2,
-      detail: 'grey-mother/forge-ui',
-    });
-
-    expect(unordered).toEqual({
+      detail: 'names a repository that is not in the plan',
+    },
+    {
+      name: 'a repository of the plan in no part',
+      parts: buildReportedParts(2),
+      repositories: [FORGE, UI],
+      rule: 'repository_unused',
+      detail: 'a repository of the plan is in no part',
+    },
+    {
+      name: 'two parts of one repository that do not wait',
+      parts: secondWith({ waits_for: [] }),
       rule: 'unordered_repository',
       part: 2,
       detail: 'shares a repository with part 1 and does not wait for it',
-    });
-  });
+    },
+  ])(
+    'should tell of $name in a fixed text, without what the agent wrote',
+    function ({ parts, repositories = [FORGE], rule, part, detail }) {
+      const problem: PartsProblem | undefined = find({ parts }, repositories);
+
+      expect(problem).toEqual({ rule, ...(part && { part }), detail });
+    },
+  );
 });

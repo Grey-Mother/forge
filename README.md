@@ -533,7 +533,8 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   them; without one they stay as they are, and a build or review run's is not read. It may split its ticket
   into 2 to 6 `result.parts`, numbered by their place. The run fails as `invalid plan output`, and the log
   names the broken `rule`, when: there are fewer or more (`count`); a part has no title of 1 to 300
-  characters, description, `done` item or repository, or a field of the wrong type (`shape`); a part's
+  characters, description, `done` item or repository, a repository without a name, or a field of the wrong
+  type (`shape`); a part's
   repository is not in `result.repositories` (`repository_outside_plan`) or one of those is in no part
   (`repository_unused`); `waits_for` names anything but earlier parts, each once (`waits_for`); or two parts
   share a repository and the later does not wait for the earlier, directly or through others

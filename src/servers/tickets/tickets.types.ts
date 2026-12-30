@@ -578,7 +578,7 @@ export const planPartSchema = z
     done: z
       .array(z.string())
       .refine((items) => items.some((item) => item.length), 'has no item with a text'),
-    repositories: z.array(z.string()).min(1),
+    repositories: z.array(z.string().min(1)).min(1),
     waits_for: z.array(z.number()).default([]),
     start_by_hand: z.boolean().default(false),
   })
@@ -587,6 +587,11 @@ export const planPartSchema = z
 export const planPartsSchema = z.array(planPartSchema);
 
 export type PlanPart = z.infer<typeof planPartSchema>;
+
+// NOTE: what the rules between parts compare, with the repositories in lower case and each once
+export interface CheckedPart extends Pick<PlanPart, 'waits_for'> {
+  repositories: Set<string>;
+}
 
 // NOTE: the parts of a stored plan as a ticket shows them; a plan from before the check may hold any value there
 export const storedPartsSchema = z

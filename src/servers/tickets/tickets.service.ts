@@ -1958,12 +1958,12 @@ export class TicketsService {
       return misshapen;
     }
 
-    const parts: Types.PlanPart[] = parsed.data.map((part) => ({
-      ...part,
-      repositories: part.repositories.map((repository) => repository.toLowerCase()),
+    const parts: Types.CheckedPart[] = parsed.data.map(({ waits_for, repositories: named }) => ({
+      waits_for,
+      repositories: this.toNames(named),
     }));
 
-    const planned: string[] = repositories.map((repository) => repository.toLowerCase());
+    const planned: Set<string> = this.toNames(repositories);
     const problem: Types.PartsProblem | undefined =
       this.findOutsidePlan(parts, planned) ??
       this.findUnused(parts, planned) ??
@@ -1971,6 +1971,14 @@ export class TicketsService {
       this.findUnordered(parts);
 
     return problem;
+  }
+
+  // NOTE: in lower case and each once, so a list that repeats a name many times costs no more to compare
+  private toNames(repositories: string[]): Set<string> {
+    const lowered: string[] = repositories.map((repository) => repository.toLowerCase());
+    const names: Set<string> = new Set(lowered);
+
+    return names;
   }
 
   private findBadCount(reported: unknown): Types.PartsProblem | undefined {
@@ -2005,31 +2013,36 @@ export class TicketsService {
     return problem;
   }
 
+  // NOTE: the detail never has the name, as it is the agent's own text
   private findOutsidePlan(
-    parts: Types.PlanPart[],
-    planned: string[],
+    parts: Types.CheckedPart[],
+    planned: Set<string>,
   ): Types.PartsProblem | undefined {
-    for (const [index, { repositories }] of parts.entries()) {
-      const outside: string | undefined = repositories.find((name) => !planned.includes(name));
+    const outside: number = parts.findIndex(
+      ({ repositories }) => !repositories.isSubsetOf(planned),
+    );
 
-      if (outside) return { rule: 'repository_outside_plan', part: index + 1, detail: outside };
-    }
+    if (!this.isFound(outside)) return undefined;
 
-    return undefined;
+    const detail: string = 'names a repository that is not in the plan';
+
+    return { rule: 'repository_outside_plan', part: outside + 1, detail };
   }
 
-  private findUnused(parts: Types.PlanPart[], planned: string[]): Types.PartsProblem | undefined {
-    const used: string[] = parts.flatMap(({ repositories }) => repositories);
-    const unused: string | undefined = planned.find((name) => !used.includes(name));
-    const problem: Types.PartsProblem | undefined = unused
-      ? { rule: 'repository_unused', detail: unused }
-      : undefined;
+  private findUnused(
+    parts: Types.CheckedPart[],
+    planned: Set<string>,
+  ): Types.PartsProblem | undefined {
+    const named: string[] = parts.flatMap(({ repositories }) => [...repositories]);
+    const used: Set<string> = new Set(named);
 
-    return problem;
+    if (planned.isSubsetOf(used)) return undefined;
+
+    return { rule: 'repository_unused', detail: 'a repository of the plan is in no part' };
   }
 
   // NOTE: a part waits only for earlier ones, each named once, so the waits never make a circle
-  private findBadWait(parts: Types.PlanPart[]): Types.PartsProblem | undefined {
+  private findBadWait(parts: Types.CheckedPart[]): Types.PartsProblem | undefined {
     for (const [index, { waits_for }] of parts.entries()) {
       const part: number = index + 1;
       const wrong: number | undefined = waits_for.find(
@@ -2050,7 +2063,7 @@ export class TicketsService {
 
   // NOTE: two parts that change one repository at once would conflict, so the later waits for the earlier,
   // directly or through others
-  private findUnordered(parts: Types.PlanPart[]): Types.PartsProblem | undefined {
+  private findUnordered(parts: Types.CheckedPart[]): Types.PartsProblem | undefined {
     // NOTE: everything each part waits for; complete in one walk, as a part waits only for earlier ones
     const waited: Set<number>[] = [];
 
@@ -2079,8 +2092,8 @@ export class TicketsService {
     return isFound;
   }
 
-  private isShared(part: Types.PlanPart, repositories: string[]): boolean {
-    const shared: boolean = part.repositories.some((name) => repositories.includes(name));
+  private isShared(part: Types.CheckedPart, repositories: Set<string>): boolean {
+    const shared: boolean = !part.repositories.isDisjointFrom(repositories);
 
     return shared;
   }

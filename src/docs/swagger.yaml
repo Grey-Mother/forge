@@ -4853,9 +4853,11 @@ components:
           example: [The migration adds the columns]
         repositories:
           type: array
+          description: Each has a name; one named more than once counts once
           minItems: 1
           items:
             type: string
+            minLength: 1
           example: [Grey-Mother/forge]
         waits_for:
           type: array
