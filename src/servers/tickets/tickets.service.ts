@@ -31,6 +31,7 @@ import { TicketsModel, toTopRank } from './tickets.model';
 import { BudgetService } from '../budget/budget.service';
 import { ModelsService } from '../models/models.service';
 import { Pagination } from '../../middlewares/paginate';
+import { isSucceededReview } from '../../helpers/utils';
 import { AgentSettings } from '../models/models.types';
 import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
@@ -2658,10 +2659,7 @@ export class TicketsService {
     report: Types.RunReport,
     log: object,
   ): Promise<Types.CheckedReport> {
-    const parsed: ZodSafeParseResult<Types.ReviewOutput> = Types.reviewOutputSchema.safeParse(
-      report.output,
-    );
-    const reviews: Types.PullRequestReview[] = parsed.success ? parsed.data.result.reviews : [];
+    const reviews: Types.PullRequestReview[] = this.readOutputReviews(report.output);
 
     if (isEmpty(reviews)) {
       logger.warn(log, 'A succeeded review run has no verdicts; recording it as failed');
@@ -2674,18 +2672,50 @@ export class TicketsService {
     }
 
     const pulls: PullRequestRow[] = await model.listPullRequests(ticket.id);
-    // NOTE: the review after a fix run is not given those merged before it, so they need no verdict
-    const judged: PullRequestRow[] = pulls.filter(
-      (pull) => !this.isMerged(pull) || this.isReviewed(reviews, pull),
-    );
-
-    const verdicts: Types.ReviewVerdict[] = judged.map((pull) =>
-      this.verdictOf(reviews, pull, log),
-    );
-
+    const verdicts: Types.ReviewVerdict[] = this.toVerdicts(reviews, pulls);
     const checked: Types.CheckedReport = { report, verdicts };
 
+    this.logLeftOut(reviews, pulls, log);
+
     return checked;
+  }
+
+  // NOTE: none when the output is not a review run's
+  private readOutputReviews(output: Types.RunOutcome['output']): Types.PullRequestReview[] {
+    const parsed: ZodSafeParseResult<Types.ReviewOutput> =
+      Types.reviewOutputSchema.safeParse(output);
+
+    const reviews: Types.PullRequestReview[] = parsed.success ? parsed.data.result.reviews : [];
+
+    return reviews;
+  }
+
+  // NOTE: the review after a fix run is not given those merged before it, so they need no verdict
+  private toVerdicts(
+    reviews: Types.PullRequestReview[],
+    pulls: PullRequestRow[],
+  ): Types.ReviewVerdict[] {
+    const verdicts: Types.ReviewVerdict[] = pulls
+      .filter((pull) => !this.isMerged(pull) || this.isReviewed(reviews, pull))
+      .map((pull) => this.verdictOf(reviews, pull));
+
+    return verdicts;
+  }
+
+  private logLeftOut(
+    reviews: Types.PullRequestReview[],
+    pulls: PullRequestRow[],
+    log: object,
+  ): void {
+    const leftOut: PullRequestRow[] = this.toUnmerged(pulls).filter(
+      (pull) => !this.isReviewed(reviews, pull),
+    );
+
+    for (const { repository, number } of leftOut)
+      logger.info(
+        { ...log, repo: repository, number },
+        'The review left out a pull request of the run; counted as changes requested',
+      );
   }
 
   private isReviewed(reviews: Types.PullRequestReview[], pull: PullRequestRow): boolean {
@@ -2694,23 +2724,12 @@ export class TicketsService {
     return reviewed;
   }
 
-  private verdictOf(
-    reviews: Types.PullRequestReview[],
-    pull: PullRequestRow,
-    log: object,
-  ): Types.ReviewVerdict {
+  private verdictOf(reviews: Types.PullRequestReview[], pull: PullRequestRow): Types.ReviewVerdict {
     const given: Types.ReviewVerdict[] = reviews
       .filter((review) => this.isOf(review, pull))
       .map(({ verdict }) => verdict);
 
-    if (isEmpty(given)) {
-      logger.info(
-        { ...log, repo: pull.repository, number: pull.number },
-        'The review left out a pull request of the run; counted as changes requested',
-      );
-
-      return Constants.MISSING_REVIEW_VERDICT;
-    }
+    if (isEmpty(given)) return Constants.MISSING_REVIEW_VERDICT;
 
     const worst: Types.ReviewVerdict = given.reduce((kept, verdict) =>
       this.isWorse(verdict, kept) ? verdict : kept,
@@ -3802,8 +3821,9 @@ export class TicketsService {
     const gates: Types.Gate[] = await model.listGates(ticket_id, 'code_review');
     const decided: Types.Gate[] = gates.filter((gate) => !this.isUndecided(gate));
     const rounds: number = this.countConflictRounds(decided);
+    const canFix: boolean = await this.canFixConflicts(model, ticket, decided, rounds);
 
-    if (!this.canFixConflicts(ticket, decided, rounds)) {
+    if (!canFix) {
       await this.saveUnfixed(model, conflicts, rounds);
 
       return undefined;
@@ -3885,25 +3905,58 @@ export class TicketsService {
   }
 
   // NOTE: a ticket stamped before the wording existed has none: a fix run would not know what to do
-  private canFixConflicts(
-    { copy, runs }: Types.PipelineTicket,
+  private async canFixConflicts(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
     decided: Types.Gate[],
     rounds: number,
-  ): boolean {
-    const hasWording: boolean = Boolean(copy.tasks?.build?.conflicts);
+  ): Promise<boolean> {
+    const hasWording: boolean = Boolean(ticket.copy.tasks?.build?.conflicts);
     const hasRounds: boolean = rounds < env.CONFLICTS_MAX_ROUNDS;
-    const canFix: boolean = hasWording && hasRounds && this.isPastReview(runs, decided);
+    const isPossible: boolean = hasWording && hasRounds && this.isPastReview(ticket.runs, decided);
+
+    if (!isPossible) return false;
+
+    const isRefused: boolean = await this.isRefusedByReview(model, ticket, decided);
+    const canFix: boolean = !isRefused;
 
     return canFix;
+  }
+
+  // NOTE: forge starts no build at a gate its reviewer refused, until a person approves the code
+  private async isRefusedByReview(
+    model: TicketsModel,
+    { id, runs }: Types.PipelineTicket,
+    decided: Types.Gate[],
+  ): Promise<boolean> {
+    const run: Types.Run | undefined = runs.at(-1);
+
+    if (!run || !isSucceededReview(run) || this.isLastApproved(decided)) return false;
+
+    const { output }: Types.RunOutcome = await model.getRunOutcome(run.id);
+    const reviews: Types.PullRequestReview[] = this.readOutputReviews(output);
+
+    if (isEmpty(reviews)) return false;
+
+    const pulls: PullRequestRow[] = await model.listPullRequests(id);
+    const verdicts: Types.ReviewVerdict[] = this.toVerdicts(reviews, pulls);
+    const refused: boolean = verdicts.some((verdict) => !this.isApprove(verdict));
+
+    return refused;
+  }
+
+  private isLastApproved(decided: Types.Gate[]): boolean {
+    const gate: Types.Gate | undefined = decided.at(-1);
+    const approved: boolean = gate !== undefined && this.isApprovedStatus(gate.status);
+
+    return approved;
   }
 
   // NOTE: not at a gate that opened because the checks failed or never finished: the code was not reviewed yet
   private isPastReview(runs: Types.Run[], decided: Types.Gate[]): boolean {
     const run: Types.Run | undefined = runs.at(-1);
-    const gate: Types.Gate | undefined = decided.at(-1);
     const wasReviewed: boolean = run !== undefined && this.isReview(run.station);
-    const wasApproved: boolean = gate !== undefined && this.isApprovedStatus(gate.status);
-    const past: boolean = wasReviewed || wasApproved;
+    const past: boolean = wasReviewed || this.isLastApproved(decided);
 
     return past;
   }

@@ -5197,6 +5197,90 @@ describe('TicketsOrchestrator', function () {
         startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch main');
       });
 
+      describe('and the last review has its verdicts stored', function () {
+        const FIXED: string =
+          'Merge conflict: grey-mother/forge#7 conflicts with its base branch main';
+
+        // NOTE: the output of the ticket's last review run, one verdict for each pull request number
+        function judged(verdicts: Record<number, string>): void {
+          const reviews: Record<string, unknown>[] = Object.entries(verdicts).map(
+            ([number, verdict]) => ({
+              repository: 'Grey-Mother/forge',
+              number: Number(number),
+              verdict,
+            }),
+          );
+
+          model.getRunOutcome.mockResolvedValue({ output: { result: { reviews } }, reason: null });
+        }
+
+        beforeEach(function () {
+          github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        });
+
+        it.each<{ name: string; verdicts: Record<number, string>; before: Partial<Gate>[] }>([
+          {
+            name: 'asked for changes',
+            verdicts: { 7: 'request_changes', 3: 'approve' },
+            before: [],
+          },
+          { name: 'could not judge one', verdicts: { 7: 'approve', 3: 'comment' }, before: [] },
+          { name: 'left one out', verdicts: { 7: 'approve' }, before: [] },
+          {
+            name: 'asked for changes after a person did',
+            verdicts: { 7: 'request_changes', 3: 'approve' },
+            before: [{ status: 'approved' }, byPerson],
+          },
+        ])(
+          'should only say that it conflicts when the review $name',
+          async function ({ verdicts, before }) {
+            judged(verdicts);
+            decidedBefore(...before);
+
+            await orchestrator.sweepReviews();
+
+            waitsForPerson();
+            expect(model.getRunOutcome).toHaveBeenCalledExactlyOnceWith(review.id);
+            expect(model.setConflict).toHaveBeenLastCalledWith(forge.id, 'main', PLAIN);
+          },
+        );
+
+        it('should request a run once a person approved what the review refused', async function () {
+          judged({ 7: 'request_changes', 3: 'request_changes' });
+          decidedBefore({ status: 'approved', decided_by: randomUUID() });
+
+          await orchestrator.sweepReviews();
+
+          startsFix(FIXED);
+        });
+
+        it('should request a run when the review approved', async function () {
+          judged({ 7: 'approve', 3: 'approve' });
+
+          await orchestrator.sweepReviews();
+
+          startsFix(FIXED);
+        });
+
+        it('should request a run when the output of the review cannot be read', async function () {
+          model.getRunOutcome.mockResolvedValue({ output: { result: 'none' }, reason: null });
+
+          await orchestrator.sweepReviews();
+
+          startsFix(FIXED);
+        });
+
+        it('should not read the review when no rounds are left', async function () {
+          judged({ 7: 'request_changes', 3: 'approve' });
+          decidedBefore(byForge, byForge);
+
+          await orchestrator.sweepReviews();
+
+          waitsForPerson();
+          expect(model.getRunOutcome).not.toHaveBeenCalled();
+        });
+      });
+
       it('should hold the run at a budget gate when the ticket is over its cap', async function () {
         github.getReviews.mockResolvedValue(conflicting);
         model.getCost.mockResolvedValue(100);
