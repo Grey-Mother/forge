@@ -1,6 +1,6 @@
+import { PlanComment, PullRequestKey, Ticket, Gate } from '../../src/servers/tickets/tickets.types';
 import { buildArtifactSummary, buildArtifact, buildTicket, buildGate } from '../utils/builders';
 import { Artifact, ArtifactSummary } from '../../src/servers/artifacts/artifacts.types';
-import { PlanComment, PullRequestKey, Ticket, Gate } from '../../src/servers/tickets/tickets.types';
 import { buildPlanComment, buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { ForgeClient } from '../../src/servers/mcp/mcp.client';
 import { ForgeUnanswered, ForgeRefusal } from '../../src/helpers/errors';
