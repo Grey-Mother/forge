@@ -304,6 +304,8 @@ export const partsProgressSchema = z
 
 export type PartsProgress = z.infer<typeof partsProgressSchema>;
 
+export type EndedParts = Pick<PartsProgress, 'total' | 'done' | 'cancelled'>;
+
 // NOTE: a part of the plan that waits for its approval, before it is a task
 export const proposedPartSchema = z
   .object({
@@ -902,7 +904,10 @@ export interface RetriedInput {
 export type ForgeInput =
   ChecksEndedInput | PartsEndedInput | { type: 'merged' } | { type: 'merge_failed' };
 
-export type PipelineInput = PersonInput | RunEndedInput | GateDecidedInput | ForgeInput;
+// NOTE: the inputs of the station a ticket is at: its run ended, or its gate was decided
+export type StationInput = RunEndedInput | GateDecidedInput;
+
+export type PipelineInput = PersonInput | StationInput | ForgeInput;
 
 export interface RequestRunAction {
   type: 'request_run';

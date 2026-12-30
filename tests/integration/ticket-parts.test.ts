@@ -1,17 +1,19 @@
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { buildReportedParts, buildReportedPart } from '../utils/builders';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { deliver, pullRequestEvent } from '../utils/hooks';
 import HttpStatusCodes from 'http-status-codes';
 import { buildReplica } from '../utils/replica';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
+import { MockInstance, vi } from 'vitest';
 import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
+import { Context } from 'koa';
 import DB from '../utils/db';
-import { vi } from 'vitest';
 import { Pool } from 'pg';
 
 beforeAll(async function () {
@@ -470,6 +472,78 @@ describe('Epics and their tasks', function () {
       ]);
     });
 
+    // NOTE: not through the API: no call makes Postgres refuse the second task alone
+    it('should create no task and leave the gate open when the second task cannot be saved', async function () {
+      const err: Error = new Error('connection lost');
+      const waiting: Types.Ticket = await Pipeline.atEpicApproval(DIAMOND);
+
+      await Pipeline.attachPlan(waiting.id, 'The plan');
+
+      const before: Types.Ticket = await Pipeline.getTicket(waiting.id);
+      const { id: gateId }: Types.OpenGate = Pipeline.openGateOf(before);
+      const { data: gate }: AxiosResponse<Types.Gate> = await API.getGateById(
+        gateId,
+        Pipeline.headers(),
+      );
+
+      const pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      const replica: TicketsService = buildReplica(pool);
+      const create: TicketsModel['create'] = TicketsModel.prototype.create;
+      const creating: MockInstance<TicketsModel['create']> = vi
+        .spyOn(TicketsModel.prototype, 'create')
+        .mockImplementationOnce(function (this: TicketsModel, ...input) {
+          return create.apply(this, input);
+        })
+        .mockRejectedValueOnce(err);
+
+      const ctx: Context = {
+        context: {},
+        state: { gate },
+        get: () => before.user_id,
+      } as unknown as Context;
+
+      const [decided]: PromiseSettledResult<Types.Gate>[] = await Promise.allSettled([
+        replica.decideGate(ctx, { status: 'approved', split: true }),
+      ]);
+
+      const calls: number = creating.mock.calls.length;
+
+      creating.mockRestore();
+      await pool.end();
+
+      const { data: page }: AxiosResponse<Types.TicketList> = await API.listTickets(
+        { user_id: before.user_id },
+        Pipeline.headers(),
+      );
+
+      expect(decided).toEqual({ status: 'rejected', reason: err });
+      expect(calls).toBe(2);
+      expect(await Pipeline.getTicket(before.id)).toEqual(before);
+      expect(page.data.map(({ id }) => id)).toEqual([before.id]);
+    });
+
+    it('should hold a task whose own spend reached its cap at a budget gate at build', async function () {
+      const pulls: Pipeline.PullRequestRef[] = [Pipeline.newPullRequest()];
+
+      await splitInto(buildReportedParts(2), 'R1');
+
+      const first: Types.Ticket = await taskOf(1);
+      const reviewing: Types.Ticket = await Pipeline.build(first, pulls);
+      const held: Types.Ticket = await Pipeline.succeedOverCap(
+        reviewing,
+        'review',
+        Pipeline.reviewResultOf(pulls, 'request_changes'),
+      );
+
+      await sweep();
+
+      expect(Pipeline.stateOf(held)).toEqual({ status: 'waiting', station: 'build' });
+      expect(held.gate?.kind).toBe('budget');
+      expect(await runsOf(1)).toEqual(['build:1', 'review:1']);
+      expect(await runsOf(2)).toEqual([]);
+      await reachesEpic(OPEN);
+    });
+
     it('should start each task when what it waits for is done, and be done with the last', async function () {
       await splitInto(buildReportedParts(3));
 
@@ -518,9 +592,9 @@ describe('Epics and their tasks', function () {
       await reachesRuns(3, ['build:1']);
       await sweep();
 
-      expect(responses.map(({ status }) => status)).toEqual([
-        HttpStatusCodes.OK,
-        HttpStatusCodes.OK,
+      expect(responses.map(({ status, data: body }) => ({ status, body }))).toEqual([
+        { status: HttpStatusCodes.OK, body: 'OK' },
+        { status: HttpStatusCodes.OK, body: 'OK' },
       ]);
 
       expect(await runsOf(3)).toEqual(['build:1']);
@@ -550,6 +624,7 @@ describe('Epics and their tasks', function () {
         buildReportedPart({ repositories: ['Grey-Mother/agent'], waits_for: [1] }),
         buildReportedPart({ waits_for: [2] }),
       ]);
+
       await change(epic, { parts_paused: true });
       await finishTask(1);
       await sweep();
@@ -571,7 +646,7 @@ describe('Epics and their tasks', function () {
         body: { unfinished: [{ id: second.id }] },
       });
 
-      expect(started.status).toBe(HttpStatusCodes.OK);
+      expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(2) });
       expect(await runsOf(2)).toEqual(['build:1']);
       expect(await runsOf(3)).toEqual([]);
 
@@ -589,9 +664,11 @@ describe('Epics and their tasks', function () {
       expect(await runsOf(2)).toEqual([]);
 
       const second: Types.Ticket = await taskOf(2);
-      const { status }: { status: number } = await change(second, { status: 'in_progress' });
+      const started: { status: number; body: unknown } = await change(second, {
+        status: 'in_progress',
+      });
 
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(2) });
       expect(await runsOf(2)).toEqual(['build:1']);
       await reachesEpic(CANCELLED);
     });
@@ -601,14 +678,17 @@ describe('Epics and their tasks', function () {
         buildReportedPart({ start_by_hand: true }),
         buildReportedPart({ waits_for: [1] }),
       ]);
+
       await sweep();
 
       expect(await runsOf(1)).toEqual([]);
 
       const first: Types.Ticket = await taskOf(1);
-      const { status }: { status: number } = await change(first, { status: 'in_progress' });
+      const started: { status: number; body: unknown } = await change(first, {
+        status: 'in_progress',
+      });
 
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(1) });
       expect(await runsOf(1)).toEqual(['build:1']);
     });
 

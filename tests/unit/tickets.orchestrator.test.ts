@@ -51,6 +51,7 @@ import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
+import { SlackMessage } from '../../src/integrations/slack/slack.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { PartRow } from '../../src/servers/tickets/tickets.types';
@@ -597,22 +598,6 @@ describe('TicketsOrchestrator', function () {
 
         expect(model.hasParts).toHaveBeenCalledExactlyOnceWith(ticket.id);
         expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
-      },
-    );
-
-    it.each<{ name: string; parts_paused: boolean; reads: number }>([
-      { name: 'resumed', parts_paused: false, reads: 2 },
-      { name: 'paused', parts_paused: true, reads: 1 },
-    ])(
-      'should read an epic $reads times when it is $name, as only a resume starts its tasks',
-      async function ({ parts_paused, reads: times }) {
-        const ticket: PipelineTicket = locks();
-
-        model.hasParts.mockResolvedValue(true);
-
-        await update(ticket, { parts_paused });
-
-        expect(model.getByIdForUpdate).toHaveBeenCalledTimes(times);
       },
     );
 
@@ -3445,8 +3430,18 @@ describe('TicketsOrchestrator', function () {
 
       it("should create one task per part with the epic's fields and own pipeline copy, in the gate's transaction", async function () {
         const { gate, ticket } = waitingAt('plan_approval');
-        const { type, origin, risk, organization, tags, priority, project_id } = ticket;
-        const shared = { type, origin, risk, organization, tags, priority, project_id };
+        const { type, origin, risk, organization }: PipelineTicket = ticket;
+        const { tags, priority, project_id }: PipelineTicket = ticket;
+        const shared: Partial<PipelineTicket> = {
+          type,
+          origin,
+          risk,
+          organization,
+          tags,
+          priority,
+          project_id,
+        };
+
         const parts: Record<string, unknown>[] = [
           buildReportedPart({ title: 'First' }),
           buildReportedPart({ title: 'Second', start_by_hand: true }),
@@ -3473,17 +3468,20 @@ describe('TicketsOrchestrator', function () {
             { parent_id: ticket.id, part_number: index + 1, start_by_hand },
           ]),
         );
+
         expect(model.replaceWaits.mock.calls).toEqual([
           [first, [], ticket.user_id],
           [second, [], ticket.user_id],
           [third, [first, second], ticket.user_id],
         ]);
+
         expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
           ticket.id,
           { status: 'in_progress', station: 'plan', risk: 'R2' },
           ticket.runs,
           expect.any(Number),
         );
+
         expect(model.createRun).not.toHaveBeenCalled();
       });
 
@@ -3560,6 +3558,7 @@ describe('TicketsOrchestrator', function () {
           1,
           undefined,
         );
+
         expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
           context,
           expect.objectContaining({ ticket_id: task.id, station: 'build' }),
@@ -4214,24 +4213,16 @@ describe('TicketsOrchestrator', function () {
       return started;
     }
 
-    beforeEach(function () {
-      tickets = new Map();
-      isPaused = false;
-      epic = buildPipelineTicket({
-        status: 'in_progress',
-        station: 'plan',
-        runs: [buildRun({ station: 'plan', status: 'succeeded' })],
-      });
-
-      tickets.set(epic.id, epic);
-
+    function mockReads(): void {
       model.listOverdueRuns.mockResolvedValue([]);
       model.listOpenParents.mockResolvedValue([epic.id]);
       model.listPullRequests.mockResolvedValue([]);
-      model.update.mockImplementation(async (id: string) => buildTicket({ id }));
       model.getByIdForUpdate.mockImplementation(async (id: string) => tickets.get(id));
       model.listParts.mockImplementation(async () => rows());
       model.listWaitsFor.mockImplementation(async (id: string) => linksOf(id));
+    }
+
+    function mockRunWrites(): void {
       model.createRun.mockImplementation(async (id: string, _key, station, attempt) => {
         const ticket: PipelineTicket = tickets.get(id)!;
         const run: Run = buildRun({ station, attempt });
@@ -4240,6 +4231,7 @@ describe('TicketsOrchestrator', function () {
 
         return run;
       });
+
       model.updateRun.mockImplementation(async (runId: string, { status }: RunReport) => {
         const ticket: PipelineTicket = [...tickets.values()].find(({ runs }) =>
           runs.some(({ id }) => id === runId),
@@ -4251,6 +4243,17 @@ describe('TicketsOrchestrator', function () {
 
         return runs.find(({ id }) => id === runId);
       });
+    }
+
+    function mockTicketWrites(): void {
+      model.update.mockImplementation(async (id: string, input: UpdateTicketInput) => {
+        const { parts_paused = isPaused }: UpdateTicketInput = input;
+
+        isPaused = parts_paused;
+
+        return buildTicket({ id });
+      });
+
       model.updateState.mockImplementation(async (id: string, state: TicketState) => {
         const { status, station }: TicketState = state;
         const ticket: PipelineTicket = { ...tickets.get(id)!, status, station };
@@ -4268,6 +4271,22 @@ describe('TicketsOrchestrator', function () {
           }),
         });
       });
+    }
+
+    beforeEach(function () {
+      tickets = new Map();
+      isPaused = false;
+      epic = buildPipelineTicket({
+        status: 'in_progress',
+        station: 'plan',
+        runs: [buildRun({ station: 'plan', status: 'succeeded' })],
+      });
+
+      tickets.set(epic.id, epic);
+
+      mockReads();
+      mockRunWrites();
+      mockTicketWrites();
     });
 
     it.each<{ name: string; parts: PartSpec[]; paused?: boolean; started: unknown[] }>([
@@ -4408,8 +4427,58 @@ describe('TicketsOrchestrator', function () {
       expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
     });
 
+    it('should end the epic and post once when the last report of its last task comes twice', async function () {
+      splits({ status: 'done' }, { status: 'in_progress', station: 'review' });
+      orchestrator = wire({ post } as unknown as SlackClient);
+
+      const run: Run = buildRun({ station: 'review', status: 'running' });
+      const task: PipelineTicket = {
+        ...tickets.get(partIds[1])!,
+        risk: { level: 'R0' },
+        runs: [run],
+      };
+
+      const body: RunReportBody = { status: 'succeeded', result: { reviews: [approve] } };
+
+      tickets.set(task.id, task);
+      post.mockResolvedValue({ channel: 'deploys', channel_id: 'C012345678', ts: '1.1' });
+      model.listPullRequests.mockResolvedValue([
+        buildPullRequest({ ticket_id: task.id, merged: Date.now() }),
+      ]);
+
+      await report(task, run, body);
+      await report(task, run, body);
+      await vi.waitFor(() => expect(epicState().status).toBe('done'));
+      await report(task, run, body);
+      await orchestrator.sweep();
+      await orchestrator.close();
+
+      const epicRuns: unknown[][] = model.createRun.mock.calls.filter(([id]) => id === epic.id);
+
+      // NOTE: the task's own message, then the epic's
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(epicRuns).toHaveLength(1);
+      expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+    });
+
+    it.each<{ name: string; parts_paused: boolean; started: unknown[] }>([
+      { name: 'start what is ready', parts_paused: false, started: [[1, 'build', 1]] },
+      { name: 'start nothing', parts_paused: true, started: [] },
+    ])(
+      'should $name when a person sets parts_paused $parts_paused',
+      async function ({ parts_paused, started }) {
+        isPaused = !parts_paused;
+        splits({}, { waits_for: [1] });
+        model.hasParts.mockResolvedValue(true);
+
+        await orchestrator.update(requestFor(epic.id), { parts_paused });
+
+        expect(startedParts()).toEqual(started);
+      },
+    );
+
     describe('and Slack is set', function () {
-      const message = { channel: 'deploys', channel_id: 'C012345678', ts: '1.1' };
+      const message: SlackMessage = { channel: 'deploys', channel_id: 'C012345678', ts: '1.1' };
 
       function lastRun(): Run {
         const { runs }: PipelineTicket = tickets.get(epic.id)!;
@@ -4420,7 +4489,6 @@ describe('TicketsOrchestrator', function () {
       // NOTE: the epic as the sweep finds it, two minutes after its post was left open
       async function sweepPost(): Promise<void> {
         const { id }: Run = lastRun();
-
         const ticket: PipelineTicket = tickets.get(epic.id)!;
         const modified: number = Date.now() - Slack.POST_OVERDUE_MS - 1;
         const runs: Run[] = ticket.runs.map((run) => (run.id === id ? { ...run, modified } : run));
@@ -4443,20 +4511,21 @@ describe('TicketsOrchestrator', function () {
           statuses: ['done', 'cancelled', 'done'],
           counts: '2 of 3 tasks merged, 1 cancelled',
         },
-      ])('should post once that the epic is done when all are $name', async function (row) {
-        const { statuses, counts } = row;
+      ])(
+        'should post once that the epic is done when all are $name',
+        async function ({ statuses, counts }) {
+          splits(...statuses.map((status) => ({ status })));
 
-        splits(...statuses.map((status) => ({ status })));
+          await orchestrator.sweep();
+          await orchestrator.close();
 
-        await orchestrator.sweep();
-        await orchestrator.close();
+          const [[text]]: unknown[][] = post.mock.calls;
 
-        const [[text]]: unknown[][] = post.mock.calls;
-
-        expect(post).toHaveBeenCalledOnce();
-        expect(text).toContain(` is done, ${counts}: `);
-        expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
-      });
+          expect(post).toHaveBeenCalledOnce();
+          expect(text).toContain(` is done, ${counts}: `);
+          expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+        },
+      );
 
       it('should post nothing for a cancelled epic', async function () {
         splits({ status: 'cancelled' });
@@ -4498,6 +4567,7 @@ describe('TicketsOrchestrator', function () {
           expect.objectContaining({ ticket_id: epic.id, err }),
           'Failed to save how a post to Slack went',
         );
+
         expect(lastRun()).toMatchObject({ station: 'deploy', status: 'running' });
 
         await sweepPost();
@@ -4515,6 +4585,7 @@ describe('TicketsOrchestrator', function () {
       model.listOpenCodeReviews.mockResolvedValue([
         buildGate({ ticket_id: epic.id, kind: 'code_review' }),
       ]);
+
       model.getById.mockResolvedValue(
         buildTicket({ id: epic.id, status: 'in_progress', station: 'plan' }),
       );
@@ -4540,6 +4611,7 @@ describe('TicketsOrchestrator', function () {
         [partIds[0], true],
         [partIds[1], true],
       ]);
+
       expect(startedParts()).toEqual([[2, 'build', 1]]);
 
       await orchestrator.sweep();
@@ -4593,6 +4665,7 @@ describe('TicketsOrchestrator', function () {
         { err, context: expect.objectContaining({ ticket_id: failing }) },
         'Failed to start the tasks of an epic',
       );
+
       expect(model.deleteRunEvents).toHaveBeenCalledOnce();
     });
   });

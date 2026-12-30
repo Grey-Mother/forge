@@ -1,10 +1,14 @@
 import { buildLinkedTicket, buildPullRequest, buildTicketColumns } from '../utils/builders';
-import { PullRequestRow, GateRow } from '../../src/integrations/postgres/postgres.types';
+import {
+  PullRequestRow,
+  NewTicketRow,
+  GateRow,
+} from '../../src/integrations/postgres/postgres.types';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Pagination } from '../../src/middlewares/paginate';
 import { Postgres } from '../../src/integrations/postgres';
-import { buildReportedPart } from '../utils/builders';
+import { buildReportedPart, buildTicketInput, buildPipeline } from '../utils/builders';
 import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/pg-proxy';
@@ -63,8 +67,37 @@ describe('When the model marks the tasks that waited for a deleted one', functio
   });
 });
 
+describe('When the model lists the epics whose tasks have not all ended', function () {
+  it('should look for tickets in progress at plan with a task and no open run, without a limit', async function () {
+    const ids: string[] = [randomUUID(), randomUUID()];
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const db: Postgres = drizzle(
+      async (text: string, values: unknown[]): Promise<{ rows: string[][] }> => {
+        statements.push({ sql: text, params: values });
+
+        return { rows: ids.map((id) => [id]) };
+      },
+    ) as unknown as Postgres;
+
+    const listed: string[] = await new TicketsModel(db).listOpenParents();
+
+    expect(listed).toEqual(ids);
+    expect(statements).toEqual([
+      {
+        sql:
+          'select "id" from "tickets" where (("tickets"."status" = $1 and "tickets"."station" = $2 ' +
+          'and not exists (select "id" from "runs" where ("runs"."ticket_id" = "tickets"."id" ' +
+          'and "runs"."status" in ($3, $4)))) and "tickets"."id" in (select "parent_id" from ' +
+          '"tickets" where "tickets"."parent_id" is not null)) order by "tickets"."modified" asc',
+        params: ['in_progress', 'plan', 'requested', 'running'],
+      },
+    ]);
+  });
+});
+
 describe('When the model reads epics and their tasks', function () {
   const dialect: PgDialect = new PgDialect();
+  const EPIC_ID: string = randomUUID();
 
   let model: TicketsModel;
   let selected: Record<string, SQL>;
@@ -294,6 +327,36 @@ describe('When the model reads epics and their tasks', function () {
 
     expect(parts).toEqual([]);
     expect(answers).toEqual([[{ unread: true }]]);
+  });
+
+  it('should save a task with its epic, its number and start_by_hand, and an ordinary ticket without', function () {
+    const family: Types.NewPart = {
+      parent_id: randomUUID(),
+      part_number: 2,
+      start_by_hand: true,
+    };
+
+    const input: Types.CreateTicketInput = buildTicketInput();
+    const task: NewTicketRow = model['toNewRow'](input, 'ada@example.com', buildPipeline(), family);
+    const ordinary: NewTicketRow = model['toNewRow'](input, 'ada@example.com', buildPipeline());
+
+    expect(task).toMatchObject({ ...family, status: 'ready', station: 'intake' });
+    expect(ordinary).not.toHaveProperty('parent_id');
+    expect(ordinary).not.toHaveProperty('part_number');
+  });
+
+  it.each<{ name: string; parent_id: string | null; expected?: string }>([
+    { name: 'the epic of a task', parent_id: EPIC_ID, expected: EPIC_ID },
+    { name: 'no epic of an ordinary ticket', parent_id: null },
+  ])('should answer $name under the lock', async function ({ parent_id, expected }) {
+    const row: Types.TicketColumns = buildTicketColumns({ parent_id });
+
+    answers = [[{ ...row, pipeline: buildPipeline() }]];
+
+    const locked: Types.PipelineTicket | undefined = await model.getByIdForUpdate(row.id, false);
+
+    expect(locked?.id).toBe(row.id);
+    expect(locked?.parent_id).toBe(expected);
   });
 
   it('should name every table in the waits of a task, as "id" alone would mean the inner one', async function () {

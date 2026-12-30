@@ -272,6 +272,7 @@ describe('The migration of the task numbers', function () {
     await expect(scratch.setParent(otherId, epicId, 1)).rejects.toThrow(
       'tickets_parent_id_part_number_idx',
     );
+
     await expect(scratch.setParent(otherId, epicId, 2)).resolves.toBeUndefined();
   });
 

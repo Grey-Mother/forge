@@ -1306,13 +1306,9 @@ export class TicketsService {
 
         return next;
       }
-      case 'run_ended': {
-        const next: Types.Transition | undefined = this.onRunEnded(state, input);
-
-        return next;
-      }
+      case 'run_ended':
       case 'gate_decided': {
-        const next: Types.Transition | undefined = this.onGateDecided(state, input);
+        const next: Types.Transition | undefined = this.transitionByStation(state, input);
 
         return next;
       }
@@ -1396,6 +1392,29 @@ export class TicketsService {
       }
       case 'cancelled': {
         const next: Types.Transition | undefined = this.onCancelled(state);
+
+        return next;
+      }
+      default: {
+        const unhandled: never = input;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private transitionByStation(
+    state: Types.PipelineState,
+    input: Types.StationInput,
+  ): Types.Transition | undefined {
+    switch (input.type) {
+      case 'run_ended': {
+        const next: Types.Transition | undefined = this.onRunEnded(state, input);
+
+        return next;
+      }
+      case 'gate_decided': {
+        const next: Types.Transition | undefined = this.onGateDecided(state, input);
 
         return next;
       }
@@ -2136,11 +2155,8 @@ export class TicketsService {
     ticketId: string,
   ): Promise<Types.PlanPart[]> {
     const [row]: Types.ProposedRow[] = await model.listProposedRows([ticketId]);
-    const parsed: ZodSafeParseResult<Types.PlanPart[]> = Types.planPartsSchema.safeParse(
-      row?.parts,
-    );
-
-    const parts: Types.PlanPart[] = parsed.data ?? [];
+    const { data: parts = [] }: ZodSafeParseResult<Types.PlanPart[]> =
+      Types.planPartsSchema.safeParse(row?.parts);
 
     return parts;
   }
@@ -2488,11 +2504,12 @@ export class TicketsService {
 
     // NOTE: sequential on purpose, as in performAll
     for (const [index, part] of parts.entries()) {
+      const number: number = index + 1;
       const { id }: Types.PipelineTicket = await this.createPart(
         model,
         epic,
         part,
-        index + 1,
+        number,
         parts.length,
       );
 
@@ -2516,11 +2533,12 @@ export class TicketsService {
     number: number,
     total: number,
   ): Promise<Types.PipelineTicket> {
-    const boundary: string = fill(Constants.Tickets.PART_BOUNDARY, {
-      number: String(number),
-      total: String(total),
+    const values: Record<string, string> = {
+      number: `${number}`,
+      total: `${total}`,
       key: epic.key,
-    });
+    };
+    const boundary: string = fill(Constants.Tickets.PART_BOUNDARY, values);
 
     const input: Types.CreateTicketInput = this.toPartInput(epic, part, boundary);
     const family: Types.NewPart = {
@@ -3728,8 +3746,7 @@ export class TicketsService {
     for (const applied of moves) await this.afterCommit(context, applied);
   }
 
-  // NOTE: the only code that starts a task by itself. The epic's lock comes first and is waited for, so of two tasks
-  // that finish together the second sees both; no move that holds a task's lock takes its epic's
+  // NOTE: the epic's lock first, waited for, so of two tasks that finish together the second sees both; never the reverse
   private async startReadyParts(
     context: RequestContext,
     parentId: string,
@@ -3790,8 +3807,7 @@ export class TicketsService {
     return isReady;
   }
 
-  // NOTE: checked again under the task's own lock, as a person may have just edited it; one that is held is left to
-  // the next sweep
+  // NOTE: checked again under the task's lock, as a person may have edited it; a held one is left to the next sweep
   private async startPart(
     model: TicketsModel,
     context: RequestContext,
@@ -5382,13 +5398,7 @@ export class TicketsService {
     waitsFor: Types.LinkedTicket[],
   ): Types.Applied {
     // NOTE: the pipeline copy stays in the database; the ticket shows only its reference
-    const {
-      copy: _copy,
-      checks_rounds: _rounds,
-      parent_id: _parentId,
-      ...fields
-    }: Types.PipelineTicket = created;
-
+    const { copy: _copy, checks_rounds: _rounds, ...fields }: Types.PipelineTicket = created;
     const ticket: Types.Ticket = {
       ...fields,
       runs: [],

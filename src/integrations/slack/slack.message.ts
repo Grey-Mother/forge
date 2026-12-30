@@ -1,8 +1,6 @@
-import { TicketPullRequest, PartsProgress } from '../../servers/tickets/tickets.types';
+import { TicketPullRequest, EndedParts } from '../../servers/tickets/tickets.types';
 import { Ticket } from '../../servers/tickets/tickets.types';
 import { Slack } from '../../helpers/constants';
-
-type EndedParts = Pick<PartsProgress, 'total' | 'done' | 'cancelled'>;
 
 export function toMergedMessage(ticket: Ticket, publicUrl: string): string {
   const { title, risk, pull_requests }: Ticket = ticket;

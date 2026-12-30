@@ -170,7 +170,6 @@ export class TicketsModel {
       runs: [],
       copy: pipeline,
       checks_rounds: row.checks_rounds,
-      ...(row.parent_id && { parent_id: row.parent_id }),
     };
 
     return ticket;
@@ -1635,20 +1634,21 @@ export class TicketsModel {
     return where;
   }
 
-  // NOTE: the split epics whose tasks have not all ended; no limit, as nothing touches a waiting epic, so one would
-  // starve the later ones
+  // NOTE: split epics whose tasks have not all ended; no limit, as a waiting epic is never touched and would block others
   async listOpenParents(): Promise<string[]> {
     const parents: SQLWrapper = this.db
       .select({ id: tickets.parent_id })
       .from(tickets)
-      .where(and(isNotNull(tickets.parent_id), isNotNull(tickets.part_number)));
+      .where(isNotNull(tickets.parent_id));
 
-    const idle: SQL | undefined = this.whereIdle('plan');
+    const conditions: (SQL | undefined)[] = [this.whereIdle('plan'), inArray(tickets.id, parents)];
+
+    const where: SQL | undefined = and(...conditions);
 
     const rows: Pick<TicketRow, 'id'>[] = await this.db
       .select({ id: tickets.id })
       .from(tickets)
-      .where(and(idle, inArray(tickets.id, parents)))
+      .where(where)
       .orderBy(asc(tickets.modified));
 
     const ids: string[] = rows.map(({ id }) => id);

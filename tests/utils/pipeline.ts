@@ -1,12 +1,12 @@
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import * as Types from '../../src/servers/tickets/tickets.types';
 import { buildInstructions, buildReportedParts } from './builders';
-import { buildImageInput } from './builders';
+import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';
+import { buildImageInput } from './builders';
 import { AxiosResponse } from 'axios';
 import { vi } from 'vitest';
 import githubFake from './github';
