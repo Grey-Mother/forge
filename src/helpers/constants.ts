@@ -1,5 +1,5 @@
+import type { ReviewVerdict, JudgedVerdict, TicketStatus } from '../servers/tickets/tickets.types';
 import type { RiskLevel, GateKind, Station } from '../servers/tickets/tickets.types';
-import type { ReviewVerdict, TicketStatus } from '../servers/tickets/tickets.types';
 import type { AuthType } from '../servers/mcp-servers/mcp-servers.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
@@ -729,8 +729,8 @@ export const GATE_STATIONS: Record<GateKind, Station | undefined> = {
   budget: undefined,
 };
 
-// NOTE: the verdict of an unmerged pull request the review left out: not approved
-export const MISSING_REVIEW_VERDICT: ReviewVerdict = 'request_changes';
+// NOTE: what forge gives an unmerged pull request the review left out; no agent can report it
+export const MISSING_REVIEW_VERDICT: JudgedVerdict = 'missing';
 
 // NOTE: how bad a verdict is; a pull request reviewed twice takes its worst
 export const REVIEW_VERDICT_RANKS: Record<ReviewVerdict, number> = {
