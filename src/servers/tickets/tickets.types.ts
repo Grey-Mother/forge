@@ -267,6 +267,59 @@ export const linkedTicketSchema = z
 
 export type LinkedTicket = z.infer<typeof linkedTicketSchema>;
 
+// NOTE: the epic of a task; parts_total is the highest part_number among its tasks, so a deleted one still counts
+export const ticketParentSchema = z
+  .object({
+    id: z.uuid(),
+    key: z.string().regex(TICKET_KEY),
+    title: z.string().min(1).max(300),
+    status: z.enum(TICKET_STATUSES),
+    parts_total: z.number().int(),
+  })
+  .strict();
+
+export type TicketParent = z.infer<typeof ticketParentSchema>;
+
+// NOTE: of the tasks an epic has now; cost_usd is theirs and the epic's own
+export const partsProgressSchema = z
+  .object({
+    total: z.number().int(),
+    done: z.number().int(),
+    cancelled: z.number().int(),
+    running: z.number().int(),
+    needs_person: z.number().int(),
+    cost_usd: z.number(),
+  })
+  .strict();
+
+export type PartsProgress = z.infer<typeof partsProgressSchema>;
+
+// NOTE: a part of the plan that waits for its approval, before it is a task
+export const proposedPartSchema = z
+  .object({
+    number: z.number().int(),
+    title: z.string(),
+    repositories: z.array(z.string()),
+    waits_for: z.array(z.number().int()),
+    start_by_hand: z.boolean(),
+  })
+  .strict();
+
+export type ProposedPart = z.infer<typeof proposedPartSchema>;
+
+// NOTE: a task as its epic shows it; waits_for has the numbers of the epic's own tasks alone
+export const ticketPartSchema = proposedPartSchema
+  .extend({
+    id: z.uuid(),
+    key: z.string().regex(TICKET_KEY),
+    status: z.enum(TICKET_STATUSES),
+    station: z.enum(STATIONS),
+    needs_person: z.boolean(),
+  })
+  .strict();
+
+export type TicketPart = z.infer<typeof ticketPartSchema>;
+
 // NOTE: not typed as ZodObject, so ticketSchema keeps its full inferred type
 export const ticketSchema = z
   .object({
@@ -295,6 +348,16 @@ export const ticketSchema = z
     gates: z.array(gateSchema),
     waits_for: z.array(linkedTicketSchema),
     waited_for_by: z.array(linkedTicketSchema),
+    // NOTE: of a task alone; start_by_hand is left out when false
+    parent: ticketParentSchema.optional(),
+    part_number: z.number().int().optional(),
+    start_by_hand: z.boolean().optional(),
+    // NOTE: of an epic alone
+    parts_paused: z.boolean().optional(),
+    parts_progress: partsProgressSchema.optional(),
+    parts: z.array(ticketPartSchema).optional(),
+    // NOTE: only while the plan that has them waits for its approval
+    proposed_parts: z.array(proposedPartSchema).optional(),
     auto_approve: z.boolean(),
     rank: z.number(),
     cost_usd: z.number(),
@@ -305,11 +368,12 @@ export const ticketSchema = z
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
-// NOTE: a ticket as the list returns it, without its runs, its gates and its artifacts
+// NOTE: a ticket as the list returns it, without its runs, its gates, its artifacts and its tasks
 export const ticketSummarySchema = ticketSchema.omit({
   runs: true,
   artifacts: true,
   gates: true,
+  parts: true,
 });
 
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
@@ -329,6 +393,13 @@ export const ticketFieldsSchema = ticketSchema.omit({
   artifacts: true,
   waits_for: true,
   waited_for_by: true,
+  parent: true,
+  part_number: true,
+  start_by_hand: true,
+  parts_paused: true,
+  parts_progress: true,
+  parts: true,
+  proposed_parts: true,
   cost_usd: true,
 });
 
@@ -405,6 +476,7 @@ export const updateTicketSchema = ticketSchema
     status: z.enum(SETTABLE_STATUSES).optional(),
     waits_for: z.array(z.string()).optional(),
     start_anyway: z.boolean().optional(),
+    parts_paused: z.boolean().optional(),
   });
 
 export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
@@ -578,6 +650,64 @@ export const repositoriesOutputSchema = z
   .loose();
 
 export type RepositoriesOutput = z.infer<typeof repositoriesOutputSchema>;
+
+// NOTE: the parts a succeeded plan run may report, of any shape: planPartsSchema tells whether they fit
+export const partsOutputSchema = z
+  .object({ result: z.object({ parts: z.unknown().optional() }).loose() })
+  .loose();
+
+export type PartsOutput = z.infer<typeof partsOutputSchema>;
+
+// NOTE: a part of a plan, numbered by its place from 1. The contract leaves these limits out on purpose: a bad part fails
+// the run, never the request
+export const planPartSchema = z
+  .object({
+    title: ticketSchema.shape.title,
+    description: z.string().min(1),
+    done: z
+      .array(z.string())
+      .refine((items) => items.some((item) => item.length), 'has no item with a text'),
+    repositories: z.array(z.string().min(1)).min(1),
+    waits_for: z.array(z.number()).default([]),
+    start_by_hand: z.boolean().default(false),
+  })
+  .loose();
+
+export const planPartsSchema = z.array(planPartSchema);
+
+export type PlanPart = z.infer<typeof planPartSchema>;
+
+// NOTE: what the rules between parts compare, with the repositories in lower case and each once
+export interface CheckedPart extends Pick<PlanPart, 'waits_for'> {
+  repositories: Set<string>;
+}
+
+// NOTE: the parts of a stored plan as a ticket shows them; a plan from before the check may hold any value there
+export const storedPartsSchema = z
+  .array(
+    planPartSchema
+      .pick({ title: true, repositories: true, start_by_hand: true })
+      .extend({ waits_for: z.array(z.number().int()).default([]) })
+      .strip(),
+  )
+  .min(1);
+
+export type StoredParts = z.infer<typeof storedPartsSchema>;
+
+export type PartsRule =
+  | 'count'
+  | 'shape'
+  | 'repository_outside_plan'
+  | 'repository_unused'
+  | 'waits_for'
+  | 'unordered_repository';
+
+// NOTE: the first rule a plan's parts break, for the log; part is the number of the part to blame, when one is
+export interface PartsProblem {
+  rule: PartsRule;
+  part?: number;
+  detail: string;
+}
 
 // NOTE: the ticket as a run's task takes it: one text per ticket placeholder
 export type TicketValues = Record<(typeof Pipelines.TICKET_PLACEHOLDERS)[number], string>;
@@ -979,6 +1109,12 @@ export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
   pipeline_version: number;
 };
 
+// NOTE: without the columns that make a ticket an epic or a task
+export type OwnTicketColumns = Omit<
+  TicketColumns,
+  'parent_id' | 'part_number' | 'start_by_hand' | 'parts_paused'
+>;
+
 // NOTE: a ticket's row as the locked read takes it, with its pipeline copy
 export type LockedTicketColumns = TicketColumns & Pick<TicketRow, 'pipeline'>;
 
@@ -1019,6 +1155,46 @@ export interface TicketLinks {
   waits_for: LinkRow[];
   waited_for_by: LinkRow[];
 }
+
+// NOTE: parts_paused is the epic's; a wait's part_number is null for a ticket outside the epic
+const partRowSchema = ticketPartSchema.omit({ waits_for: true, needs_person: true }).extend({
+  epic_id: z.uuid(),
+  parts_paused: z.boolean(),
+  cost_usd: z.number(),
+  waits: z.array(
+    z.object({ status: z.enum(TICKET_STATUSES), part_number: z.number().int().nullable() }),
+  ),
+});
+
+export const partRowsSchema = z.array(partRowSchema);
+
+export type PartRow = z.infer<typeof partRowSchema>;
+
+// NOTE: the epic of a task
+export interface ParentRow extends Pick<TicketRow, 'id' | 'key' | 'title' | 'status'> {
+  parts_total: number | null;
+}
+
+// NOTE: the parts of a ticket's latest succeeded plan run, as the agent sent them; null when it sent none
+export interface ProposedRow {
+  ticket_id: string | null;
+  parts: unknown;
+}
+
+// NOTE: the epics and the proposed parts of the tickets of a page, read for all of them at once
+export interface TicketFamily {
+  parents: ParentRow[];
+  proposed: ProposedRow[];
+}
+
+// NOTE: the fields only a task or a ticket at its plan gate has
+export type FamilyFields = Pick<
+  TicketSummary,
+  'parent' | 'part_number' | 'start_by_hand' | 'proposed_parts'
+>;
+
+// NOTE: the fields only an epic has, which the service adds to what the model reads
+export type EpicFields = Pick<TicketSummary, 'parts_paused' | 'parts_progress'>;
 
 // NOTE: the id of a webhook delivery an insert saved
 export interface SavedDelivery {

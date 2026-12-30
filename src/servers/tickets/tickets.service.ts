@@ -34,11 +34,11 @@ import { Pagination } from '../../middlewares/paginate';
 import { AgentSettings } from '../models/models.types';
 import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
+import { ZodSafeParseResult, ZodError } from 'zod';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
 import { can } from '../../helpers/utils';
 import * as Types from './tickets.types';
-import { ZodSafeParseResult } from 'zod';
 import { env } from '../../helpers/env';
 import { randomUUID } from 'crypto';
 import { Context } from 'koa';
@@ -525,9 +525,105 @@ export class TicketsService {
     const pagination: Pagination = ctx.state.pagination;
     const { page, limit }: Pagination = pagination;
     const { data, total }: Types.TicketPage = await this.ticketsModel.list(filters, pagination);
-    const list: Types.TicketList = { metadata: { limit, page, total }, data };
+    const ids: string[] = data.map(({ id }) => id);
+    const rows: Types.PartRow[] = await this.ticketsModel.listParts(ids);
+    const shown: Types.TicketSummary[] = data.map((ticket) => ({
+      ...ticket,
+      ...this.toEpicFields(ticket, rows),
+    }));
+
+    const list: Types.TicketList = { metadata: { limit, page, total }, data: shown };
 
     return list;
+  }
+
+  async getTicket(ctx: Context): Promise<Types.Ticket> {
+    const ticket: Types.Ticket = await this.withParts(this.ticketsModel, ctx.state.ticket);
+
+    return ticket;
+  }
+
+  // NOTE: the ticket as the API answers it: the model reads an epic without its tasks
+  private async withParts(model: TicketsModel, ticket: Types.Ticket): Promise<Types.Ticket> {
+    const rows: Types.PartRow[] = await model.listParts([ticket.id]);
+    const parts: Types.TicketPart[] = rows.map((row) => this.toPart(row));
+    const shown: Types.Ticket = {
+      ...ticket,
+      ...this.toEpicFields(ticket, rows),
+      ...(!isEmpty(parts) && { parts }),
+    };
+
+    return shown;
+  }
+
+  // NOTE: `rows` may hold the tasks of other epics too, as the list reads them all at once
+  private toEpicFields(
+    { id, cost_usd }: Types.TicketSummary,
+    rows: Types.PartRow[],
+  ): Types.EpicFields {
+    const own: Types.PartRow[] = rows.filter(({ epic_id }) => epic_id === id);
+
+    if (isEmpty(own)) return {};
+
+    const [{ parts_paused }]: Types.PartRow[] = own;
+    const parts_progress: Types.PartsProgress = this.toPartsProgress(own, cost_usd);
+
+    return { parts_paused, parts_progress };
+  }
+
+  private toPartsProgress(rows: Types.PartRow[], ownCost: number): Types.PartsProgress {
+    const cost: number = rows.reduce((sum, { cost_usd }) => sum + cost_usd, ownCost);
+    const rounded: string = cost.toFixed(Constants.Database.COST_USD.scale);
+
+    const progress: Types.PartsProgress = {
+      total: rows.length,
+      done: rows.filter((row) => this.isDone(row)).length,
+      cancelled: rows.filter((row) => this.isCancelled(row)).length,
+      running: rows.filter(({ status }) => this.isInProgress(status)).length,
+      needs_person: rows.filter((row) => this.needsPerson(row)).length,
+      cost_usd: Number(rounded),
+    };
+
+    return progress;
+  }
+
+  private toPart(row: Types.PartRow): Types.TicketPart {
+    const { number, id, key, title, status, station }: Types.PartRow = row;
+    const { repositories, start_by_hand, waits }: Types.PartRow = row;
+    const waits_for: number[] = waits
+      .map(({ part_number }) => part_number)
+      .filter((part_number) => part_number !== null)
+      .toSorted((first, second) => first - second);
+
+    const part: Types.TicketPart = {
+      number,
+      id,
+      key,
+      title,
+      status,
+      station,
+      repositories,
+      waits_for,
+      start_by_hand,
+      needs_person: this.needsPerson(row),
+    };
+
+    return part;
+  }
+
+  // NOTE: one rule for the list and the ticket: a task stopped, or only a person will start it
+  private needsPerson(row: Types.PartRow): boolean {
+    const { status, start_by_hand, waits }: Types.PartRow = row;
+
+    if (this.isFailed(status) || this.isWaiting(status)) return true;
+
+    if (!this.isBacklog(row)) return false;
+
+    const isBlocked: boolean = waits.some((wait) => this.isCancelled(wait));
+    const isReady: boolean = start_by_hand && waits.every((wait) => this.isDone(wait));
+    const needsPerson: boolean = isBlocked || isReady;
+
+    return needsPerson;
   }
 
   // NOTE: under the ticket's lock, so no run opens between finishing its runs and the delete
@@ -541,6 +637,9 @@ export class TicketsService {
       if (!ticket) return false;
 
       await model.finishRuns(ticketId);
+
+      // NOTE: else a task that waited for work nobody did would look ready to start
+      if (!this.isDone(ticket)) await model.markStartByHand(ticketId);
 
       const isDeleted: boolean = await model.deleteById(ticketId);
 
@@ -2172,7 +2271,7 @@ export class TicketsService {
     return gate;
   }
 
-  private isDone(ticket: Types.TicketState): boolean {
+  private isDone(ticket: Pick<Types.TicketState, 'status'>): boolean {
     const done: boolean = ticket.status === 'done';
 
     return done;
@@ -2256,18 +2355,201 @@ export class TicketsService {
     const repositories: string[] = parsed.success ? parsed.data.result.repositories : [];
     const outside: string[] = this.listOutside(ticket.organization, repositories);
 
-    if (isEmpty(outside)) return { report };
-
-    logger.warn(
-      { ...log, organization: ticket.organization, outside },
-      "A succeeded plan run named repositories outside the ticket's organization",
-    );
-
     const failed: Types.CheckedReport = {
       report: this.toFailed(report, Constants.RunReasons.INVALID_PLAN_OUTPUT),
     };
 
+    if (!isEmpty(outside)) {
+      logger.warn(
+        { ...log, organization: ticket.organization, outside },
+        "A succeeded plan run named repositories outside the ticket's organization",
+      );
+
+      return failed;
+    }
+
+    const problem: Types.PartsProblem | undefined = this.checkParts(report, repositories);
+
+    if (!problem) return { report };
+
+    logger.warn({ ...log, ...problem }, 'A succeeded plan run reported parts it cannot take');
+
     return failed;
+  }
+
+  // NOTE: a plan without the key `parts` is no epic; any value under it is checked, null too
+  private checkParts(
+    report: Types.RunReport,
+    repositories: string[],
+  ): Types.PartsProblem | undefined {
+    const parsed: ZodSafeParseResult<Types.PartsOutput> = Types.partsOutputSchema.safeParse(
+      report.output,
+    );
+
+    const reported: unknown = parsed.data?.result.parts;
+
+    if (reported === undefined) return undefined;
+
+    const problem: Types.PartsProblem | undefined = this.findPartsProblem(reported, repositories);
+
+    return problem;
+  }
+
+  // NOTE: the first rule the parts break, in the order PartsRule lists them
+  private findPartsProblem(
+    reported: unknown,
+    repositories: string[],
+  ): Types.PartsProblem | undefined {
+    const miscounted: Types.PartsProblem | undefined = this.findBadCount(reported);
+
+    if (miscounted) return miscounted;
+
+    const parsed: ZodSafeParseResult<Types.PlanPart[]> = Types.planPartsSchema.safeParse(reported);
+
+    if (!parsed.success) {
+      const misshapen: Types.PartsProblem = this.toShapeProblem(parsed.error);
+
+      return misshapen;
+    }
+
+    const parts: Types.CheckedPart[] = parsed.data.map(({ waits_for, repositories: named }) => ({
+      waits_for,
+      repositories: this.toNames(named),
+    }));
+
+    const planned: Set<string> = this.toNames(repositories);
+    const problem: Types.PartsProblem | undefined =
+      this.findOutsidePlan(parts, planned) ??
+      this.findUnused(parts, planned) ??
+      this.findBadWait(parts) ??
+      this.findUnordered(parts);
+
+    return problem;
+  }
+
+  // NOTE: in lower case and each once, so a list that repeats a name many times costs no more to compare
+  private toNames(repositories: string[]): Set<string> {
+    const lowered: string[] = repositories.map((repository) => repository.toLowerCase());
+    const names: Set<string> = new Set(lowered);
+
+    return names;
+  }
+
+  private findBadCount(reported: unknown): Types.PartsProblem | undefined {
+    const { MIN_PARTS, MAX_PARTS }: typeof Constants.Tickets = Constants.Tickets;
+    const fits: boolean = Array.isArray(reported) && this.isPartsCount(reported.length);
+
+    if (fits) return undefined;
+
+    const detail: string = `not a list of ${MIN_PARTS} to ${MAX_PARTS} parts`;
+
+    return { rule: 'count', detail };
+  }
+
+  private isPartsCount(count: number): boolean {
+    const { MIN_PARTS, MAX_PARTS }: typeof Constants.Tickets = Constants.Tickets;
+    const isPartsCount: boolean = count >= MIN_PARTS && count <= MAX_PARTS;
+
+    return isPartsCount;
+  }
+
+  // NOTE: names the field and what is wrong, never its text
+  private toShapeProblem({ issues }: ZodError): Types.PartsProblem {
+    const [{ path, message }]: ZodError['issues'] = issues;
+    const [index, ...field]: PropertyKey[] = path;
+    const name: string = field.map(String).join('.');
+    const problem: Types.PartsProblem = {
+      rule: 'shape',
+      part: Number(index) + 1,
+      detail: `${name}: ${message}`,
+    };
+
+    return problem;
+  }
+
+  // NOTE: the detail never has the name, as it is the agent's own text
+  private findOutsidePlan(
+    parts: Types.CheckedPart[],
+    planned: Set<string>,
+  ): Types.PartsProblem | undefined {
+    const outside: number = parts.findIndex(
+      ({ repositories }) => !repositories.isSubsetOf(planned),
+    );
+
+    if (!this.isFound(outside)) return undefined;
+
+    const detail: string = 'names a repository that is not in the plan';
+
+    return { rule: 'repository_outside_plan', part: outside + 1, detail };
+  }
+
+  private findUnused(
+    parts: Types.CheckedPart[],
+    planned: Set<string>,
+  ): Types.PartsProblem | undefined {
+    const named: string[] = parts.flatMap(({ repositories }) => [...repositories]);
+    const used: Set<string> = new Set(named);
+
+    if (planned.isSubsetOf(used)) return undefined;
+
+    return { rule: 'repository_unused', detail: 'a repository of the plan is in no part' };
+  }
+
+  // NOTE: a part waits only for earlier ones, each named once, so the waits never make a circle
+  private findBadWait(parts: Types.CheckedPart[]): Types.PartsProblem | undefined {
+    for (const [index, { waits_for }] of parts.entries()) {
+      const part: number = index + 1;
+      const wrong: number | undefined = waits_for.find(
+        (wait, place) => !this.isEarlier(wait, part) || waits_for.indexOf(wait) !== place,
+      );
+
+      if (wrong !== undefined) return { rule: 'waits_for', part, detail: `waits for ${wrong}` };
+    }
+
+    return undefined;
+  }
+
+  private isEarlier(wait: number, part: number): boolean {
+    const isEarlier: boolean = Number.isInteger(wait) && wait >= 1 && wait < part;
+
+    return isEarlier;
+  }
+
+  // NOTE: two parts that change one repository at once would conflict, so the later waits for the earlier,
+  // directly or through others
+  private findUnordered(parts: Types.CheckedPart[]): Types.PartsProblem | undefined {
+    // NOTE: everything each part waits for; complete in one walk, as a part waits only for earlier ones
+    const waited: Set<number>[] = [];
+
+    for (const [index, { waits_for, repositories }] of parts.entries()) {
+      const through: number[] = waits_for.flatMap((wait) => [...waited[wait - 1]]);
+      const own: Set<number> = new Set([...waits_for, ...through]);
+      const earlier: number = parts
+        .slice(0, index)
+        .findIndex((part, place) => !own.has(place + 1) && this.isShared(part, repositories));
+
+      if (this.isFound(earlier)) {
+        const detail: string = `shares a repository with part ${earlier + 1} and does not wait for it`;
+
+        return { rule: 'unordered_repository', part: index + 1, detail };
+      }
+
+      waited.push(own);
+    }
+
+    return undefined;
+  }
+
+  private isFound(index: number): boolean {
+    const isFound: boolean = index >= 0;
+
+    return isFound;
+  }
+
+  private isShared(part: Types.CheckedPart, repositories: Set<string>): boolean {
+    const shared: boolean = !part.repositories.isDisjointFrom(repositories);
+
+    return shared;
   }
 
   // NOTE: the repositories another owner has; owners compare in lower case, as GitHub's do
@@ -4429,7 +4711,7 @@ export class TicketsService {
     return decidedBy;
   }
 
-  private isCancelled(ticket: Types.TicketState): boolean {
+  private isCancelled(ticket: Pick<Types.TicketState, 'status'>): boolean {
     const cancelled: boolean = ticket.status === 'cancelled';
 
     return cancelled;
@@ -4518,8 +4800,10 @@ export class TicketsService {
 
     const updated: Types.UpdatedTicket = await this.ticketsModel.transaction(async (model) => {
       const result: Types.UpdatedTicket = await this.updateLocked(model, ctx, input);
+      const ticket: Types.Ticket = await this.withParts(model, result.ticket);
+      const shown: Types.UpdatedTicket = { ...result, ticket };
 
-      return result;
+      return shown;
     });
 
     this.logUpdate(context, updated.previous, input);
@@ -4540,8 +4824,7 @@ export class TicketsService {
     const { status, waits_for, start_anyway, ...edit }: Types.UpdateTicketInput = input;
     const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
-    this.checkEdit(ticket, edit);
-    this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
+    await this.checkUpdate(ctx, model, ticket, edit);
 
     if (waits_for) await this.updateWaits(model, ticket, waits_for, userId);
 
@@ -4563,6 +4846,33 @@ export class TicketsService {
     const result: Types.UpdatedTicket = { ticket: saved, applied, previous: ticket };
 
     return result;
+  }
+
+  // NOTE: checkEdit first, as it refuses a done or cancelled ticket
+  private async checkUpdate(
+    ctx: Context,
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    edit: Types.TicketEdit,
+  ): Promise<void> {
+    this.checkEdit(ticket, edit);
+    this.checkUngated(ctx, ticket.copy, edit, ticket.risk);
+
+    await this.checkPause(model, ticket.id, edit);
+  }
+
+  private async checkPause(
+    model: TicketsModel,
+    ticketId: string,
+    { parts_paused }: Types.TicketEdit,
+  ): Promise<void> {
+    if (parts_paused === undefined) return;
+
+    const isEpic: boolean = await model.hasParts(ticketId);
+
+    if (!isEpic) {
+      throw new ConflictError(`Ticket '${ticketId}' has no parts; only an epic can be paused`);
+    }
   }
 
   private async updateWaits(

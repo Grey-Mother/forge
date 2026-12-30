@@ -16,6 +16,7 @@ import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 import { Pool } from 'pg';
 import { bearer } from '../utils/sign-in';
+import DB from '../utils/db';
 
 const signIn: Record<string, unknown> = vi.hoisted(() => ({}));
 
@@ -626,6 +627,35 @@ describe('MCP server', function () {
     expect(JSON.parse(found.text)).toMatchObject({ status: 'ready', runs: [] });
     expect(started.isError).toBe(false);
     expect(JSON.parse(started.text)).toMatchObject({ status: 'in_progress', station: 'plan' });
+  });
+
+  it('should list an epic with the progress of its tasks', async function () {
+    const { headers, user }: SignedIn = await forge.signInWith('member');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    const { title, description, dod }: CreateTicketInput = buildTicketInput();
+    const fields: object = { title, description, dod };
+    const epic: Ticket = JSON.parse((await call(token, 'create_ticket', fields)).text);
+
+    forge.track({ tickets: [epic.id] });
+
+    const task: Ticket = JSON.parse((await call(token, 'create_ticket', fields)).text);
+
+    forge.track({ tickets: [task.id] });
+
+    // NOTE: straight to Postgres, as no API makes a ticket a task yet
+    await DB.setPart(task.id, { parent_id: epic.id, part_number: 1, start_by_hand: true });
+
+    const list: ToolAnswer = await call(token, 'list_tickets', { user_id: user.email });
+    const listed: Ticket = JSON.parse(list.text).data.find(({ id }: Ticket) => id === epic.id);
+
+    expect(listed.parts_progress).toEqual({
+      total: 1,
+      done: 0,
+      cancelled: 0,
+      running: 0,
+      needs_person: 1,
+      cost_usd: 0,
+    });
   });
 
   it('should list the organizations a ticket can belong to, and the default one', async function () {

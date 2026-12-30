@@ -36,6 +36,7 @@ import {
 } from '../utils/builders';
 import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
+import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
 import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
@@ -49,6 +50,7 @@ import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
+import { PartRow } from '../../src/servers/tickets/tickets.types';
 import { RequestContext } from '../../src/middlewares/context';
 import { PullRequestChecks } from '../../src/integrations/github/github.types';
 import { buildModelsService } from '../utils/models';
@@ -136,6 +138,8 @@ describe('TicketsOrchestrator', function () {
     listWaitsFor: vi.fn(),
     replaceWaits: vi.fn(),
     findLinked: vi.fn(),
+    hasParts: vi.fn(),
+    listParts: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -240,6 +244,7 @@ describe('TicketsOrchestrator', function () {
     model.listMergeable.mockResolvedValue([]);
     model.listGates.mockResolvedValue([]);
     model.listWaitsFor.mockResolvedValue([]);
+    model.listParts.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
     github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
@@ -570,6 +575,45 @@ describe('TicketsOrchestrator', function () {
       expect(model.updateState).not.toHaveBeenCalled();
     });
 
+    it.each<{ parts_paused: boolean }>([{ parts_paused: true }, { parts_paused: false }])(
+      'should save parts_paused $parts_paused on an epic',
+      async function (input) {
+        const ticket: PipelineTicket = locks();
+
+        model.hasParts.mockResolvedValue(true);
+
+        await update(ticket, input);
+
+        expect(model.hasParts).toHaveBeenCalledExactlyOnceWith(ticket.id);
+        expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
+      },
+    );
+
+    it('should answer an epic with its tasks, as the ticket read does', async function () {
+      const ticket: PipelineTicket = locks();
+      const part: PartRow = buildPartRow(ticket.id);
+
+      model.listParts.mockResolvedValue([part]);
+
+      const updated: Ticket = await update(ticket, { title: 'New title' });
+
+      expect(model.listParts).toHaveBeenCalledExactlyOnceWith([ticket.id]);
+      expect(updated.parts_progress?.total).toBe(1);
+      expect(updated.parts).toMatchObject([{ id: part.id, number: part.number }]);
+    });
+
+    it('should refuse with 409 to pause a ticket without tasks, and save nothing', async function () {
+      const ticket: PipelineTicket = locks();
+
+      model.hasParts.mockResolvedValue(false);
+
+      await expect(update(ticket, { title: 'New title', parts_paused: true })).rejects.toEqual(
+        new ConflictError(`Ticket '${ticket.id}' has no parts; only an epic can be paused`),
+      );
+
+      expect(model.update).not.toHaveBeenCalled();
+    });
+
     it("should refuse with 400 a repository of another organization than the ticket's, and save nothing", async function () {
       const ticket: PipelineTicket = locks();
       const updating: Promise<Ticket> = update(ticket, {
@@ -843,6 +887,9 @@ describe('TicketsOrchestrator', function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
       const risk: Risk = { level: 'R0', reason: 'Copy only' };
       const input: UpdateTicketInput = { status: 'in_progress', risk, rank: 7 };
+      const ranked: Ticket = buildTicket({ id: ticket.id });
+
+      model.setRank.mockResolvedValue(ranked);
 
       await update(ticket, input);
 
@@ -2708,6 +2755,107 @@ describe('TicketsOrchestrator', function () {
 
       expect(model.updateRisk).not.toHaveBeenCalled();
       expect(model.createRun).toHaveBeenCalledWith(ticket.id, ticket.key, 'build', 2, undefined);
+    });
+  });
+
+  describe('When a plan run reports parts', function () {
+    const repositories: string[] = ['Grey-Mother/forge'];
+
+    let run: Run;
+    let ticket: PipelineTicket;
+
+    beforeEach(function () {
+      run = buildRun({ station: 'plan', status: 'running' });
+      ticket = buildPipelineTicket({ station: 'plan', runs: [run] });
+
+      reads(ticket);
+    });
+
+    it.each<{ name: string; result: Record<string, unknown> }>([
+      { name: 'valid parts', result: { repositories, parts: buildReportedParts(2) } },
+      { name: 'no parts', result: { repositories } },
+    ])('should open the plan gate for a plan with $name', async function ({ result }) {
+      await report(ticket, run, { status: 'succeeded', result });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'succeeded' }),
+        expect.any(Number),
+      );
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should fail a run whose parts break a rule, log the rule, try again and keep the ticket's repositories", async function () {
+      const title: string = 'x'.repeat(301);
+      const parts: Record<string, unknown>[] = [buildReportedPart(), buildReportedPart({ title })];
+
+      await report(ticket, run, { status: 'succeeded', result: { repositories, parts } });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid plan output' }),
+        expect.any(Number),
+      );
+      expect(model.updateRepositories).not.toHaveBeenCalled();
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        ticket.key,
+        'plan',
+        2,
+        undefined,
+      );
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          ticket_key: ticket.key,
+          run_id: run.id,
+          rule: 'shape',
+          part: 2,
+          detail: expect.stringMatching(/^title: /),
+        }),
+        'A succeeded plan run reported parts it cannot take',
+      );
+      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(title);
+    });
+
+    it('should fail a run that reports parts and no repositories', async function () {
+      const result: Record<string, unknown> = { parts: buildReportedParts(2) };
+
+      await report(ticket, run, { status: 'succeeded', result });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'invalid plan output' }),
+        expect.any(Number),
+      );
+
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ rule: 'repository_outside_plan', part: 1 }),
+        'A succeeded plan run reported parts it cannot take',
+      );
+    });
+
+    it('should tell of a repository of another organization first', async function () {
+      const result: Record<string, unknown> = { repositories: ['acme/billing'], parts: [] };
+
+      await report(ticket, run, { status: 'succeeded', result });
+
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ outside: ['acme/billing'] }),
+        "A succeeded plan run named repositories outside the ticket's organization",
+      );
+    });
+
+    it('should not read the parts of a plan run that failed', async function () {
+      await report(ticket, run, { status: 'failed', error: 'Out of time', result: { parts: [] } });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        expect.objectContaining({ status: 'failed', reason: 'Out of time' }),
+        expect.any(Number),
+      );
     });
   });
 

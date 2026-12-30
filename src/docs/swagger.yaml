@@ -309,6 +309,8 @@ paths:
         - `waits_for` replaces the tickets this one waits for, and [] clears them. A ticket that does
           not exist is 400, and so is the ticket itself. On a ticket that is not in the backlog it is
           409: `Ticket '<id>' is <status>; what it waits for can change only in the backlog`.
+        - `parts_paused` pauses an epic or takes the pause away. On a ticket without tasks it is 409:
+          `Ticket '<id>' has no parts; only an epic can be paused`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
           with one requested run, as after `POST /v1/tickets`. While a ticket it waits for is not
           done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
@@ -330,7 +332,8 @@ paths:
           pull request (a failed merge merged the others), since a cancel would leave merged code
           on a cancelled ticket: `Ticket '<id>' has a merged pull request; it cannot be cancelled`.
 
-        A done or cancelled ticket takes only `rank`; any other field is 409. A status change the
+        A done or cancelled ticket takes only `rank`; any other field is 409:
+        `Ticket '<id>' is <status>; only its rank can change`. A status change the
         ticket's state cannot take (in_progress on a ticket that is neither in the backlog nor
         stopped, any change on a done or cancelled ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
         fields, such as `station`, any other `status` and an empty body are 400. Decide a gate with
@@ -372,7 +375,10 @@ paths:
       description: >-
         Hard delete. The ticket's station and gate records are deleted with it, and so are its pull
         requests and its links to artifacts and to other tickets. The artifacts themselves are kept,
-        and so are its runs' cost records, so their cost still counts.
+        and so are its runs' cost records, so their cost still counts. When a task that is not done is
+        deleted, the epic's other tasks that waited for it get `start_by_hand` true, so a person decides
+        whether they start. The tasks of a deleted epic stay, as ordinary tickets. 503 when a ticket it
+        changes stays locked or the database is too slow; the request can be sent again.
       tags:
         - Tickets
       parameters:
@@ -398,6 +404,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /v1/tickets/{id}/artifacts:
     post:
@@ -589,8 +597,10 @@ paths:
         merge ends that run as failed, and its later report does not change that. A run of deploy is
         forge's own post to Slack, so a report on it is 409. A succeeded review run without a
         known verdict is recorded as failed with reason `invalid review output`,
-        and a succeeded build run without pull requests it may take (see RunReport) with reason
-        `invalid code output`; either
+        a succeeded build run without pull requests it may take (see RunReport) with reason
+        `invalid code output`, and a succeeded plan run whose `result.repositories` has one of another
+        organization, or whose `result.parts` break a rule of ReportedPart, with reason
+        `invalid plan output`; each
         keeps its output and is retried like any failed run. A succeeded plan, build or review run may
         raise the ticket's risk (`result.risk`), never lower it. Only a succeeded plan run sets the
         ticket's repositories (`result.repositories`), which replace the list the ticket had; a plan
@@ -3227,6 +3237,10 @@ components:
             Starts the ticket although a ticket it waits for is not done. Ignored when the request
             does not start a backlog ticket.
           example: false
+        parts_paused:
+          type: boolean
+          description: Whether the epic is paused. Only on an epic that is not done or cancelled.
+          example: true
       additionalProperties: false
 
     TicketType:
@@ -3251,7 +3265,7 @@ components:
       example: ready
 
     Ticket:
-      description: A ticket with its runs, its gates and its artifacts
+      description: A ticket with its runs, its gates, its artifacts and, on an epic, its tasks
       allOf:
         - $ref: '#/components/schemas/TicketSummary'
         - type: object
@@ -3281,10 +3295,18 @@ components:
               description: The artifacts attached to the ticket, the oldest attach first, without their content
               items:
                 $ref: '#/components/schemas/ArtifactSummary'
+            parts:
+              type: array
+              description: The tasks of an epic, by number. Left out on a ticket that has none.
+              items:
+                $ref: '#/components/schemas/TicketPart'
 
     TicketSummary:
       type: object
-      description: A ticket without its runs, its gates and its artifacts, as the list returns it
+      description: >-
+        A ticket without its runs, its gates, its artifacts and its tasks, as the list returns it. A
+        ticket is an epic when others have it as `parent`, and those are its tasks. The fields of an
+        epic and of a task are left out on any other ticket.
       required:
         - id
         - key
@@ -3404,6 +3426,34 @@ components:
           description: The tickets that wait for this one, in key order
           items:
             $ref: '#/components/schemas/LinkedTicket'
+        parent:
+          allOf:
+            - $ref: '#/components/schemas/TicketParent'
+          description: The epic of a task. A task whose epic was deleted is an ordinary ticket.
+        part_number:
+          type: integer
+          minimum: 1
+          description: The number of a task in its epic. It never changes, also when another task is deleted.
+          example: 3
+        start_by_hand:
+          type: boolean
+          description: True on a task a person starts; left out otherwise
+          example: true
+        parts_paused:
+          type: boolean
+          description: Whether a person paused the epic. Set with `PATCH /v1/tickets/{id}`; on an epic alone.
+          example: false
+        parts_progress:
+          allOf:
+            - $ref: '#/components/schemas/PartsProgress'
+          description: How far the tasks of an epic are; on an epic alone
+        proposed_parts:
+          type: array
+          description: >-
+            The parts of the latest succeeded plan run, by number, while the ticket waits at its
+            `plan_approval` gate. Left out at any other time, and when that plan has none.
+          items:
+            $ref: '#/components/schemas/ProposedPart'
         auto_approve:
           type: boolean
           description: Whether gates can pass without a person
@@ -4046,6 +4096,173 @@ components:
             $ref: '#/components/schemas/ArtifactTicket'
       additionalProperties: false
 
+    TicketParent:
+      type: object
+      description: The epic of a task, as it is now
+      required:
+        - id
+        - key
+        - title
+        - status
+        - parts_total
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5d0c7a3e-2b8f-4e61-9a47-c3f6b1d8e920
+        key:
+          type: string
+          example: GM-041
+        title:
+          type: string
+          example: Split large tickets into tasks
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        parts_total:
+          type: integer
+          minimum: 1
+          description: The highest number among the epic's tasks, so it stays when a lower one is deleted
+          example: 4
+      additionalProperties: false
+
+    PartsProgress:
+      type: object
+      description: The tasks an epic has now, counted
+      required:
+        - total
+        - done
+        - cancelled
+        - running
+        - needs_person
+        - cost_usd
+      properties:
+        total:
+          type: integer
+          minimum: 1
+          description: How many tasks the epic has now; a deleted one no longer counts
+          example: 4
+        done:
+          type: integer
+          minimum: 0
+          example: 2
+        cancelled:
+          type: integer
+          minimum: 0
+          example: 1
+        running:
+          type: integer
+          minimum: 0
+          description: The tasks that are in_progress
+          example: 1
+        needs_person:
+          type: integer
+          minimum: 0
+          description: The tasks whose `needs_person` is true (see TicketPart)
+          example: 1
+        cost_usd:
+          type: number
+          minimum: 0
+          description: >-
+            The cost of all its tasks plus the epic's own runs, in US dollars. The epic's own
+            `cost_usd` is its own runs alone.
+          example: 12.4
+      additionalProperties: false
+
+    ProposedPart:
+      type: object
+      description: A part of a plan that waits for its approval, before it is a task
+      required:
+        - number
+        - title
+        - repositories
+        - waits_for
+        - start_by_hand
+      properties:
+        number:
+          type: integer
+          minimum: 1
+          example: 2
+        title:
+          type: string
+          example: Store the parts of a ticket
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [Grey-Mother/forge]
+        waits_for:
+          type: array
+          description: The numbers of the parts it waits for
+          items:
+            type: integer
+            minimum: 1
+          example: [1]
+        start_by_hand:
+          type: boolean
+          description: Whether a person starts it, also once everything it waits for is done
+          example: false
+      additionalProperties: false
+
+    TicketPart:
+      type: object
+      description: A task as its epic shows it
+      required:
+        - number
+        - id
+        - key
+        - title
+        - status
+        - station
+        - repositories
+        - waits_for
+        - start_by_hand
+        - needs_person
+      properties:
+        number:
+          type: integer
+          minimum: 1
+          example: 2
+        id:
+          type: string
+          format: uuid
+          example: 35c396a1-bff2-46c2-9354-3b5216996597
+        key:
+          type: string
+          example: GM-042
+        title:
+          type: string
+          example: Store the parts of a ticket
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        station:
+          $ref: '#/components/schemas/Station'
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [Grey-Mother/forge]
+        waits_for:
+          type: array
+          description: >-
+            The numbers of the epic's tasks it waits for, lowest first. A ticket outside the epic has
+            no number, so it is not here, but it counts for `needs_person`.
+          items:
+            type: integer
+            minimum: 1
+          example: [1]
+        start_by_hand:
+          type: boolean
+          description: Whether a person starts it, also once everything it waits for is done
+          example: false
+        needs_person:
+          type: boolean
+          description: >-
+            Whether the task waits for a person: it is failed or waiting, or it is in the backlog and
+            either a ticket it waits for is cancelled, or it is started by hand and everything it
+            waits for is done.
+          example: false
+      additionalProperties: false
+
     LinkedTicket:
       type: object
       description: A ticket at the other end of a link, as it is now
@@ -4680,6 +4897,12 @@ components:
               $ref: '#/components/schemas/ReportedRisk'
             repositories:
               $ref: '#/components/schemas/ReportedRepositories'
+            # NOTE: a description only, on purpose: a rule here would answer 400 and leave the run open
+            parts:
+              description: >-
+                The 2 to 6 tasks a plan splits its ticket into, each a ReportedPart, numbered by its
+                place from 1. Any shape is accepted here: forge checks the parts of a succeeded plan
+                run and fails the run when they break a rule. Ignored on any other run's report.
           additionalProperties: true
         summary:
           type: string
@@ -4852,7 +5075,10 @@ components:
         raises it, with reason "raised by the <plan, code or review> agent: <reason>", and a lower or
         equal one is ignored. result.repositories is optional and read only from a succeeded plan
         run's report: it replaces the ticket's repositories, which the next run gets. On a build or
-        review run's report it is ignored. result.artifacts and usage only in a report that ends the run; each item is the
+        review run's report it is ignored. result.parts is optional and read only from a succeeded plan
+        run's report: the tasks the plan splits its ticket into, each read as ReportedPart. A plan that
+        is no epic leaves it out; any other value is checked by the rules of ReportedPart, an empty list
+        and null included, and one that breaks a rule fails the run, never the request. result.artifacts and usage only in a report that ends the run; each item is the
         id of an artifact the agent created with `POST /v1/artifacts`, attached to the ticket. The whole
         document is stored, so the agent can add fields; forge only adds the `type` and `name` of each
         artifact to its `result.artifacts` item. The body is status, error, result,
@@ -4872,8 +5098,8 @@ components:
         # NOTE: no type and not required on purpose; artifacts is checked only when result is an object.
         result:
           description: >-
-            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests`, `risk` and
-            `repositories`. The rest belongs to the agent.
+            What the run made. Forge checks `artifacts`, `reviews`, `pull_requests`, `risk`,
+            `repositories` and `parts`. The rest belongs to the agent.
           properties:
             artifacts:
               type: array
@@ -5031,6 +5257,61 @@ components:
         description: owner/name on GitHub; a name of . or .. is refused
         pattern: '^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
       example: [Grey-Mother/forge, Grey-Mother/forge-agent]
+
+    ReportedPart:
+      type: object
+      description: >-
+        A part of a succeeded plan run's `result.parts`: a task the plan splits its ticket into. Its
+        number is its place in the list, from 1. Not validated by the contract: parts that break a rule
+        fail the run with reason `invalid plan output`, and the log says which rule. There are 2 to 6
+        parts. Every part's repository is one of the report's `result.repositories`, in any case, and
+        each of those is in at least one part. Two parts that share a repository are ordered: the later
+        one waits for the earlier, directly or through other parts. The agent may add fields.
+      required:
+        - title
+        - description
+        - done
+        - repositories
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          example: Store the parts of a ticket
+        description:
+          type: string
+          minLength: 1
+          example: Add the columns and the migration.
+        done:
+          type: array
+          description: When the task is done; at least one item has a text
+          minItems: 1
+          items:
+            type: string
+          example: [The migration adds the columns]
+        repositories:
+          type: array
+          description: Each has a name; one named more than once counts once
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          example: [Grey-Mother/forge]
+        waits_for:
+          type: array
+          description: The numbers of the earlier parts it waits for, each once
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 1
+          default: []
+          example: [1]
+        start_by_hand:
+          type: boolean
+          description: Whether a person starts the task, also once everything it waits for is done
+          default: false
+          example: false
+      additionalProperties: true
 
     ReportedRisk:
       type: object

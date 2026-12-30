@@ -515,6 +515,96 @@ export function buildRunReport(
   return report;
 }
 
+// NOTE: a ticket's row as a read selects it: in the backlog, neither an epic nor a task
+export function buildTicketColumns(
+  overrides: Partial<Types.TicketColumns> = {},
+): Types.TicketColumns {
+  const now: number = Date.now();
+  const row: Types.TicketColumns = {
+    id: randomUUID(),
+    key: 'GM-123',
+    title: 'Remove the legacy checkout flag',
+    description: 'The flag has been fully rolled out since March.',
+    type: 'chore',
+    status: 'ready',
+    origin: 'api',
+    risk_level: null,
+    risk_reason: null,
+    organization: ORGANIZATION,
+    repositories: [],
+    tags: [],
+    priority: null,
+    dod: [],
+    project_id: null,
+    pipeline_id: randomUUID(),
+    user_id: 'maya@example.com',
+    station: 'intake',
+    auto_approve: false,
+    rank: -now,
+    cost_cap_usd: null,
+    checks_rounds: 0,
+    parent_id: null,
+    part_number: null,
+    start_by_hand: false,
+    parts_paused: false,
+    created: now,
+    modified: now,
+    pipeline_config: 'a'.repeat(64),
+    pipeline_version: 1,
+    ...overrides,
+  };
+
+  return row;
+}
+
+// NOTE: a task of this epic as the model reads it: the first one, in the backlog and waiting for nothing
+export function buildPartRow(
+  epic_id: string,
+  overrides: Partial<Types.PartRow> = {},
+): Types.PartRow {
+  const row: Types.PartRow = {
+    number: 1,
+    id: randomUUID(),
+    key: 'GM-50',
+    title: 'Store the parts of a ticket',
+    status: 'ready',
+    station: 'intake',
+    repositories: ['Grey-Mother/forge'],
+    start_by_hand: false,
+    epic_id,
+    parts_paused: false,
+    cost_usd: 0,
+    waits: [],
+    ...overrides,
+  };
+
+  return row;
+}
+
+// NOTE: a part of a plan as a plan run reports it, with the two optional fields left out
+export function buildReportedPart(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const part: Record<string, unknown> = {
+    title: 'Store the parts of a ticket',
+    description: 'Add the columns and the migration.',
+    done: ['The migration adds the columns'],
+    repositories: ['Grey-Mother/forge'],
+    ...overrides,
+  };
+
+  return part;
+}
+
+// NOTE: parts of one repository, each waiting for the one before it, so every rule holds
+export function buildReportedParts(count: number): Record<string, unknown>[] {
+  const parts: Record<string, unknown>[] = Array.from({ length: count }, (_, index) =>
+    buildReportedPart({ waits_for: index ? [index] : [] }),
+  );
+
+  return parts;
+}
+
 // NOTE: an artifact as the list, a ticket and an attach answer it: without its content
 export function buildArtifactSummary({ content: _content, ...summary }: Artifact): ArtifactSummary {
   return summary;

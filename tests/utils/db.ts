@@ -7,6 +7,7 @@ import { runEvents, runs } from '../../src/integrations/postgres/postgres.defini
 import { oauthRecords } from '../../src/integrations/postgres/postgres.definitions';
 import { PullRequestKey, GateKind } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
+import { TicketRow } from '../../src/integrations/postgres/postgres.types';
 import { OauthRow } from '../../src/integrations/postgres/postgres.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
@@ -20,6 +21,9 @@ dotenv.config({ path: `.env`, quiet: true });
 
 // NOTE: the key prefix of a ticket copyTicketWithoutRank inserts, so a test can tell it apart
 export const OLD_KEY_PREFIX: string = 'OLD';
+
+type PartColumns = Pick<TicketRow, 'parent_id' | 'part_number'> &
+  Partial<Pick<TicketRow, 'start_by_hand'>>;
 
 // NOTE: direct access to forge's Postgres, only for what no API can do; each method says what
 class DB {
@@ -77,6 +81,11 @@ class DB {
     );
 
     return id;
+  }
+
+  // NOTE: makes a ticket a task of an epic, as no API does yet
+  async setPart(ticketId: string, part: PartColumns): Promise<void> {
+    await this.db.update(tickets).set(part).where(eq(tickets.id, ticketId));
   }
 
   async deleteDeliveries(deliveryIds: string[]): Promise<void> {

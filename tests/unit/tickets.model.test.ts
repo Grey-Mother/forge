@@ -1,21 +1,13 @@
-import {
-  TicketPullRequest,
-  TicketColumns,
-  TicketFields,
-  LinkedTicket,
-  GateStatus,
-  RunColumns,
-  RunSummary,
-  LinkRow,
-  Run,
-} from '../../src/servers/tickets/tickets.types';
+import { buildLinkedTicket, buildPullRequest, buildTicketColumns } from '../utils/builders';
 import { PullRequestRow, GateRow } from '../../src/integrations/postgres/postgres.types';
-import { PullRequestKey, Gate } from '../../src/servers/tickets/tickets.types';
-import { buildLinkedTicket, buildPullRequest } from '../utils/builders';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import * as Types from '../../src/servers/tickets/tickets.types';
+import { Pagination } from '../../src/middlewares/paginate';
 import { Postgres } from '../../src/integrations/postgres';
+import { buildReportedPart } from '../utils/builders';
 import { Runs } from '../../src/helpers/constants';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/pg-proxy';
 import { Query, SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
@@ -28,38 +20,10 @@ vi.mock('../../src/helpers/env', () => ({
 describe('When the model maps a row to a ticket', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);
 
-  function toFields(organization: string | null): TicketFields {
-    const now: number = Date.now();
-    const row: TicketColumns = {
-      id: randomUUID(),
-      key: 'GM-123',
-      title: 'Remove the legacy checkout flag',
-      description: 'The flag has been fully rolled out since March.',
-      type: 'chore',
-      status: 'ready',
-      origin: 'api',
-      risk_level: null,
-      risk_reason: null,
-      organization,
-      repositories: [],
-      tags: [],
-      priority: null,
-      dod: [],
-      project_id: null,
-      pipeline_id: randomUUID(),
-      user_id: 'maya@example.com',
-      station: 'intake',
-      auto_approve: false,
-      rank: -now,
-      cost_cap_usd: null,
-      checks_rounds: 0,
-      created: now,
-      modified: now,
-      pipeline_config: 'a'.repeat(64),
-      pipeline_version: 1,
-    };
+  function toFields(organization: string | null): Types.TicketFields {
+    const row: Types.TicketColumns = buildTicketColumns({ organization });
 
-    const fields: TicketFields = model['toFields']({ ticket: row, gate: null });
+    const fields: Types.TicketFields = model['toFields']({ ticket: row, gate: null });
 
     return fields;
   }
@@ -73,24 +37,307 @@ describe('When the model maps a row to a ticket', function () {
   });
 });
 
+describe('When the model marks the tasks that waited for a deleted one', function () {
+  it('should set start_by_hand alone, on the tasks of its epic that wait for it', async function () {
+    const ticketId: string = randomUUID();
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const db: Postgres = drizzle(
+      async (text: string, values: unknown[]): Promise<{ rows: never[] }> => {
+        statements.push({ sql: text, params: values });
+
+        return { rows: [] };
+      },
+    ) as unknown as Postgres;
+
+    await new TicketsModel(db).markStartByHand(ticketId);
+
+    expect(statements).toEqual([
+      {
+        sql:
+          'update "tickets" set "start_by_hand" = $1 where ("tickets"."parent_id" in ' +
+          '(select "parent_id" from "tickets" where "tickets"."id" = $2) and "tickets"."id" in ' +
+          '(select "ticket_id" from "ticket_waits" where "ticket_waits"."waits_for_id" = $3))',
+        params: [true, ticketId, ticketId],
+      },
+    ]);
+  });
+});
+
+describe('When the model reads epics and their tasks', function () {
+  const dialect: PgDialect = new PgDialect();
+
+  let model: TicketsModel;
+  let selected: Record<string, SQL>;
+  let answers: unknown[][];
+
+  function isAwait(method: string): boolean {
+    const awaited: boolean = method === 'then';
+
+    return awaited;
+  }
+
+  function isSelect(method: string): boolean {
+    const select: boolean = method === 'select';
+
+    return select;
+  }
+
+  // NOTE: a query chain that answers the next of `answers` each time it is awaited, and keeps its last select
+  function chainOf(): Postgres {
+    const chain: Postgres = new Proxy({} as Postgres, {
+      get: (_target, method: string) => {
+        if (isAwait(method)) {
+          return (resolve: (rows: unknown[]) => void): void => resolve(answers.shift() ?? []);
+        }
+
+        return (fields: Record<string, SQL>): Postgres => {
+          if (isSelect(method)) selected = fields;
+
+          return chain;
+        };
+      },
+    });
+
+    return chain;
+  }
+
+  function countedOf(
+    ticket: Partial<Types.TicketColumns> = {},
+    gate: Partial<GateRow> | null = null,
+  ): Types.CountedTicket {
+    const row: Types.CountedTicket = {
+      ticket: buildTicketColumns(ticket),
+      gate: gate && ({ id: randomUUID(), created: Date.now(), ...gate } as GateRow),
+      cost_usd: 0,
+      total: 1,
+    };
+
+    return row;
+  }
+
+  // NOTE: the answers of the page, its pull requests and the two sides of its links come before the family's
+  async function list(
+    rows: Types.CountedTicket[],
+    ...family: unknown[][]
+  ): Promise<Types.TicketSummary[]> {
+    answers = [rows, [], [], [], ...family];
+
+    const pagination: Pagination = {
+      page: 1,
+      limit: 25,
+      offset: 0,
+      sort: 'asc',
+      sortBy: 'created',
+    };
+
+    const { data }: Types.TicketPage = await model.list({}, pagination);
+
+    return data;
+  }
+
+  beforeEach(function () {
+    answers = [];
+
+    const db: Postgres = chainOf();
+
+    model = new TicketsModel(db);
+  });
+
+  it('should show none of the fields on an ordinary ticket', async function () {
+    const row: Types.CountedTicket = countedOf();
+    const [ticket]: Types.TicketSummary[] = await list([row]);
+    const shown: string[] = Object.keys(ticket);
+
+    expect(shown).toEqual(
+      expect.not.arrayContaining([
+        'parent',
+        'part_number',
+        'start_by_hand',
+        'parts_paused',
+        'parts_progress',
+        'proposed_parts',
+        'parts',
+      ]),
+    );
+  });
+
+  // NOTE: the answer is left, so no query followed the page's own four
+  it('should read nothing more for a page without tasks and plan gates', async function () {
+    const rows: Types.CountedTicket[] = [countedOf(), countedOf()];
+
+    await list(rows, [{ unread: true }]);
+
+    expect(answers).toEqual([[{ unread: true }]]);
+  });
+
+  it("should answer a task as an ordinary ticket when its epic's tasks are gone by the second read", async function () {
+    const parent: Types.ParentRow = {
+      id: randomUUID(),
+      key: 'GM-41',
+      title: 'Epic',
+      status: 'in_progress',
+      parts_total: null,
+    };
+
+    const task: Types.CountedTicket = countedOf({ parent_id: parent.id, part_number: 1 });
+    const [ticket]: Types.TicketSummary[] = await list([task], [parent]);
+
+    expect(ticket).not.toHaveProperty('parent');
+    expect(ticket).not.toHaveProperty('part_number');
+  });
+
+  it('should show a task with its epic, and start_by_hand only when it is', async function () {
+    const parent: Types.ParentRow = {
+      id: randomUUID(),
+      key: 'GM-41',
+      title: 'Epic',
+      status: 'in_progress',
+      parts_total: 4,
+    };
+
+    const shared: Partial<Types.TicketColumns> = { parent_id: parent.id };
+    const [byHand, alone]: Types.TicketSummary[] = await list(
+      [
+        countedOf({ ...shared, part_number: 3, start_by_hand: true }),
+        countedOf({ ...shared, part_number: 4 }),
+      ],
+      [parent],
+    );
+
+    expect(byHand).toMatchObject({ parent, part_number: 3, start_by_hand: true });
+    expect(alone).toMatchObject({ parent, part_number: 4 });
+    expect(alone).not.toHaveProperty('start_by_hand');
+  });
+
+  it('should answer a task whose epic was deleted as an ordinary ticket', async function () {
+    const [ticket]: Types.TicketSummary[] = await list([
+      countedOf({ parent_id: null, part_number: 3, start_by_hand: true }),
+    ]);
+
+    expect(ticket).not.toHaveProperty('part_number');
+    expect(ticket).not.toHaveProperty('start_by_hand');
+  });
+
+  it('should show the parts of a plan at its gate, with the defaults and without other fields', async function () {
+    const row: Types.CountedTicket = countedOf({}, { kind: 'plan_approval' });
+    const { id }: Types.TicketColumns = row.ticket;
+    const parts: Record<string, unknown>[] = [
+      buildReportedPart({ size: 'small' }),
+      buildReportedPart({ waits_for: [1], start_by_hand: true }),
+    ];
+
+    const [ticket]: Types.TicketSummary[] = await list([row], [{ ticket_id: id, parts }]);
+    const shown: object = { title: parts[0].title, repositories: ['Grey-Mother/forge'] };
+
+    expect(ticket.proposed_parts).toEqual([
+      { ...shown, number: 1, waits_for: [], start_by_hand: false },
+      { ...shown, number: 2, waits_for: [1], start_by_hand: true },
+    ]);
+  });
+
+  it.each<{ name: string; parts: unknown }>([
+    { name: 'none', parts: null },
+    { name: 'an empty list', parts: [] },
+    { name: 'a text', parts: 'two parts' },
+    { name: 'parts without a title', parts: [{ repositories: [] }] },
+    { name: 'a wait that is no whole number', parts: [buildReportedPart({ waits_for: [1.5] })] },
+  ])('should show no parts when the plan holds $name', async function ({ parts }) {
+    const row: Types.CountedTicket = countedOf({}, { kind: 'plan_approval' });
+    const [ticket]: Types.TicketSummary[] = await list(
+      [row],
+      [{ ticket_id: row.ticket.id, parts }],
+    );
+
+    expect(ticket).not.toHaveProperty('proposed_parts');
+  });
+
+  it('should read no plan of a ticket at another gate', async function () {
+    const row: Types.CountedTicket = countedOf({}, { kind: 'budget' });
+
+    await list([row], [{ unread: true }]);
+
+    expect(answers).toEqual([[{ unread: true }]]);
+  });
+
+  it('should read the tasks of any number of epics in one query', async function () {
+    const { id, key, title, status, station, repositories }: Types.TicketColumns =
+      buildTicketColumns();
+
+    const row: Record<string, unknown> = {
+      number: 1,
+      id,
+      key,
+      title,
+      status,
+      station,
+      repositories,
+      start_by_hand: false,
+      epic_id: randomUUID(),
+      parts_paused: true,
+      cost_usd: 0.5,
+      waits: [{ status: 'done', part_number: null }],
+    };
+
+    answers = [[row], [{ unread: true }]];
+
+    const epicIds: string[] = [randomUUID(), randomUUID()];
+    const parts: Types.PartRow[] = await model.listParts(epicIds);
+
+    expect(parts).toEqual([row]);
+    expect(answers).toEqual([[{ unread: true }]]);
+  });
+
+  it('should read no tasks for no tickets', async function () {
+    answers = [[{ unread: true }]];
+
+    const parts: Types.PartRow[] = await model.listParts([]);
+
+    expect(parts).toEqual([]);
+    expect(answers).toEqual([[{ unread: true }]]);
+  });
+
+  it('should name every table in the waits of a task, as "id" alone would mean the inner one', async function () {
+    const epicId: string = randomUUID();
+
+    await model.listParts([epicId]);
+
+    const { sql: waits }: Query = dialect.sqlToQuery(selected.waits);
+
+    expect(waits).toContain('"ticket_waits"."ticket_id" = "tickets"."id"');
+    expect(waits).toContain('"waited"."parent_id" = "tickets"."parent_id"');
+  });
+
+  it.each<{ name: string; rows: unknown[]; expected: boolean }>([
+    { name: 'a ticket with a task', rows: [{ id: randomUUID() }], expected: true },
+    { name: 'a ticket without one', rows: [], expected: false },
+  ])('should say $expected for hasParts of $name', async function ({ rows, expected }) {
+    answers = [rows];
+
+    const ticketId: string = randomUUID();
+    const hasParts: boolean = await model.hasParts(ticketId);
+
+    expect(hasParts).toBe(expected);
+  });
+});
+
 describe('When the model maps the links of a ticket', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);
 
-  function rowOf(ticket_id: string, key: string): LinkRow {
-    const row: LinkRow = { ticket_id, linked: buildLinkedTicket({ key }) };
+  function rowOf(ticket_id: string, key: string): Types.LinkRow {
+    const row: Types.LinkRow = { ticket_id, linked: buildLinkedTicket({ key }) };
 
     return row;
   }
 
   it('should answer its own links alone, by the number in the key', function () {
     const ticketId: string = randomUUID();
-    const [tenth, other, ninth]: LinkRow[] = [
+    const [tenth, other, ninth]: Types.LinkRow[] = [
       rowOf(ticketId, 'GM-10'),
       rowOf(randomUUID(), 'GM-1'),
       rowOf(ticketId, 'GM-9'),
     ];
 
-    const linked: LinkedTicket[] = model['linkedOf'](ticketId, [tenth, other, ninth]);
+    const linked: Types.LinkedTicket[] = model['linkedOf'](ticketId, [tenth, other, ninth]);
 
     expect(linked).toEqual([ninth.linked, tenth.linked]);
   });
@@ -98,10 +345,10 @@ describe('When the model maps the links of a ticket', function () {
 
 describe('When the model maps a run to its summary', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);
-  let row: RunColumns;
+  let row: Types.RunColumns;
 
-  function toRecord(columns: RunColumns): RunSummary {
-    const record: RunSummary = model['toRunSummary'](columns);
+  function toRecord(columns: Types.RunColumns): Types.RunSummary {
+    const record: Types.RunSummary = model['toRunSummary'](columns);
 
     return record;
   }
@@ -137,8 +384,8 @@ describe('When the model maps a run to its summary', function () {
     { name: 'a cost of 0', cost_usd: 0, expected: { cost_usd: 0 } },
     { name: 'no cost', cost_usd: null, expected: {} },
   ])('should map a run with $name', function ({ cost_usd, expected }) {
-    const { id, station, status, attempt, created }: RunColumns = row;
-    const record: RunSummary = toRecord({ ...row, cost_usd });
+    const { id, station, status, attempt, created }: Types.RunColumns = row;
+    const record: Types.RunSummary = toRecord({ ...row, cost_usd });
 
     expect(record).toStrictEqual({
       id,
@@ -151,8 +398,12 @@ describe('When the model maps a run to its summary', function () {
   });
 
   it('should tell when the run started and finished', function () {
-    const { created }: RunColumns = row;
-    const record: RunSummary = toRecord({ ...row, started: created + 1, finished: created + 2 });
+    const { created }: Types.RunColumns = row;
+    const record: Types.RunSummary = toRecord({
+      ...row,
+      started: created + 1,
+      finished: created + 2,
+    });
 
     expect(record).toMatchObject({
       created: new Date(created).toISOString(),
@@ -165,10 +416,10 @@ describe('When the model maps a run to its summary', function () {
 describe('When the model maps a row to a run', function () {
   const NOW: number = 10_000_000;
   const model: TicketsModel = new TicketsModel({} as Postgres);
-  let row: RunColumns;
+  let row: Types.RunColumns;
 
-  function toRun(columns: RunColumns): Run {
-    const run: Run = model['toRun'](columns);
+  function toRun(columns: Types.RunColumns): Types.Run {
+    const run: Types.Run = model['toRun'](columns);
 
     return run;
   }
@@ -198,7 +449,7 @@ describe('When the model maps a row to a run', function () {
   });
 
   it('should answer the usage under the report names, with its times', function () {
-    const columns: RunColumns = {
+    const columns: Types.RunColumns = {
       ...row,
       model: 'opus',
       input_tokens: 10,
@@ -208,7 +459,7 @@ describe('When the model maps a row to a run', function () {
       finished: NOW + 2,
     };
 
-    const run: Run = toRun(columns);
+    const run: Types.Run = toRun(columns);
 
     expect(run).toStrictEqual({
       id: row.id,
@@ -225,7 +476,7 @@ describe('When the model maps a row to a run', function () {
   });
 
   it('should leave out usage and times while the row has none', function () {
-    const run: Run = toRun(row);
+    const run: Types.Run = toRun(row);
 
     expect(run).toStrictEqual({
       id: row.id,
@@ -488,7 +739,11 @@ describe('When the model saves the merge conflict of a pull request', function (
     expect(updated).toMatchObject({ conflicts_with: null, merge_error: null });
   });
 
-  it.each<{ name: string; row: Partial<PullRequestRow>; expected: Partial<TicketPullRequest> }>([
+  it.each<{
+    name: string;
+    row: Partial<PullRequestRow>;
+    expected: Partial<Types.TicketPullRequest>;
+  }>([
     {
       name: 'the base branch it conflicts with',
       row: { conflicts_with: 'main' },
@@ -498,7 +753,7 @@ describe('When the model saves the merge conflict of a pull request', function (
   ])('should answer $name', function ({ row, expected }) {
     const pull: PullRequestRow = buildPullRequest(row);
     const { repository, number, url }: PullRequestRow = pull;
-    const answered: TicketPullRequest = model['toTicketPullRequest'](pull);
+    const answered: Types.TicketPullRequest = model['toTicketPullRequest'](pull);
 
     expect(answered).toEqual({
       repository,
@@ -512,9 +767,9 @@ describe('When the model saves the merge conflict of a pull request', function (
 
 describe('When the model answers a gate', function () {
   const model: TicketsModel = new TicketsModel({} as Postgres);
-  const pull_requests: PullRequestKey[] = [{ repository: 'grey-mother/forge', number: 87 }];
+  const pull_requests: Types.PullRequestKey[] = [{ repository: 'grey-mother/forge', number: 87 }];
 
-  it.each<{ name: string; saved: PullRequestKey[] | null; expected: Partial<Gate> }>([
+  it.each<{ name: string; saved: Types.PullRequestKey[] | null; expected: Partial<Types.Gate> }>([
     {
       name: 'the pull requests it was approved for',
       saved: pull_requests,
@@ -531,7 +786,7 @@ describe('When the model answers a gate', function () {
       status: 'approved',
     };
 
-    const gate: Gate = model['toGate']({
+    const gate: Types.Gate = model['toGate']({
       ...named,
       decided_by: 'octocat',
       decided: now,
@@ -618,7 +873,7 @@ describe('When the model lists the gates of a ticket', function () {
     model = new TicketsModel(capture());
   });
 
-  it.each<{ name: string; status?: GateStatus; expected: string[] }>([
+  it.each<{ name: string; status?: Types.GateStatus; expected: string[] }>([
     { name: 'of one status', status: 'approved', expected: ['code_review', 'approved'] },
     { name: 'of every status when none is named', expected: ['code_review'] },
   ])('should look for those $name', async function ({ status, expected }) {

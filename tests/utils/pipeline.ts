@@ -10,6 +10,7 @@ import { AxiosResponse } from 'axios';
 import { vi } from 'vitest';
 import githubFake from './github';
 import API from './api';
+import DB from './db';
 
 type EndedStatus = 'succeeded' | 'failed';
 
@@ -170,6 +171,27 @@ export async function createWaiting(waits_for: string[]): Promise<Types.Ticket> 
   if (!isCreated(status)) throw new Error(`Ticket not created: ${status}`);
 
   return ticket;
+}
+
+// NOTE: a task of the epic, straight to Postgres, as no API makes a ticket a task yet
+export async function addTask(
+  { id: parent_id }: Types.Ticket,
+  part_number: number,
+  { waits_for = [], start_by_hand = false }: { waits_for?: string[]; start_by_hand?: boolean } = {},
+): Promise<Types.Ticket> {
+  const { id }: Types.Ticket = await createWaiting(waits_for);
+
+  await DB.setPart(id, { parent_id, part_number, start_by_hand });
+
+  const task: Types.Ticket = await getTicket(id);
+
+  return task;
+}
+
+export async function deleteTicket({ id }: Types.Ticket): Promise<AxiosResponse<unknown>> {
+  const response: AxiosResponse<unknown> = await API.deleteTicketById(id, headers());
+
+  return response;
 }
 
 export async function getTicket(id: string): Promise<Types.Ticket> {
@@ -526,7 +548,13 @@ export function gatesAfter(
 
 // NOTE: a ticket as the list answers it
 export function summaryOf(ticket: Types.Ticket): Types.TicketSummary {
-  const { runs: _runs, gates: _gates, artifacts: _artifacts, ...summary }: Types.Ticket = ticket;
+  const {
+    runs: _runs,
+    gates: _gates,
+    artifacts: _artifacts,
+    parts: _parts,
+    ...summary
+  }: Types.Ticket = ticket;
 
   return summary;
 }
