@@ -502,8 +502,7 @@ export const Tickets = {
   MAX_UNSENT_COMMENTS: 100,
   HEADING: /^#{1,3}(?=\s)/,
   CODE_FENCE: /^\s*(```|~~~)/,
-  // NOTE: Markdown's marks inside a heading, but not the `_` inside a name, and the `#`s that may close it.
-  // `(?<!_)` tries a run of `_` only from its start, so a long run takes linear time
+  // NOTE: not the `_` inside a name; `(?<!_)` tries a run of `_` only from its start, so a long one takes linear time
   HEADING_MARKS: /[`*]|(?<!\w)_+|(?<!_)_+(?!\w)/g,
   HEADING_CLOSE: /(?:^|\s)#+$/,
   // NOTE: decided_by of a code_review forge closed for a merge conflict, and what its comment starts with

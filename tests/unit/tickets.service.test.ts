@@ -20,12 +20,12 @@ import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts
 import { RunInstructions, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { PipelineTask, StationKey } from '../../src/servers/pipeline/pipeline.types';
 import { OwnPlanComment, PlanAnchor } from '../../src/servers/tickets/tickets.types';
+import { Pipelines, Artifacts, Headers, Tickets } from '../../src/helpers/constants';
 import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { Pipelines, Artifacts, Headers, Tickets } from '../../src/helpers/constants';
 import { buildPlanComment } from '../utils/builders';
 import { buildGitHubApps } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';

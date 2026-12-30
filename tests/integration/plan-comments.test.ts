@@ -84,6 +84,11 @@ describe('/v1/tickets/:id/plan-comments', function () {
     return data;
   }
 
+  async function fill(count: number): Promise<void> {
+    for (let made: number = 0; made < count; made += 1)
+      await Pipeline.commentOn(ticket.id, plan, { start_line: 3, body: 'Which flag?' }, headers);
+  }
+
   async function sendBack({ id }: Ticket): Promise<Ticket> {
     const waiting: Ticket = await Pipeline.getTicket(id);
     const { id: gateId }: OpenGate = Pipeline.openGateOf(waiting);
@@ -112,6 +117,23 @@ describe('/v1/tickets/:id/plan-comments', function () {
 
       expect(answerOf(created)).toEqual({ status: HttpStatusCodes.CREATED, body: commentOf({}) });
       await expect(list()).resolves.toEqual({ metadata: { total: 1 }, data: [created.data] });
+    });
+
+    it('should take more comments once a full plan was sent back', async function () {
+      await fill(Tickets.MAX_UNSENT_COMMENTS);
+
+      const replanning: Ticket = await sendBack(ticket);
+
+      await Pipeline.succeed(replanning, 'plan');
+
+      const { id, modified }: Artifact = await Pipeline.attachPlan(ticket.id, content);
+      const next: CreatePlanCommentInput = { ...input, artifact_id: id, version: modified };
+      const more: AxiosResponse = await API.createPlanComment(ticket.id, next, headers);
+
+      expect(answerOf(more)).toEqual({
+        status: HttpStatusCodes.CREATED,
+        body: commentOf({ artifact_id: id, version: modified }),
+      });
     });
 
     it('should save a comment on a range with the words and the place a person picked', async function () {
@@ -438,11 +460,8 @@ describe('/v1/tickets/:id/plan-comments', function () {
       await expect(list()).resolves.toEqual({ metadata: { total: 0 }, data: [] });
     });
 
-    it('should save one of two comments sent at once when there is room for one, and take more once the plan was sent back', async function () {
-      const last: number = Tickets.MAX_UNSENT_COMMENTS - 1;
-
-      for (let count: number = 0; count < last; count += 1)
-        await Pipeline.commentOn(ticket.id, plan, { start_line: 3, body: 'Which flag?' }, headers);
+    it('should save one of two comments sent at once when there is room for one', async function () {
+      await fill(Tickets.MAX_UNSENT_COMMENTS - 1);
 
       const answers: AxiosResponse[] = await Promise.all([
         API.createPlanComment(ticket.id, input, headers),
@@ -455,7 +474,7 @@ describe('/v1/tickets/:id/plan-comments', function () {
 
       const { metadata }: PlanCommentList = await list({ sent: 'false' });
 
-      expect(saved.status).toBe(HttpStatusCodes.CREATED);
+      expect(answerOf(saved)).toEqual({ status: HttpStatusCodes.CREATED, body: commentOf({}) });
       expect(answerOf(refused)).toEqual({
         status: HttpStatusCodes.CONFLICT,
         body: {
@@ -464,19 +483,6 @@ describe('/v1/tickets/:id/plan-comments', function () {
       });
 
       expect(metadata.total).toBe(Tickets.MAX_UNSENT_COMMENTS);
-
-      const replanning: Ticket = await sendBack(ticket);
-
-      await Pipeline.succeed(replanning, 'plan');
-
-      const newer: Artifact = await Pipeline.attachPlan(ticket.id, '# New');
-      const more: AxiosResponse = await API.createPlanComment(
-        ticket.id,
-        { ...input, artifact_id: newer.id, version: newer.modified, start_line: 1 },
-        headers,
-      );
-
-      expect(more.status).toBe(HttpStatusCodes.CREATED);
     });
 
     it('should refuse a comment while a new plan is being written', async function () {
