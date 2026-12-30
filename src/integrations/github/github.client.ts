@@ -8,6 +8,7 @@ import { GitHubReviewedPull, ReviewsData } from './github.types';
 import { createPrivateKey, createSign, KeyObject } from 'crypto';
 import { PullRequestChecks, ChecksData } from './github.types';
 import HttpStatusCodes from 'http-status-codes';
+import { GitHubRelease } from './github.types';
 import { GitHubError } from './github.types';
 import { toReviews } from './github.reviews';
 import { toChecks } from './github.checks';
@@ -57,6 +58,32 @@ export class GitHubClient {
         headers,
       },
     );
+
+    return data;
+  }
+
+  // NOTE: the newest page of them, drafts included
+  async listReleases(repo: string): Promise<GitHubRelease[]> {
+    const headers: Record<string, string> = await this.authorize();
+    const path: string = `${toRepoPath(repo)}${GitHub.RELEASES_PATH}`;
+
+    const { data }: AxiosResponse<GitHubRelease[]> = await this.http.get<GitHubRelease[]>(path, {
+      headers,
+      params: { per_page: GitHub.PAGE_SIZE },
+    });
+
+    return data;
+  }
+
+  async getFile(repo: string, filePath: string, ref: string): Promise<string> {
+    const authorization: Record<string, string> = await this.authorize();
+    const path: string = `${toRepoPath(repo)}${GitHub.CONTENTS_PATH}${filePath}`;
+
+    const { data }: AxiosResponse<string> = await this.http.get<string>(path, {
+      headers: { ...authorization, [Headers.ACCEPT]: GitHub.ACCEPT_RAW },
+      params: { ref },
+      responseType: 'text',
+    });
 
     return data;
   }

@@ -2,6 +2,7 @@ import { SlackPermalink, SlackMessage, SlackAnswer, SlackPosted } from './slack.
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import { Headers, Slack } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
+import { SlackBlock } from './slack.types';
 import { env } from '../../helpers/env';
 
 // NOTE: posts to the one channel of SLACK_CHANNEL, as the Slack app of SLACK_BOT_TOKEN
@@ -32,13 +33,14 @@ export class SlackClient {
     return client;
   }
 
-  async post(text: string): Promise<SlackMessage> {
+  // NOTE: with blocks, Slack shows those and the text only in notifications
+  async post(text: string, blocks?: SlackBlock[]): Promise<SlackMessage> {
     const isId: boolean = Slack.CHANNEL_ID.test(this.channel);
     const channel: string = isId ? this.channel : `${Slack.CHANNEL_PREFIX}${this.channel}`;
 
     const { data }: AxiosResponse<SlackPosted> = await this.http.post<SlackPosted>(
       Slack.POST_PATH,
-      { channel, text, unfurl_links: false },
+      { channel, text, unfurl_links: false, ...(blocks && { blocks }) },
     );
 
     const { channel: channel_id, ts }: SlackPosted = checked(data);

@@ -11,7 +11,8 @@ import {
   Auth,
 } from './constants';
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num, url } from 'envalid';
-import { RUN_EVENTS_TTL_LIMIT, CHECKS_ROUNDS_LIMIT } from './constants';
+import { RUN_EVENTS_TTL_LIMIT, CHECKS_ROUNDS_LIMIT, Weekdays, Reports } from './constants';
+import { Weekday } from '../servers/reports/reports.types';
 import { isHttps, isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
 
@@ -121,6 +122,36 @@ const publicUrl = makeValidator<string>((input: string): string => {
 const slackChannel = makeValidator<string>((input: string): string => {
   if (input && !Common.SLACK_CHANNEL.test(input))
     throw new Error(`Expected a Slack channel's name without the #, or its ID, got "${input}"`);
+
+  return input;
+});
+
+function isWeekday(name: string): name is Weekday {
+  const isKnown: boolean = Weekdays.some((day) => day === name);
+
+  return isKnown;
+}
+
+const weekdays = makeValidator<Weekday[]>((input: string): Weekday[] => {
+  const names: string[] = input.split(Common.LIST_SEPARATOR).map((name) => name.trim());
+  const days: Weekday[] = names.filter(isWeekday);
+  const isValid: boolean = days.length === names.length && new Set(days).size === days.length;
+
+  if (!isValid) throw new Error(`Expected days from ${Weekdays.join()}, each once, got "${input}"`);
+
+  return days;
+});
+
+const clockTime = makeValidator<string>((input: string): string => {
+  if (!Reports.TIME.test(input))
+    throw new Error(`Expected a time from 00:00 to 23:59, as HH:MM, got "${input}"`);
+
+  return input;
+});
+
+// NOTE: Intl throws on a zone it does not know
+const timeZone = makeValidator<string>((input: string): string => {
+  new Intl.DateTimeFormat(undefined, { timeZone: input });
 
   return input;
 });
@@ -261,6 +292,11 @@ const env = cleanEnv(process.env, {
   // NOTE: optional, but needed with SLACK_CHANNEL
   SLACK_BOT_TOKEN: str({ default: undefined }),
   SLACK_API_URL: secureUrl({ default: EnvDefaults.SLACK_API_URL }),
+  // NOTE: the daily report also needs SLACK_CHANNEL; it is due from this time until midnight, by the clock of the time zone
+  DAILY_REPORT_ENABLED: bool({ default: EnvDefaults.DAILY_REPORT_ENABLED }),
+  DAILY_REPORT_DAYS: weekdays({ default: EnvDefaults.DAILY_REPORT_DAYS }),
+  DAILY_REPORT_TIME: clockTime({ default: EnvDefaults.DAILY_REPORT_TIME }),
+  DAILY_REPORT_TIME_ZONE: timeZone({ default: EnvDefaults.DAILY_REPORT_TIME_ZONE }),
   // NOTE: the LLM gateway of the agents; plain http is fine, as it runs in the cluster
   LLM_BASE_URL: url({ default: EnvDefaults.LLM_BASE_URL }),
   // NOTE: optional: unset, GET /v1/models says so and no model can be saved for an agent

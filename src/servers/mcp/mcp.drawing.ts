@@ -10,8 +10,8 @@ import {
 } from './mcp.types';
 import { TicketSummary, PlanComment, GateStatus, GateKind } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
+import { isRequestChanges, toWaitText, isEmpty, isOne } from '../../helpers/utils';
 import { reviewOutputSchema, PullRequestReview } from '../tickets/tickets.types';
-import { isRequestChanges, toWaitText, isEmpty } from '../../helpers/utils';
 import { isSamePullRequest, isSucceededReview } from '../../helpers/utils';
 import { countReviewRounds, isCodeReviewGate } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
@@ -450,12 +450,6 @@ function isZero(count: number): boolean {
   const zero: boolean = count === 0;
 
   return zero;
-}
-
-function isOne(count: number): boolean {
-  const one: boolean = count === 1;
-
-  return one;
 }
 
 // NOTE: such as "waits for GM-6, GM-8"; none without links

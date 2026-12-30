@@ -14,6 +14,12 @@ export interface SlackPermalink extends SlackAnswer {
   permalink?: string;
 }
 
+// NOTE: verbatim, so Slack makes no link or mention of its own out of the text
+export interface SlackBlock {
+  type: 'section';
+  text: { type: 'mrkdwn'; text: string; verbatim: true };
+}
+
 // NOTE: a message forge posted: channel_id and ts are what Slack takes to update it or to reply in its thread; none when its ok came without them
 export interface SlackMessage {
   channel: string;
