@@ -962,8 +962,9 @@ export class TicketsService {
   ): string[] {
     const checks: Types.Gate[] = gates.filter(({ kind }) => this.isUiCheck(kind));
     const approved: number = checks.findLastIndex(({ status }) => this.isApprovedStatus(status));
+    const start: number = approved + 1;
     const asked: Types.Gate[] = checks
-      .slice(approved + 1)
+      .slice(start)
       .filter(({ status }) => this.isChangesRequested(status));
 
     if (!ui_changes || !this.isBuild(station) || isEmpty(asked)) return [];
@@ -1935,8 +1936,7 @@ export class TicketsService {
     return { ticket: updated, requested, actions: next.actions };
   }
 
-  // NOTE: checks that end and leave the ticket at build started a fix round; any change of station starts the count again,
-  // as do checks that passed, so the rounds a person asks for at ui_check take none of the build's own
+  // NOTE: fix rounds count up at build; a new station, or checks that passed, start the count again
   private checksRoundsAfter(
     ticket: Types.PipelineTicket,
     input: Types.PipelineInput,

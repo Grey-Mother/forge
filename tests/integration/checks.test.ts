@@ -1,10 +1,24 @@
-import { codeResultOf, getInstructions, getTicket, succeed, stateOf } from '../utils/pipeline';
-import { PullRequestRef, newPullRequest, reviewResultOf, atBuild } from '../utils/pipeline';
-import { headers, openGateOf, waitsForChecks, createTicket, atCodeReview } from '../utils/pipeline';
+import {
+  shownCodeResultOf,
+  getInstructions,
+  newPullRequest,
+  PullRequestRef,
+  waitsForChecks,
+  reviewResultOf,
+  atCodeReview,
+  createTicket,
+  codeResultOf,
+  getPipeline,
+  openGateOf,
+  atUiCheck,
+  getTicket,
+  stateOf,
+  succeed,
+  headers,
+  atBuild,
+} from '../utils/pipeline';
 import { RunInstructions, Checks, Ticket } from '../../src/servers/tickets/tickets.types';
-import { atUiCheck, shownCodeResultOf } from '../utils/pipeline';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { getPipeline } from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
 import githubFake, { checkRun, review } from '../utils/github';

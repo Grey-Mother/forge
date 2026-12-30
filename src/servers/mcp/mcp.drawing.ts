@@ -223,8 +223,7 @@ function toRows({ now }: BoardView, tickets: readonly TicketSummary[]): BoardRow
   return rows;
 }
 
-// NOTE: a gate the ticket already had is shown too: a failed merge opens code_review at any risk. ui_check is shown only
-// then, as whether it opens depends on the screenshots
+// NOTE: a gate the ticket had is shown at any risk; ui_check only then, as it needs screenshots
 function toSteps({ ticket, pipeline }: TicketView): Step[] {
   const { gates: expected }: { gates: string[] } = pipeline.risks[ticket.risk?.level ?? UNSET_RISK];
   const kinds: GateKind[] = GATE_KINDS.filter(

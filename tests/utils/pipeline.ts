@@ -2,9 +2,9 @@ import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
+import { buildInstructions, buildImageInput } from './builders';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
-import { buildInstructions, buildImageInput } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
 import { vi } from 'vitest';

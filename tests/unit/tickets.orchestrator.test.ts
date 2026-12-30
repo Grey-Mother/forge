@@ -1,5 +1,7 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { buildArtifactSummary, buildImageInput, buildArtifact } from '../utils/builders';
+import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import {
@@ -37,12 +39,10 @@ import {
 import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
 import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
-import { buildArtifactSummary, buildImageInput, buildArtifact } from '../utils/builders';
-import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
-import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
 import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
@@ -4353,6 +4353,11 @@ describe('TicketsOrchestrator', function () {
           name: 'after an approval, with no screenshot since',
           gates: [decidedAt(2_000, 'approved')],
         },
+        {
+          name: 'after an approval in the same millisecond as the last screenshot',
+          gates: [decidedAt(2_000, 'approved')],
+          artifacts: [saved(2_000)],
+        },
       ])(
         'should request the review $name',
         async function ({ overrides, gates = [], artifacts = [screenshot] }) {
@@ -4386,6 +4391,7 @@ describe('TicketsOrchestrator', function () {
         const builds: Run[] = [1, 2, 3, 4].map((attempt) =>
           buildRun({ station: 'build', status: 'succeeded', attempt, finished: NOW - 200_000 }),
         );
+
         const ticket: PipelineTicket = waits({ risk: { level: 'R1' }, runs: builds });
 
         model.getById.mockResolvedValue(buildTicket({ id: ticket.id, runs: builds.map(toRecord) }));
@@ -4411,6 +4417,7 @@ describe('TicketsOrchestrator', function () {
         const rounds: Run[] = [1, 2, 3].map((attempt) =>
           buildRun({ station: 'build', status: 'succeeded', attempt }),
         );
+
         const run: Run = buildRun({ station: 'build', status: 'running', attempt: 4 });
         const ticket: PipelineTicket = buildPipelineTicket({
           station: 'build',

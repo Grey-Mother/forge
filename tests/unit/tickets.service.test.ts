@@ -588,15 +588,18 @@ describe('When getting the instructions of a run', function () {
       comment: '### Board, desktop\nToo wide\n\n### Anything else\nUse the grey',
       decided: '2026-12-18T09:30:00.000Z',
     });
+
     const second: Gate = buildGate({
       kind: 'ui_check',
       status: 'changes_requested',
       comment: 'Still too wide',
       decided: '2026-12-19T11:00:00.000Z',
     });
+
     const approved: Gate = buildGate({ kind: 'ui_check', status: 'approved' });
     const asked: string =
       '- ### Board, desktop\n  Too wide\n  \n  ### Anything else\n  Use the grey (2026-12-18T09:30:00.000Z)';
+
     const askedAgain: string = '- Still too wide (2026-12-19T11:00:00.000Z)';
 
     it.each<{ name: string; gates: Gate[]; task: string }>([

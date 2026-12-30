@@ -1,19 +1,19 @@
 import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PlanComment, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { openGateOf, atUiCheck, getTicket, stateOf } from '../utils/pipeline';
 import { Mcp } from '../../src/helpers/constants';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
 import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { CreatedToken } from '../../src/servers/tokens/tokens.types';
-import { openGateOf, atUiCheck, getTicket, stateOf } from '../utils/pipeline';
-import { deleteCreated } from '../utils/teardown';
-import githubFake from '../utils/github';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
+import { deleteCreated } from '../utils/teardown';
 import { OidcFake } from '../utils/oidc';
 import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
+import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
@@ -321,7 +321,7 @@ describe('MCP server', function () {
     ])(
       'should show its gate and carry out $decision',
       async function ({ decision, comment, moved }) {
-        const { id: gate_id } = openGateOf(ticket);
+        const { id: gate_id }: OpenGate = openGateOf(ticket);
         const shown: ToolAnswer = await call(token, 'show_ticket', { ticket: ticket.key });
         const decided: ToolAnswer = await call(token, 'decide_gate', {
           ticket: ticket.key,
@@ -342,7 +342,7 @@ describe('MCP server', function () {
     );
 
     it('should refuse changes_requested without a comment, and leave the gate open', async function () {
-      const { id: gate_id } = openGateOf(ticket);
+      const { id: gate_id }: OpenGate = openGateOf(ticket);
       const refused: ToolAnswer = await call(token, 'decide_gate', {
         ticket: ticket.key,
         gate: 'ui_check',

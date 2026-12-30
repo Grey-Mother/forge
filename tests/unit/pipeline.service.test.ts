@@ -9,8 +9,8 @@ import {
   StationKey,
   Pipeline,
 } from '../../src/servers/pipeline/pipeline.types';
-import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { RISK_LEVELS, RiskLevel } from '../../src/servers/tickets/tickets.types';
+import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { mkdtemp, readFile, writeFile, rm } from 'fs/promises';
 import { Pipelines } from '../../src/helpers/constants';
 import { createHash, randomUUID } from 'crypto';
