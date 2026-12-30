@@ -22,7 +22,7 @@ export const OPEN_RUN_STATUSES = ['requested', 'running'] as const;
 export const ENDED_RUN_STATUSES = ['succeeded', 'incomplete', 'failed'] as const;
 export const RUN_EVENT_TYPES = ['step', 'tool', 'error'] as const;
 export const AGENT_TYPES = ['plan', 'code', 'review'] as const;
-export const GATE_KINDS = ['plan_approval', 'code_review', 'budget'] as const;
+export const GATE_KINDS = ['plan_approval', 'ui_check', 'code_review', 'budget'] as const;
 export const GATE_STATUSES = ['open', 'approved', 'rejected', 'changes_requested'] as const;
 export const REVIEW_VERDICTS = ['approve', 'request_changes', 'comment'] as const;
 // NOTE: a ticket still moving through the pipeline; its pull requests are not another run's to take
@@ -808,6 +808,7 @@ export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
 // NOTE: what the pipeline turns on for a risk level; every level must decide every step
 export interface RiskPipeline {
   planApproval: boolean;
+  uiCheck: boolean;
   codeReview: boolean;
 }
 
@@ -830,6 +831,8 @@ export interface PipelineState {
   overCap: boolean;
   // NOTE: whether another build run may fix failed checks: rounds are left, and the ticket's own pipeline words the task
   canFixChecks: boolean;
+  // NOTE: whether a person must look at the screenshots before review; only ever true while the ticket awaits its checks
+  needsUiCheck: boolean;
   // NOTE: what would pay for each station's next run; none while AI plans are off
   payers?: StationPayers;
   // NOTE: whether a merged ticket is posted to Slack before it is done
@@ -915,7 +918,13 @@ export interface BudgetedState {
 // NOTE: a move as it is saved, without the pipeline rules and the budget it was decided by
 export type MovedState = Omit<
   PipelineState,
-  'pipeline' | 'maxAttempts' | 'overCap' | 'canFixChecks' | 'payers' | 'postsToSlack'
+  | 'pipeline'
+  | 'maxAttempts'
+  | 'overCap'
+  | 'canFixChecks'
+  | 'needsUiCheck'
+  | 'payers'
+  | 'postsToSlack'
 >;
 
 export interface Transition {

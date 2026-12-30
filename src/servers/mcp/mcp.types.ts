@@ -174,7 +174,7 @@ export const decideGateInput = z.strictObject({
     .string()
     .optional()
     .describe(
-      'Why. With changes_requested, what the agents should change: they read it. Do not copy plan comments here: forge sends them itself.',
+      'Why. With changes_requested, what the agents should change: they read it, and at ui_check it is required. Do not copy plan comments here: forge sends them itself.',
     ),
   pull_requests: z
     .array(pullRequestKeySchema)

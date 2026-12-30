@@ -64,7 +64,7 @@ export function buildPipelineCheck(name: string, enabled: boolean = true): Pipel
   return check;
 }
 
-// NOTE: a resolved pipeline with the paths forge ships: R0 skips plan, plan_approval at R2-R3, code_review at R1-R3
+// NOTE: a resolved pipeline with the paths forge ships: R0 skips plan, plan_approval at R2-R3, ui_check and code_review at R1-R3
 export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   const pipeline: Pipeline = {
     version: 1,
@@ -81,6 +81,7 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
       build: {
         task: 'Build {key}',
         changes: 'Fix:\n{comments}',
+        ui_changes: 'Look:\n{comments}',
         conflicts: 'Merge:\n{conflicts}',
         failed_checks: 'Red:\n{failed_checks}',
       },
@@ -106,13 +107,14 @@ export function buildPipeline(overrides: Partial<Pipeline> = {}): Pipeline {
     ],
     gates: [
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
+      { name: 'ui_check', title: 'Check the UI', after: 'build' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
     ],
     risks: {
       R0: { gates: [] },
-      R1: { gates: ['code_review'] },
-      R2: { gates: ['plan_approval', 'code_review'] },
-      R3: { gates: ['plan_approval', 'code_review'] },
+      R1: { gates: ['ui_check', 'code_review'] },
+      R2: { gates: ['plan_approval', 'ui_check', 'code_review'] },
+      R3: { gates: ['plan_approval', 'ui_check', 'code_review'] },
     },
     config: buildPipelineConfig(),
     ...overrides,

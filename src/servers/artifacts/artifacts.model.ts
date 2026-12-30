@@ -21,9 +21,8 @@ import { ArtifactRow } from '../../integrations/postgres/postgres.types';
 import { inArray, desc, and, asc, SQL, sql, eq } from 'drizzle-orm';
 import { toArtifactSummary, toArtifact } from '../../helpers/utils';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
+import { MERGE_GUARDS, UNSET_RISK } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
-import { GATE_KINDS } from '../tickets/tickets.types';
-import { UNSET_RISK } from '../../helpers/constants';
 import { PgColumn } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'crypto';
 
@@ -74,7 +73,7 @@ export class ArtifactsModel {
   async findUngatedRisk(artifactId: string): Promise<string | undefined> {
     const level: SQL<string> = sql<string>`coalesce(${tickets.risk_level}, ${UNSET_RISK})`;
     const gates: SQL = sql`${tickets.pipeline} -> 'risks' -> ${level} -> 'gates'`;
-    const opened: SQL = sql`${sql.param([...GATE_KINDS])}::text[]`;
+    const opened: SQL = sql`${sql.param(MERGE_GUARDS)}::text[]`;
     const where: SQL | undefined = and(
       eq(ticketArtifacts.artifact_id, artifactId),
       sql`not ${gates} ?| ${opened}`,

@@ -10,6 +10,7 @@ import {
   openGateOf,
   inReview,
   getTicket,
+  atUiCheck,
   atBuild,
   stateOf,
   succeed,
@@ -160,6 +161,35 @@ describe('Merging a ticket', function () {
     expect(refused.pull_requests).toEqual([
       shownPullRequestOf(pull, { merge_error: 'not opened by the forge App' }),
     ]);
+  });
+
+  it('should cancel a ticket whose ui_check is rejected and close its pull request', async function () {
+    const waiting: Ticket = await atUiCheck([pull]);
+
+    await API.decideGate(openGateOf(waiting).id, { status: 'rejected' }, headers);
+
+    expect(stateOf(await getTicket(waiting.id))).toEqual({ status: 'cancelled', station: 'build' });
+    expect(githubFake.getPullState(pull.repository, pull.number).state).toBe('closed');
+    expect(githubFake.mergesOf(pull)).toEqual([]);
+  });
+
+  it('should finish a ticket that waits at ui_check when a person merges it on GitHub', async function () {
+    const waiting: Ticket = await atUiCheck([pull]);
+
+    await deliver(pullRequestEvent(pull, login));
+
+    const done: Ticket = await getTicket(waiting.id);
+
+    expect(stateOf(done)).toEqual({ status: 'done', station: 'deploy' });
+    expect(done.gates).toEqual([
+      expect.objectContaining({
+        id: openGateOf(waiting).id,
+        kind: 'ui_check',
+        status: 'approved',
+        decided_by: `github:${login}`,
+      }),
+    ]);
+    expect(githubFake.mergesOf(pull)).toEqual([]);
   });
 
   it('should cancel a ticket whose code_review is rejected and close its unmerged pull requests', async function () {
@@ -580,22 +610,23 @@ describe('Merging only the chosen pull requests of a code_review', function () {
     expect(githubFake.mergesOf(other)).toEqual([]);
   });
 
-  it.each<{ kind: GateKind }>([{ kind: 'plan_approval' }, { kind: 'budget' }])(
-    'should refuse a choice at a $kind gate with 400',
-    async function ({ kind }) {
-      const elsewhere: Ticket = await atGate(kind);
-      const open: OpenGate = openGateOf(elsewhere);
-      const { status, data: body }: AxiosResponse<unknown> = await approve(open.id, pull);
+  it.each<{ kind: GateKind }>([
+    { kind: 'plan_approval' },
+    { kind: 'ui_check' },
+    { kind: 'budget' },
+  ])('should refuse a choice at a $kind gate with 400', async function ({ kind }) {
+    const elsewhere: Ticket = await atGate(kind);
+    const open: OpenGate = openGateOf(elsewhere);
+    const { status, data: body }: AxiosResponse<unknown> = await approve(open.id, pull);
 
-      expect({ status, body }).toEqual({
-        status: HttpStatusCodes.BAD_REQUEST,
-        body: {
-          description: `Gate '${open.id}' is a ${kind} gate; pull requests can only be chosen at a code_review gate`,
-        },
-      });
-      expect((await getTicket(elsewhere.id)).gate).toEqual(open);
-    },
-  );
+    expect({ status, body }).toEqual({
+      status: HttpStatusCodes.BAD_REQUEST,
+      body: {
+        description: `Gate '${open.id}' is a ${kind} gate; pull requests can only be chosen at a code_review gate`,
+      },
+    });
+    expect((await getTicket(elsewhere.id)).gate).toEqual(open);
+  });
 });
 
 describe('Merging again a ticket approved on GitHub', function () {

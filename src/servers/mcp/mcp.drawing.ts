@@ -37,6 +37,7 @@ const MARKS: Record<State, string> = {
 
 const GATE_NAMES: Record<GateKind, string> = {
   plan_approval: 'plan approval',
+  ui_check: 'UI check',
   code_review: 'code review',
   budget: 'budget',
 };
@@ -225,11 +226,13 @@ function toRows({ now }: BoardView, tickets: readonly TicketSummary[]): BoardRow
   return rows;
 }
 
-// NOTE: a gate the ticket already had is shown too: a failed merge opens code_review at any risk
+// NOTE: a gate the ticket had is shown at any risk; ui_check only then, as it needs screenshots
 function toSteps({ ticket, pipeline }: TicketView): Step[] {
   const { gates: expected }: { gates: string[] } = pipeline.risks[ticket.risk?.level ?? UNSET_RISK];
   const kinds: GateKind[] = GATE_KINDS.filter(
-    (kind) => expected.includes(kind) || ticket.gates.some((gate) => gate.kind === kind),
+    (kind) =>
+      (expected.includes(kind) && !isUiCheck(kind)) ||
+      ticket.gates.some((gate) => gate.kind === kind),
   );
 
   const steps: Step[] = STATIONS.flatMap((station) => [
@@ -243,6 +246,12 @@ function toSteps({ ticket, pipeline }: TicketView): Step[] {
   ]);
 
   return steps;
+}
+
+function isUiCheck(kind: GateKind): boolean {
+  const uiCheck: boolean = kind === 'ui_check';
+
+  return uiCheck;
 }
 
 // NOTE: a budget gate belongs to no station: it holds the run of the one the ticket is at, so it is drawn before that,

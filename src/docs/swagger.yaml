@@ -527,7 +527,8 @@ paths:
         is what to do in this run: the station's entry of the pipeline's `tasks`, filled from the
         ticket as it is now, followed by its `changes` once a person decided the station's gate
         changes_requested (plan_approval for a plan run, code_review for a build or a review run),
-        with every such decision, oldest first. `model` and `effort` are those of the station's worker
+        with every such decision, oldest first. A build run also gets its `ui_changes` with those of
+        ui_check since the last approved one. `model` and `effort` are those of the station's worker
         and `subagents` has those of each check and advisor that is on: what an admin saved, else the
         loaded pipeline file's, so a change also reaches a ticket that exists already. A value that is
         not set, or an effort the model does not support, is left out. `context` is what the run reads
@@ -1280,6 +1281,11 @@ paths:
           marked sent, through `{comments}`; it does not count
           as a failure. rejected: the ticket is
           cancelled. Plan comments stay unsent when it is approved or rejected.
+        - `ui_check` approved: review is requested. changes_requested: build is requested on the same
+          pull requests, and its `task` carries the comment; it does not count as a failure. The gate
+          opens again after that build. Without a comment, or with a blank one, it is 400:
+          `Gate '<id>' needs a comment that says what to change`. rejected: the ticket is cancelled
+          and forge closes its unmerged pull requests the App opened.
         - `code_review` approved: forge merges the ticket's unmerged pull requests, or only those in
           `pull_requests`, and the response waits for GitHub; sending the decision again after a
           timeout is a 409 and changes nothing. While one is left unmerged, the ticket waits at a new
@@ -1353,7 +1359,7 @@ paths:
         request of no run, or of a done or cancelled ticket, is ignored. Once every pull request of the
         ticket's latest build run is merged, the ticket is done at deploy, after its
         post to Slack when forge has a channel;
-        an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever merged
+        an open `ui_check`, `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever merged
         (`github` when GitHub names no one). A `pull_request` event forge cannot read is logged.
         A ticket whose state cannot take the merge is logged and answers 200. Any error saves
         nothing, the delivery included, and answers 5xx: redeliver it from the App's Recent
@@ -2666,6 +2672,7 @@ components:
               build:
                 task: "Implement ticket {key}. Follow its plan, when it has one.\n\n# {title}\n{description}\n\n## Plan\n{plan}\n\n## Repositories\n{repositories}"
                 changes: "## Changes requested at code review\n{comments}\n\nPush your fixes to the ticket's existing pull requests. Open no new pull request."
+                ui_changes: "## Changes requested at Check the UI\n{comments}\n\nPush to the ticket's existing pull requests. Open no new pull request."
                 conflicts: "## Merge conflicts\n{conflicts}\n\nFor each pull request above, fetch its base branch and merge it into the pull request's branch."
                 failed_checks: "## Failed checks\n{failed_checks}\n\nRead each log with `gh run view --log-failed`. Fix the cause and push to the existing pull requests."
               review:
@@ -2734,6 +2741,9 @@ components:
               - name: plan_approval
                 title: Approve plan
                 after: plan
+              - name: ui_check
+                title: Check the UI
+                after: build
               - name: code_review
                 title: Check and merge
                 after: review
@@ -2741,11 +2751,11 @@ components:
               R0:
                 gates: []
               R1:
-                gates: [code_review]
+                gates: [ui_check, code_review]
               R2:
-                gates: [plan_approval, code_review]
+                gates: [plan_approval, ui_check, code_review]
               R3:
-                gates: [plan_approval, code_review]
+                gates: [plan_approval, ui_check, code_review]
             config: 9f2c1e7ab04d5c63e8a1f09b7d2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f79
 
     DecidedGate:
@@ -3556,7 +3566,7 @@ components:
 
     GateKind:
       type: string
-      enum: [plan_approval, code_review, budget]
+      enum: [plan_approval, ui_check, code_review, budget]
       example: code_review
 
     GateStatus:
@@ -3587,10 +3597,11 @@ components:
     Gate:
       type: object
       description: >-
-        A decision point on a ticket: plan_approval after plan, code_review after review. Forge
-        opens them from the ticket's risk. code_review also opens at any risk when the review asked for
-        changes and no rounds are left (`REVIEW_MAX_ROUNDS`), and when it commented on a pull request or
-        left one out. budget opens instead of a run once the ticket's spend
+        A decision point on a ticket: plan_approval after plan, ui_check after build,
+        code_review after review. Forge opens them from the ticket's risk, and ui_check only when the
+        ticket has screenshots a person did not approve yet. code_review also opens at any risk when the
+        review asked for changes and no rounds are left (`REVIEW_MAX_ROUNDS`), and when it commented on a
+        pull request or left one out. budget opens instead of a run once the ticket's spend
         reaches its cap (`BUDGET_TICKET_CAP_USD`), at the station of the run it holds. A person
         decides it.
       required:
@@ -3676,7 +3687,9 @@ components:
           maxLength: 10000
           description: >-
             Why. With changes_requested, the `task` of the next plan run (plan_approval), or of the
-            next build and review runs (code_review), carries it, through `{comments}`. At
+            next build and review runs (code_review), or of the next build run (ui_check), carries it,
+            through `{comments}`. With changes_requested at ui_check it is required, and not blank; the
+            board writes one block per screenshot, `### <screen>, <size>` and the text below it. At
             plan_approval the ticket's unsent plan comments go along with changes_requested, by
             themselves, and are then marked sent: this one is on the plan as a whole, and can be left
             out.
@@ -5370,7 +5383,8 @@ components:
             changes_requested (plan_approval for plan; code_review for build and review), the entry's
             `changes` follows after a blank line, with `{comments}` filled: one `- ` item per such
             decision, oldest first, as `- <comment> (<decided>)`: `(no comment)` for a blank comment,
-            and a comment's later lines indented by two spaces
+            and a comment's later lines indented by two spaces. A build run then gets the entry's
+            `ui_changes`, with the ui_check decisions that asked for changes since the last approved one
           example: Promote GM-042.
         system_prompt:
           type: string
@@ -5701,18 +5715,25 @@ components:
             What follows `task` once a person decided the station's gate changes_requested. It also
             takes `{comments}`: every such decision, oldest first
           example: "## Changes people asked for on earlier plans\n{comments}"
+        ui_changes:
+          type: string
+          description: >-
+            What a build run gets after `task` and `changes` once a person asked for changes at
+            ui_check. It takes only `{comments}`: every such decision since the last approved ui_check,
+            oldest first. Forge does not start without it on build when a risk lists ui_check
+          example: "## Changes requested at Check the UI\n{comments}"
         conflicts:
           type: string
           description: >-
-            What a build run gets after `task` and `changes` while a pull request of the ticket
+            What a build run gets after `task`, `changes` and `ui_changes` while a pull request of the ticket
             conflicts with its base branch. It takes only `{conflicts}`: one line per pull request,
             with its base branch. Without it, a conflict waits for a person
           example: "## Merge conflicts\n{conflicts}"
         failed_checks:
           type: string
           description: >-
-            What a build run gets after `task`, `changes` and `conflicts` while a pull request of the ticket has
-            failed checks. It takes only `{failed_checks}`: one line per check, with its link.
+            What a build run gets after `task`, `changes`, `ui_changes` and `conflicts` while a pull request
+            of the ticket has failed checks. It takes only `{failed_checks}`: one line per check, with its link.
             Without it, failed checks wait for a person
           example: "## Failed checks\n{failed_checks}"
       additionalProperties: false

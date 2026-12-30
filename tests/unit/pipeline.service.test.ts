@@ -9,8 +9,8 @@ import {
   StationKey,
   Pipeline,
 } from '../../src/servers/pipeline/pipeline.types';
+import { RISK_LEVELS, RiskLevel } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
-import { RiskLevel } from '../../src/servers/tickets/tickets.types';
 import { mkdtemp, readFile, writeFile, rm } from 'fs/promises';
 import { Pipelines } from '../../src/helpers/constants';
 import { createHash, randomUUID } from 'crypto';
@@ -531,7 +531,16 @@ describe('When loading the pipeline file', function () {
           advise: run,
           station: `${run} {worker} {checks} {advisors} {skills}`,
         },
-        tasks: { ...valid.tasks, plan: { task: ticket, changes: `${ticket} {comments}` } },
+        tasks: {
+          ...valid.tasks,
+          plan: { task: ticket, changes: `${ticket} {comments}` },
+          build: {
+            task: ticket,
+            ui_changes: '{comments}',
+            conflicts: '{conflicts}',
+            failed_checks: '{failed_checks}',
+          },
+        },
       };
 
       const path: string = await write(file);
@@ -857,6 +866,23 @@ describe('When loading the pipeline file', function () {
         problem: "tasks.build.failed_checks: placeholder '{key}' is not one forge fills here",
       },
       {
+        name: 'ui_changes with a placeholder of the task',
+        file: (valid) => ({
+          ...valid,
+          tasks: { ...valid.tasks, build: { task: 'Build.', ui_changes: '{key} {comments}' } },
+        }),
+        problem: "tasks.build.ui_changes: placeholder '{key}' is not one forge fills here",
+      },
+      ...RISK_LEVELS.map((level): InvalidRow => ({
+        name: `ui_check in ${level} without the ui_changes of the build task`,
+        file: (valid) => ({
+          ...valid,
+          gates: { ...valid.gates, ui_check: { title: 'Check the UI', after: 'build' } },
+          risks: { ...valid.risks, [level]: { gates: ['ui_check'] } },
+        }),
+        problem: 'tasks.build.ui_changes: is missing, and a risk lists the gate ui_check',
+      })),
+      {
         name: 'conflicts with a placeholder of the task',
         file: (valid) => ({
           ...valid,
@@ -1171,6 +1197,16 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(sentences).toContain('Do not rebase, do not force push and open no new pull request.');
   });
 
+  it('should tell a build run sent back at Check the UI what the comments are about, and to take the screenshots again', function () {
+    const { ui_changes = '' }: PipelineTask = pipeline.tasks.build;
+    const sentences: string = ui_changes.replaceAll('\n', ' ');
+
+    expect(sentences).toMatch(/^## Changes requested at Check the UI {comments} /);
+    expect(sentences).toContain('A heading names the screenshot its text is about');
+    expect(sentences).toContain('Then take every screen of the plan\'s "UI changes" section again');
+    expect(sentences).toContain('Open no new pull request.');
+  });
+
   it('should tell the plan agent to name the screens, states and sizes of a UI change, or None', function () {
     const prompt: string = file.agents.planner.system_prompt.replaceAll(/\s+/g, ' ');
 
@@ -1189,7 +1225,7 @@ describe("When loading the chart's pipeline.yaml", function () {
     expect(prompt).toContain('do not fail: put the reason in `_output/screenshots.json`');
   });
 
-  it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, code_review at R1-R3, two attempts", function () {
+  it("should reproduce today's paths: every risk planned, plan_approval at R2-R3, ui_check and code_review at R1-R3, two attempts", function () {
     expect(pipeline.defaults).toEqual({
       max_attempts: 2,
       max_rounds: 2,
@@ -1198,13 +1234,14 @@ describe("When loading the chart's pipeline.yaml", function () {
     });
     expect(pipeline.gates).toEqual([
       { name: 'plan_approval', title: 'Approve plan', after: 'plan' },
+      { name: 'ui_check', title: 'Check the UI', after: 'build' },
       { name: 'code_review', title: 'Check and merge', after: 'review' },
     ]);
     expect(pipeline.risks).toEqual({
       R0: { gates: [] },
-      R1: { gates: ['code_review'] },
-      R2: { gates: ['plan_approval', 'code_review'] },
-      R3: { gates: ['plan_approval', 'code_review'] },
+      R1: { gates: ['ui_check', 'code_review'] },
+      R2: { gates: ['plan_approval', 'ui_check', 'code_review'] },
+      R3: { gates: ['plan_approval', 'ui_check', 'code_review'] },
     });
   });
 

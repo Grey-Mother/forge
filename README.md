@@ -50,7 +50,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
-- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, and `pull_requests` to approve only some at `code_review`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate or a choice of pull requests that cannot be made. `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, and `pull_requests` to approve only some at `code_review`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, or without a comment on a `ui_check` gate, or a choice of pull requests that cannot be made. `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
 - `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
 - `POST /v1/hooks/github`: The webhook of every GitHub App forge has, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
@@ -242,20 +242,20 @@ its version is pinned, as the part that reads client documents is still experime
 - **Ending it:** revoke it in Settings, or remove the person. Both count from the next request.
 - **The public address:** forge-ui's proxy must pass `/oauth/` and the two `/.well-known/` pages to forge.
 
-| Tool                                         | Does                                                                                                                                                                                          |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                                                                               |
-| `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                                                                          |
-| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                                                                                 |
-| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, with `lines` numbered and with its comments beside them, and any artifact                                                                                        |
-| `list_plan_comments`                         | Reads the comments on a ticket's plans, or only the unsent ones                                                                                                                               |
-| `add_plan_comment`                           | Comments on lines of the latest plan, as the token's owner. Needs a `write` token                                                                                                             |
-| `edit_plan_comment`, `delete_plan_comment`   | Change or delete the caller's own unsent comment. Need a `write` token                                                                                                                        |
-| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several, and `waits_for`                                                            |
-| `update_ticket`                              | Changes fields, `waits_for` included, never the status                                                                                                                                        |
-| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again. Refused while it waits for others, unless sent `start_anyway`                                                                          |
-| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                                                                               |
-| `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate); `pull_requests` approves only some at `code_review`. Needs an `approve` token, and Claude Code asks the person on every call. |
+| Tool                                         | Does                                                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                                                                                                                 |
+| `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                                                                                                            |
+| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                                                                                                                   |
+| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, with `lines` numbered and with its comments beside them, and any artifact                                                                                                                          |
+| `list_plan_comments`                         | Reads the comments on a ticket's plans, or only the unsent ones                                                                                                                                                                 |
+| `add_plan_comment`                           | Comments on lines of the latest plan, as the token's owner. Needs a `write` token                                                                                                                                               |
+| `edit_plan_comment`, `delete_plan_comment`   | Change or delete the caller's own unsent comment. Need a `write` token                                                                                                                                                          |
+| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several, and `waits_for`                                                                                              |
+| `update_ticket`                              | Changes fields, `waits_for` included, never the status                                                                                                                                                                          |
+| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again. Refused while it waits for others, unless sent `start_anyway`                                                                                                            |
+| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                                                                                                                 |
+| `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate, and with a comment at `ui_check`); `pull_requests` approves only some at `code_review`. Needs an `approve` token, and Claude Code asks the person on every call. |
 
 A tool (`src/servers/mcp/mcp.server.ts`) calls forge's own REST API over loopback with the caller's
 token, so validation, roles and logs are the same as for any request, and forge's reason for a refusal
@@ -354,7 +354,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   on the ticket and in the list, so a person can find the gate to decide. The ticket (not the list)
   also has `gates`: every gate it came to, the oldest first, with who decided it, when and the
   comment. It is not capped, on purpose: it is the ticket's decision history, and grows by one gate
-  per plan approval, code review or budget gate the ticket reaches. Deciding one (`PATCH /v1/gates/:id`,
+  per plan approval, UI check, code review or budget gate the ticket reaches. Deciding one (`PATCH /v1/gates/:id`,
   with the signed-in person saved as `decided_by`) closes it in the same transaction as the ticket's
   move. A `code_review` with changes requested keeps its comment on the gate and requests a build run
   whose `task` carries it. An approved `code_review` has `pull_requests`: which ones the approval was
@@ -419,7 +419,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Tried again after a review that did not approve   | Open a `code_review` gate and wait, `R0` too                                                  |
 | Plan succeeded                                    | `R2`/`R3`: open a `plan_approval` gate and wait. Otherwise request build                      |
 | Build succeeded                                   | Wait for the [checks](#waiting-for-checks) of its pull requests                               |
-| Checks passed, or there are none                  | Request review                                                                                |
+| Checks passed, or there are none                  | Request review. `R1`+ with new screenshots: open a [`ui_check`](#check-the-ui) gate and wait  |
 | Checks failed                                     | Request build to fix them, up to `CHECKS_MAX_ROUNDS` times in a row                           |
 | Checks still failed, unfinished, or a PR closed   | Open a `code_review` gate and wait, `R0` too                                                  |
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge, or a gate too when a PR has no checks |
@@ -433,6 +433,9 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | The post failed                                   | Retry once; then done anyway, with the error on the run                                       |
 | Merge failed                                      | Open a `code_review` gate and wait, `R0` too                                                  |
 | Merged only the chosen ones                       | Open a `code_review` gate for the rest and wait                                               |
+| `ui_check` approved                               | Request review                                                                                |
+| `ui_check` changes requested                      | Request build to fix the same pull requests, the comment in its task                          |
+| `ui_check` rejected                               | Cancel, and close the run's unmerged pull requests                                            |
 | `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task                          |
 | `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                                            |
 | Any of the above requests a run, spend at the cap | Open a `budget` gate and wait at the run's station; request no run                            |
@@ -456,6 +459,7 @@ stateDiagram-v2
     planGate: plan · waiting<br/>plan_approval gate open
     build: build · in_progress
     checks: build · in_progress<br/>no run, waiting for checks
+    uiGate: build · waiting<br/>ui_check gate open
     review: review · in_progress
     reviewGate: review · waiting<br/>code_review gate open
     merging: review · in_progress<br/>merge requested
@@ -479,11 +483,17 @@ stateDiagram-v2
 
     build --> checks: succeeded
     checks --> review: passed, or none
+    checks --> uiGate: passed, or none, R1 to R3 with new screenshots
     checks --> build: failed, fix the PRs
     checks --> reviewGate: failed again, or not finished in time
     checks --> done: merged on GitHub
     build --> build: first miss, retry
     build --> person: second miss
+
+    uiGate --> review: approved
+    uiGate --> build: changes requested, fix the PRs, comment goes in the task
+    uiGate --> cancelled: rejected, PRs closed
+    uiGate --> done: merged on GitHub
 
     review --> reviewGate: every PR approve, R1 to R3, or R0 without checks
     review --> merging: every PR approve, R0
@@ -675,7 +685,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   briefs, a task for each of the four stations), then the texts and the names (an empty brief, task, system prompt or skill content, a placeholder forge does not fill in that text, a skill over 64 KB, a station naming an agent
   that is not defined or naming one twice, `off` naming an agent that is not one of the station's
   checks or advisors, an agent listing a skill that is not defined, a risk listing a gate that is
-  not defined), so a file with problems of both kinds reports them in two starts. Last, forge
+  not defined, a risk listing `ui_check` while the build task has no `ui_changes`), so a file with problems of both kinds reports them in two starts. Last, forge
   builds each station's system prompt, which is the same for every ticket: one over 200 KB fails
   the start with the station named, so a prompt too long never fails inside a pod.
 - **Deployed as a ConfigMap.** The chart renders the file into a ConfigMap and mounts it at
@@ -699,6 +709,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   | `briefs.station`                                                | The run's, and `{worker}`, `{checks}`, `{advisors}`, `{skills}` |
   | A task's `task`                                                 | The ticket's                                                    |
   | A task's `changes`                                              | The ticket's, and `{comments}`                                  |
+  | The build task's `ui_changes`                                   | `{comments}`                                                    |
   | A task's `conflicts`                                            | `{conflicts}`                                                   |
 
   `{check_count}` counts the checks that are on. Forge refuses to start on any other `{name}` in
@@ -749,7 +760,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   blocks, not the heading levels, mark where a part starts and ends.
 
 - **A run's task.** `tasks` has one entry per station (`plan`, `build`, `review`, `deploy`), each
-  with a `task` and an optional `changes`, `conflicts` and `failed_checks`. `task` in the answer is the entry's `task`, filled from
+  with a `task` and an optional `changes`, `ui_changes`, `conflicts` and `failed_checks`. `task` in the answer is the entry's `task`, filled from
   the ticket as it is when the instructions are asked for, so a retry after an edit sees the edit:
 
   | Placeholder      | Filled with                                                                       |
@@ -793,7 +804,11 @@ from the risk levels `R0` to `R3` and the free-text `title`.
       Split this into two migrations
   ```
 
-  A build run then gets the entry's `conflicts` while an unmerged pull request of the ticket
+  A build run then gets the entry's `ui_changes` once a person asked for changes at
+  [Check the UI](#check-the-ui). Its `{comments}` has the same items, but only the decisions since the last
+  approved `ui_check`: an approved round is settled. A review run does not get them.
+
+  After that come the entry's `conflicts` while an unmerged pull request of the ticket
   conflicts with its base branch (see [Merge conflicts](#merge-conflicts)), and last its
   `failed_checks` while one has failed checks. `{conflicts}` is one item per pull request:
 
@@ -824,7 +839,7 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   in flight. The exception is the model and effort of each agent, which are today's: a release that
   changes `defaults.model` or `defaults.effort`, or a setting an admin saves, also changes the next run of a ticket in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** The `deploy` station's `promoter` is loaded and validated, and no run starts it.
-  Forge itself reads the gates `plan_approval` and `code_review`, and `max_attempts`.
+  Forge itself reads the gates `plan_approval`, `ui_check` and `code_review`, and `max_attempts`.
 
 ## Models and effort
 
@@ -972,13 +987,14 @@ required or not, and forge does not look at what one does: a pull request is gre
   `SUCCESS`, `NEUTRAL` and `SKIPPED` pass; anything else that finished fails. Forge waits
   until the checks of every pull request finished. A workflow run that is queued has not finished,
   and one that ended without a job (an invalid workflow file) failed.
-- **Green, or no checks:** the review is requested. An `R0` ticket with a pull request that has no
+- **Green, or no checks:** the review is requested, unless a person has to
+  [check the UI](#check-the-ui) first. An `R0` ticket with a pull request that has no
   checks, or only skipped ones, opens a `code_review` gate after its review, where it would have merged.
 - **Failed:** a build run is requested, a fix run on the same pull requests. Its `task` ends with
   the build entry's `failed_checks`: each failed check and its link. After `CHECKS_MAX_ROUNDS` such
   runs in a row the ticket waits at a `code_review` gate, `R0` too. So does a ticket whose pipeline
   copy has no `failed_checks` wording, at once. The count starts again when the ticket changes
-  station.
+  station and when the checks pass, so the rounds a person asks for at `ui_check` take none of them.
 - **Not finished** `CHECKS_TIMEOUT` ms after the build ended: a `code_review` gate, `R0` too. While
   GitHub cannot be read forge keeps waiting, up to the same limit; it never takes that for a pull
   request without checks.
@@ -993,6 +1009,31 @@ required or not, and forge does not look at what one does: a pull request is gre
 
 The GitHub App needs Checks, Commit statuses and Actions read for this. Without them every read fails,
 and each build waits `CHECKS_TIMEOUT` for a person: add them before upgrading.
+
+## Check the UI
+
+When the checks of a build pass, or there are none, a ticket with screenshots waits at a `ui_check` gate
+before its review. It stays at `build`, `waiting`. Screenshots are the artifacts of type `image` with an
+`image` (`screen`, `size` and `stage`), which the build run reports.
+
+- **When it opens.** The ticket's own pipeline copy lists `ui_check` for its risk (`R1` to `R3` in the
+  chart's), it has a screenshot, and a person did not approve the screenshots yet: no `ui_check` was
+  decided, the last one was not approved, or a screenshot was saved after that approval. So it opens
+  again after every build that changes were requested of, also when that build saved no new screenshots.
+  `R0`, a ticket without screenshots and one stamped before the gate existed go straight to review.
+- **Approved:** the review is requested.
+- **Changes requested:** a build run on the same pull requests, with the comment in its `task` through
+  `ui_changes`. The comment is required (`400` when it is missing or blank). The board writes one block per
+  screenshot, `### <screen>, <size>` and the text below it, and the rest under `### Anything else`. Forge
+  stores it as text and does not parse it.
+- **Rejected:** the ticket is cancelled and its unmerged pull requests the App opened are closed.
+- **Not opened** when the checks failed for the last time, did not finish or a pull request was closed:
+  those go to `code_review`, as before.
+- **It does not guard the merge.** A risk that lists only `ui_check` counts as one without a gate for the
+  permission `risks:ungate`, since the gate opens only with screenshots.
+
+The board must know the gate before forge opens one: deploy a forge-ui with Check the UI first. Before a
+rollback to a forge without it, decide the open `ui_check` gates.
 
 ## Merging and the GitHub hook
 
@@ -1044,8 +1085,8 @@ and closes its unmerged pull requests the App opened (best effort: a failure is 
 of the tickets in progress or waiting at `build` or `review`, at a gate or not. This needs no hook and
 no public address. Once every pull request of the ticket is merged, the ticket is done at `deploy`, after
 its post to [Slack](#slack) when forge has a channel,
-and an open `code_review` or `budget` gate closes as approved, decided by `github:<login>` of whoever
-merged.
+and an open `ui_check`, `code_review` or `budget` gate closes as approved, decided by `github:<login>` of
+whoever merged.
 
 Only a pull request that the App opened, and that merged after its build run was requested, counts, as
 an agent may report any number. One that had merged before, or that a person opened, does not finish
@@ -1123,7 +1164,8 @@ request's head as it is at merge time, so a commit pushed after the review is me
 
 When forge's reviewer asks for changes, forge starts a build run that fixes them, at every risk, and
 nobody is asked. Checks and a new review follow, and the ticket goes on as usual once every pull request
-is approved.
+is approved. One gate can open in between: when the fix saves new screenshots, `R1` to `R3` wait at
+[`ui_check`](#check-the-ui) before the new review.
 
 - **What is a round.** One build run that forge started because the review before it asked for changes. A
   retry of that run, a run that fixes its checks and a run that fixes a [conflict](#merge-conflicts) are not

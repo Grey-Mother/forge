@@ -39,6 +39,8 @@ function pathOf({ steps }: TicketCard): string[] {
 
 const openPlan: Gate = buildGate({ kind: 'plan_approval', status: 'open', created: at(130) });
 
+const openUi: Gate = buildGate({ kind: 'ui_check', status: 'open', created: at(20) });
+
 describe('drawTicket', function () {
   it('should draw a ticket that waits at its plan gate whole', function () {
     const plan = buildArtifactSummary(
@@ -144,6 +146,26 @@ describe('drawTicket', function () {
       ],
     },
     {
+      name: 'waiting at Check the UI',
+      ticket: {
+        status: 'waiting',
+        station: 'build',
+        risk: { level: 'R1' },
+        gate: { id: openUi.id, kind: 'ui_check', created: openUi.created },
+        gates: [openUi],
+      },
+      runs: [{ station: 'build', status: 'succeeded' }],
+      path: [
+        'passed intake',
+        'passed plan',
+        'passed build',
+        'gate Check the UI',
+        'ahead review',
+        'ahead Check and merge',
+        'ahead deploy',
+      ],
+    },
+    {
       name: 'stuck at review with no gate',
       ticket: { status: 'waiting', station: 'review', risk: { level: 'R1' } },
       runs: [{ station: 'review', status: 'succeeded' }],
@@ -223,6 +245,51 @@ describe('drawTicket', function () {
     const card: TicketCard = toTicketCard(view(ticket, runs));
 
     expect(pathOf(card)).toEqual(path);
+  });
+});
+
+describe('a ticket that waits at Check the UI', function () {
+  it('should name the gate and what a person can do there', function () {
+    const card: TicketCard = toTicketCard(
+      view({
+        status: 'waiting',
+        station: 'build',
+        risk: { level: 'R1' },
+        gate: { id: openUi.id, kind: 'ui_check', created: openUi.created },
+        gates: [openUi],
+      }),
+    );
+
+    const drawn: string = drawTicket(card);
+
+    expect(card.gate).toBe('ui_check');
+    expect(drawn).toContain('- ◆ **Check the UI** · waits for a person 20m');
+    expect(drawn).toContain('Next: approve, ask for changes or reject the UI check');
+  });
+
+  it('should name the gate on the board', function () {
+    const none: ShownPage = { metadata: { total: 0 }, data: [] };
+    const waiting: Ticket = buildTicket({
+      key: 'GM-7',
+      status: 'waiting',
+      station: 'build',
+      risk: { level: 'R1' },
+      gate: { id: openUi.id, kind: 'ui_check', created: openUi.created },
+    });
+
+    const card: BoardCard = toBoardCard({
+      waiting: { metadata: { total: 1 }, data: [waiting] },
+      working: none,
+      backlog: none,
+      done: none,
+      failed: none,
+      budget: { month: '2026-12', spent_usd: 0 },
+      now: NOW,
+    });
+
+    expect(drawBoard(card)).toContain(
+      '| GM-7 | Remove the legacy checkout flag | UI check | R1 | 20m |',
+    );
   });
 });
 
