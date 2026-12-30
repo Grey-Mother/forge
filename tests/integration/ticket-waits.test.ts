@@ -343,6 +343,18 @@ describe('Tickets that wait for others', function () {
       });
     });
 
+    it('should stay in the backlog after a sweep too, as only the tasks of an epic start by themselves', async function () {
+      const done: Types.Ticket = await Pipeline.doneTicket();
+      const ticket: Types.Ticket = await Pipeline.createWaiting([done.key]);
+
+      // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep ran
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+      const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
+
+      expect(stored).toEqual(ticket);
+    });
+
     it('should try a failed ticket again with no warning', async function () {
       const input: Types.CreateTicketInput = {
         ...Pipeline.ticketInput,

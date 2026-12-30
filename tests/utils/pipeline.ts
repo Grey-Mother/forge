@@ -389,10 +389,8 @@ export async function atEpicApproval(
   level: Types.RiskLevel = 'R2',
 ): Promise<Types.Ticket> {
   const created: Types.Ticket = await createTicket(level);
-  const waiting: Types.Ticket = await succeed(created, 'plan', {
-    repositories: ['Grey-Mother/forge'],
-    parts,
-  });
+  const repositories: unknown[] = [...new Set(parts.flatMap((part) => part.repositories))];
+  const waiting: Types.Ticket = await succeed(created, 'plan', { repositories, parts });
 
   return waiting;
 }

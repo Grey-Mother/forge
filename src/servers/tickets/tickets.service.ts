@@ -5,6 +5,7 @@ import { PullRequestReviews, PullRequestReview } from '../../integrations/github
 import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
 import { countReviewRounds, isSamePullRequest, isSucceededReview } from '../../helpers/utils';
 import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
+import { toEpicDoneMessage, toMergedMessage } from '../../integrations/slack/slack.message';
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
 import { PullRequestRow, RunEventRow } from '../../integrations/postgres/postgres.types';
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
@@ -15,7 +16,6 @@ import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
-import { toMergedMessage } from '../../integrations/slack/slack.message';
 import { isDecidedByForge, isRequestChanges } from '../../helpers/utils';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { McpServersService } from '../mcp-servers/mcp-servers.service';
@@ -3895,11 +3895,12 @@ export class TicketsService {
     { attempt }: Types.RequestedRun,
   ): Promise<Types.RunReport | undefined> {
     const cost_usd: number = Constants.Slack.COST_USD;
+    // NOTE: outside the try, as a failed read is no failed post: the run stays open and the sweep posts again
+    const text: string = await this.toDoneMessage(ticket);
 
     try {
       if (!this.slack) throw new Error('SLACK_CHANNEL is not set');
 
-      const text: string = toMergedMessage(ticket, env.PUBLIC_URL);
       const message: SlackMessage = await this.slack.post(text);
       const posted: Types.RunReport = {
         status: 'succeeded',
@@ -3919,6 +3920,21 @@ export class TicketsService {
 
       return failed;
     }
+  }
+
+  private async toDoneMessage(ticket: Types.Ticket): Promise<string> {
+    const parts: Types.PartRow[] = await this.ticketsModel.listParts([ticket.id]);
+
+    if (isEmpty(parts)) {
+      const merged: string = toMergedMessage(ticket, env.PUBLIC_URL);
+
+      return merged;
+    }
+
+    const progress: Types.PartsProgress = this.toPartsProgress(parts, ticket.cost_usd);
+    const ended: string = toEpicDoneMessage(ticket, progress, env.PUBLIC_URL);
+
+    return ended;
   }
 
   private isMerge(action: Types.PipelineAction): boolean {

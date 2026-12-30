@@ -4408,6 +4408,126 @@ describe('TicketsOrchestrator', function () {
       expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
     });
 
+    describe('and Slack is set', function () {
+      const message = { channel: 'deploys', channel_id: 'C012345678', ts: '1.1' };
+
+      function lastRun(): Run {
+        const { runs }: PipelineTicket = tickets.get(epic.id)!;
+
+        return runs[runs.length - 1];
+      }
+
+      // NOTE: the epic as the sweep finds it, two minutes after its post was left open
+      async function sweepPost(): Promise<void> {
+        const { id }: Run = lastRun();
+
+        const ticket: PipelineTicket = tickets.get(epic.id)!;
+        const modified: number = Date.now() - Slack.POST_OVERDUE_MS - 1;
+        const runs: Run[] = ticket.runs.map((run) => (run.id === id ? { ...run, modified } : run));
+
+        tickets.set(epic.id, { ...ticket, runs });
+        model.listOverdueRuns.mockResolvedValueOnce([{ id, ticket_id: epic.id }]);
+
+        await orchestrator.sweep();
+      }
+
+      beforeEach(function () {
+        post.mockResolvedValue(message);
+        orchestrator = wire({ post } as unknown as SlackClient);
+      });
+
+      it.each<{ name: string; statuses: TicketStatus[]; counts: string }>([
+        { name: 'done', statuses: ['done', 'done'], counts: '2 of 2 tasks merged' },
+        {
+          name: 'done or cancelled',
+          statuses: ['done', 'cancelled', 'done'],
+          counts: '2 of 3 tasks merged, 1 cancelled',
+        },
+      ])('should post once that the epic is done when all are $name', async function (row) {
+        const { statuses, counts } = row;
+
+        splits(...statuses.map((status) => ({ status })));
+
+        await orchestrator.sweep();
+        await orchestrator.close();
+
+        const [[text]]: unknown[][] = post.mock.calls;
+
+        expect(post).toHaveBeenCalledOnce();
+        expect(text).toContain(` is done, ${counts}: `);
+        expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+      });
+
+      it('should post nothing for a cancelled epic', async function () {
+        splits({ status: 'cancelled' });
+
+        await orchestrator.sweep();
+        await orchestrator.close();
+
+        expect(post).not.toHaveBeenCalled();
+        expect(epicState()).toEqual({ status: 'cancelled', station: 'plan' });
+      });
+
+      it('should post again from the sweep when Slack was down', async function () {
+        splits({ status: 'done' });
+        post.mockRejectedValueOnce(new AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'));
+
+        await orchestrator.sweep();
+        await vi.waitFor(() => expect(logger.warn).toHaveBeenCalled());
+
+        expect(epicState()).toEqual({ status: 'in_progress', station: 'deploy' });
+
+        await sweepPost();
+        await orchestrator.close();
+
+        expect(post).toHaveBeenCalledTimes(2);
+        expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+      });
+
+      it('should leave the post open when its tasks cannot be read, and post from the sweep', async function () {
+        const err: Error = new Error('connection lost');
+
+        splits({ status: 'done' });
+        model.listParts.mockResolvedValueOnce(rows()).mockRejectedValueOnce(err);
+
+        await orchestrator.sweep();
+        await vi.waitFor(() => expect(logger.error).toHaveBeenCalled());
+
+        expect(post).not.toHaveBeenCalled();
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ ticket_id: epic.id, err }),
+          'Failed to save how a post to Slack went',
+        );
+        expect(lastRun()).toMatchObject({ station: 'deploy', status: 'running' });
+
+        await sweepPost();
+        await orchestrator.close();
+
+        expect(post).toHaveBeenCalledOnce();
+        expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+      });
+    });
+
+    it('should be left as it is by the sweeps of checks, reviews and merges, also when they are given it', async function () {
+      splits({ status: 'waiting', station: 'build' });
+      model.listChecksPending.mockResolvedValue([epic.id]);
+      model.listMergePending.mockResolvedValue([epic.id]);
+      model.listOpenCodeReviews.mockResolvedValue([
+        buildGate({ ticket_id: epic.id, kind: 'code_review' }),
+      ]);
+      model.getById.mockResolvedValue(
+        buildTicket({ id: epic.id, status: 'in_progress', station: 'plan' }),
+      );
+
+      await orchestrator.sweepChecks();
+      await orchestrator.sweepReviews();
+      await orchestrator.sweep();
+
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(pullRequests.merge).not.toHaveBeenCalled();
+    });
+
     it('should wait for the lock of the epic, and skip a task whose lock is held until the next sweep', async function () {
       splits({}, {});
       model.getByIdForUpdate.mockImplementationOnce(async () => epic);
