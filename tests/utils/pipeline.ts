@@ -467,12 +467,20 @@ export function stateOf({
   return state;
 }
 
+// NOTE: what names a pull request on a gate, by its repository lower-cased
+export function keyOf({ repository, number }: PullRequestRef): Types.PullRequestKey {
+  const key: Types.PullRequestKey = { repository: repository.toLowerCase(), number };
+
+  return key;
+}
+
 // NOTE: a gate as the API answers it once decided; when it was decided may be any time
 export function decidedGateOf(
   ticket: Types.Ticket,
   gate: Types.OpenGate,
   status: Types.GateDecision,
   decided_by: string,
+  pull_requests?: Types.PullRequestKey[],
 ): Types.Gate {
   const decided: Types.Gate = {
     id: gate.id,
@@ -481,6 +489,7 @@ export function decidedGateOf(
     status,
     decided_by,
     decided: expect.any(String),
+    ...(pull_requests && { pull_requests }),
     created: gate.created,
     modified: expect.any(String),
   };
@@ -495,9 +504,14 @@ function isOpenGate({ status }: Types.Gate): boolean {
 }
 
 // NOTE: the ticket's whole list of gates once a person decided its open one
-export function gatesAfter({ gates }: Types.Ticket, status: Types.GateDecision): Types.Gate[] {
-  const decision: Pick<Types.Gate, 'status' | 'decided_by' | 'decided' | 'modified'> = {
+export function gatesAfter(
+  { gates }: Types.Ticket,
+  status: Types.GateDecision,
+  pull_requests?: Types.PullRequestKey[],
+): Types.Gate[] {
+  const decision: Omit<Types.Gate, 'id' | 'ticket_id' | 'kind' | 'created'> = {
     status,
+    ...(pull_requests && { pull_requests }),
     decided_by: expect.any(String),
     decided: expect.any(String),
     modified: expect.any(String),

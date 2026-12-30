@@ -1108,12 +1108,19 @@ export class TicketsModel {
       .where(eq(pullRequests.id, pullRequestId));
   }
 
-  // NOTE: a person who decides in forge decides about the pull requests as they are now
-  async clearApproved(ticketId: string): Promise<void> {
+  // NOTE: a person who decides in forge decides about the pull requests as they are now: all, or only those given
+  async clearApproved(ticketId: string, pullRequestIds?: string[]): Promise<void> {
+    const conditions: SQL[] = [
+      eq(pullRequests.ticket_id, ticketId),
+      isNotNull(pullRequests.approved_sha),
+    ];
+
+    if (pullRequestIds !== undefined) conditions.push(inArray(pullRequests.id, pullRequestIds));
+
     await this.db
       .update(pullRequests)
       .set({ approved_sha: null })
-      .where(and(eq(pullRequests.ticket_id, ticketId), isNotNull(pullRequests.approved_sha)));
+      .where(and(...conditions));
   }
 
   async setChecksRounds(ticketId: string, rounds: number): Promise<void> {
@@ -1169,12 +1176,12 @@ export class TicketsModel {
     input: Types.DecideGateInput,
     decidedBy: string,
   ): Promise<Types.Gate | undefined> {
-    const { status, comment }: Types.DecideGateInput = input;
+    const { status, comment, pull_requests }: Types.DecideGateInput = input;
     const decided: number = Date.now();
 
     const [row]: GateRow[] = await this.db
       .update(gates)
-      .set({ status, decided_by: decidedBy, decided, comment, modified: decided })
+      .set({ status, decided_by: decidedBy, decided, comment, pull_requests, modified: decided })
       .where(and(eq(gates.id, gateId), eq(gates.status, 'open')))
       .returning();
 
@@ -1542,13 +1549,15 @@ export class TicketsModel {
   }
 
   private toGate(row: GateRow): Types.Gate {
-    const { decided_by, decided, comment, created, modified, ...rest }: GateRow = row;
+    const { decided_by, decided, comment, pull_requests, created, modified, ...rest }: GateRow =
+      row;
 
     const gate: Types.Gate = Types.gateSchema.parse({
       ...rest,
       ...(decided_by && { decided_by }),
       ...(decided && { decided: new Date(decided).toISOString() }),
       ...(comment && { comment }),
+      ...(pull_requests && { pull_requests }),
       created: new Date(created).toISOString(),
       modified: new Date(modified).toISOString(),
     });

@@ -71,6 +71,13 @@
       "when": 1798552306498,
       "tag": "0009_plan_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798631501640,
+      "tag": "0010_gate_pull_requests",
+      "breakpoints": true
     }
   ]
 }

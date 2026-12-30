@@ -50,7 +50,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
-- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate. `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
+- `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, and `pull_requests` to approve only some at `code_review`) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate or a choice of pull requests that cannot be made. `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
 - `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
 - `POST /v1/hooks/github`: The webhook of every GitHub App forge has, signed; a merged pull request finishes its ticket (see [Merging](#merging-and-the-github-hook))
 - `POST /v1/artifacts/`: Create an artifact with its content; `201` with the saved artifact
@@ -242,20 +242,20 @@ its version is pinned, as the part that reads client documents is still experime
 - **Ending it:** revoke it in Settings, or remove the person. Both count from the next request.
 - **The public address:** forge-ui's proxy must pass `/oauth/` and the two `/.well-known/` pages to forge.
 
-| Tool                                         | Does                                                                                                                                     |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                          |
-| `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                     |
-| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                            |
-| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, with `lines` numbered and with its comments beside them, and any artifact                                   |
-| `list_plan_comments`                         | Reads the comments on a ticket's plans, or only the unsent ones                                                                          |
-| `add_plan_comment`                           | Comments on lines of the latest plan, as the token's owner. Needs a `write` token                                                        |
-| `edit_plan_comment`, `delete_plan_comment`   | Change or delete the caller's own unsent comment. Need a `write` token                                                                   |
-| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several, and `waits_for`       |
-| `update_ticket`                              | Changes fields, `waits_for` included, never the status                                                                                   |
-| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again. Refused while it waits for others, unless sent `start_anyway`                     |
-| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                          |
-| `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate). Needs an `approve` token, and Claude Code asks the person on every call. |
+| Tool                                         | Does                                                                                                                                                                                          |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show_board`, `show_ticket`                  | Draw the board, or where a ticket is in its pipeline, as Markdown and as a card                                                                                                               |
+| `list_organizations`                         | The GitHub organizations a ticket can belong to, and the default one                                                                                                                          |
+| `list_tickets`, `get_ticket`, `get_run`      | Read. A ticket is named by its key or its ID.                                                                                                                                                 |
+| `get_plan`, `get_artifact`, `list_artifacts` | Read a ticket's latest plan, with `lines` numbered and with its comments beside them, and any artifact                                                                                        |
+| `list_plan_comments`                         | Reads the comments on a ticket's plans, or only the unsent ones                                                                                                                               |
+| `add_plan_comment`                           | Comments on lines of the latest plan, as the token's owner. Needs a `write` token                                                                                                             |
+| `edit_plan_comment`, `delete_plan_comment`   | Change or delete the caller's own unsent comment. Need a `write` token                                                                                                                        |
+| `create_ticket`                              | Saves to the backlog, with `origin` `mcp`; starts no agent. Takes an `organization` when forge works with several, and `waits_for`                                                            |
+| `update_ticket`                              | Changes fields, `waits_for` included, never the status                                                                                                                                        |
+| `start_ticket`                               | Starts a backlog ticket, or tries a stopped one again. Refused while it waits for others, unless sent `start_anyway`                                                                          |
+| `add_artifact`                               | Creates an artifact and attaches it to a ticket                                                                                                                                               |
+| `decide_gate`                                | Approves, rejects or asks for changes (not at a `budget` gate); `pull_requests` approves only some at `code_review`. Needs an `approve` token, and Claude Code asks the person on every call. |
 
 A tool (`src/servers/mcp/mcp.server.ts`) calls forge's own REST API over loopback with the caller's
 token, so validation, roles and logs are the same as for any request, and forge's reason for a refusal
@@ -346,7 +346,9 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   per plan approval, code review or budget gate the ticket reaches. Deciding one (`PATCH /v1/gates/:id`,
   with the signed-in person saved as `decided_by`) closes it in the same transaction as the ticket's
   move. A `code_review` with changes requested keeps its comment on the gate and requests a build run
-  whose `task` carries it. A `budget` gate opens instead of a run once the ticket's spend reaches its
+  whose `task` carries it. An approved `code_review` has `pull_requests`: which ones the approval was
+  for, each a `repository` and a `number`, also when it was for all. It is left out on an approval
+  from before forge saved it, which was for all, and on a gate that a merge by hand closed. A `budget` gate opens instead of a run once the ticket's spend reaches its
   cap (see [Budget](#budget)). At most one gate of a kind is open per ticket (a partial unique index).
 - **Runs:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `station`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
@@ -417,6 +419,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Posted to Slack                                   | Done, at station `deploy`                                                                     |
 | The post failed                                   | Retry once; then done anyway, with the error on the run                                       |
 | Merge failed                                      | Open a `code_review` gate and wait, `R0` too                                                  |
+| Merged only the chosen ones                       | Open a `code_review` gate for the rest and wait                                               |
 | `code_review` changes requested                   | Request build to fix the same pull requests, the comment in its task                          |
 | `code_review` rejected                            | Cancel, and close the run's unmerged pull requests                                            |
 | Any of the above requests a run, spend at the cap | Open a `budget` gate and wait at the run's station; request no run                            |
@@ -959,10 +962,10 @@ required or not, and forge does not look at what one does: a pull request is gre
   request without checks.
 - **Closed on GitHub meanwhile:** a `code_review` gate, `R0` too. One merged there is recorded, and
   forge waits for the others (see [Merged by hand](#merging-and-the-github-hook)).
-- **Before a merge** forge reads them again. When one pull request has a failed or unfinished check,
-  cannot be read, was closed, is a draft again (forge marks it ready), or has no checks where it had
-  some before, or [conflicts](#merge-conflicts) with its base branch, none is merged and its `merge_error` says why. A commit pushed after that read
-  makes GitHub refuse the merge. Forge cannot override a red check: a person merges on GitHub.
+- **Before a merge** forge reads them again, only for the pull requests the approval was for. When one
+  of those has a failed or unfinished check, cannot be read, was closed, is a draft again (forge marks
+  it ready), or has no checks where it had some before, or [conflicts](#merge-conflicts) with its base
+  branch, none is merged and its `merge_error` says why. A commit pushed after that read makes GitHub refuse the merge. Forge cannot override a red check: a person merges on GitHub.
 - **On the ticket.** Each of `pull_requests` has `checks`: a `status` (`pending`, `passed`, `failed`
   or `none`) and the `failed` ones, each with a `name` and a `url`.
 
@@ -973,7 +976,7 @@ and each build waits `CHECKS_TIMEOUT` for a person: add them before upgrading.
 
 **Forge merges.** When review approves an `R0` ticket, or a person approves its `code_review` gate,
 forge reads their checks (see [Waiting for checks](#waiting-for-checks)), then squash-merges each of
-its pull requests that is not merged yet, after the commit. The PR title is the commit title. One
+its pull requests that is not merged yet and that the approval was for, after the commit. The PR title is the commit title. One
 already merged is only recorded. When
 every one is merged, the ticket is done at `deploy`, after its post to [Slack](#slack) when forge has a channel. When one fails (branch protection, a required
 check still pending, a conflict), its `merge_error` is saved and the ticket waits at a new
@@ -982,6 +985,15 @@ or merge by hand on GitHub. Cancelling it with `PATCH` instead is a `409` once o
 requests merged. A merge cut short (a pod stopped mid-merge) is merged again by the sweep after
 `RUN_MERGE_TIMEOUT`. A GitHub outage during a merge is a failed merge too: the ticket waits at a
 `code_review` gate for a person, it is not retried on its own.
+
+**Merging only some.** An approval of a `code_review` gate can name `pull_requests`, each a
+`repository` (in any case) and a `number`. Forge reads and merges only those: a red check on another
+does not hold them back. The ticket then waits at a new `code_review` gate for the rest, unless none
+is left. The choice is saved on the gate with the decision, so the sweep that merges again
+after a pod stopped merges the same ones. An approval that names none is for all that are unmerged. A
+`400`, which merges nothing, answers a choice on another gate or with another decision, an empty one, and
+one with a pull request that is not the ticket's or is already merged. Before a rollback to a forge that
+does not know the choice, let such merges end: its sweep would merge all.
 
 **The ticket shows its pull requests.** A ticket, read alone or in the list, carries
 `pull_requests`: those of its latest succeeded build run and those merged before it, each with
@@ -1037,7 +1049,8 @@ requested until they approve or the request is dismissed:
 - **Changes requested on one of them:** the gate closes as `changes_requested`, with the review's text
   and its comments on files as the comment, and a fix run starts. It does not wait for other
   reviewers. A request sent before the gate opened counts too, whatever commit it was of, unless a fix
-  run already got it or a person approved in forge after it. The comment holds up to 50 file comments
+  run already got it or a person approved that pull request in forge after it: an approval of only some
+  leaves the requests on the others open. The comment holds up to 50 file comments
   a review and 10,000 characters in all, and says so when some are left out.
 - **One of them closed without being merged:** the gate stays open for a person to decide, in forge.
 - **Before every merge,** at `R0` too, forge reads the reviews again. A request for changes that no fix

@@ -1,14 +1,17 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
+import { buildPullRequest, buildPipeline, buildTicket, buildGate } from '../utils/builders';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { PipelineTicket, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { buildPipelineTicket, buildRunSummary } from '../utils/builders';
 import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { Gate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
-import { buildPullRequest, buildPipeline, buildGate } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
@@ -31,21 +34,38 @@ vi.mock('../../src/helpers/logger', () => ({
 describe('TicketsPullRequests', function () {
   const github: GitHubFake = new GitHubFake();
   const model: Record<
-    'listPullRequests' | 'listGates' | 'setMerged' | 'setMergeError' | 'setChecks',
+    | 'getById'
+    | 'getByIdForUpdate'
+    | 'listMergePending'
+    | 'listPullRequests'
+    | 'listGates'
+    | 'setMerged'
+    | 'setMergeError'
+    | 'setChecks'
+    | 'touch'
+    | 'transaction'
+    | 'updateState',
     Mock
   > = {
+    getById: vi.fn(),
+    getByIdForUpdate: vi.fn(),
+    listMergePending: vi.fn(),
     listPullRequests: vi.fn(),
     listGates: vi.fn(),
     setMerged: vi.fn(),
     setMergeError: vi.fn(),
     setChecks: vi.fn(),
+    touch: vi.fn(),
+    transaction: vi.fn(),
+    updateState: vi.fn(),
   };
 
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
-  // NOTE: the pull request merge and close of TicketsService, now private, as the cases call them
+  // NOTE: the pull request merge, close and sweep of TicketsService, now private, as the cases call them
   let pullRequests: {
     merge: (log: object, ticketId: string) => Promise<boolean>;
     close: (log: object, ticketId: string) => Promise<void>;
+    sweep: (cutoff: number) => Promise<void>;
   };
   let ticketId: string;
   let privateKey: string;
@@ -67,6 +87,7 @@ describe('TicketsPullRequests', function () {
   beforeEach(function () {
     vi.resetAllMocks();
     github.reset();
+    model.getById.mockResolvedValue(buildTicket({ id: ticketId, station: 'review' }));
     model.listGates.mockResolvedValue([]);
 
     ticketId = randomUUID();
@@ -91,6 +112,7 @@ describe('TicketsPullRequests', function () {
     pullRequests = {
       merge: (log: object, id: string): Promise<boolean> => service['pullRequestsMerge'](log, id),
       close: (log: object, id: string): Promise<void> => service['pullRequestsClose'](log, id),
+      sweep: (cutoff: number): Promise<void> => service['sweepMerges'](cutoff),
     };
   });
 
@@ -532,6 +554,232 @@ describe('TicketsPullRequests', function () {
       await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
 
       expect(model.setMerged).toHaveBeenCalledExactlyOnceWith(red.id);
+    });
+  });
+
+  describe('When merging after an approval of only some', function () {
+    const DECIDED: string = '2026-12-08T11:00:00.000Z';
+    const LATER: string = '2026-12-08T11:30:00.000Z';
+
+    let forge: PullRequestRow;
+    let agent: PullRequestRow;
+    let controller: PullRequestRow;
+    let partial: Gate;
+
+    // NOTE: the ticket whose merge is pending, as the model reads it
+    function reads(overrides: Partial<Ticket>): void {
+      model.getById.mockResolvedValue(
+        buildTicket({ id: ticketId, station: 'review', ...overrides }),
+      );
+    }
+
+    function mergesOf({ repository, number }: PullRequestRow): FakeRequest[] {
+      const merges: FakeRequest[] = github.requestsTo('PUT', repository, number, '/merge');
+
+      return merges;
+    }
+
+    beforeEach(function () {
+      forge = buildPullRequest({ repository: 'grey-mother/forge', number: 7 });
+      agent = buildPullRequest({ repository: 'grey-mother/agent', number: 3 });
+      controller = buildPullRequest({ repository: 'grey-mother/forge-controller', number: 5 });
+      partial = buildGate({
+        kind: 'code_review',
+        status: 'approved',
+        decided: DECIDED,
+        decided_by: randomUUID(),
+        pull_requests: [
+          { repository: forge.repository, number: forge.number },
+          { repository: agent.repository, number: agent.number },
+        ],
+      });
+
+      lists(forge, agent, controller);
+      reads({ gates: [partial] });
+    });
+
+    it.each<{ name: string; conclusion: string | null }>([
+      { name: 'failed', conclusion: 'FAILURE' },
+      { name: 'are pending', conclusion: null },
+    ])(
+      'should merge the chosen ones, and read nothing of the other whose checks $name',
+      async function ({ conclusion }) {
+        github.setPull(controller.repository, controller.number, {
+          checks: { contexts: [checkRun('lint', conclusion)] },
+        });
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+        expect(model.setMerged.mock.calls).toEqual([[forge.id], [agent.id]]);
+        expect(github.requestsTo('GET', controller.repository, controller.number)).toEqual([]);
+        expect(mergesOf(controller)).toEqual([]);
+        expect(model.setChecks.mock.calls.map(([id]) => id)).toEqual([forge.id, agent.id]);
+      },
+    );
+
+    it('should merge nothing, and log it, when the ticket has none of the chosen ones left', async function () {
+      lists(controller);
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(github.requests).toEqual([]);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { ...log, chosen: partial.pull_requests },
+        'The ticket has no pull requests left to merge',
+      );
+    });
+
+    it('should merge none when a chosen one is not ready, and save why on that one', async function () {
+      github.setPull(agent.repository, agent.number, {
+        checks: { contexts: [checkRun('lint', 'FAILURE')] },
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.setChecks.mock.calls).toEqual([
+        [forge.id, expect.objectContaining({ status: 'passed' })],
+        [agent.id, expect.objectContaining({ status: 'failed' }), 'failed checks: CI / lint'],
+      ]);
+    });
+
+    it.each<{ name: string; toTicket: () => Partial<Ticket> }>([
+      { name: 'no gate', toTicket: () => ({ gates: [] }) },
+      {
+        name: 'a last gate that asked for changes',
+        toTicket: () => ({
+          gates: [partial, buildGate({ ...partial, status: 'changes_requested' })],
+        }),
+      },
+      {
+        name: 'a last gate of another kind',
+        toTicket: () => ({ gates: [partial, buildGate({ ...partial, kind: 'budget' })] }),
+      },
+      {
+        name: 'a run requested after the decision',
+        toTicket: () => ({
+          gates: [partial],
+          runs: [buildRunSummary({ status: 'succeeded', created: LATER })],
+        }),
+      },
+      {
+        name: 'a run requested as the gate was decided',
+        toTicket: () => ({
+          gates: [partial],
+          runs: [buildRunSummary({ status: 'succeeded', created: DECIDED })],
+        }),
+      },
+      {
+        name: 'an approval from before the choice was saved',
+        toTicket: () => ({ gates: [{ ...partial, pull_requests: undefined }] }),
+      },
+    ])('should merge all with $name', async function ({ toTicket }) {
+      reads(toTicket());
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(true);
+
+      expect(model.setMerged.mock.calls).toEqual([[forge.id], [agent.id], [controller.id]]);
+    });
+
+    it.each<{ name: string; toTicket: () => Partial<Ticket> }>([
+      {
+        name: 'waits at a new gate',
+        toTicket: () => ({
+          status: 'waiting',
+          gates: [partial, buildGate({ kind: 'code_review' })],
+        }),
+      },
+      {
+        name: 'got its new gate after its row was read',
+        toTicket: () => {
+          const open: Gate = buildGate({ kind: 'code_review' });
+          const { id, kind, created }: Gate = open;
+
+          return { gate: { id, kind, created }, gates: [partial, open] };
+        },
+      },
+      { name: 'was sent back to build', toTicket: () => ({ station: 'build' }) },
+    ])(
+      'should merge nothing when another merge ended first and the ticket $name',
+      async function ({ toTicket }) {
+        reads(toTicket());
+
+        await expect(pullRequests.merge(log, ticketId)).resolves.toBe(false);
+
+        expect(github.requests).toEqual([]);
+        expect(model.setMerged).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should merge nothing from the sweep when the first merge ended after the sweep claimed the ticket', async function () {
+      const cutoff: number = Date.now();
+      const open: Gate = buildGate({ kind: 'code_review' });
+      const modified: string = new Date(Date.now() - 60_000).toISOString();
+      const claimed: PipelineTicket = buildPipelineTicket({
+        id: ticketId,
+        station: 'review',
+        modified,
+      });
+
+      model.transaction.mockImplementation((work) => work(model));
+      model.listMergePending.mockResolvedValue([ticketId]);
+      model.getByIdForUpdate.mockResolvedValue(claimed);
+      // NOTE: the claim saw a merge pending; the first merge ends right after it, before the choice is read
+      model.touch.mockImplementation(async () => {
+        const merged: number = Date.now();
+        const { id, kind, created }: Gate = open;
+        const gate: OpenGate = { id, kind, created };
+
+        lists({ ...forge, merged }, { ...agent, merged }, controller);
+        reads({ status: 'waiting', gate, gates: [partial, open] });
+        model.getByIdForUpdate.mockResolvedValue({ ...claimed, status: 'waiting', gate });
+      });
+
+      await pullRequests.sweep(cutoff);
+
+      expect(model.touch).toHaveBeenCalledExactlyOnceWith(ticketId);
+      expect(model.getById).toHaveBeenCalledExactlyOnceWith(ticketId);
+      expect(github.requests).toEqual([]);
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it.each<{ name: string; toApproval: () => Partial<Gate>; merges: boolean }>([
+      {
+        name: 'not merge one whose changes were requested before an approval of the others',
+        toApproval: () => ({}),
+        merges: false,
+      },
+      {
+        name: 'merge one whose changes were requested before an approval of it',
+        toApproval: () => ({
+          pull_requests: [{ repository: controller.repository, number: controller.number }],
+        }),
+        merges: true,
+      },
+      {
+        name: 'merge one whose changes were requested before an approval that names none',
+        toApproval: () => ({ pull_requests: undefined }),
+        merges: true,
+      },
+    ])('should $name', async function ({ toApproval, merges }) {
+      const approved: Gate = { ...partial, ...toApproval() };
+
+      lists(controller);
+      reads({ gates: [] });
+      model.listGates.mockImplementation(
+        async (_ticketId: string, _kind: string, status: string) =>
+          status === 'approved' ? [approved] : [],
+      );
+
+      github.setPull(controller.repository, controller.number, {
+        reviews: [review('CHANGES_REQUESTED', { submittedAt: '2026-12-08T10:00:00.000Z' })],
+      });
+
+      await expect(pullRequests.merge(log, ticketId)).resolves.toBe(merges);
+
+      expect(mergesOf(controller)).toHaveLength(merges ? 1 : 0);
     });
   });
 
