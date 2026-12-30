@@ -750,6 +750,45 @@ describe('When getting the instructions of a run', function () {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: 'warn that the comments', changes: undefined, count: 2, warnings: 1 },
+    {
+      name: 'not warn when a changes text has the comments that',
+      changes: '{comments}',
+      count: 2,
+      warnings: 0,
+    },
+    { name: 'not warn when there are no comments that', changes: undefined, count: 0, warnings: 0 },
+  ])(
+    'should $name did not reach the agent of a plan run',
+    async function ({ changes, count, warnings }) {
+      const run: RunSummary = buildRunSummary({ station: 'plan' });
+      const copy: Pipeline = copyWithTask('plan', { task: 'Plan it', ...(changes && { changes }) });
+      const sent: StoredPlanComment[] = Array.from({ length: count }, () =>
+        buildPlanComment({ gate_id: decisions[0].id }),
+      );
+
+      model.getPipeline.mockResolvedValue(copy);
+      model.listGates.mockResolvedValue(decisions);
+      model.listPlanComments.mockResolvedValue(sent);
+
+      const { task }: RunInstructions = await instructionsOf(run);
+      const warning: unknown[] = [
+        {
+          context,
+          ticket_id: ticket.id,
+          ticket_key: ticket.key,
+          run_id: run.id,
+          comments: count,
+        },
+        "The plan comments did not reach the agent, as the pipeline's plan task has no changes text",
+      ];
+
+      expect(task).toContain('Plan it');
+      expect(vi.mocked(logger.warn).mock.calls).toEqual(Array(warnings).fill(warning));
+    },
+  );
+
   it('should still answer a task over 200 KB, and warn with its size', async function () {
     const run: RunSummary = buildRunSummary({ station: 'plan' });
     const description: string = 'x'.repeat(Pipelines.MAX_PROMPT_BYTES);

@@ -783,7 +783,8 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   build needs the plan's repositories. A copy stamped while `R0` still had `skip: [plan]` keeps
   that line, and forge ignores it. A build or a review run of a ticket with no plan artifact
   still gets its task, and forge logs a warning. A task is not capped, since every comment is sent: forge logs a warning
-  for one over 200 KB and still answers.
+  for one over 200 KB and still answers. It also logs one when a plan task has no `changes`, so the sent
+  plan comments did not reach the agent.
 
 - **A run's model and effort** are looked up when its instructions are read, not in the ticket's copy
   (see [Models and effort](#models-and-effort)). The chart's pipeline sets

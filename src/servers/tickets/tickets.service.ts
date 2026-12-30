@@ -96,7 +96,7 @@ export class TicketsService {
 
     const { model, effort }: PipelineAgent = station.work;
     const systemPrompt: string = toSystemPrompt(pipeline.briefs, station);
-    const task: string = await this.getTask(ticket, station.key, entry);
+    const task: string = await this.getTask(ctx.context, ticket, run, station.key, entry);
     const context: Types.RunContext = this.getContext(ticket);
     const instructions: Types.RunInstructions = {
       ...(model && { model }),
@@ -744,7 +744,9 @@ export class TicketsService {
 
   // NOTE: the station's task with the ticket as it is now, so a retry sees an edit; then its changes
   private async getTask(
+    context: RequestContext,
     ticket: Types.Ticket,
+    run: Types.RunSummary,
     station: StationKey,
     entry: PipelineTask,
   ): Promise<string> {
@@ -768,6 +770,8 @@ export class TicketsService {
     ];
 
     const task: string = sections.join(Constants.Tickets.SECTION_SEPARATOR);
+
+    this.warnUnheard(context, ticket, run, entry, comments);
 
     return task;
   }
@@ -1018,6 +1022,22 @@ export class TicketsService {
     logger.warn(
       { ...this.logFields(context, ticket), run_id: run.id, station: run.station },
       'A run follows a plan, and its ticket has no plan artifact',
+    );
+  }
+
+  // NOTE: a pipeline may leave the plan task's `changes` out: the run still gets its task, and the lost comments are logged
+  private warnUnheard(
+    context: RequestContext,
+    ticket: Types.Ticket,
+    run: Types.RunSummary,
+    { changes }: PipelineTask,
+    comments: Types.StoredPlanComment[],
+  ): void {
+    if (changes || isEmpty(comments)) return;
+
+    logger.warn(
+      { ...this.logFields(context, ticket), run_id: run.id, comments: comments.length },
+      "The plan comments did not reach the agent, as the pipeline's plan task has no changes text",
     );
   }
 
