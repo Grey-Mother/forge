@@ -25,7 +25,7 @@ import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types'
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
-import { Pipelines, Artifacts, Headers } from '../../src/helpers/constants';
+import { Pipelines, Artifacts, Headers, Tickets } from '../../src/helpers/constants';
 import { buildPlanComment } from '../utils/builders';
 import { buildGitHubApps } from '../utils/builders';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
@@ -1993,6 +1993,7 @@ describe("When commenting on a ticket's plan", function () {
     listPlanComments: vi.fn(),
     getPlanComment: vi.fn(),
     createPlanComment: vi.fn(),
+    countUnsentComments: vi.fn(),
     updatePlanComment: vi.fn(),
     deletePlanComment: vi.fn(),
     artifacts: vi.fn(),
@@ -2036,6 +2037,7 @@ describe("When commenting on a ticket's plan", function () {
     model.listArtifacts.mockResolvedValue([buildArtifactSummary(plan)]);
     model.artifacts.mockReturnValue(artifactsModel);
     model.transaction.mockImplementation(async (work) => work(model));
+    model.countUnsentComments.mockResolvedValue(0);
     model.createPlanComment.mockImplementation(async (fields) => buildPlanComment(fields));
     artifactsModel.getById.mockResolvedValue(plan);
   });
@@ -2117,6 +2119,23 @@ describe("When commenting on a ticket's plan", function () {
     });
 
     expect(saved.section === name).toBe(true);
+  });
+
+  it('should take the last comment there is room for, and refuse one more', async function () {
+    const last: number = Tickets.MAX_UNSENT_COMMENTS - 1;
+
+    model.countUnsentComments.mockResolvedValueOnce(last);
+    await ticketsService.createPlanComment(ctx, input);
+
+    model.countUnsentComments.mockResolvedValueOnce(Tickets.MAX_UNSENT_COMMENTS);
+    await expect(ticketsService.createPlanComment(ctx, input)).rejects.toThrow(
+      new ConflictError(
+        `${ticket.key} has 100 unsent comments, and takes at most 100; send the plan back or delete some first`,
+      ),
+    );
+
+    expect(model.countUnsentComments).toHaveBeenCalledWith(ticket.id);
+    expect(model.createPlanComment).toHaveBeenCalledTimes(1);
   });
 
   it('should keep the words a person picked and their place, without U+0000', async function () {

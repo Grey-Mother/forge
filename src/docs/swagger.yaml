@@ -843,8 +843,9 @@ paths:
 
         400, and nothing is saved, when the artifact is not a plan of the ticket or the lines are
         outside the plan. 409 when the ticket does not wait at `plan_approval`, or when `artifact_id`
-        and `version` are not those of the latest plan; the message names the latest. 503 when the
-        ticket stays locked or the database is too slow. Needs the role member or higher.
+        and `version` are not those of the latest plan; the message names the latest. 409 too when the
+        ticket already has 100 unsent comments. 503 when the ticket stays locked or the database is too
+        slow. Needs the role member or higher.
       tags:
         - Tickets
       parameters:
@@ -2369,8 +2370,8 @@ components:
 
     PlanCommentConflict:
       description: >-
-        The ticket does not wait at `plan_approval`, or the comment is not on the latest version of its
-        plan
+        The ticket does not wait at `plan_approval`, the comment is not on the latest version of its
+        plan, or the ticket already has 100 unsent comments
       content:
         application/json:
           schema:

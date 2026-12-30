@@ -277,6 +277,7 @@ export class TicketsService {
       const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
 
       this.checkTakesComments(ticket);
+      await this.checkHasRoom(model, ticket);
 
       const plan: Artifact = await this.getCommentedPlan(model, ticket, input);
       const fields: Types.NewPlanComment = this.toNewComment(plan, input, ticketId, userId);
@@ -372,6 +373,20 @@ export class TicketsService {
 
     throw new ConflictError(
       `${key} is not waiting for plan approval, so its plan takes no comments`,
+    );
+  }
+
+  // NOTE: under the ticket's lock, so parallel comments cannot pass Tickets.MAX_UNSENT_COMMENTS together
+  private async checkHasRoom(
+    model: TicketsModel,
+    { id, key }: Types.PipelineTicket,
+  ): Promise<void> {
+    const count: number = await model.countUnsentComments(id);
+
+    if (count < Constants.Tickets.MAX_UNSENT_COMMENTS) return;
+
+    throw new ConflictError(
+      `${key} has ${count} unsent comments, and takes at most ${Constants.Tickets.MAX_UNSENT_COMMENTS}; send the plan back or delete some first`,
     );
   }
 

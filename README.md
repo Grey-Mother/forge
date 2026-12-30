@@ -29,7 +29,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/plan-comments`: List the comments on the ticket's plans, the oldest first, or only the unsent or sent ones with `?sent=false` or `?sent=true`; `200` with `{ metadata, data }`, not paged; see [Plan comments](#plan-comments)
-- `POST /v1/tickets/:id/plan-comments`: Comment on lines of the latest plan; `201` with the comment, `400` for lines the plan does not have, `409` for another version of the plan or a ticket that does not wait at `plan_approval`
+- `POST /v1/tickets/:id/plan-comments`: Comment on lines of the latest plan; `201` with the comment, `400` for lines the plan does not have, `409` for another version of the plan, a ticket that does not wait at `plan_approval` or one with 100 unsent comments
 - `PATCH /v1/tickets/:id/plan-comments/:comment_id`: Change the text of your own unsent comment; `200` with the comment, `403` for someone else's, `409` for a sent one
 - `DELETE /v1/tickets/:id/plan-comments/:comment_id`: Delete your own unsent comment; `204`, with the same refusals
 - `GET /v1/tickets/:id/runs/:run_id/instructions`: A run's instructions: `model` and `effort`, when they are set; `context`, what the run reads besides its task (the ticket with its pull requests and its artifacts without their content); `task`, what to do in this run, from the pipeline's task wording and the ticket; `system_prompt`, who the agent is, from the ticket's pipeline; and `subagents`, the model and effort of each check and advisor (agent pod)
@@ -379,7 +379,9 @@ in `plan_comments`; the rules are in `src/servers/tickets/tickets.service.ts`.
   rejecting leaves them unsent.
 - **What a comment never does:** decide a gate, start a run or publish an event. Its text is data, which the
   MCP tools say next to it.
-- **Limits:** a comment and a quote have up to 10,000 characters each. The number of comments is not capped.
+- **Limits:** a comment and a quote have up to 10,000 characters each. A ticket
+  has at most 100 unsent comments (`Tickets.MAX_UNSENT_COMMENTS`): one more is a `409` until the plan is sent
+  back or one is deleted. Sent ones do not count.
 
 ## TicketsService
 

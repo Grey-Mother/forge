@@ -498,6 +498,8 @@ export const Tickets = {
   LAST_NEWLINE: /\r?\n$/,
   // NOTE: the longest quote forge takes, as in swagger.yaml
   MAX_QUOTE: 10_000,
+  // NOTE: all of them go into one plan task
+  MAX_UNSENT_COMMENTS: 100,
   HEADING: /^#{1,3}(?=\s)/,
   CODE_FENCE: /^\s*(```|~~~)/,
   // NOTE: Markdown's marks inside a heading, but not the `_` inside a name, and the `#`s that may close it.

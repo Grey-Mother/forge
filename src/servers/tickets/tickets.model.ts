@@ -1261,6 +1261,13 @@ export class TicketsModel {
     return comment;
   }
 
+  async countUnsentComments(ticketId: string): Promise<number> {
+    const where: SQL | undefined = this.whereUnsent(ticketId);
+    const count: number = await this.db.$count(planComments, where);
+
+    return count;
+  }
+
   async createPlanComment({
     version,
     ...fields
@@ -1309,17 +1316,22 @@ export class TicketsModel {
 
   // NOTE: every unsent comment of the ticket goes with the decision; the caller holds the ticket's lock
   async sendPlanComments(ticketId: string, gateId: string): Promise<void> {
-    const where: SQL | undefined = and(
-      eq(planComments.ticket_id, ticketId),
-      isNull(planComments.sent),
-    );
-
+    const where: SQL | undefined = this.whereUnsent(ticketId);
     const sent: number = Date.now();
 
     await this.db
       .update(planComments)
       .set({ sent, sent_gate_id: gateId, modified: sent })
       .where(where);
+  }
+
+  private whereUnsent(ticketId: string): SQL | undefined {
+    const where: SQL | undefined = and(
+      eq(planComments.ticket_id, ticketId),
+      isNull(planComments.sent),
+    );
+
+    return where;
   }
 
   private whereOwnUnsent({ id, ticket_id, user_id }: Types.OwnPlanComment): SQL | undefined {

@@ -9,7 +9,7 @@ import {
   Ticket,
 } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
-import { Headers } from '../../src/helpers/constants';
+import { Headers, Tickets } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
@@ -436,6 +436,47 @@ describe('/v1/tickets/:id/plan-comments', function () {
       });
 
       await expect(list()).resolves.toEqual({ metadata: { total: 0 }, data: [] });
+    });
+
+    it('should save one of two comments sent at once when there is room for one, and take more once the plan was sent back', async function () {
+      const last: number = Tickets.MAX_UNSENT_COMMENTS - 1;
+
+      for (let count: number = 0; count < last; count += 1)
+        await Pipeline.commentOn(ticket.id, plan, { start_line: 3, body: 'Which flag?' }, headers);
+
+      const answers: AxiosResponse[] = await Promise.all([
+        API.createPlanComment(ticket.id, input, headers),
+        API.createPlanComment(ticket.id, input, headers),
+      ]);
+
+      const [saved, refused]: AxiosResponse[] = answers.toSorted(
+        (first, second) => first.status - second.status,
+      );
+
+      const { metadata }: PlanCommentList = await list({ sent: 'false' });
+
+      expect(saved.status).toBe(HttpStatusCodes.CREATED);
+      expect(answerOf(refused)).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: {
+          description: `${ticket.key} has 100 unsent comments, and takes at most 100; send the plan back or delete some first`,
+        },
+      });
+
+      expect(metadata.total).toBe(Tickets.MAX_UNSENT_COMMENTS);
+
+      const replanning: Ticket = await sendBack(ticket);
+
+      await Pipeline.succeed(replanning, 'plan');
+
+      const newer: Artifact = await Pipeline.attachPlan(ticket.id, '# New');
+      const more: AxiosResponse = await API.createPlanComment(
+        ticket.id,
+        { ...input, artifact_id: newer.id, version: newer.modified, start_line: 1 },
+        headers,
+      );
+
+      expect(more.status).toBe(HttpStatusCodes.CREATED);
     });
 
     it('should refuse a comment while a new plan is being written', async function () {
