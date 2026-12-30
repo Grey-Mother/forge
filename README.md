@@ -26,7 +26,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its runs, gates and artifacts; `404` when it does not exist
 - `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change or it is started while a ticket it waits for is not done
 - `DELETE /v1/tickets/:id`: Delete a ticket with its gates and its links to artifacts and other tickets, keeping its runs' cost records; `204`, or `404` when it does not exist
-- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 20 artifacts
+- `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 50 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
 - `GET /v1/tickets/:id/plan-comments`: List the comments on the ticket's plans, the oldest first, or only the unsent or sent ones with `?sent=false` or `?sent=true`; `200` with `{ metadata, data }`, not paged; see [Plan comments](#plan-comments)
 - `POST /v1/tickets/:id/plan-comments`: Comment on lines of the latest plan; `201` with the comment, `400` for lines the plan does not have, `409` for another version of the plan, a ticket that does not wait at `plan_approval` or one with 100 unsent comments
@@ -582,7 +582,7 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   when the report that ends it is, or when the sweep times it out.
 - **Artifacts of a run:** a report never creates an artifact. The agent creates each one first with
   `POST /v1/artifacts`, with its content, and a report that ends the run (`succeeded`,
-  `incomplete` or `failed`) carries only their ids in `result.artifacts`, a list of 0 to 20 items
+  `incomplete` or `failed`) carries only their ids in `result.artifacts`, a list of 0 to 50 items
   that are `{ "id" }` and nothing else. Example:
   `{ "status": "succeeded", "result": { "artifacts": [{ "id": "9c2f4b1e-..." }] } }`.
   In the transaction that records the report, each artifact is attached to the ticket unless the
@@ -591,7 +591,7 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   `GET /v1/artifacts/:id`. An item that is not valid (any field but `id`, or an `id` that is not a
   uuid) is a `400`, and so is an id that is no artifact: nothing is saved and the run stays open.
   A `running` report that has `result.artifacts`, an empty list included, is a `400` too. A report
-  that would leave the ticket with more than 20 artifacts is a `409`: nothing is saved, the report
+  that would leave the ticket with more than 50 artifacts is a `409`: nothing is saved, the report
   is not recorded and the run stays open, so the pod can send it again after a person removes
   artifacts from the ticket. A run that ends after its ticket is done is recorded, so its
   artifacts are attached too. The rest of `result`, beyond
@@ -1190,11 +1190,11 @@ reaches only forge, so forge holds the content. The contract lives in `src/docs/
 ### Artifacts on a ticket
 
 A link between a ticket and an artifact is a row of `ticket_artifacts`. One artifact can be on many
-tickets, and a ticket has at most 20 artifacts.
+tickets, and a ticket has at most 50 artifacts.
 
 - **Attach:** `POST /v1/tickets/:id/artifacts` with `{ id }`. A new link answers `201` with
   the artifact, without its content, and saves the signed-in person as who attached it. An artifact the ticket already has
-  answers `200` and changes nothing. A new link on a ticket with 20 artifacts is a `409`. An unknown
+  answers `200` and changes nothing. A new link on a ticket with 50 artifacts is a `409`. An unknown
   ticket or artifact is a `404`. On a ticket whose risk opens no gate (`R0`), a `member` gets a `403`
   (see [Signing in and roles](#signing-in-and-roles)). The attach runs under the ticket's row lock, so
   parallel attaches cannot pass the limit.

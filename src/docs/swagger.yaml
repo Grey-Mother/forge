@@ -405,10 +405,10 @@ paths:
       summary: Attach an artifact to a ticket
       description: |
         Links an existing artifact to the ticket. One artifact can be on many tickets, and a ticket
-        has at most 20 artifacts. The signed-in person is saved as who attached it.
+        has at most 50 artifacts. The signed-in person is saved as who attached it.
 
         Idempotent: when the ticket already has the artifact, it is returned with `200` and nothing
-        changes. A new link on a ticket that has 20 artifacts is a `409` and nothing is saved. The
+        changes. A new link on a ticket that has 50 artifacts is a `409` and nothing is saved. The
         ticket's status is not checked. On a ticket whose risk opens no gate (R0) only an approver or
         an admin can attach, else it is a `403`: nobody would approve the ticket before it merges.
         503 when the ticket stays locked or the database is too slow; the request can be sent again.
@@ -604,14 +604,14 @@ paths:
         A review that approves an R0 ticket whose pull requests all have checks makes forge merge before it answers, so the response
         waits for GitHub; a report sent again after a timeout changes nothing.
 
-        A report that ends the run can carry `result.artifacts`, up to 20 references `{ "id" }` to
+        A report that ends the run can carry `result.artifacts`, up to 50 references `{ "id" }` to
         artifacts the run made. A report never creates an artifact: the agent creates each first
         with `POST /v1/artifacts`, with its content, and reports only its id. Each is attached to
         the ticket unless the ticket has it, in the transaction that records the report;
         `GET /v1/tickets/{id}` lists the ticket's artifacts. 400 for an item that is not valid (an
         item has only `id`), for an id that is no artifact (nothing is saved), and for a running
         report that has `result.artifacts`, an empty list included. 409 when the report would leave the ticket with
-        more than 20 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
+        more than 50 artifacts: nothing is saved, the run stays open, and the report can be sent again once artifacts are removed from the ticket.
         A run of a done ticket is recorded, so its artifacts are attached too.
 
         A report that ends the run can carry `usage` (see ReportedUsage): forge stores its model,
@@ -2353,7 +2353,7 @@ components:
     RunConflict:
       description: >-
         The ticket's state cannot take this report, the run is forge's own post to Slack, or the
-        report would leave the ticket with more than 20 artifacts
+        report would leave the ticket with more than 50 artifacts
       content:
         application/json:
           schema:
@@ -2806,7 +2806,7 @@ components:
             $ref: '#/components/schemas/ArtifactSummary'
 
     ArtifactLimit:
-      description: The ticket already has 20 artifacts
+      description: The ticket already has 50 artifacts
       content:
         application/json:
           schema:
@@ -3271,7 +3271,7 @@ components:
                 $ref: '#/components/schemas/Gate'
             artifacts:
               type: array
-              maxItems: 20
+              maxItems: 50
               description: The artifacts attached to the ticket, the oldest attach first, without their content
               items:
                 $ref: '#/components/schemas/ArtifactSummary'
@@ -4839,7 +4839,7 @@ components:
           properties:
             artifacts:
               type: array
-              maxItems: 20
+              maxItems: 50
               description: >-
                 Artifacts the run made, such as the plan, each by its id only: the agent creates them
                 first with `POST /v1/artifacts`. Forge attaches each to the ticket and never creates

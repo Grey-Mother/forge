@@ -524,7 +524,7 @@ export const WAIT_TEXTS: Record<TicketStatus, string> = {
 };
 
 export const Artifacts = {
-  MAX_PER_TICKET: 20,
+  MAX_PER_TICKET: 50,
   // NOTE: what agents send as X-User-Id; the user_id of a ticket's link to an artifact an agent's run report named
   AGENT_USER_ID: '*',
   DATA_URL: /^data:([a-z]+\/[a-z]+);base64,/,
