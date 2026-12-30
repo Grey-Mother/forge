@@ -147,12 +147,12 @@ umbrella chart's global one. Each may be a list or an already comma-separated st
 
 {{/*
 Kubernetes must not kill the pod before Forge's own shutdown is over: the delay, then the wait
-for open requests, plus 40 seconds to finish an open post to Slack (up to 28) and close its
-Postgres and Kafka clients.
+for open requests, plus 70 seconds to finish two open posts to Slack one after the other, a
+ticket's and the daily report's (up to 28 each), and close its Postgres and Kafka clients.
 */}}
 {{- define "forge.terminationGracePeriodSeconds" -}}
 {{- $shutdownMs := add (int64 .Values.shutdown.delayMs) (int64 .Values.shutdown.timeoutMs) }}
-{{- add (div (add $shutdownMs 999) 1000) 40 }}
+{{- add (div (add $shutdownMs 999) 1000) 70 }}
 {{- end }}
 
 {{/*

@@ -27,15 +27,22 @@ export class ScratchDatabase {
   private admin?: Client;
   private client?: Client;
 
+  // NOTE: for a pool of its own, as a client runs one query at a time
+  url(): string {
+    const scratch: URL = new URL(`/${this.name}`, process.env.DATABASE_URL);
+    const url: string = scratch.toString();
+
+    return url;
+  }
+
   async create(): Promise<void> {
     const base: string = process.env.DATABASE_URL ?? Common.EMPTY_STRING;
-    const scratch: URL = new URL(`/${this.name}`, base);
 
     this.admin = new Client({ connectionString: base });
     await this.admin.connect();
     await this.admin.query(`CREATE DATABASE "${this.name}"`);
 
-    this.client = new Client({ connectionString: scratch.toString() });
+    this.client = new Client({ connectionString: this.url() });
     await this.client.connect();
   }
 

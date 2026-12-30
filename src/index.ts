@@ -8,10 +8,12 @@ import { PipelineService } from './servers/pipeline/pipeline.service';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
 import { KafkaProducer } from './integrations/kafka/kafka.producer';
 import { TicketsService } from './servers/tickets/tickets.service';
+import { ReportsService } from './servers/reports/reports.service';
 import { BudgetService } from './servers/budget/budget.service';
 import { TokensService } from './servers/tokens/tokens.service';
 import { SlackClient } from './integrations/slack/slack.client';
 import { ModelsService } from './servers/models/models.service';
+import { ReportsModel } from './servers/reports/reports.model';
 import { GitHubApps } from './integrations/github/github.apps';
 import { TicketsModel } from './servers/tickets/tickets.model';
 import { StatsService } from './servers/stats/stats.service';
@@ -51,6 +53,7 @@ interface Wired {
   oauthService?: OauthService;
   aiCredentialsService: AiCredentialsService;
   mcpServersService: McpServersService;
+  reportsService: ReportsService;
   github: GitHubApps;
 }
 
@@ -66,7 +69,7 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   const { ticketsModel, artifactsModel, ticketsService, budgetService, statsService }: Wired =
     wired;
   const { usersModel, authService, tokensService, aiCredentialsService, github }: Wired = wired;
-  const { oauthService, modelsService, mcpServersService }: Wired = wired;
+  const { oauthService, modelsService, mcpServersService, reportsService }: Wired = wired;
 
   await fillOrganization(ticketsModel, github);
 
@@ -89,10 +92,11 @@ async function startServer(clients: Client[], producer: KafkaProducer): Promise<
   const server: Server = serve(app.callback());
 
   ticketsService.startSweep();
+  reportsService.startSweep();
 
   register({
     server,
-    clients: [...clients, ticketsService],
+    clients: [...clients, ticketsService, reportsService],
     events: Common.SHUTDOWN_SIGNALS,
     shutdownDelay: env.SERVER_SHUTDOWN_DELAY,
     forceShutdownTimeout: env.SERVER_SHUTDOWN_TIMEOUT,
@@ -143,6 +147,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     slack,
   );
 
+  const reportsService: ReportsService = wireReports(pg, github, slack);
   const statsModel: StatsModel = new StatsModel(pg);
   const statsService: StatsService = new StatsService(statsModel);
   const usersModel: UsersModel = new UsersModel(pg);
@@ -165,6 +170,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
     oauthService,
     aiCredentialsService,
     mcpServersService,
+    reportsService,
     github,
   };
 }
@@ -175,6 +181,13 @@ function wireModels(pg: Postgres, pipeline: Pipeline): ModelsService {
   const modelsService: ModelsService = new ModelsService(modelsModel, llmClient, pipeline);
 
   return modelsService;
+}
+
+function wireReports(pg: Postgres, github: GitHubApps, slack?: SlackClient): ReportsService {
+  const reportsModel: ReportsModel = new ReportsModel(pg);
+  const reportsService: ReportsService = new ReportsService(reportsModel, github, slack);
+
+  return reportsService;
 }
 
 function wireMcpServers(pg: Postgres): McpServersService {

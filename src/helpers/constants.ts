@@ -464,6 +464,7 @@ export const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNA
 // NOTE: 1 closes first
 export const ShutdownPriorities = {
   TICKETS: 1,
+  REPORTS: 1,
   POSTGRES: 2,
   KAFKA: 4,
 };
@@ -831,6 +832,20 @@ export const PullSummary = {
 // NOTE: the daily report in Slack
 export const Reports = {
   TIME: /^([01]\d|2[0-3]):[0-5]\d$/,
+  // NOTE: a ticket's transaction commits a little after its timestamp; without this gap it could fall between two reports
+  SETTLE_MS: 120_000,
+  // NOTE: what the first report covers
+  FIRST_MS: 86_400_000,
+  // NOTE: for all reads of GitHub together; no new one starts after it
+  READ_BUDGET_MS: 60_000,
+  // NOTE: the repository whose releases bundle forge's own components, and the chart that names their versions
+  REPOSITORY: 'Grey-Mother/grey-mother',
+  CHART_PATH: 'chart/grey-mother/Chart.yaml',
+  COMPONENTS_URL: 'https://github.com/Grey-Mother/',
+  RELEASE_PATH: '/releases/tag/v',
+  TAG_PREFIX: /^v(?=\d)/,
+  COMPONENT_NAME: /^[a-z0-9-]+$/,
+  VERSION: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/,
   // NOTE: people read this name, never the repository's
   PRODUCT: 'Forge',
   BOARD_PATH: '/tickets',

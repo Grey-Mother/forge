@@ -1,5 +1,6 @@
 import { PullRequestRow, TicketRow } from '../../integrations/postgres/postgres.types';
 import { Weekdays } from '../../helpers/constants';
+import { z } from 'zod';
 
 export type Weekday = (typeof Weekdays)[number];
 
@@ -64,3 +65,20 @@ export interface DailyReport {
   working: WorkingTicket[];
   waiting: WaitingTicket[];
 }
+
+// NOTE: a release that is no draft, by when it was published, in epoch ms
+export interface PublishedRelease {
+  tag: string;
+  url: string;
+  published: number;
+  // NOTE: the tag of the release before it; none for the oldest one read
+  before?: string;
+}
+
+// NOTE: the part of a Chart.yaml the report reads
+export const chartSchema = z.object({
+  dependencies: z.array(z.object({ name: z.string(), version: z.string() })).default([]),
+});
+
+export type Chart = z.infer<typeof chartSchema>;
+export type ChartDependency = Chart['dependencies'][number];
