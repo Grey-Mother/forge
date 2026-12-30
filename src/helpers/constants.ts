@@ -812,14 +812,45 @@ export const Llm = {
   NO_LIST: 'The LLM gateway answered no model list',
 };
 
+// NOTE: how the summary of a pull request is found in its body and turned into plain text
+export const PullSummary = {
+  COMMENT_START: '<!--',
+  COMMENT_END: '-->',
+  TITLE: /^##\s+summary$/i,
+  HEADING: /^#{1,6}\s/,
+  IMAGE: /!\[[^\]]*\]\([^)]*\)/g,
+  LINK: /\[([^\]]*)\]\([^)]*\)/g,
+  LINK_TEXT: '$1',
+  LIST_MARK: /^([-*+]|\d+\.)\s+/,
+  // NOTE: read before the Markdown is dropped, so a huge body never holds up forge
+  MAX_SOURCE: 3_000,
+  SENTENCES: 2,
+  LANGUAGE: 'en',
+} as const;
+
 // NOTE: the daily report in Slack
 export const Reports = {
   TIME: /^([01]\d|2[0-3]):[0-5]\d$/,
+  // NOTE: people read this name, never the repository's
+  PRODUCT: 'Forge',
+  BOARD_PATH: '/tickets',
+  LANGUAGE: 'en-GB',
+  BULLET: '• ',
+  INDENT: '    ',
+  ELLIPSIS: '…',
+  // NOTE: Slack refuses a section block with a longer text
+  MAX_BLOCK: 3_000,
+  MAX_TITLE: 150,
+  MAX_SUMMARY: 300,
+  MAX_ITEMS: 20,
+  MAX_PULLS: 10,
 } as const;
 
 export const GitHub = {
   API_VERSION: '2022-11-28',
   ACCEPT: 'application/vnd.github+json',
+  // NOTE: answers a file as it is, not as base64 in JSON
+  ACCEPT_RAW: 'application/vnd.github.raw+json',
   // NOTE: iat is backdated for clock drift; exp - iat stays within GitHub's 10-minute limit
   JWT_BACKDATE_S: 60,
   JWT_TTL_S: 540,
@@ -851,6 +882,10 @@ export const GitHub = {
   REPOS_PATH: '/repos/',
   PULLS_PATH: '/pulls/',
   MERGE_PATH: '/merge',
+  RELEASES_PATH: '/releases',
+  CONTENTS_PATH: '/contents/',
+  // NOTE: the most GitHub answers in one page
+  PAGE_SIZE: 100,
   INSTALLATIONS_PATH: '/installations/',
   ACCESS_TOKENS_PATH: '/access_tokens',
   ORGS_PATH: '/orgs/',

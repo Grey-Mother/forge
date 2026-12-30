@@ -3,6 +3,7 @@ export interface GitHubPullRequest {
   number: number;
   node_id: string;
   title: string;
+  body: string | null;
   draft: boolean;
   merged: boolean;
   // NOTE: null while it is not merged, and when GitHub names no one
@@ -13,6 +14,14 @@ export interface GitHubPullRequest {
   // NOTE: head.repo is null once the repo the pull request came from is deleted
   head: { repo: { full_name: string } | null };
   base: { repo: { full_name: string } };
+}
+
+// NOTE: published_at is null only for a draft
+export interface GitHubRelease {
+  tag_name: string;
+  draft: boolean;
+  published_at: string | null;
+  html_url: string;
 }
 
 // NOTE: the fields forge reads from GET /app

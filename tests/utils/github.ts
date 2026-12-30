@@ -1,5 +1,5 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from 'http';
-import { Common, Headers } from '../../src/helpers/constants';
+import { Common, GitHub, Headers } from '../../src/helpers/constants';
 import {
   GitHubCheckContext,
   GitHubCheckedCommit,
@@ -9,6 +9,7 @@ import {
   GitHubReview,
   Mergeable,
   PullState,
+  GitHubRelease,
 } from '../../src/integrations/github/github.types';
 import HttpStatusCodes from 'http-status-codes';
 import { PullRequestRef } from './pipeline';
@@ -35,6 +36,8 @@ export const BOT_LOGIN: string = `${APP_SLUG}[bot]`;
 
 export interface FakePullRequest {
   title: string;
+  // NOTE: null unless told, as for a pull request without a description
+  body?: string;
   draft: boolean;
   merged: boolean;
   // NOTE: the login of who merged it
@@ -137,6 +140,8 @@ export interface FakeBody {
 export interface FakeRequest {
   method: string;
   path: string;
+  query: Record<string, string>;
+  accept?: string;
   authorization?: string;
   body?: FakeBody;
 }
@@ -153,6 +158,9 @@ export class GitHubFake {
   readonly requests: FakeRequest[] = [];
   private readonly pulls: Map<string, FakePullRequest> = new Map();
   private readonly nodes: Map<string, [string, number]> = new Map();
+  // NOTE: what forge reads of releases: the list, and the text of a file by its ref
+  releases: GitHubRelease[] = [];
+  readonly files: Map<string, string> = new Map();
   // NOTE: GitHub Enterprise paths carry a prefix (/api/v3, /api/graphql), so routes match the end
   private readonly routes: Route[] = [
     {
@@ -162,6 +170,16 @@ export class GitHubFake {
     },
     { method: 'GET', pattern: /\/users\/[^/]+\/installation$/, handle: () => this.installation() },
     { method: 'GET', pattern: /\/app$/, handle: () => this.app() },
+    {
+      method: 'GET',
+      pattern: /\/repos\/[^/]+\/[^/]+\/releases$/,
+      handle: () => ({ status: HttpStatusCodes.OK, body: this.releases }),
+    },
+    {
+      method: 'GET',
+      pattern: /\/repos\/[^/]+\/[^/]+\/contents\/.+$/,
+      handle: () => this.getFile(),
+    },
     {
       method: 'POST',
       pattern: /\/app\/installations\/\d+\/access_tokens$/,
@@ -232,6 +250,8 @@ export class GitHubFake {
   reset(): void {
     this.requests.length = 0;
     this.pulls.clear();
+    this.releases = [];
+    this.files.clear();
     this.tokens = 0;
     this.isOrg = true;
     this.tokenTtlMs = TOKEN_TTL_MS;
@@ -319,7 +339,14 @@ export class GitHubFake {
     const method: string = req.method ?? 'GET';
     const authorization: string | undefined = req.headers.authorization;
 
-    this.requests.push({ method, path: url.pathname, authorization, body });
+    this.requests.push({
+      method,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      accept: req.headers.accept,
+      authorization,
+      body,
+    });
 
     if (isMerge(method)) await this.mergeHold;
 
@@ -327,7 +354,7 @@ export class GitHubFake {
       ? BAD_CREDENTIALS
       : this.findReply(method, url.pathname, body);
 
-    const json: string = JSON.stringify(reply.body);
+    const json: string = isRaw(req) ? String(reply.body) : JSON.stringify(reply.body);
 
     res.statusCode = reply.status;
     res.setHeader(Headers.CONTENT_TYPE, Common.JSON_TYPE);
@@ -389,6 +416,7 @@ export class GitHubFake {
         number: Number(number),
         node_id,
         title: pull.title,
+        body: pull.body ?? null,
         draft: pull.draft,
         merged: pull.merged,
         merged_by: pull.mergedBy ? { login: pull.mergedBy } : null,
@@ -399,6 +427,15 @@ export class GitHubFake {
         base: { repo: { full_name: repo } },
       },
     };
+  }
+
+  // NOTE: by the ref of the request being answered, the last one recorded
+  private getFile(): Reply {
+    const ref: string = this.requests.at(-1)?.query.ref ?? '';
+    const text: string | undefined = this.files.get(ref);
+    const reply: Reply = text ? { status: HttpStatusCodes.OK, body: text } : NOT_FOUND;
+
+    return reply;
   }
 
   private app(): Reply {
@@ -543,6 +580,13 @@ function isMerge(method: string): boolean {
   const merge: boolean = method === 'PUT';
 
   return merge;
+}
+
+// NOTE: a file asked for as it is
+function isRaw({ headers }: IncomingMessage): boolean {
+  const raw: boolean = headers.accept === GitHub.ACCEPT_RAW;
+
+  return raw;
 }
 
 function isAddressInfo(address: string | AddressInfo | null): address is AddressInfo {
