@@ -174,6 +174,48 @@ class API {
     return response;
   }
 
+  // NOTE: every comment is deleted with its ticket
+  async listPlanComments(
+    id: string,
+    params: any = {},
+    headers: any = {},
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/plan-comments`;
+    const response: AxiosResponse<any> = await this.client.get(url, { params, headers });
+
+    return response;
+  }
+
+  async createPlanComment(id: string, body: any, headers: any = {}): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/plan-comments`;
+    const response: AxiosResponse<any> = await this.client.post(url, body, { headers });
+
+    return response;
+  }
+
+  async updatePlanComment(
+    id: string,
+    commentId: string,
+    body: any,
+    headers: any = {},
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/plan-comments/${commentId}`;
+    const response: AxiosResponse<any> = await this.client.patch(url, body, { headers });
+
+    return response;
+  }
+
+  async deletePlanComment(
+    id: string,
+    commentId: string,
+    headers: any = {},
+  ): Promise<AxiosResponse<any>> {
+    const url: string = `v1/tickets/${id}/plan-comments/${commentId}`;
+    const response: AxiosResponse<any> = await this.client.delete(url, { headers });
+
+    return response;
+  }
+
   async getGateById(id: string, headers: any = {}): Promise<AxiosResponse<any>> {
     return this.client.get(`v1/gates/${id}`, { headers });
   }

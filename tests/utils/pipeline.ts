@@ -1,4 +1,5 @@
 import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Headers } from '../../src/helpers/constants';
@@ -354,6 +355,36 @@ export async function atPlanApproval(): Promise<Types.Ticket> {
   const waiting: Types.Ticket = await succeed(created, 'plan');
 
   return waiting;
+}
+
+// NOTE: attaches a plan with this content to a ticket, as its latest one
+export async function attachPlan(ticketId: string, content: string): Promise<Artifact> {
+  const sent: Record<string, string> = headers();
+  const input: CreateArtifactInput = { type: 'plan', name: 'Plan', content };
+  const { data: plan }: AxiosResponse<Artifact> = await API.createArtifact(input, sent);
+
+  await API.attachArtifacts(ticketId, [plan], sent);
+
+  return plan;
+}
+
+// NOTE: comments on lines of this plan, as this person
+export async function commentOn(
+  ticketId: string,
+  { id, modified }: Artifact,
+  comment: Pick<Types.CreatePlanCommentInput, 'start_line' | 'end_line' | 'quote' | 'body'>,
+  sent: Record<string, string> = headers(),
+): Promise<Types.PlanComment> {
+  const input: Types.CreatePlanCommentInput = { artifact_id: id, version: modified, ...comment };
+  const { status, data }: AxiosResponse<Types.PlanComment> = await API.createPlanComment(
+    ticketId,
+    input,
+    sent,
+  );
+
+  if (!isCreated(status)) throw new Error(`Comment not created: ${status}`);
+
+  return data;
 }
 
 // NOTE: an R1 ticket whose review approved every pull request, waiting at its code_review gate

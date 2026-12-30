@@ -1,8 +1,8 @@
 import { modelSettings, oauthRecords, ticketWaits, runEvents } from './postgres.definitions';
 import { ticketArtifacts, aiCredentials, apiTokens, users } from './postgres.definitions';
 import { pullRequests, artifacts, tickets, gates, runs } from './postgres.definitions';
+import { planComments, mcpServers } from './postgres.definitions';
 import { NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
-import { mcpServers } from './postgres.definitions';
 import { PgDatabase } from 'drizzle-orm/pg-core';
 import type { migrateEnv } from './migrate.env';
 import type { SQL } from 'drizzle-orm';
@@ -19,6 +19,7 @@ export type ArtifactRow = typeof artifacts.$inferSelect;
 export type TicketArtifactRow = typeof ticketArtifacts.$inferSelect;
 export type TicketWaitRow = typeof ticketWaits.$inferSelect;
 export type PullRequestRow = typeof pullRequests.$inferSelect;
+export type PlanCommentRow = typeof planComments.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type TokenRow = typeof apiTokens.$inferSelect;
 export type OauthRow = typeof oauthRecords.$inferSelect;

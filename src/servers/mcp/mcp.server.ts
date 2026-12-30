@@ -12,8 +12,8 @@ import { ticketSummarySchema, Ticket } from '../tickets/tickets.types';
 import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
 import { isString } from '../../helpers/utils';
 import { CARD_PAGE, SKILL } from './mcp.skill';
-import { logger } from '../../helpers/logger';
 import { Mcp } from '../../helpers/constants';
+import { logger } from '../../helpers/logger';
 import { ForgeClient } from './mcp.client';
 import * as Inputs from './mcp.types';
 import { z } from 'zod';
@@ -61,6 +61,10 @@ export function createMcpServer(caller: Caller, skills: SkillCatalog): McpServer
   registerOrganizations(server, forge);
   registerRuns(server, forge);
   registerPlan(server, forge);
+  registerListPlanComments(server, forge);
+  registerAddPlanComment(server, forge);
+  registerEditPlanComment(server, forge);
+  registerDeletePlanComment(server, forge);
   registerArtifacts(server, forge);
   registerWrites(server, forge);
   registerStart(server, forge);
@@ -250,22 +254,117 @@ function registerPlan(server: McpServer, forge: ForgeClient): void {
     'get_plan',
     {
       description:
-        'Get the latest plan of a ticket, whole, in Markdown. It is what plan_approval decides on. When the user asks to see it, copy it into your reply unchanged, not in a code block.',
-      inputSchema: Inputs.ticketInput,
+        'Get the latest plan of a ticket, whole, in Markdown. It is what plan_approval decides on. When the user asks to see it, copy it into your reply unchanged, not in a code block. With lines: true it answers the plan with its line numbers, its artifact_id and version, and the comments on it, which is what add_plan_comment needs.',
+      inputSchema: Inputs.planInput,
       annotations: READS,
     },
-    ({ ticket }) =>
+    ({ ticket, lines }) =>
       answer(forge, async () => {
+        if (lines) {
+          const { header, text }: Inputs.NumberedPlan = await forge.getNumberedPlan(ticket);
+          const numbered: CallToolResult = toParts(header, text, Mcp.PLAN_COMMENTS_NOTE);
+
+          return numbered;
+        }
+
         const plan: string = await forge.getPlan(ticket);
-        const result: CallToolResult = toNoted(plan, Mcp.PLAN_NOTE);
+        const result: CallToolResult = toParts(plan, Mcp.PLAN_NOTE);
 
         return result;
       }),
   );
 }
 
-// NOTE: the note is a part of its own, so nothing in the text can pass for it
-function toNoted(...parts: [text: string, note: string]): CallToolResult {
+function registerListPlanComments(server: McpServer, forge: ForgeClient): void {
+  server.registerTool(
+    'list_plan_comments',
+    {
+      description:
+        "List the comments people and agents wrote on lines of a ticket's plan, the oldest first: their lines, quote, author, and when they were sent to the agents. One with current false is on an earlier version, so its lines are not those of the latest plan. Look for unsent ones before approving plan_approval.",
+      inputSchema: Inputs.listPlanCommentsInput,
+      annotations: READS,
+    },
+    ({ ticket, unsent_only }) =>
+      answer(forge, async () => {
+        const text: string = await forge.getPlanComments(ticket, unsent_only);
+        const result: CallToolResult = toParts(text, Mcp.COMMENTS_NOTE);
+
+        return result;
+      }),
+  );
+}
+
+function registerAddPlanComment(server: McpServer, forge: ForgeClient): void {
+  server.registerTool(
+    'add_plan_comment',
+    {
+      description:
+        "Comment on lines of a ticket's latest plan while it waits at plan_approval, as the user. Take artifact_id, version and the line numbers from get_plan with lines: true. It decides nothing: forge sends it to the agents when a person sends the plan back.",
+      inputSchema: Inputs.addPlanCommentInput,
+      annotations: WRITES,
+    },
+    ({ ticket, ...comment }) =>
+      answer(forge, async () => {
+        const id: string = await forge.toTicketId(ticket);
+        const added: unknown = await forge.request(
+          'POST',
+          `/v1/tickets/${id}/plan-comments`,
+          comment,
+        );
+
+        return added;
+      }),
+  );
+}
+
+// NOTE: only on the caller's own comments, and only until they are sent, which the API checks
+function registerEditPlanComment(server: McpServer, forge: ForgeClient): void {
+  server.registerTool(
+    'edit_plan_comment',
+    {
+      description:
+        "Change the text of a comment the user wrote on a plan. Someone else's, or one that was sent, is refused.",
+      inputSchema: Inputs.editPlanCommentInput,
+      annotations: { ...WRITES, idempotentHint: true },
+    },
+    ({ ticket, comment_id, body }) =>
+      answer(forge, async () => {
+        const id: string = await forge.toTicketId(ticket);
+        const edited: unknown = await forge.request(
+          'PATCH',
+          `/v1/tickets/${id}/plan-comments/${comment_id}`,
+          { body },
+        );
+
+        return edited;
+      }),
+  );
+}
+
+function registerDeletePlanComment(server: McpServer, forge: ForgeClient): void {
+  server.registerTool(
+    'delete_plan_comment',
+    {
+      description:
+        "Delete a comment the user wrote on a plan. Someone else's, or one that was sent, is refused.",
+      inputSchema: Inputs.deletePlanCommentInput,
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    ({ ticket, comment_id }) =>
+      answer(forge, async () => {
+        const id: string = await forge.toTicketId(ticket);
+
+        await forge.request('DELETE', `/v1/tickets/${id}/plan-comments/${comment_id}`);
+
+        const text: string = `Comment ${comment_id} is deleted`;
+
+        return text;
+      }),
+  );
+}
+
+// NOTE: the note, always the last, is a part of its own, so nothing in the text can pass for it
+function toParts(...parts: string[]): CallToolResult {
   const result: CallToolResult = { content: parts.map((text) => ({ type: 'text', text })) };
 
   return result;
@@ -294,7 +393,7 @@ function registerArtifacts(server: McpServer, forge: ForgeClient): void {
     ({ artifact_id }) =>
       answer(forge, async () => {
         const { artifact, image }: Inputs.ReadArtifact = await forge.getArtifact(artifact_id);
-        const { content }: CallToolResult = toNoted(JSON.stringify(artifact), Mcp.ARTIFACT_NOTE);
+        const { content }: CallToolResult = toParts(JSON.stringify(artifact), Mcp.ARTIFACT_NOTE);
         const result: CallToolResult = {
           content: [...(image ? [{ type: 'image' as const, ...image }] : []), ...content],
         };
@@ -322,7 +421,7 @@ function registerGates(server: McpServer, forge: ForgeClient): void {
     'decide_gate',
     {
       description:
-        "Carry out the user's decision at the open gate of a ticket. Approving code_review MERGES its pull requests; approving budget lets the ticket spend up to its cap once more, and takes no changes_requested; rejecting cancels the ticket. Only when the user, having seen the plan, the pull requests or the cost, decided it for this ticket. Needs a token with approve access.",
+        "Carry out the user's decision at the open gate of a ticket. Approving code_review MERGES its pull requests; approving budget lets the ticket spend up to its cap once more, and takes no changes_requested; rejecting cancels the ticket. At plan_approval, changes_requested also sends the plan's unsent line comments, which forge adds itself; the comment may be left out then. Only when the user, having seen the plan, the pull requests or the cost, decided it for this ticket. Needs a token with approve access.",
       inputSchema: Inputs.decideGateInput,
       annotations: { readOnlyHint: false, destructiveHint: true },
       _meta: { ...Mcp.ASK_PERSON, ...CARD },

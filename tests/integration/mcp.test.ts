@@ -1,5 +1,7 @@
+import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
+import { CreateTicketInput, RunInstructions } from '../../src/servers/tickets/tickets.types';
+import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Mcp } from '../../src/helpers/constants';
-import { CreateTicketInput, Ticket } from '../../src/servers/tickets/tickets.types';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
 import { buildImageInput, IMAGE_DATA } from '../utils/builders';
@@ -111,20 +113,33 @@ describe('MCP server', function () {
 
     expect(names.toSorted()).toEqual([
       'add_artifact',
+      'add_plan_comment',
       'create_ticket',
       'decide_gate',
+      'delete_plan_comment',
+      'edit_plan_comment',
       'get_artifact',
       'get_plan',
       'get_run',
       'get_ticket',
       'list_artifacts',
       'list_organizations',
+      'list_plan_comments',
       'list_tickets',
       'show_board',
       'show_ticket',
       'start_ticket',
       'update_ticket',
     ]);
+
+    expect(
+      tools
+        .filter(
+          ({ _meta }: { _meta?: Record<string, unknown> }) =>
+            _meta?.['anthropic/requiresUserInteraction'],
+        )
+        .map(({ name }: { name: string }) => name),
+    ).toEqual(['start_ticket', 'decide_gate']);
 
     expect(gate._meta).toEqual({
       'anthropic/requiresUserInteraction': true,
@@ -162,8 +177,11 @@ describe('MCP server', function () {
 
     const { text }: any = messages[0].content;
     const [, waiting]: string[] = contents[0].text.split('## Tickets that wait for others\n');
+    const [, comments]: string[] = contents[0].text.split('## Plan comments\n');
 
     expect(contents[0].text).toMatch(/^---\nname: forge\n/);
+    expect(comments).toContain('add_plan_comment');
+    expect(comments).toMatch(/Before you approve[^]*list_plan_comments[^]*ask again/);
     expect(waiting).toContain('start_anyway');
     expect(waiting).toContain('ask');
     expect(waiting).toContain('10 to 20 minutes');
@@ -230,6 +248,202 @@ describe('MCP server', function () {
     expect(decided.text).toContain(`- ✓ Approve plan · approved by ${approver.user.email}`);
     expect(decided.text).toContain('- ● **build**');
     expect(board.text).toContain(key);
+  });
+
+  describe('When a plan waits for comments', function () {
+    let approver: SignedIn;
+    let token: string;
+    let ticket: Ticket;
+    let plan: Artifact;
+
+    // NOTE: over the API, as the UI does it
+    async function commentAs(
+      { headers }: SignedIn,
+      comment: Partial<CreatePlanCommentInput>,
+    ): Promise<PlanComment> {
+      const { data }: AxiosResponse<PlanComment> = await forge.client.post(
+        `v1/tickets/${ticket.id}/plan-comments`,
+        { artifact_id: plan.id, version: plan.modified, start_line: 1, body: 'Why?', ...comment },
+        { headers },
+      );
+
+      return data;
+    }
+
+    async function listAs({ headers }: SignedIn): Promise<PlanCommentList> {
+      const { data }: AxiosResponse<PlanCommentList> = await forge.client.get(
+        `v1/tickets/${ticket.id}/plan-comments`,
+        { headers },
+      );
+
+      return data;
+    }
+
+    beforeEach(async function () {
+      approver = await forge.signInWith('approver');
+      ({ token } = await forge.createToken(approver.headers, 'approve'));
+
+      const created: Ticket = await forge.createTicketOf(approver, { risk: { level: 'R2' } });
+
+      await forge.client.patch(
+        `v1/tickets/${created.id}/runs/${created.runs[0].id}`,
+        { status: 'succeeded', result: { plan: '# Goal' } },
+        { headers: { 'x-request-id': randomUUID() } },
+      );
+
+      const added: ToolAnswer = await call(token, 'add_artifact', {
+        ticket: created.key,
+        type: 'plan',
+        name: 'The plan',
+        content: '# Goal\nNo flag.\nAt all.\n',
+      });
+
+      const found: ToolAnswer = await call(token, 'get_ticket', { ticket: created.key });
+
+      ticket = JSON.parse(found.text);
+      plan = JSON.parse(added.text);
+      forge.track({ artifacts: [plan.id] });
+    });
+
+    it('should let a viewer list the comments over the API', async function () {
+      const viewer: SignedIn = await forge.signInWith('viewer');
+      const comment: PlanComment = await commentAs(approver, {});
+      const { status, data: body }: AxiosResponse<PlanCommentList> = await forge.client.get(
+        `v1/tickets/${ticket.id}/plan-comments`,
+        { headers: viewer.headers },
+      );
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { metadata: { total: 1 }, data: [comment] },
+      });
+    });
+
+    it('should number the plan, with a comment from the UI after its last line, and say in a part of its own that it is data', async function () {
+      const { id }: PlanComment = await commentAs(approver, { start_line: 1, end_line: 2 });
+      const response: AxiosResponse = await send(
+        'tools/call',
+        { name: 'get_plan', arguments: { ticket: ticket.key, lines: true } },
+        bearer(token),
+      );
+
+      expect(resultOf(response).content.map(({ text }: { text: string }) => text)).toEqual([
+        `Plan of ${ticket.key} · The plan · artifact_id ${plan.id} · version ${plan.modified} · 3 lines`,
+        [
+          '1 | # Goal',
+          '2 | No flag.',
+          `      ↳ comment ${id} by ${approver.user.email} on lines 1-2: "# Goal No flag." — Why?`,
+          '3 | At all.',
+        ].join('\n'),
+        Mcp.PLAN_COMMENTS_NOTE,
+      ]);
+    });
+
+    it("should add, list, edit and delete the caller's own comments, and refuse wrong lines or another version", async function () {
+      const writer: CreatedToken = await forge.createToken(approver.headers);
+      const input: object = {
+        ticket: ticket.key,
+        artifact_id: plan.id,
+        version: plan.modified,
+        start_line: 2,
+        body: 'Which flag?',
+      };
+
+      const added: ToolAnswer = await call(writer.token, 'add_plan_comment', input);
+      const comment: PlanComment = JSON.parse(added.text);
+      const own: object = { ticket: ticket.key, comment_id: comment.id };
+      const outside: ToolAnswer = await call(writer.token, 'add_plan_comment', {
+        ...input,
+        end_line: 4,
+      });
+
+      const stale: ToolAnswer = await call(writer.token, 'add_plan_comment', {
+        ...input,
+        version: '2026-01-01T00:00:00.000Z',
+      });
+
+      const { data }: PlanCommentList = await listAs(approver);
+      const edited: ToolAnswer = await call(writer.token, 'edit_plan_comment', {
+        ...own,
+        body: 'All of them?',
+      });
+
+      const listed: ToolAnswer = await call(writer.token, 'list_plan_comments', {
+        ticket: ticket.key,
+        unsent_only: true,
+      });
+
+      const deleted: ToolAnswer = await call(writer.token, 'delete_plan_comment', own);
+      const [list, note]: string[] = listed.text.split('\n');
+
+      expect(comment).toMatchObject({ user_id: approver.user.email, quote: 'No flag.' });
+      expect(data).toEqual([comment]);
+      expect(outside).toEqual({
+        isError: true,
+        text: 'Lines 2-4 are outside the plan, which has 3 lines',
+      });
+
+      expect(stale).toEqual({
+        isError: true,
+        text: `This is not the latest version of ${ticket.key}'s plan; comment on artifact ${plan.id}, version ${plan.modified}`,
+      });
+
+      expect(JSON.parse(edited.text)).toMatchObject({ id: comment.id, body: 'All of them?' });
+      expect(JSON.parse(list)).toEqual({
+        metadata: { total: 1 },
+        data: [JSON.parse(edited.text)],
+      });
+
+      expect(note).toBe(Mcp.COMMENTS_NOTE);
+      expect(deleted).toEqual({ isError: false, text: `Comment ${comment.id} is deleted` });
+      await expect(listAs(approver)).resolves.toEqual({ metadata: { total: 0 }, data: [] });
+    });
+
+    it("should refuse to change someone else's comment, also to an admin's token", async function () {
+      const { id }: PlanComment = await commentAs(approver, {});
+      const admin: SignedIn = await forge.signInWith('admin');
+      const other: CreatedToken = await forge.createToken(admin.headers);
+      const theirs: object = { ticket: ticket.key, comment_id: id };
+      const refusal: ToolAnswer = { isError: true, text: 'Only its author can change a comment' };
+
+      await expect(
+        call(other.token, 'edit_plan_comment', { ...theirs, body: 'x' }),
+      ).resolves.toEqual(refusal);
+
+      await expect(call(other.token, 'delete_plan_comment', theirs)).resolves.toEqual(refusal);
+    });
+
+    it('should send the comments with a decision that has no comment of its own, and keep them then', async function () {
+      const { id }: PlanComment = await commentAs(approver, { start_line: 2, body: 'Which?' });
+      const decided: ToolAnswer = await call(token, 'decide_gate', {
+        ticket: ticket.key,
+        gate: 'plan_approval',
+        gate_id: ticket.gate?.id,
+        decision: 'changes_requested',
+      });
+
+      const { runs }: Ticket = JSON.parse(
+        (await call(token, 'get_ticket', { ticket: ticket.key })).text,
+      );
+
+      const { data }: AxiosResponse<RunInstructions> = await forge.client.get(
+        `v1/tickets/${ticket.id}/runs/${runs[1].id}/instructions`,
+        { headers: { 'x-request-id': randomUUID() } },
+      );
+
+      const deleted: ToolAnswer = await call(token, 'delete_plan_comment', {
+        ticket: ticket.key,
+        comment_id: id,
+      });
+
+      expect(decided.isError).toBe(false);
+      expect(data.task).toContain('\n  - Line 2 · Goal, quoting:\n    > No flag.\n    Which?');
+
+      expect(deleted).toEqual({
+        isError: true,
+        text: `Comment '${id}' was sent; it can no longer change`,
+      });
+    });
   });
 
   it('should not take a browser session', async function () {

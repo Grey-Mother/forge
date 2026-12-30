@@ -72,6 +72,57 @@ export const noInput = z.object({});
 
 export const ticketInput = z.object({ ticket });
 
+export const planInput = z.object({
+  ticket,
+  lines: z
+    .boolean()
+    .optional()
+    .describe(
+      "true numbers the plan's lines and shows its comments at them, for reading or adding comments. Leave it out to show the plan to the user.",
+    ),
+});
+
+export const listPlanCommentsInput = z.object({
+  ticket,
+  unsent_only: z
+    .boolean()
+    .optional()
+    .describe('Only the comments that were not sent to the agents yet'),
+});
+
+const comment_id = z
+  .uuid()
+  .describe('The ID of a comment, from list_plan_comments or get_plan with lines');
+
+const commentBody = z
+  .string()
+  .describe('The comment, up to 10,000 characters: what should change there');
+
+export const addPlanCommentInput = z.object({
+  ticket,
+  artifact_id: z.uuid().describe('The artifact_id that get_plan with lines: true names'),
+  version: z.string().describe('The version that get_plan with lines: true names, unchanged'),
+  start_line: z
+    .number()
+    .int()
+    .min(1)
+    .describe('The first line it is on, as get_plan with lines: true numbers them'),
+  end_line: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe('The last line it is on. Leave it out for one line.'),
+  quote: z
+    .string()
+    .optional()
+    .describe('The words it is on, when it is not on the whole lines. Left out, it is their text.'),
+  body: commentBody,
+});
+
+export const editPlanCommentInput = z.object({ ticket, comment_id, body: commentBody });
+export const deletePlanCommentInput = z.object({ ticket, comment_id });
+
 export const startTicketInput = z.object({
   ticket,
   start_anyway: z
@@ -121,7 +172,9 @@ export const decideGateInput = z.object({
   comment: z
     .string()
     .optional()
-    .describe('Why. With changes_requested, what the agents should change: they read it.'),
+    .describe(
+      'Why. With changes_requested, what the agents should change: they read it. Do not copy plan comments here: forge sends them itself.',
+    ),
 });
 
 export type GateDecisionInput = z.infer<typeof decideGateInput>;
@@ -221,6 +274,25 @@ export interface BoardCard {
 export interface ReadArtifact {
   artifact: object;
   image?: ImageContent;
+}
+
+export const readablePlanSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  modified: z.string(),
+  content: z.string(),
+});
+
+export interface PlanOfTicket {
+  id: string;
+  key: string;
+  plan: z.infer<typeof readablePlanSchema>;
+}
+
+// NOTE: a plan as get_plan numbers it: what says which plan it is, and its lines with the comments on them
+export interface NumberedPlan {
+  header: string;
+  text: string;
 }
 
 // NOTE: who calls a tool, as the requests to forge's API carry it
