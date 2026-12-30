@@ -3694,6 +3694,128 @@ export class TicketsService {
     for (const run of requested) {
       if (this.isDeploy(run.station)) this.startPosting(context, ticket, run);
     }
+
+    await this.continueEpic(context, applied);
+  }
+
+  // NOTE: the one hook for every way a task ends, and for a split; a sweep repeats what this could not do
+  private async continueEpic(
+    context: RequestContext,
+    { ticket, actions }: Types.Applied,
+  ): Promise<void> {
+    const isSplit: boolean = actions.some((action) => this.isCreateParts(action));
+
+    if (isSplit) await this.startParts(context, ticket.id);
+
+    if (this.isClosed(ticket) && ticket.parent) await this.startParts(context, ticket.parent.id);
+  }
+
+  // NOTE: never throws, as the move that led here is saved and answers as usual
+  private async startParts(context: RequestContext, parentId: string): Promise<void> {
+    try {
+      await this.moveParts(context, parentId);
+    } catch (err) {
+      logger.error(
+        { context, ticket_id: parentId, err: toLoggable(err) },
+        'Failed to start the tasks of an epic, the next sweep tries again',
+      );
+    }
+  }
+
+  private async moveParts(context: RequestContext, parentId: string): Promise<void> {
+    const moves: Types.Applied[] = await this.startReadyParts(context, parentId);
+
+    for (const applied of moves) await this.afterCommit(context, applied);
+  }
+
+  // NOTE: the only code that starts a task by itself. The epic's lock comes first and is waited for, so of two tasks
+  // that finish together the second sees both; no move that holds a task's lock takes its epic's
+  private async startReadyParts(
+    context: RequestContext,
+    parentId: string,
+  ): Promise<Types.Applied[]> {
+    const moves: Types.Applied[] = await this.ticketsModel.transaction(async (model) => {
+      const epic: Types.PipelineTicket | undefined = await model.getByIdForUpdate(parentId, false);
+
+      if (!epic || !this.isPartsPending(epic)) return [];
+
+      const parts: Types.PartRow[] = await model.listParts([parentId]);
+
+      if (isEmpty(parts)) return [];
+
+      const applied: Types.Applied[] = await this.applyToParts(model, context, epic, parts);
+
+      return applied;
+    });
+
+    return moves;
+  }
+
+  // NOTE: a paused epic still ends, as pausing only holds back starts
+  private async applyToParts(
+    model: TicketsModel,
+    context: RequestContext,
+    epic: Types.PipelineTicket,
+    parts: Types.PartRow[],
+  ): Promise<Types.Applied[]> {
+    if (parts.every((part) => this.isClosed(part))) {
+      const outcome: Types.PartsEndedInput['outcome'] = parts.some((part) => this.isDone(part))
+        ? 'done'
+        : 'cancelled';
+
+      const ended: Types.PartsEndedInput = { type: 'parts_ended', outcome };
+      const applied: Types.Applied = await this.apply(model, context, epic, ended);
+
+      return [applied];
+    }
+
+    const ready: Types.PartRow[] = parts.filter((part) => this.isPartReady(part));
+    const started: Types.Applied[] = [];
+
+    // NOTE: sequential on purpose, as in performAll
+    for (const { id } of ready) {
+      const applied: Types.Applied | undefined = await this.startPart(model, context, id);
+
+      if (applied) started.push(applied);
+    }
+
+    return started;
+  }
+
+  private isPartReady(part: Types.PartRow): boolean {
+    const isHeld: boolean = part.parts_paused || part.start_by_hand;
+    const isReady: boolean =
+      !isHeld && this.isBacklog(part) && part.waits.every((wait) => this.isDone(wait));
+
+    return isReady;
+  }
+
+  // NOTE: checked again under the task's own lock, as a person may have just edited it; one that is held is left to
+  // the next sweep
+  private async startPart(
+    model: TicketsModel,
+    context: RequestContext,
+    partId: string,
+  ): Promise<Types.Applied | undefined> {
+    const part: Types.PipelineTicket | undefined = await model.getByIdForUpdate(partId, true);
+
+    if (!part || !this.isBacklog(part)) return undefined;
+
+    const waitsFor: Types.LinkedTicket[] = await model.listWaitsFor(partId);
+
+    if (!waitsFor.every((ticket) => this.isDone(ticket))) return undefined;
+
+    const applied: Types.Applied = await this.apply(model, context, part, { type: 'created' });
+
+    return applied;
+  }
+
+  // NOTE: a split epic whose tasks have not all ended (also TicketsModel.listOpenParents; change both)
+  private isPartsPending(epic: Types.PipelineTicket): boolean {
+    const pending: boolean =
+      this.isInProgress(epic.status) && this.isPlan(epic.station) && !this.hasOpenRun(epic);
+
+    return pending;
   }
 
   // NOTE: not awaited, so whoever approved the merge does not wait for Slack; close() waits for it
@@ -3803,6 +3925,12 @@ export class TicketsService {
     const merge: boolean = action.type === 'merge';
 
     return merge;
+  }
+
+  private isCreateParts(action: Types.PipelineAction): boolean {
+    const createParts: boolean = action.type === 'create_parts';
+
+    return createParts;
   }
 
   private isClose(action: Types.PipelineAction): boolean {
@@ -3945,6 +4073,17 @@ export class TicketsService {
       pending,
       'Failed to merge again a ticket left waiting for its merge',
       (context, ticketId) => this.mergeAgain(context, ticketId, cutoff),
+    );
+  }
+
+  // NOTE: the backstop for a start cut short after a task ended, e.g. by a crash
+  private async sweepParts(): Promise<void> {
+    if (this.closing) return;
+
+    const parentIds: string[] = await this.ticketsModel.listOpenParents();
+
+    await this.sweepEach(parentIds, 'Failed to start the tasks of an epic', (context, parentId) =>
+      this.moveParts(context, parentId),
     );
   }
 
@@ -5225,7 +5364,15 @@ export class TicketsService {
 
     if (updated.applied) await this.afterCommit(context, updated.applied);
 
+    if (this.isResume(input)) await this.startParts(context, updated.ticket.id);
+
     return updated.ticket;
+  }
+
+  private isResume({ parts_paused }: Types.UpdateTicketInput): boolean {
+    const resume: boolean = parts_paused === false;
+
+    return resume;
   }
 
   private async updateLocked(
@@ -5683,7 +5830,8 @@ export class TicketsService {
 
     await this.sweepRuns(now);
     await this.sweepMerges(mergeCutoff);
-    // NOTE: last, so a delete that fails never holds up overdue runs or merges
+    await this.sweepParts();
+    // NOTE: last, so a delete that fails never holds up overdue runs, merges or the tasks of epics
     await this.ticketsModel.deleteRunEvents(eventsCutoff);
   }
 

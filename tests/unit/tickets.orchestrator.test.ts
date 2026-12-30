@@ -146,6 +146,7 @@ describe('TicketsOrchestrator', function () {
     hasParts: vi.fn(),
     listParts: vi.fn(),
     listProposedRows: vi.fn(),
+    listOpenParents: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -253,6 +254,7 @@ describe('TicketsOrchestrator', function () {
     model.listWaitsFor.mockResolvedValue([]);
     model.listParts.mockResolvedValue([]);
     model.listProposedRows.mockResolvedValue([]);
+    model.listOpenParents.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
     github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
@@ -594,6 +596,22 @@ describe('TicketsOrchestrator', function () {
 
         expect(model.hasParts).toHaveBeenCalledExactlyOnceWith(ticket.id);
         expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, input);
+      },
+    );
+
+    it.each<{ name: string; parts_paused: boolean; reads: number }>([
+      { name: 'resumed', parts_paused: false, reads: 2 },
+      { name: 'paused', parts_paused: true, reads: 1 },
+    ])(
+      'should read an epic $reads times when it is $name, as only a resume starts its tasks',
+      async function ({ parts_paused, reads: times }) {
+        const ticket: PipelineTicket = locks();
+
+        model.hasParts.mockResolvedValue(true);
+
+        await update(ticket, { parts_paused });
+
+        expect(model.getByIdForUpdate).toHaveBeenCalledTimes(times);
       },
     );
 
@@ -3866,6 +3884,353 @@ describe('TicketsOrchestrator', function () {
       await closing;
 
       expect(ticket).toMatchObject({ status: 'done', station: 'deploy' });
+    });
+  });
+
+  describe('When an epic waits for its tasks', function () {
+    interface PartSpec {
+      status?: TicketStatus;
+      station?: PipelineTicket['station'];
+      waits_for?: number[];
+      start_by_hand?: boolean;
+    }
+
+    const post = vi.fn();
+
+    let tickets: Map<string, PipelineTicket>;
+    let specs: PartSpec[];
+    let partIds: string[];
+    let epic: PipelineTicket;
+    let isPaused: boolean;
+
+    function statusOf(number: number): TicketStatus {
+      const { status }: PipelineTicket = tickets.get(partIds[number - 1])!;
+
+      return status;
+    }
+
+    // NOTE: the rows as the database would answer them now, from the tickets as they were last saved
+    function rows(): PartRow[] {
+      const parts: PartRow[] = specs.map(({ waits_for = [], start_by_hand = false }, index) => {
+        const { id, status, station }: PipelineTicket = tickets.get(partIds[index])!;
+        const waits: PartRow['waits'] = waits_for.map((number) => ({
+          status: statusOf(number),
+          part_number: number,
+        }));
+
+        return buildPartRow(epic.id, {
+          id,
+          number: index + 1,
+          status,
+          station,
+          start_by_hand,
+          parts_paused: isPaused,
+          waits,
+        });
+      });
+
+      return parts;
+    }
+
+    function linksOf(id: string): LinkedTicket[] {
+      const { waits_for = [] }: PartSpec = specs[partIds.indexOf(id)] ?? {};
+      const linked: LinkedTicket[] = waits_for.map((number) =>
+        buildLinkedTicket({ id: partIds[number - 1], status: statusOf(number) }),
+      );
+
+      return linked;
+    }
+
+    function splits(...parts: PartSpec[]): void {
+      specs = parts;
+      partIds = parts.map(({ status = 'ready', station = 'intake' }) => {
+        const part: PipelineTicket = buildPipelineTicket({
+          status,
+          station,
+          parent_id: epic.id,
+          risk: { level: 'R1' },
+        });
+
+        tickets.set(part.id, part);
+
+        return part.id;
+      });
+    }
+
+    function epicState(): Pick<PipelineTicket, 'status' | 'station'> {
+      const { status, station }: PipelineTicket = tickets.get(epic.id)!;
+
+      return { status, station };
+    }
+
+    function startedParts(): unknown[] {
+      const started: unknown[] = model.createRun.mock.calls
+        .filter(([id]) => partIds.includes(id))
+        .map(([id, , station, attempt]) => [partIds.indexOf(id) + 1, station, attempt]);
+
+      return started;
+    }
+
+    beforeEach(function () {
+      tickets = new Map();
+      isPaused = false;
+      epic = buildPipelineTicket({
+        status: 'in_progress',
+        station: 'plan',
+        runs: [buildRun({ station: 'plan', status: 'succeeded' })],
+      });
+
+      tickets.set(epic.id, epic);
+
+      model.listOverdueRuns.mockResolvedValue([]);
+      model.listOpenParents.mockResolvedValue([epic.id]);
+      model.listPullRequests.mockResolvedValue([]);
+      model.update.mockImplementation(async (id: string) => buildTicket({ id }));
+      model.getByIdForUpdate.mockImplementation(async (id: string) => tickets.get(id));
+      model.listParts.mockImplementation(async () => rows());
+      model.listWaitsFor.mockImplementation(async (id: string) => linksOf(id));
+      model.createRun.mockImplementation(async (id: string, _key, station, attempt) => {
+        const ticket: PipelineTicket = tickets.get(id)!;
+        const run: Run = buildRun({ station, attempt });
+
+        tickets.set(id, { ...ticket, runs: [...ticket.runs, run] });
+
+        return run;
+      });
+      model.updateRun.mockImplementation(async (runId: string, { status }: RunReport) => {
+        const ticket: PipelineTicket = [...tickets.values()].find(({ runs }) =>
+          runs.some(({ id }) => id === runId),
+        )!;
+
+        const runs: Run[] = ticket.runs.map((run) => (run.id === runId ? { ...run, status } : run));
+
+        tickets.set(ticket.id, { ...ticket, runs });
+
+        return runs.find(({ id }) => id === runId);
+      });
+      model.updateState.mockImplementation(async (id: string, state: TicketState) => {
+        const { status, station }: TicketState = state;
+        const ticket: PipelineTicket = { ...tickets.get(id)!, status, station };
+        const { key, title }: PipelineTicket = epic;
+
+        tickets.set(id, ticket);
+
+        return buildTicket({
+          id,
+          status,
+          station,
+          runs: ticket.runs.map(toRecord),
+          ...(ticket.parent_id && {
+            parent: { id: epic.id, key, title, status: epic.status, parts_total: specs.length },
+          }),
+        });
+      });
+    });
+
+    it.each<{ name: string; parts: PartSpec[]; paused?: boolean; started: unknown[] }>([
+      {
+        name: 'the tasks that wait for nothing or for done tasks, at build',
+        parts: [{ status: 'done' }, { waits_for: [1] }, {}, { waits_for: [1, 3] }],
+        started: [
+          [2, 'build', 1],
+          [3, 'build', 1],
+        ],
+      },
+      {
+        name: 'no task that a person starts by hand',
+        parts: [{ start_by_hand: true }, { waits_for: [1] }],
+        started: [],
+      },
+      { name: 'no task while the epic is paused', parts: [{}, {}], paused: true, started: [] },
+      {
+        name: 'no task behind one that failed',
+        parts: [{ status: 'failed', station: 'plan' }, { waits_for: [1] }],
+        started: [],
+      },
+      {
+        name: 'no task behind one that waits at ui_check',
+        parts: [{ status: 'waiting', station: 'build' }, { waits_for: [1] }],
+        started: [],
+      },
+      {
+        name: 'no task behind one that was cancelled',
+        parts: [{ status: 'cancelled', station: 'build' }, { waits_for: [1] }],
+        started: [],
+      },
+    ])('should start $name from a sweep', async function ({ parts, paused = false, started }) {
+      isPaused = paused;
+      splits(...parts);
+
+      await orchestrator.sweep();
+      await orchestrator.sweep();
+
+      expect(startedParts()).toEqual(started);
+      expect(publishStationRequested).toHaveBeenCalledTimes(started.length);
+      expect(epicState()).toEqual({ status: 'in_progress', station: 'plan' });
+    });
+
+    it.each<{ status: TicketStatus; station: PipelineTicket['station'] }>([
+      { status: 'cancelled', station: 'plan' },
+      { status: 'waiting', station: 'plan' },
+      { status: 'in_progress', station: 'build' },
+    ])('should start nothing of an epic that is $status at $station', async function (state) {
+      splits({});
+      tickets.set(epic.id, { ...epic, ...state });
+
+      await orchestrator.sweep();
+
+      expect(startedParts()).toEqual([]);
+      expect(epicState()).toEqual(state);
+    });
+
+    it('should leave a ticket at plan that has an open run, or no tasks, as it is', async function () {
+      splits();
+
+      await orchestrator.sweep();
+
+      splits({});
+      tickets.set(epic.id, { ...epic, runs: [buildRun({ station: 'plan', status: 'running' })] });
+
+      await orchestrator.sweep();
+
+      expect(model.updateState).not.toHaveBeenCalled();
+    });
+
+    it.each<{ name: string; statuses: TicketStatus[]; paused: boolean; expected: unknown }>(
+      [false, true].flatMap((paused) => [
+        {
+          name: 'done when all are done',
+          statuses: ['done', 'done'] as TicketStatus[],
+          paused,
+          expected: { status: 'done', station: 'deploy' },
+        },
+        {
+          name: 'done when one is done and the rest cancelled',
+          statuses: ['cancelled', 'done'] as TicketStatus[],
+          paused,
+          expected: { status: 'done', station: 'deploy' },
+        },
+        {
+          name: 'cancelled when all are cancelled',
+          statuses: ['cancelled', 'cancelled'] as TicketStatus[],
+          paused,
+          expected: { status: 'cancelled', station: 'plan' },
+        },
+      ]),
+    )(
+      'should end the epic as $name, paused $paused',
+      async function ({ statuses, paused, expected }) {
+        isPaused = paused;
+        splits(...statuses.map((status) => ({ status })));
+
+        await orchestrator.sweep();
+
+        expect(epicState()).toEqual(expected);
+      },
+    );
+
+    it('should end the epic when a person cancels its last open task', async function () {
+      splits({ status: 'done' }, { status: 'waiting', station: 'build' });
+
+      await orchestrator.update(requestFor(partIds[1]), { status: 'cancelled' });
+
+      expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+    });
+
+    it('should end the epic and post once when the last task is reported merged twice', async function () {
+      const delivery: MergedDelivery = {
+        delivery_id: randomUUID(),
+        repository: 'Grey-Mother/forge',
+        number: 87,
+        merged_by: 'octocat',
+      };
+
+      splits({ status: 'done' }, { status: 'waiting', station: 'review' });
+      orchestrator = wire({ post } as unknown as SlackClient);
+
+      const pull: PullRequestRow = buildPullRequest({ ticket_id: partIds[1] });
+
+      post.mockResolvedValue({ channel: 'deploys', channel_id: 'C012345678', ts: '1.1' });
+      model.saveDelivery.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      model.getPullRequest.mockResolvedValue(pull);
+      model.listPullRequests.mockResolvedValue([pull]);
+
+      await orchestrator.mergedOnGitHub(context, delivery);
+      await orchestrator.mergedOnGitHub(context, delivery);
+      await vi.waitFor(() => expect(epicState().status).toBe('done'));
+      await orchestrator.close();
+
+      // NOTE: the task's own message, then the epic's
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(epicState()).toEqual({ status: 'done', station: 'deploy' });
+    });
+
+    it('should wait for the lock of the epic, and skip a task whose lock is held until the next sweep', async function () {
+      splits({}, {});
+      model.getByIdForUpdate.mockImplementationOnce(async () => epic);
+      model.getByIdForUpdate.mockImplementationOnce(async () => undefined);
+
+      await orchestrator.sweep();
+
+      expect(model.getByIdForUpdate.mock.calls).toEqual([
+        [epic.id, false],
+        [partIds[0], true],
+        [partIds[1], true],
+      ]);
+      expect(startedParts()).toEqual([[2, 'build', 1]]);
+
+      await orchestrator.sweep();
+
+      expect(startedParts()).toEqual([
+        [2, 'build', 1],
+        [1, 'build', 1],
+      ]);
+    });
+
+    it('should not start a task whose waits a person changed after its epic was read', async function () {
+      splits({});
+      model.listWaitsFor.mockResolvedValue([buildLinkedTicket({ status: 'in_progress' })]);
+
+      await orchestrator.sweep();
+
+      expect(startedParts()).toEqual([]);
+    });
+
+    it('should log a start that fails and still answer the cancel that led to it', async function () {
+      const err: Error = new Error('connection lost');
+
+      splits({ status: 'waiting', station: 'build' }, {});
+      model.listParts.mockResolvedValueOnce([]).mockRejectedValueOnce(err);
+
+      const answered: Ticket = await orchestrator.update(requestFor(partIds[0]), {
+        status: 'cancelled',
+      });
+
+      expect(answered.id).toBe(partIds[0]);
+      expect(statusOf(1)).toBe('cancelled');
+      expect(startedParts()).toEqual([]);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { context, ticket_id: epic.id, err },
+        'Failed to start the tasks of an epic, the next sweep tries again',
+      );
+    });
+
+    it('should go on to the next epic when one fails in a sweep', async function () {
+      const err: Error = new Error('connection lost');
+      const failing: string = randomUUID();
+
+      splits({});
+      model.listOpenParents.mockResolvedValue([failing, epic.id]);
+      model.getByIdForUpdate.mockRejectedValueOnce(err);
+
+      await orchestrator.sweep();
+
+      expect(startedParts()).toEqual([[1, 'build', 1]]);
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { err, context: expect.objectContaining({ ticket_id: failing }) },
+        'Failed to start the tasks of an epic',
+      );
+      expect(model.deleteRunEvents).toHaveBeenCalledOnce();
     });
   });
 

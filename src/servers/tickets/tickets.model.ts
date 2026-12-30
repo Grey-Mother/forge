@@ -1602,6 +1602,21 @@ export class TicketsModel {
 
   // NOTE: in progress at the station with no open run: forge itself has the next step
   private async listIdle(station: Types.AgentStation, modifiedBefore: number): Promise<string[]> {
+    const idle: SQL | undefined = this.whereIdle(station);
+
+    const rows: Pick<TicketRow, 'id'>[] = await this.db
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(and(idle, lt(tickets.modified, modifiedBefore)))
+      .orderBy(asc(tickets.modified))
+      .limit(Runs.SWEEP_LIMIT);
+
+    const ids: string[] = rows.map(({ id }) => id);
+
+    return ids;
+  }
+
+  private whereIdle(station: Types.AgentStation): SQL | undefined {
     const openRun: SQLWrapper = this.db
       .select({ id: runs.id })
       .from(runs)
@@ -1609,19 +1624,32 @@ export class TicketsModel {
         and(eq(runs.ticket_id, tickets.id), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])),
       );
 
+    const conditions: SQL[] = [
+      eq(tickets.status, 'in_progress'),
+      eq(tickets.station, station),
+      notExists(openRun),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
+
+    return where;
+  }
+
+  // NOTE: the split epics whose tasks have not all ended; no limit, as nothing touches a waiting epic, so one would
+  // starve the later ones
+  async listOpenParents(): Promise<string[]> {
+    const parents: SQLWrapper = this.db
+      .select({ id: tickets.parent_id })
+      .from(tickets)
+      .where(and(isNotNull(tickets.parent_id), isNotNull(tickets.part_number)));
+
+    const idle: SQL | undefined = this.whereIdle('plan');
+
     const rows: Pick<TicketRow, 'id'>[] = await this.db
       .select({ id: tickets.id })
       .from(tickets)
-      .where(
-        and(
-          eq(tickets.status, 'in_progress'),
-          eq(tickets.station, station),
-          lt(tickets.modified, modifiedBefore),
-          notExists(openRun),
-        ),
-      )
-      .orderBy(asc(tickets.modified))
-      .limit(Runs.SWEEP_LIMIT);
+      .where(and(idle, inArray(tickets.id, parents)))
+      .orderBy(asc(tickets.modified));
 
     const ids: string[] = rows.map(({ id }) => id);
 
