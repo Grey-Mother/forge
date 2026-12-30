@@ -252,7 +252,10 @@ describe('Epics and their tasks', function () {
     it('should show them at the plan gate, the same in the list, and no more once approved', async function () {
       const summary: Types.TicketSummary | undefined = await listed(planned);
       const { title }: Record<string, unknown> = buildReportedPart();
-      const approved: Types.Ticket = await decide(planned, { status: 'approved' });
+      const approved: Types.Ticket = await decide(planned, {
+        status: 'approved',
+        split: false,
+      });
 
       expect(planned.proposed_parts).toEqual([
         { number: 1, title, repositories, waits_for: [], start_by_hand: false },

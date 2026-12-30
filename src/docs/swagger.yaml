@@ -1281,6 +1281,12 @@ paths:
           marked sent, through `{comments}`; it does not count
           as a failure. rejected: the ticket is
           cancelled. Plan comments stay unsent when it is approved or rejected.
+          When the plan has tasks (the ticket's `proposed_parts`), an approval says with `split` what
+          to do. false: build is requested, as for any plan. true: forge makes one ticket per task in
+          the same transaction, with the plan, the attachments and the tasks it waits for, and starts
+          those that wait for nothing at build. The ticket stays in_progress at plan as an epic: each
+          next task starts by itself when all it waits for is done, and the epic ends when all its
+          tasks are done or cancelled.
         - `ui_check` approved: review is requested. changes_requested: build is requested on the same
           pull requests, and its `task` carries the comment; it does not count as a failure. The gate
           opens again after that build. Without a comment, or with a blank one, it is 400:
@@ -1305,6 +1311,15 @@ paths:
         `pull_requests` is 400, and nothing is merged, on another kind of gate, with another decision,
         when it is empty, and when it names a pull request that is not the ticket's or is already
         merged.
+
+        `split` is refused with a 400, and nothing is saved, in these cases:
+
+        - an approval of a plan with tasks without it: `The plan has tasks: say with 'split' whether
+          to split the ticket or build it as one`
+        - at another kind of gate: `Gate '<id>' is a <kind> gate; split can only be sent at a
+          plan_approval gate`
+        - with another decision: `Split can only be sent with an approval`
+        - for a plan without tasks, false too: `The plan has no tasks; leave split out`
 
         Only an open gate can be decided: one already decided, also by a request sent at the same
         time, is 409. 503 when the ticket stays locked or the database is too slow; the decision can
@@ -3701,6 +3716,13 @@ components:
             ones merged. Left out, it is for every unmerged one. An empty list is refused
           items:
             $ref: '#/components/schemas/PullRequestKey'
+        split:
+          type: boolean
+          description: >-
+            Only with an approval of a `plan_approval` gate whose plan has tasks, and required there:
+            true makes one ticket per task and starts them in order, false builds the ticket as one.
+            It is not kept on the gate
+          example: true
       additionalProperties: false
 
     PlanAnchor:

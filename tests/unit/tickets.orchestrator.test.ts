@@ -142,6 +142,7 @@ describe('TicketsOrchestrator', function () {
     deleteRunEvents: vi.fn(),
     listWaitsFor: vi.fn(),
     replaceWaits: vi.fn(),
+    attachArtifact: vi.fn(),
     findLinked: vi.fn(),
     hasParts: vi.fn(),
     listParts: vi.fn(),
@@ -3341,6 +3342,248 @@ describe('TicketsOrchestrator', function () {
       expect(model.decideGate).not.toHaveBeenCalled();
       expect(model.updateState).not.toHaveBeenCalled();
       expect(publishStationRequested).not.toHaveBeenCalled();
+    });
+
+    describe('When its plan may have parts', function () {
+      const boundary = (number: number, key: string): string =>
+        `This is task ${number} of 3 of ${key}. The attached plan covers all tasks: build **only this one**. ` +
+        'The tasks it waits for are merged, so where their code differs from the plan, follow the code. ' +
+        'Where this text differs from the plan, follow this text.';
+
+      // NOTE: the plan the gate is for, as the model reads it
+      function plans(ticket: PipelineTicket, parts: unknown): void {
+        model.listProposedRows.mockResolvedValue([{ ticket_id: ticket.id, parts }]);
+      }
+
+      // NOTE: the ids of the tasks, in the order they were created
+      async function createdIds(): Promise<string[]> {
+        const created: PipelineTicket[] = await Promise.all(
+          model.create.mock.results.map(({ value }) => value),
+        );
+
+        const ids: string[] = created.map(({ id }) => id);
+
+        return ids;
+      }
+
+      beforeEach(function () {
+        model.create.mockImplementation(async () =>
+          buildPipelineTicket({ status: 'ready', station: 'intake' }),
+        );
+      });
+
+      it.each<{
+        name: string;
+        kind: Gate['kind'];
+        parts: unknown;
+        input: DecideGateInput;
+        message: (id: string) => string;
+      }>([
+        {
+          name: 'an approval of a plan with parts without split',
+          kind: 'plan_approval',
+          parts: buildReportedParts(2),
+          input: { status: 'approved' },
+          message: () =>
+            "The plan has tasks: say with 'split' whether to split the ticket or build it as one",
+        },
+        ...[true, false].flatMap((split) => [
+          {
+            name: `split ${split} for a plan without parts`,
+            kind: 'plan_approval' as const,
+            parts: null,
+            input: { status: 'approved' as const, split },
+            message: (): string => 'The plan has no tasks; leave split out',
+          },
+          {
+            name: `split ${split} with changes requested`,
+            kind: 'plan_approval' as const,
+            parts: buildReportedParts(2),
+            input: { status: 'changes_requested' as const, split },
+            message: (): string => 'Split can only be sent with an approval',
+          },
+          {
+            name: `split ${split} at a code_review`,
+            kind: 'code_review' as const,
+            parts: null,
+            input: { status: 'approved' as const, split },
+            message: (id: string): string =>
+              `Gate '${id}' is a code_review gate; split can only be sent at a plan_approval gate`,
+          },
+        ]),
+      ])('should refuse $name and write nothing', async function ({ kind, parts, input, message }) {
+        const { gate, ticket } = waitingAt(kind);
+
+        plans(ticket, parts);
+
+        await expect(orchestrator.decideGate(decisionFor(gate), input)).rejects.toEqual(
+          new BadRequestError(message(gate.id)),
+        );
+
+        expect(model.clearApproved).not.toHaveBeenCalled();
+        expect(model.decideGate).not.toHaveBeenCalled();
+        expect(model.create).not.toHaveBeenCalled();
+        expect(model.updateState).not.toHaveBeenCalled();
+      });
+
+      it('should build as one with split false, and create no task', async function () {
+        const { gate, ticket } = waitingAt('plan_approval');
+
+        plans(ticket, buildReportedParts(2));
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved', split: false });
+
+        expect(model.create).not.toHaveBeenCalled();
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          ticket.key,
+          'build',
+          1,
+          undefined,
+        );
+      });
+
+      it("should create one task per part with the epic's fields and own pipeline copy, in the gate's transaction", async function () {
+        const { gate, ticket } = waitingAt('plan_approval');
+        const { type, origin, risk, organization, tags, priority, project_id } = ticket;
+        const shared = { type, origin, risk, organization, tags, priority, project_id };
+        const parts: Record<string, unknown>[] = [
+          buildReportedPart({ title: 'First' }),
+          buildReportedPart({ title: 'Second', start_by_hand: true }),
+          buildReportedPart({ title: 'Third', waits_for: [1, 2] }),
+        ];
+
+        plans(ticket, parts);
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved', split: true });
+
+        const [first, second, third]: string[] = await createdIds();
+
+        expect(model.create.mock.calls).toEqual(
+          parts.map(({ title, description, done, repositories, start_by_hand = false }, index) => [
+            {
+              ...shared,
+              title,
+              description: `${boundary(index + 1, ticket.key)}\n\n${description}`,
+              dod: done,
+              repositories,
+            },
+            ticket.user_id,
+            ticket.copy,
+            { parent_id: ticket.id, part_number: index + 1, start_by_hand },
+          ]),
+        );
+        expect(model.replaceWaits.mock.calls).toEqual([
+          [first, [], ticket.user_id],
+          [second, [], ticket.user_id],
+          [third, [first, second], ticket.user_id],
+        ]);
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'in_progress', station: 'plan', risk: 'R2' },
+          ticket.runs,
+          expect.any(Number),
+        );
+        expect(model.createRun).not.toHaveBeenCalled();
+      });
+
+      it('should give each task the latest plan and what is no plan, and no older plan', async function () {
+        const { gate, ticket } = waitingAt('plan_approval');
+        const inputs: CreateArtifactInput[] = [
+          { type: 'plan', name: 'Old plan', content: 'Old' },
+          { type: 'design', name: 'Brief', content: 'Brief' },
+          { type: 'plan', name: 'Plan', content: 'New' },
+        ];
+
+        const [older, brief, latest]: ArtifactSummary[] = inputs.map((input) =>
+          buildArtifactSummary(buildArtifact(input)),
+        );
+
+        plans(ticket, buildReportedParts(2));
+        model.listArtifacts.mockResolvedValue([older, brief, latest]);
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved', split: true });
+
+        const [first, second]: string[] = await createdIds();
+
+        expect(model.attachArtifact.mock.calls).toEqual([
+          [first, brief.id, ticket.user_id],
+          [first, latest.id, ticket.user_id],
+          [second, brief.id, ticket.user_id],
+          [second, latest.id, ticket.user_id],
+        ]);
+      });
+
+      it('should fail the decision when the second task cannot be created, and start nothing', async function () {
+        const { gate, ticket } = waitingAt('plan_approval');
+        const err: Error = new Error('connection lost');
+
+        plans(ticket, buildReportedParts(3));
+        model.create
+          .mockResolvedValueOnce(buildPipelineTicket({ status: 'ready', station: 'intake' }))
+          .mockRejectedValueOnce(err);
+
+        await expect(
+          orchestrator.decideGate(decisionFor(gate), { status: 'approved', split: true }),
+        ).rejects.toBe(err);
+
+        expect(model.transaction).toHaveBeenCalledOnce();
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(model.listParts).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      });
+
+      it('should start the tasks that wait for nothing after the commit', async function () {
+        const { gate, ticket } = waitingAt('plan_approval');
+        const task: PipelineTicket = buildPipelineTicket({
+          status: 'ready',
+          station: 'intake',
+          parent_id: ticket.id,
+        });
+
+        plans(ticket, buildReportedParts(2));
+        model.getByIdForUpdate
+          .mockResolvedValueOnce(ticket)
+          .mockResolvedValueOnce({ ...ticket, status: 'in_progress', gate: undefined })
+          .mockResolvedValueOnce(task);
+        model.listParts.mockResolvedValue([
+          buildPartRow(ticket.id, { id: task.id }),
+          buildPartRow(ticket.id, { number: 2, waits: [{ status: 'ready', part_number: 1 }] }),
+        ]);
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'approved', split: true });
+
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+          task.id,
+          task.key,
+          'build',
+          1,
+          undefined,
+        );
+        expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
+          context,
+          expect.objectContaining({ ticket_id: task.id, station: 'build' }),
+        );
+      });
+
+      it('should answer the decision also when the tasks cannot be started', async function () {
+        const { gate, ticket } = waitingAt('plan_approval');
+        const err: Error = new Error('connection lost');
+
+        plans(ticket, buildReportedParts(2));
+        model.getByIdForUpdate.mockResolvedValueOnce(ticket).mockRejectedValueOnce(err);
+
+        const decided: Gate = await orchestrator.decideGate(decisionFor(gate), {
+          status: 'approved',
+          split: true,
+        });
+
+        expect(decided.status).toBe('approved');
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+          { context, ticket_id: ticket.id, err },
+          'Failed to start the tasks of an epic, the next sweep tries again',
+        );
+      });
     });
 
     describe('When it is a ui_check gate', function () {

@@ -141,6 +141,7 @@ export const decideGateSchema = z.object({
   status: z.enum(GATE_STATUSES).exclude(['open']),
   comment: z.string().optional(),
   pull_requests: z.array(pullRequestKeySchema).optional(),
+  split: z.boolean().optional(),
 });
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;

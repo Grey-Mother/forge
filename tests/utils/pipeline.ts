@@ -2,7 +2,8 @@ import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
-import { buildInstructions, buildImageInput } from './builders';
+import { buildInstructions, buildReportedParts } from './builders';
+import { buildImageInput } from './builders';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { randomInt, randomUUID } from 'crypto';
@@ -380,6 +381,33 @@ export async function atPlanApproval(): Promise<Types.Ticket> {
   const waiting: Types.Ticket = await succeed(created, 'plan');
 
   return waiting;
+}
+
+// NOTE: a ticket whose plan proposed these parts, waiting at its plan_approval gate
+export async function atEpicApproval(
+  parts: Record<string, unknown>[] = buildReportedParts(2),
+  level: Types.RiskLevel = 'R2',
+): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket(level);
+  const waiting: Types.Ticket = await succeed(created, 'plan', {
+    repositories: ['Grey-Mother/forge'],
+    parts,
+  });
+
+  return waiting;
+}
+
+// NOTE: approves the plan and makes its parts tasks; answers the epic with those that could start started
+export async function split(waiting: Types.Ticket): Promise<Types.Ticket> {
+  const { id }: Types.OpenGate = openGateOf(waiting);
+  const input: Types.DecideGateInput = { status: 'approved', split: true };
+  const { status }: AxiosResponse<unknown> = await API.decideGate(id, input, headers());
+
+  if (!isOk(status)) throw new Error(`Plan not split: ${status}`);
+
+  const epic: Types.Ticket = await getTicket(waiting.id);
+
+  return epic;
 }
 
 // NOTE: attaches a plan with this content to a ticket, as its latest one

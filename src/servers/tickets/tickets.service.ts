@@ -4875,6 +4875,8 @@ export class TicketsService {
     const decided: Types.DecidedGate = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockGateTicket(model, open);
 
+      await this.checkSplit(model, open, input);
+
       const chosen: PullRequestRow[] | undefined = await this.resolveChoice(model, open, input);
       const chosenIds: string[] | undefined = chosen?.map(({ id }) => id);
       const resolved: Types.DecideGateInput = this.withChoice(input, chosen);
@@ -4912,6 +4914,7 @@ export class TicketsService {
       type: 'gate_decided',
       kind: gate.kind,
       decision: input.status,
+      split: input.split,
     };
 
     const applied: Types.Applied = await this.apply(model, context, ticket, decision);
@@ -4989,6 +4992,47 @@ export class TicketsService {
         'Choose at least one pull request, or leave pull_requests out to approve all of them',
       );
     }
+  }
+
+  // NOTE: under the ticket's lock and before the first write, so a lost race is still a 409 and a 400 saves nothing
+  private async checkSplit(
+    model: TicketsModel,
+    gate: Types.Gate,
+    input: Types.DecideGateInput,
+  ): Promise<void> {
+    const isSent: boolean = this.isSplitSent(input);
+
+    if (isSent) this.checkSplitPlace(gate, input);
+
+    if (!this.isPlanApproval(gate.kind) || !this.isApprovedStatus(input.status)) return;
+
+    const parts: Types.PlanPart[] = await this.readProposedParts(model, gate.ticket_id);
+    const hasParts: boolean = !isEmpty(parts);
+
+    if (hasParts && !isSent) {
+      throw new BadRequestError(
+        "The plan has tasks: say with 'split' whether to split the ticket or build it as one",
+      );
+    }
+
+    if (!hasParts && isSent) throw new BadRequestError('The plan has no tasks; leave split out');
+  }
+
+  private isSplitSent({ split }: Types.DecideGateInput): boolean {
+    const isSent: boolean = split !== undefined;
+
+    return isSent;
+  }
+
+  private checkSplitPlace({ id, kind }: Types.Gate, { status }: Types.DecideGateInput): void {
+    if (!this.isPlanApproval(kind)) {
+      throw new BadRequestError(
+        `Gate '${id}' is a ${kind} gate; split can only be sent at a plan_approval gate`,
+      );
+    }
+
+    if (!this.isApprovedStatus(status))
+      throw new BadRequestError('Split can only be sent with an approval');
   }
 
   // NOTE: only a plan sent back takes the line comments along; approved or rejected, they stay unsent
