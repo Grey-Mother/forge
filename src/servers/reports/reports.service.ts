@@ -1,7 +1,7 @@
 import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
 import { GitHubPullRequest, GitHubRelease } from '../../integrations/github/github.types';
 import { toReportHeading, toReportBlocks } from '../../integrations/slack/slack.report';
-import { ShutdownPriorities, Reports, Slack } from '../../helpers/constants';
+import { ShutdownPriorities, Reports, Slack, Time } from '../../helpers/constants';
 import { DailyReportRow } from '../../integrations/postgres/postgres.types';
 import { toGitHubError } from '../../integrations/github/github.client';
 import { toSummary } from '../../integrations/github/github.summary';
@@ -43,9 +43,7 @@ export class ReportsService {
     }
 
     this.timer = setInterval((): void => {
-      this.ticking ??= this.tick(slack).finally(() => {
-        this.ticking = undefined;
-      });
+      this.ticking ??= this.runTick(slack);
     }, env.RUN_SWEEP_INTERVAL);
   }
 
@@ -57,6 +55,14 @@ export class ReportsService {
     await Promise.allSettled([this.posting]);
 
     logger.info('Stopped the daily report');
+  }
+
+  private async runTick(slack: SlackClient): Promise<void> {
+    try {
+      await this.tick(slack);
+    } finally {
+      this.ticking = undefined;
+    }
   }
 
   private async tick(slack: SlackClient): Promise<void> {
@@ -83,7 +89,7 @@ export class ReportsService {
   }
 
   private toLocalTime(now: number): Types.LocalTime {
-    const format: Intl.DateTimeFormat = new Intl.DateTimeFormat('en-US', {
+    const format: Intl.DateTimeFormat = new Intl.DateTimeFormat(Reports.CLOCK_LANGUAGE, {
       timeZone: env.DAILY_REPORT_TIME_ZONE,
       hourCycle: 'h23',
       weekday: 'short',
@@ -121,7 +127,10 @@ export class ReportsService {
     if (this.isQuiet(report)) {
       await this.reportsModel.saveEmpty(day, covered, now);
 
-      logger.info({ day }, 'Nothing was released or merged, so there is no daily report');
+      logger.info(
+        { day },
+        'No merged ticket and no release that could be read, so no daily report',
+      );
 
       return;
     }
@@ -159,7 +168,8 @@ export class ReportsService {
   private async getCovered(now: number): Promise<Types.Covered> {
     const until: number = now - Reports.SETTLE_MS;
     const last: number | undefined = await this.reportsModel.findCoveredEnd();
-    const covered: Types.Covered = { from: last ?? until - Reports.FIRST_MS, until };
+    // NOTE: the first report covers one day
+    const covered: Types.Covered = { from: last ?? until - Time.DAY_MS, until };
 
     return covered;
   }
@@ -193,24 +203,27 @@ export class ReportsService {
     covered: Types.Covered,
   ): Promise<void> {
     const { day }: Types.DailyReport = report;
+    // NOTE: written before the claim, so a report that cannot be written claims no day
+    const text: string = toReportHeading(report);
+    const blocks: SlackBlock[] = toReportBlocks(report, env.PUBLIC_URL);
     const now: number = Date.now();
     const isClaimed: boolean = await this.reportsModel.claim(day, covered, now);
 
     if (!isClaimed) return;
 
-    const outcome: Types.ReportOutcome = await this.post(slack, report);
+    const outcome: Types.ReportOutcome = await this.post(slack, day, text, blocks);
 
     await this.save(day, outcome);
   }
 
   // NOTE: only a Slack that surely posted nothing is tried again; after a timeout it may have the report
-  private async post(slack: SlackClient, report: Types.DailyReport): Promise<Types.ReportOutcome> {
-    const { day }: Types.DailyReport = report;
-
+  private async post(
+    slack: SlackClient,
+    day: string,
+    text: string,
+    blocks: SlackBlock[],
+  ): Promise<Types.ReportOutcome> {
     try {
-      const text: string = toReportHeading(report);
-      const blocks: SlackBlock[] = toReportBlocks(report, env.PUBLIC_URL);
-
       await slack.post(text, blocks);
 
       logger.info({ day }, 'Posted the daily report');
@@ -243,11 +256,26 @@ export class ReportsService {
     try {
       await this.reportsModel.save(day, outcome);
     } catch (err) {
-      if (tries <= 1) throw err;
+      if (this.isLastTry(tries)) throw err;
+
+      const left: number = tries - 1;
 
       await sleep(Slack.SAVE_DELAY_MS);
-      await this.save(day, outcome, tries - 1);
+      await this.save(day, outcome, left);
     }
+  }
+
+  private isLastTry(tries: number): boolean {
+    const last: boolean = tries <= 1;
+
+    return last;
+  }
+
+  // NOTE: whether the message has room for the item, so nothing is read for one it leaves out
+  private isShown(index: number): boolean {
+    const shown: boolean = index < Reports.MAX_ITEMS;
+
+    return shown;
   }
 
   // NOTE: oldest first; the components of only those the message has room for
@@ -255,27 +283,25 @@ export class ReportsService {
     { from, until }: Types.Covered,
     deadline: number,
   ): Promise<Types.ReportRelease[]> {
-    const listed: GitHubRelease[] | undefined = await this.read('releases', deadline, () =>
+    const answer: GitHubRelease[] | undefined = await this.read('releases', deadline, () =>
       this.github.of(Reports.REPOSITORY).listReleases(Reports.REPOSITORY),
     );
 
-    const covered: Types.PublishedRelease[] = this.toPublished(listed ?? []).filter(
+    const listed: GitHubRelease[] = answer ?? [];
+    const covered: Types.PublishedRelease[] = this.toPublished(listed).filter(
       ({ published }) => published > from && published <= until,
     );
 
     const releases: Types.ReportRelease[] = [];
 
     for (const [index, release] of covered.entries()) {
-      const isShown: boolean = index < Reports.MAX_ITEMS;
-      const components: Types.ReportComponent[] = isShown
+      const components: Types.ReportComponent[] = this.isShown(index)
         ? await this.getComponents(release, deadline)
         : [];
 
-      releases.push({
-        version: release.tag.replace(Reports.TAG_PREFIX, ''),
-        url: release.url,
-        components,
-      });
+      const version: string = release.tag.replace(Reports.TAG_PREFIX, '');
+
+      releases.push({ version, url: release.url, components });
     }
 
     return releases;
@@ -304,9 +330,8 @@ export class ReportsService {
 
     if (!current || !previous) return [];
 
-    const versions: Map<string, string> = new Map(
-      previous.map(({ name, version }) => [name, version]),
-    );
+    const entries: [string, string][] = previous.map(({ name, version }) => [name, version]);
+    const versions: Map<string, string> = new Map(entries);
 
     const components: Types.ReportComponent[] = current
       .filter(({ name, version }) => versions.get(name) !== version)
@@ -332,15 +357,22 @@ export class ReportsService {
           .of(Reports.REPOSITORY)
           .getFile(Reports.REPOSITORY, Reports.CHART_PATH, tag);
 
-        const chart: Types.Chart = Types.chartSchema.parse(load(text));
+        const loaded: unknown = load(text);
+        const chart: Types.Chart = Types.chartSchema.parse(loaded);
 
         return chart.dependencies;
       },
     );
 
-    const known: Types.ChartDependency[] | undefined = dependencies?.filter(
+    if (!dependencies) return undefined;
+
+    const known: Types.ChartDependency[] = dependencies.filter(
       ({ name, version }) => Reports.COMPONENT_NAME.test(name) && Reports.VERSION.test(version),
     );
+
+    const dropped: number = dependencies.length - known.length;
+
+    if (dropped) logger.warn({ tag, dropped }, 'The daily report leaves out unusual components');
 
     return known;
   }
@@ -353,8 +385,7 @@ export class ReportsService {
     const merged: Types.MergedTicket[] = [];
 
     for (const [index, ticket] of tickets.entries()) {
-      const isShown: boolean = index < Reports.MAX_ITEMS;
-      const summary: string | undefined = isShown
+      const summary: string | undefined = this.isShown(index)
         ? await this.getSummary(ticket, deadline)
         : undefined;
 
@@ -364,7 +395,6 @@ export class ReportsService {
     return merged;
   }
 
-  // NOTE: of the first pull request that has one
   private async getSummary(
     { key, pull_requests }: Types.MergedTicket,
     deadline: number,

@@ -3,7 +3,8 @@ import { toLines, isSent } from '../../helpers/utils';
 
 // NOTE: the first sentences under a pull request's `## Summary`, as plain text; undefined without any
 export function toSummary(body: string | null): string | undefined {
-  const visible: string = withoutComments(body ?? Common.EMPTY_STRING);
+  const source: string = body ?? Common.EMPTY_STRING;
+  const visible: string = withoutComments(source);
   const trimmed: string[] = toLines(visible).map((line) => line.trim());
   const title: number = trimmed.findIndex((line) => PullSummary.TITLE.test(line));
 

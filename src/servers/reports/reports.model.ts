@@ -1,18 +1,18 @@
-import {
-  pullRequests,
-  dailyReports,
-  tickets,
-  gates,
-  runs,
-} from '../../integrations/postgres/postgres.definitions';
+import { pullRequests, dailyReports } from '../../integrations/postgres/postgres.definitions';
 import { DailyReportRow, PullRequestRow } from '../../integrations/postgres/postgres.types';
-import { isNotNull, inArray, desc, max, sql, SQL } from 'drizzle-orm';
+import { tickets, gates, runs } from '../../integrations/postgres/postgres.definitions';
+import { isNotNull, inArray, desc, sql, SQL } from 'drizzle-orm';
 import { and, asc, lte, eq, gt, lt, or } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
 import { Slack } from '../../helpers/constants';
+import { isEmpty } from '../../helpers/utils';
 import * as Types from './reports.types';
 
-const ticketColumns = { id: tickets.id, key: tickets.key, title: tickets.title };
+const ticketColumns: Pick<typeof tickets, 'id' | 'key' | 'title'> = {
+  id: tickets.id,
+  key: tickets.key,
+  title: tickets.title,
+};
 
 export class ReportsModel {
   constructor(private readonly db: Postgres) {}
@@ -35,15 +35,15 @@ export class ReportsModel {
       .orderBy(desc(dailyReports.day))
       .limit(1);
 
-    if (posted) return posted.covered_until;
-
     const [oldest]: Pick<DailyReportRow, 'covered_from'>[] = await this.db
       .select({ covered_from: dailyReports.covered_from })
       .from(dailyReports)
       .orderBy(asc(dailyReports.day))
       .limit(1);
 
-    return oldest?.covered_from;
+    const end: number | undefined = posted?.covered_until ?? oldest?.covered_from;
+
+    return end;
   }
 
   // NOTE: false when another pod has the day; one statement, so only one pod ever gets true
@@ -68,7 +68,7 @@ export class ReportsModel {
       .onConflictDoUpdate({ target: dailyReports.day, set: claim, setWhere: isFree })
       .returning({ day: dailyReports.day });
 
-    const isClaimed: boolean = claimed.length > 0;
+    const isClaimed: boolean = !isEmpty(claimed);
 
     return isClaimed;
   }
@@ -90,28 +90,12 @@ export class ReportsModel {
 
   // NOTE: the tickets that became done in that time, oldest first: when their post to Slack ended, else at their last merge
   async listMerged({ from, until }: Types.Covered): Promise<Types.MergedTicket[]> {
-    const posts = this.db
-      .select({ ticket_id: runs.ticket_id, last_post: max(runs.finished).as('last_post') })
-      .from(runs)
-      .where(eq(runs.station, 'deploy'))
-      .groupBy(runs.ticket_id)
-      .as('posts');
-
-    const merges = this.db
-      .select({
-        ticket_id: pullRequests.ticket_id,
-        last_merge: max(pullRequests.merged).as('last_merge'),
-      })
-      .from(pullRequests)
-      .groupBy(pullRequests.ticket_id)
-      .as('merges');
-
-    const done: SQL<number> = sql<number>`coalesce(${posts.last_post}, ${merges.last_merge})`;
+    const lastPost: SQL = sql`(select max(${runs.finished}) from ${runs} where ${runs.ticket_id} = ${tickets.id} and ${runs.station} = 'deploy')`;
+    const lastMerge: SQL = sql`(select max(${pullRequests.merged}) from ${pullRequests} where ${pullRequests.ticket_id} = ${tickets.id})`;
+    const done: SQL<number> = sql<number>`coalesce(${lastPost}, ${lastMerge})`;
     const rows: Types.ReportTicket[] = await this.db
       .select(ticketColumns)
       .from(tickets)
-      .leftJoin(posts, eq(posts.ticket_id, tickets.id))
-      .leftJoin(merges, eq(merges.ticket_id, tickets.id))
       .where(and(eq(tickets.status, 'done'), gt(done, from), lte(done, until)))
       .orderBy(asc(done), asc(tickets.id));
 
@@ -153,9 +137,8 @@ export class ReportsModel {
     return working;
   }
 
-  // NOTE: the longest wait first
   async listWaiting(now: number): Promise<Types.WaitingTicket[]> {
-    const rows = await this.db
+    const rows: (Omit<Types.WaitingTicket, 'waited'> & { opened: number })[] = await this.db
       .select({ ...ticketColumns, kind: gates.kind, opened: gates.created })
       .from(gates)
       .innerJoin(tickets, eq(tickets.id, gates.ticket_id))

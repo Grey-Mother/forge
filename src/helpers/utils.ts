@@ -173,6 +173,12 @@ export function isEmpty(items: readonly unknown[]): boolean {
   return empty;
 }
 
+export function isOne(count: number): boolean {
+  const one: boolean = count === 1;
+
+  return one;
+}
+
 // NOTE: a saved row as the API returns it: its times as ISO date-times, and image only when it has one
 export function toArtifact(row: ArtifactRow): Artifact {
   const { created, modified, image, ...rest }: ArtifactRow = row;

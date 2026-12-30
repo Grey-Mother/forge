@@ -1,10 +1,5 @@
-import {
-  dailyReports,
-  gates,
-  pullRequests,
-  runs,
-  tickets,
-} from '../../src/integrations/postgres/postgres.definitions';
+import { pullRequests, dailyReports } from '../../src/integrations/postgres/postgres.definitions';
+import { tickets, gates, runs } from '../../src/integrations/postgres/postgres.definitions';
 import { DailyReportRow, Postgres } from '../../src/integrations/postgres/postgres.types';
 import { ReportsService } from '../../src/servers/reports/reports.service';
 import { ReportsModel } from '../../src/servers/reports/reports.model';
@@ -25,9 +20,15 @@ export interface ReportedTicket {
   posted?: number;
   // NOTE: when its pull request merged; without one that is still open
   merged?: number;
-  // NOTE: the kind of its open gate, and since when
-  gate?: { kind: string; created: number };
+  // NOTE: its gate, open since `created` unless it has another status
+  gate?: { kind: string; created: number; status?: string };
 }
+
+export type ReportedDay = Pick<
+  DailyReportRow,
+  'day' | 'status' | 'covered_from' | 'covered_until'
+> &
+  Partial<Pick<DailyReportRow, 'claimed'>>;
 
 // NOTE: tickets at exact times in a database of their own, which no API can make: other suites' tickets would be in a report too
 export class ReportsDatabase {
@@ -52,33 +53,43 @@ export class ReportsDatabase {
     await this.db().delete(runs);
   }
 
+  model(): ReportsModel {
+    const model: ReportsModel = new ReportsModel(this.db());
+
+    return model;
+  }
+
   // NOTE: a pod of forge, with a GitHub that has no releases and no summaries
   buildService(slack: Pick<SlackClient, 'post'>): ReportsService {
-    const client = {
+    const client: object = {
       listReleases: async (): Promise<never[]> => [],
       getPullRequest: async (): Promise<{ body: null }> => ({ body: null }),
     };
 
-    const github = { of: () => client } as unknown as GitHubApps;
-    const model: ReportsModel = new ReportsModel(this.db());
-    const service: ReportsService = new ReportsService(model, github, slack as SlackClient);
+    const github: GitHubApps = { of: () => client } as unknown as GitHubApps;
+    const service: ReportsService = new ReportsService(this.model(), github, slack as SlackClient);
 
     return service;
   }
 
-  async addTicket({
-    key,
-    status = 'done',
-    station = 'deploy',
-    posted,
-    merged,
-    gate,
-  }: ReportedTicket): Promise<void> {
+  async addTicket(ticket: ReportedTicket): Promise<void> {
     const id: string = randomUUID();
-    const buildId: string = randomUUID();
-    const times = { created: 0, modified: 0 };
-    const run = { ticket_id: id, ticket_key: key, attempt: 1, status: 'succeeded', ...times };
+    const { posted, merged, gate }: ReportedTicket = ticket;
 
+    await this.insertTicket(id, ticket);
+
+    const buildId: string = await this.insertRun(id, 'build', 1);
+
+    await this.insertPullRequest(id, buildId, ticket.key, merged);
+
+    if (posted) await this.insertRun(id, 'deploy', posted);
+    if (gate) await this.insertGate(id, gate);
+  }
+
+  private async insertTicket(
+    id: string,
+    { key, status = 'done', station = 'deploy' }: ReportedTicket,
+  ): Promise<void> {
     await this.db()
       .insert(tickets)
       .values({
@@ -97,45 +108,64 @@ export class ReportsDatabase {
         station,
         auto_approve: false,
         pipeline: buildPipeline(),
-        ...times,
+        created: 0,
+        modified: 0,
       });
+  }
 
-    await this.db()
-      .insert(runs)
-      .values({ ...run, id: buildId, station: 'build', finished: 1 });
+  private async insertRun(ticket_id: string, station: string, finished: number): Promise<string> {
+    const id: string = randomUUID();
 
+    await this.db().insert(runs).values({
+      id,
+      ticket_id,
+      ticket_key: 'GM-1',
+      station,
+      attempt: 1,
+      status: 'succeeded',
+      finished,
+      created: 0,
+      modified: 0,
+    });
+
+    return id;
+  }
+
+  private async insertPullRequest(
+    ticket_id: string,
+    run_id: string,
+    key: string,
+    merged?: number,
+  ): Promise<void> {
     await this.db()
       .insert(pullRequests)
       .values({
         id: randomUUID(),
-        ticket_id: id,
-        run_id: buildId,
+        ticket_id,
+        run_id,
         repository: `grey-mother/${key.toLowerCase()}`,
         number: 1,
         url: `https://github.com/Grey-Mother/${key}/pull/1`,
         merged,
-        ...times,
+        created: 0,
+        modified: 0,
       });
+  }
 
-    if (posted)
-      await this.db()
-        .insert(runs)
-        .values({ ...run, id: randomUUID(), station: 'deploy', finished: posted });
-
-    if (gate)
-      await this.db()
-        .insert(gates)
-        .values({ ...times, ...gate, id: randomUUID(), ticket_id: id, status: 'open' });
+  private async insertGate(
+    ticket_id: string,
+    { kind, created, status = 'open' }: NonNullable<ReportedTicket['gate']>,
+  ): Promise<void> {
+    await this.db()
+      .insert(gates)
+      .values({ id: randomUUID(), ticket_id, kind, status, created, modified: created });
   }
 
   async editTicket(key: string, modified: number): Promise<void> {
     await this.db().update(tickets).set({ title: 'Edited', modified }).where(eq(tickets.key, key));
   }
 
-  async addDay(
-    row: Pick<DailyReportRow, 'day' | 'status' | 'covered_from' | 'covered_until'> &
-      Partial<Pick<DailyReportRow, 'claimed'>>,
-  ): Promise<void> {
+  async addDay(row: ReportedDay): Promise<void> {
     await this.db()
       .insert(dailyReports)
       .values({ ...row, created: 0, modified: 0 });

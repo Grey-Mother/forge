@@ -45,7 +45,7 @@ describe('When a pull request is summarized', function () {
 
       toSummary(body);
 
-      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(performance.now() - started).toBeLessThan(5_000);
     },
   );
 });

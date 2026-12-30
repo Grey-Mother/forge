@@ -2,9 +2,9 @@ import { DailyReportRow } from '../../src/integrations/postgres/postgres.types';
 import { ReportsService } from '../../src/servers/reports/reports.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { SlackBlock } from '../../src/integrations/slack/slack.types';
-import { ReportsDatabase } from '../utils/reports';
+import { ReportedDay, ReportsDatabase } from '../utils/reports';
 import { AxiosError } from 'axios';
-import { vi } from 'vitest';
+import { Mocked, vi } from 'vitest';
 
 // NOTE: every day from midnight on, in UTC; the schedule has its own unit tests
 vi.mock('../../src/helpers/env', async function (importOriginal) {
@@ -28,9 +28,8 @@ describe('The daily report', function () {
   // NOTE: the end of the report made at NOW
   const UNTIL: number = NOW - 120_000;
   const TODAY: string = '2026-12-30';
-
   const database: ReportsDatabase = new ReportsDatabase();
-  const slack = { post: vi.fn<SlackClient['post']>() };
+  const slack: Mocked<Pick<SlackClient, 'post'>> = { post: vi.fn<SlackClient['post']>() };
 
   // NOTE: one tick of a pod that just started
   async function tick(): Promise<void> {
@@ -109,7 +108,11 @@ describe('The daily report', function () {
     });
 
     it('should post once more only for an overdue claim', async function () {
-      const row = { day: TODAY, covered_from: UNTIL - DAY, covered_until: UNTIL };
+      const row: Omit<ReportedDay, 'status'> = {
+        day: TODAY,
+        covered_from: UNTIL - DAY,
+        covered_until: UNTIL,
+      };
 
       await database.addDay({ ...row, status: 'posting', claimed: NOW - 120_000 });
       await tick();
@@ -143,9 +146,56 @@ describe('The daily report', function () {
     });
   });
 
+  // NOTE: straight to the model: a tick stops before these guards unless two pods race
+  describe('When a day has a row already', function () {
+    it.each([
+      { status: 'posting' as const, claimed: NOW - 120_000, isClaimed: false },
+      { status: 'posting' as const, claimed: NOW - 120_001, isClaimed: true },
+      { status: 'retry' as const, claimed: NOW, isClaimed: true },
+      { status: 'posted' as const, claimed: 1, isClaimed: false },
+      { status: 'empty' as const, claimed: null, isClaimed: false },
+      { status: 'failed' as const, claimed: 1, isClaimed: false },
+    ])(
+      'should answer $isClaimed to a claim of one that is $status',
+      async function ({ status, claimed, isClaimed }) {
+        await database.addDay({ day: TODAY, status, claimed, covered_from: 1, covered_until: 2 });
+
+        const [before]: DailyReportRow[] = await database.listDays();
+        const changes: Partial<DailyReportRow> = {
+          status: 'posting',
+          covered_from: 3,
+          covered_until: 4,
+          claimed: NOW,
+          modified: NOW,
+        };
+
+        const answer: boolean = await database.model().claim(TODAY, { from: 3, until: 4 }, NOW);
+
+        expect(answer).toBe(isClaimed);
+        expect(await database.listDays()).toEqual([{ ...before, ...(isClaimed && changes) }]);
+      },
+    );
+
+    it('should not save it as empty', async function () {
+      await database.addDay({
+        day: TODAY,
+        status: 'posting',
+        claimed: 1,
+        covered_from: 1,
+        covered_until: 2,
+      });
+
+      const before: DailyReportRow[] = await database.listDays();
+
+      await database.model().saveEmpty(TODAY, { from: 3, until: 4 }, NOW);
+
+      expect(await database.listDays()).toEqual(before);
+    });
+  });
+
   describe('When it works out what a report covers', function () {
     it('should list a ticket at an edge in one report only, the first of 24 hours', async function () {
-      await database.addTicket({ key: 'GM-1', posted: UNTIL - DAY });
+      await database.addTicket({ key: 'GM-1', posted: UNTIL - DAY, merged: 1 });
       await database.addTicket({ key: 'GM-3', posted: UNTIL, merged: UNTIL });
       await database.addTicket({ key: 'GM-2', posted: UNTIL - DAY + 1, merged: UNTIL - DAY });
       await database.addTicket({ key: 'GM-4', posted: UNTIL + 1, merged: UNTIL });
@@ -158,7 +208,10 @@ describe('The daily report', function () {
     });
 
     it('should cover the empty and failed days since the last report', async function () {
-      const day = { covered_from: UNTIL - 4 * DAY, covered_until: UNTIL - 3 * DAY };
+      const day: Omit<ReportedDay, 'day' | 'status'> = {
+        covered_from: UNTIL - 4 * DAY,
+        covered_until: UNTIL - 3 * DAY,
+      };
 
       await database.addDay({ ...day, day: '2026-12-27', status: 'posted' });
       await database.addDay({
@@ -167,12 +220,14 @@ describe('The daily report', function () {
         covered_from: UNTIL - 3 * DAY,
         covered_until: UNTIL - 2 * DAY,
       });
+
       await database.addDay({
         day: '2026-12-29',
         status: 'failed',
         covered_from: UNTIL - 3 * DAY,
         covered_until: UNTIL - DAY,
       });
+
       await database.addTicket({ key: 'GM-1', posted: UNTIL - 3 * DAY, merged: 1 });
       await database.addTicket({ key: 'GM-2', posted: UNTIL - 3 * DAY + 1, merged: 1 });
       await tick();
@@ -212,7 +267,7 @@ describe('The daily report', function () {
   });
 
   describe('When it reads the tickets', function () {
-    it('should list done tickets as merged, and what is worked on and waits', async function () {
+    async function addTickets(): Promise<void> {
       const merged: number = UNTIL - 1;
 
       await database.addTicket({ key: 'GM-1', merged });
@@ -225,12 +280,23 @@ describe('The daily report', function () {
         station: 'build',
         gate: { kind: 'ui_check', created: NOW - 7_200_000 },
       });
+
       await database.addTicket({
         key: 'GM-6',
         status: 'waiting',
         station: 'plan',
         gate: { kind: 'plan_approval', created: NOW - 2 * DAY },
       });
+
+      await database.addTicket({
+        key: 'GM-7',
+        status: 'failed',
+        gate: { kind: 'plan_approval', created: NOW - DAY, status: 'approved' },
+      });
+    }
+
+    it('should list done tickets as merged, and what is worked on and waits', async function () {
+      await addTickets();
       await tick();
 
       expect(textsOf()).toEqual([

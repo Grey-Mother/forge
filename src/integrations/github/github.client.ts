@@ -75,7 +75,6 @@ export class GitHubClient {
     return data;
   }
 
-  // NOTE: the text of a file at a branch, tag or commit
   async getFile(repo: string, filePath: string, ref: string): Promise<string> {
     const authorization: Record<string, string> = await this.authorize();
     const path: string = `${toRepoPath(repo)}${GitHub.CONTENTS_PATH}${filePath}`;

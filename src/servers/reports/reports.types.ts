@@ -4,9 +4,7 @@ import { z } from 'zod';
 
 export type Weekday = (typeof Weekdays)[number];
 
-export const REPORT_STATUSES = ['retry', 'posting', 'posted', 'empty', 'failed'] as const;
-
-export type ReportStatus = (typeof REPORT_STATUSES)[number];
+export type ReportStatus = 'retry' | 'posting' | 'posted' | 'empty' | 'failed';
 
 // NOTE: the time a report covers: after `from`, up to and with `until`, in epoch ms
 export interface Covered {
@@ -77,7 +75,7 @@ export interface PublishedRelease {
 
 // NOTE: the part of a Chart.yaml the report reads
 export const chartSchema = z.object({
-  dependencies: z.array(z.object({ name: z.string(), version: z.string() })).default([]),
+  dependencies: z.array(z.object({ name: z.string(), version: z.string() })),
 });
 
 export type Chart = z.infer<typeof chartSchema>;

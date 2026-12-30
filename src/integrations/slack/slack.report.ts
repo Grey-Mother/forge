@@ -3,7 +3,7 @@ import { ReportRelease, ReportTicket, DailyReport } from '../../servers/reports/
 import { toTicketLink, toPullLink, toOneLine, escape, toLink } from './slack.message';
 import { Reports, GitHub, Slack, Time } from '../../helpers/constants';
 import { ReportPull } from '../../servers/reports/reports.types';
-import { isEmpty } from '../../helpers/utils';
+import { isEmpty, isOne } from '../../helpers/utils';
 import { SlackBlock } from './slack.types';
 
 // NOTE: the plain text of the message, for notifications; the blocks hold the report
@@ -16,12 +16,13 @@ export function toReportHeading({ day }: Pick<DailyReport, 'day'>): string {
     month: 'long',
   });
 
+  const date: Date = new Date(day);
   const parts: [string, string][] = format
-    .formatToParts(new Date(day))
+    .formatToParts(date)
     .map(({ type, value }) => [type, value]);
 
-  const date: Record<string, string> = Object.fromEntries(parts);
-  const heading: string = `${Reports.PRODUCT}: ${date.weekday}, ${date.day} ${date.month}`;
+  const shown: Record<string, string> = Object.fromEntries(parts);
+  const heading: string = `${Reports.PRODUCT}: ${shown.weekday}, ${shown.day} ${shown.month}`;
 
   return heading;
 }
@@ -126,7 +127,8 @@ function toWorkingItem(ticket: WorkingTicket, publicUrl: string): string {
 }
 
 function toWaitingItem(ticket: WaitingTicket, publicUrl: string): string {
-  const kind: string = escape(ticket.kind.replaceAll('_', ' '));
+  const words: string = ticket.kind.replaceAll('_', ' ');
+  const kind: string = escape(words);
   const item: string = `${toTicketLine(ticket, publicUrl)}: ${kind}, ${toWait(ticket.waited)}`;
 
   return item;
@@ -167,7 +169,8 @@ function isBlockSized(text: string): boolean {
 
 function toShortPullLink(pull: ReportPull): string {
   const start: number = pull.repository.indexOf(GitHub.REPO_SEPARATOR) + 1;
-  const name: string = toOneLine(pull.repository.slice(start));
+  const repository: string = pull.repository.slice(start);
+  const name: string = toOneLine(repository);
   const link: string = `[${toPullLink(pull, name)}]`;
 
   return link;
@@ -175,13 +178,13 @@ function toShortPullLink(pull: ReportPull): string {
 
 // NOTE: the largest whole unit; a gate that just opened waited 1 minute
 function toWait(ms: number): string {
-  const minutes: number = Math.max(1, Math.floor(ms / Time.MINUTE_MS));
-  const hours: number = Math.floor(minutes / Time.HOUR_MINUTES);
-  const days: number = Math.floor(hours / Time.DAY_HOURS);
+  const waited: number = Math.trunc(ms / Time.MINUTE_MS);
+  const minutes: number = Math.max(1, waited);
+  const hours: number = Math.trunc(minutes / Time.HOUR_MINUTES);
+  const days: number = Math.trunc(hours / Time.DAY_HOURS);
   const units: [number, string][] = [
     [days, 'day'],
     [hours, 'hour'],
-    [minutes, 'minute'],
   ];
 
   const [count, unit]: [number, string] = units.find(([amount]) => amount) ?? [minutes, 'minute'];
@@ -190,21 +193,13 @@ function toWait(ms: number): string {
   return wait;
 }
 
-function isOne(count: number): boolean {
-  const one: boolean = count === 1;
-
-  return one;
-}
-
 // NOTE: shortened before it is escaped, so no entity is cut in two
 function toSafe(text: string, max: number): string {
   const line: string = toOneLine(text);
   // NOTE: by character, so an emoji is not cut in two either
   const characters: string[] = [...line];
-  const start: string = characters
-    .slice(0, max - 1)
-    .join('')
-    .trimEnd();
+  const end: number = max - 1;
+  const start: string = characters.slice(0, end).join('').trimEnd();
 
   const short: string = characters.length > max ? `${start}${Reports.ELLIPSIS}` : line;
   const safe: string = escape(short);

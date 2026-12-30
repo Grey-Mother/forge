@@ -2,13 +2,14 @@ import { DailyReportRow } from '../../src/integrations/postgres/postgres.types';
 import { ReportsService } from '../../src/servers/reports/reports.service';
 import { GitHubRelease } from '../../src/integrations/github/github.types';
 import { ReportsModel } from '../../src/servers/reports/reports.model';
-import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { GitHubApps } from '../../src/integrations/github/github.apps';
+import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { SlackBlock } from '../../src/integrations/slack/slack.types';
 import * as Types from '../../src/servers/reports/reports.types';
 import { logger } from '../../src/helpers/logger';
+import { Mock, Mocked, vi } from 'vitest';
 import { AxiosError } from 'axios';
-import { vi } from 'vitest';
+import { randomUUID } from 'crypto';
 
 const env: Record<string, unknown> = vi.hoisted(() => ({}));
 
@@ -25,7 +26,7 @@ describe('ReportsService', function () {
   // NOTE: a Wednesday, 17:00 in Israel in winter
   const DUE: number = Date.parse('2026-12-30T15:00:00Z');
 
-  const model = {
+  const model: Mocked<Pick<ReportsModel, keyof ReportsModel>> = {
     find: vi.fn<ReportsModel['find']>(),
     findCoveredEnd: vi.fn<ReportsModel['findCoveredEnd']>(),
     claim: vi.fn<ReportsModel['claim']>(),
@@ -36,9 +37,14 @@ describe('ReportsService', function () {
     listWaiting: vi.fn<ReportsModel['listWaiting']>(),
   };
 
-  const client = { listReleases: vi.fn(), getFile: vi.fn(), getPullRequest: vi.fn() };
-  const github = { of: vi.fn() };
-  const slack = { post: vi.fn<SlackClient['post']>() };
+  const client: Record<'listReleases' | 'getFile' | 'getPullRequest', Mock> = {
+    listReleases: vi.fn(),
+    getFile: vi.fn(),
+    getPullRequest: vi.fn(),
+  };
+
+  const github: Record<'of', Mock> = { of: vi.fn() };
+  const slack: Mocked<Pick<SlackClient, 'post'>> = { post: vi.fn<SlackClient['post']>() };
 
   let service: ReportsService;
   let ticket: Types.MergedTicket;
@@ -79,13 +85,24 @@ describe('ReportsService', function () {
   function release(tag: string, published: string, draft: boolean = false): GitHubRelease {
     const html_url: string = `https://github.com/Grey-Mother/grey-mother/releases/tag/${tag}`;
 
-    return { tag_name: tag, draft, published_at: draft ? null : published, html_url };
+    const listed: GitHubRelease = {
+      tag_name: tag,
+      draft,
+      published_at: draft ? null : published,
+      html_url,
+    };
+
+    return listed;
   }
 
   function chart(versions: Record<string, string>): string {
-    const dependencies = Object.entries(versions).map(([name, version]) => ({ name, version }));
+    const dependencies: Types.ChartDependency[] = Object.entries(versions).map(
+      ([name, version]) => ({ name, version }),
+    );
 
-    return JSON.stringify({ name: 'grey-mother', dependencies });
+    const text: string = JSON.stringify({ name: 'grey-mother', dependencies });
+
+    return text;
   }
 
   function postedText(): string {
@@ -95,10 +112,7 @@ describe('ReportsService', function () {
     return text;
   }
 
-  beforeEach(function () {
-    vi.useFakeTimers();
-    vi.resetAllMocks();
-
+  function resetEnv(): void {
     Object.assign(env, {
       DAILY_REPORT_ENABLED: true,
       DAILY_REPORT_DAYS: ['sun', 'mon', 'tue', 'wed', 'thu'],
@@ -107,17 +121,10 @@ describe('ReportsService', function () {
       RUN_SWEEP_INTERVAL: MINUTE,
       PUBLIC_URL: '',
     });
+  }
 
-    ticket = {
-      id: 'id-1',
-      key: 'GM-1',
-      title: 'Add a gate',
-      pull_requests: [
-        { repository: 'grey-mother/forge', number: 1, url: 'https://p.io/1' },
-        { repository: 'grey-mother/forge-ui', number: 2, url: 'https://p.io/2' },
-      ],
-    };
-
+  function resetMocks(): void {
+    vi.resetAllMocks();
     model.claim.mockResolvedValue(true);
     model.listMerged.mockResolvedValue([ticket]);
     model.listWorking.mockResolvedValue([]);
@@ -126,6 +133,23 @@ describe('ReportsService', function () {
     client.getPullRequest.mockResolvedValue({ body: null });
     github.of.mockReturnValue(client);
     slack.post.mockResolvedValue({ channel: 'deploys' });
+  }
+
+  beforeEach(function () {
+    ticket = {
+      id: randomUUID(),
+      key: 'GM-1',
+      title: 'Add a gate',
+      pull_requests: [
+        { repository: 'grey-mother/forge', number: 1, url: 'https://p.io/1' },
+        { repository: 'grey-mother/forge-ui', number: 2, url: 'https://p.io/2' },
+      ],
+    };
+
+    vi.useFakeTimers();
+    resetEnv();
+    resetMocks();
+
     service = build();
   });
 
@@ -161,12 +185,19 @@ describe('ReportsService', function () {
   });
 
   describe('When the clock is checked', function () {
-    const israel = {
+    interface Clock {
+      days: string[];
+      time: string;
+      zone: string;
+    }
+
+    const israel: Clock = {
       days: ['sun', 'mon', 'tue', 'wed', 'thu'],
       time: '17:00',
       zone: 'Asia/Jerusalem',
     };
-    const newYork = { days: ['sun'], time: '02:30', zone: 'America/New_York' };
+
+    const newYork: Clock = { days: ['sun'], time: '02:30', zone: 'America/New_York' };
 
     it.each([
       { name: '16:59', at: '2026-12-30T14:59:00Z', day: undefined, ...israel },
@@ -248,6 +279,7 @@ describe('ReportsService', function () {
         'Forge: Wednesday, 30 December',
         expect.any(Array),
       );
+
       expect(model.save).toHaveBeenCalledExactlyOnceWith('2026-12-30', { status: 'posted' });
     });
 
@@ -295,9 +327,25 @@ describe('ReportsService', function () {
         status: 'failed',
         reason,
       });
+
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
         { day: '2026-12-30', reason },
         'Failed to post the daily report; the next one covers its time',
+      );
+    });
+  });
+
+  describe('When the report cannot be written', function () {
+    it('should claim no day and log the whole error', async function () {
+      model.listWaiting.mockResolvedValue([{} as Types.WaitingTicket]);
+
+      await tickAt(DUE);
+
+      expect(model.claim).not.toHaveBeenCalled();
+      expect(slack.post).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        { day: '2026-12-30', err: expect.any(TypeError) },
+        'Failed to make the daily report or save how it went',
       );
     });
   });
@@ -348,7 +396,7 @@ describe('ReportsService', function () {
     beforeEach(function () {
       model.listMerged.mockResolvedValue([]);
       model.listWorking.mockResolvedValue([
-        { id: 'id-2', key: 'GM-2', title: 'Work', station: 'build' },
+        { id: randomUUID(), key: 'GM-2', title: 'Work', station: 'build' },
       ]);
     });
 
@@ -368,12 +416,34 @@ describe('ReportsService', function () {
         { from: until - DAY, until },
         DUE,
       );
+
       expect(model.claim).not.toHaveBeenCalled();
       expect(slack.post).not.toHaveBeenCalled();
     });
   });
 
   describe('When there are releases', function () {
+    function isLatest(ref: string): boolean {
+      const latest: boolean = ref === 'v0.13.0';
+
+      return latest;
+    }
+
+    // NOTE: how zod refuses a chart whose dependencies are no list
+    function noArray(received: string): string {
+      const message: string = `Invalid input: expected array, received ${received}`;
+      const issue: object = {
+        expected: 'array',
+        code: 'invalid_type',
+        path: ['dependencies'],
+        message,
+      };
+
+      const text: string = JSON.stringify([issue], null, 2);
+
+      return text;
+    }
+
     beforeEach(function () {
       model.listMerged.mockResolvedValue([]);
       client.listReleases.mockResolvedValue([
@@ -381,8 +451,9 @@ describe('ReportsService', function () {
         release('v0.13.0', '2026-12-30T10:00:00Z'),
         release('v0.12.0', '2026-12-29T10:00:00Z'),
       ]);
+
       client.getFile.mockImplementation(async (_repo: string, _path: string, ref: string) =>
-        ref === 'v0.13.0'
+        isLatest(ref)
           ? chart({ forge: '1.13.0', 'forge-ui': '1.10.0', runner: '1.0.0' })
           : chart({ forge: '1.12.0', 'forge-ui': '1.9.0', runner: '1.0.0' }),
       );
@@ -398,6 +469,7 @@ describe('ReportsService', function () {
           '• Forge 0.13.0: <https://github.com/Grey-Mother/forge/releases/tag/v1.13.0|forge 1.13.0>, <https://github.com/Grey-Mother/forge-ui/releases/tag/v1.10.0|forge-ui 1.10.0>  [<https://github.com/Grey-Mother/grey-mother/releases/tag/v0.13.0|notes>]',
         ].join('\n'),
       );
+
       expect(client.getFile.mock.calls).toEqual([
         ['Grey-Mother/grey-mother', 'chart/grey-mother/Chart.yaml', 'v0.13.0'],
         ['Grey-Mother/grey-mother', 'chart/grey-mother/Chart.yaml', 'v0.12.0'],
@@ -418,26 +490,75 @@ describe('ReportsService', function () {
 
     it('should drop a component whose name or version is not one', async function () {
       client.getFile.mockImplementation(async (_repo: string, _path: string, ref: string) =>
-        ref === 'v0.13.0' ? chart({ '<!here>': '1.0.0', forge: '~1.13', ui: '1.10.0' }) : 'a: 1',
+        isLatest(ref) ? chart({ '<!here>': '1.0.0', forge: '~1.13', ui: '1.10.0' }) : chart({}),
       );
 
       await tickAt(DUE);
 
       expect(postedText()).toMatch(/Forge 0\.13\.0: <[^>]*\|ui 1\.10\.0> {2}\[/);
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        { tag: 'v0.13.0', dropped: 2 },
+        'The daily report leaves out unusual components',
+      );
     });
 
     it.each([
-      { name: 'cannot be read', answer: () => Promise.reject(new Error('Not Found')) },
-      { name: 'is no chart', answer: () => Promise.resolve('dependencies: 5') },
-      { name: 'is no YAML', answer: () => Promise.resolve('a: [') },
-    ])('should name the release alone when a chart $name', async function ({ answer }) {
+      { name: 'at the start', at: -DAY, releases: 0 },
+      { name: 'just after the start', at: 1 - DAY, releases: 1 },
+      { name: 'at the end', at: 0, releases: 1 },
+      { name: 'just after the end', at: 1, releases: 0 },
+    ])('should list $releases releases for one $name', async function ({ at, releases }) {
+      const published: string = new Date(DUE - 2 * MINUTE + at).toISOString();
+
+      client.listReleases.mockResolvedValue([release('v0.13.0', published)]);
+
+      await tickAt(DUE);
+
+      expect(slack.post).toHaveBeenCalledTimes(releases);
+    });
+
+    it('should read the charts of only the 20 releases it shows', async function () {
+      client.listReleases.mockResolvedValue(
+        Array.from({ length: 21 }, () => release('v0.13.0', '2026-12-30T10:00:00Z')),
+      );
+
+      await tickAt(DUE);
+
+      // NOTE: its own and the one before, which the oldest release has not
+      expect(client.getFile).toHaveBeenCalledTimes(39);
+      expect(postedText()).toContain('*Released (21)*');
+    });
+
+    it.each([
+      {
+        name: 'cannot be read',
+        answer: () => Promise.reject(new Error('Not Found')),
+        error: 'Not Found',
+      },
+      {
+        name: 'is no chart',
+        answer: () => Promise.resolve('dependencies: 5'),
+        error: noArray('number'),
+      },
+      {
+        name: 'has no dependencies',
+        answer: () => Promise.resolve('a: 1'),
+        error: noArray('undefined'),
+      },
+      {
+        name: 'is no YAML',
+        answer: () => Promise.resolve('a: ['),
+        error:
+          'unexpected end of the stream within a flow collection (2:1)\n\n 1 | a: [\n 2 | \n-----^',
+      },
+    ])('should name the release alone when a chart $name', async function ({ answer, error }) {
       client.getFile.mockImplementation(answer);
 
       await tickAt(DUE);
 
       expect(postedText()).toContain('• Forge 0.13.0  [<');
       expect(logger.warn).toHaveBeenCalledWith(
-        { what: 'the chart of v0.13.0', error: expect.any(String) },
+        { what: 'the chart of v0.13.0', error },
         'Failed to read GitHub, so the daily report leaves this out',
       );
     });
@@ -445,8 +566,10 @@ describe('ReportsService', function () {
 
   describe('When there are merged tickets', function () {
     it('should take the summary of the first pull request that has one', async function () {
+      const bodies: Record<number, string> = { 1: 'Nothing.', 2: '## Summary\nAdds a gate.' };
+
       client.getPullRequest.mockImplementation(async (_repo: string, number: number) => ({
-        body: number === 2 ? '## Summary\nAdds a gate.' : 'Nothing.',
+        body: bodies[number],
       }));
 
       await tickAt(DUE);
@@ -454,6 +577,16 @@ describe('ReportsService', function () {
       expect(postedText()).toContain(
         '• GM-1 Add a gate\n    Adds a gate.\n    [<https://p.io/1|forge#1>] [<https://p.io/2|forge-ui#2>]',
       );
+    });
+
+    it('should ask 10 pull requests of a ticket for a summary at most', async function () {
+      const [pull]: Types.ReportPull[] = ticket.pull_requests;
+
+      ticket.pull_requests = Array.from({ length: 11 }, () => pull);
+
+      await tickAt(DUE);
+
+      expect(client.getPullRequest).toHaveBeenCalledTimes(10);
     });
 
     it('should read summaries of only the 20 tickets it shows', async function () {
@@ -498,6 +631,7 @@ describe('ReportsService', function () {
         { what: 'releases', error: 'Server Error' },
         'Failed to read GitHub, so the daily report leaves this out',
       );
+
       expect(logger.warn).toHaveBeenCalledTimes(3);
     });
 
@@ -516,6 +650,25 @@ describe('ReportsService', function () {
         { what: 'the summary of GM-1 in grey-mother/forge#1' },
         'GitHub is slow, so the daily report leaves this out',
       );
+    });
+  });
+
+  describe('When a tick takes long', function () {
+    it('should skip the ticks until it is done, and post once', async function () {
+      const reading: PromiseWithResolvers<GitHubRelease[]> = Promise.withResolvers();
+
+      client.listReleases.mockReturnValue(reading.promise);
+
+      await tickAt(DUE);
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect(model.find).toHaveBeenCalledTimes(1);
+
+      reading.resolve([]);
+
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(slack.post).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -541,13 +694,19 @@ describe('ReportsService', function () {
 
     it('should wait for an open post and its save', async function () {
       const posting: PromiseWithResolvers<{ channel: string }> = Promise.withResolvers();
-      const closed = vi.fn();
+      const closed: Mock = vi.fn();
+
+      async function close(): Promise<void> {
+        await service.close();
+
+        closed();
+      }
 
       slack.post.mockReturnValue(posting.promise);
 
       await tickAt(DUE);
 
-      const closing: Promise<void> = service.close().then(closed);
+      const closing: Promise<void> = close();
 
       await vi.advanceTimersByTimeAsync(1_000);
 

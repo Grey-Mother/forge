@@ -834,8 +834,6 @@ export const Reports = {
   TIME: /^([01]\d|2[0-3]):[0-5]\d$/,
   // NOTE: a ticket's transaction commits a little after its timestamp; without this gap it could fall between two reports
   SETTLE_MS: 120_000,
-  // NOTE: what the first report covers
-  FIRST_MS: 86_400_000,
   // NOTE: for all reads of GitHub together; no new one starts after it
   READ_BUDGET_MS: 60_000,
   // NOTE: the repository whose releases bundle forge's own components, and the chart that names their versions
@@ -850,6 +848,8 @@ export const Reports = {
   PRODUCT: 'Forge',
   BOARD_PATH: '/tickets',
   LANGUAGE: 'en-GB',
+  // NOTE: writes the short days as DAILY_REPORT_DAYS has them
+  CLOCK_LANGUAGE: 'en-US',
   BULLET: '• ',
   INDENT: '    ',
   ELLIPSIS: '…',
