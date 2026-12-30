@@ -8,9 +8,10 @@ import { GitHubApps } from '../../src/integrations/github/github.apps';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { TicketsModel } from '../../src/servers/tickets/tickets.model';
+import { PipelineTicket, OpenGate } from '../../src/servers/tickets/tickets.types';
 import { Gate, Ticket } from '../../src/servers/tickets/tickets.types';
 import { generateKeyPairSync, KeyObject, randomUUID } from 'crypto';
-import { buildRunSummary } from '../utils/builders';
+import { buildPipelineTicket, buildRunSummary } from '../utils/builders';
 import { logger } from '../../src/helpers/logger';
 import { FakePullRequest, FakeRequest, GitHubFake, BOT_LOGIN } from '../utils/github';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
@@ -33,22 +34,38 @@ vi.mock('../../src/helpers/logger', () => ({
 describe('TicketsPullRequests', function () {
   const github: GitHubFake = new GitHubFake();
   const model: Record<
-    'getById' | 'listPullRequests' | 'listGates' | 'setMerged' | 'setMergeError' | 'setChecks',
+    | 'getById'
+    | 'getByIdForUpdate'
+    | 'listMergePending'
+    | 'listPullRequests'
+    | 'listGates'
+    | 'setMerged'
+    | 'setMergeError'
+    | 'setChecks'
+    | 'touch'
+    | 'transaction'
+    | 'updateState',
     Mock
   > = {
     getById: vi.fn(),
+    getByIdForUpdate: vi.fn(),
+    listMergePending: vi.fn(),
     listPullRequests: vi.fn(),
     listGates: vi.fn(),
     setMerged: vi.fn(),
     setMergeError: vi.fn(),
     setChecks: vi.fn(),
+    touch: vi.fn(),
+    transaction: vi.fn(),
+    updateState: vi.fn(),
   };
 
   const log: Record<string, string> = { ticket_id: randomUUID(), ticket_key: 'GM-123' };
-  // NOTE: the pull request merge and close of TicketsService, now private, as the cases call them
+  // NOTE: the pull request merge, close and sweep of TicketsService, now private, as the cases call them
   let pullRequests: {
     merge: (log: object, ticketId: string) => Promise<boolean>;
     close: (log: object, ticketId: string) => Promise<void>;
+    sweep: (cutoff: number) => Promise<void>;
   };
   let ticketId: string;
   let privateKey: string;
@@ -95,6 +112,7 @@ describe('TicketsPullRequests', function () {
     pullRequests = {
       merge: (log: object, id: string): Promise<boolean> => service['pullRequestsMerge'](log, id),
       close: (log: object, id: string): Promise<void> => service['pullRequestsClose'](log, id),
+      sweep: (cutoff: number): Promise<void> => service['sweepMerges'](cutoff),
     };
   });
 
@@ -692,6 +710,39 @@ describe('TicketsPullRequests', function () {
         expect(model.setMerged).not.toHaveBeenCalled();
       },
     );
+
+    it('should merge nothing from the sweep when the first merge ended after the sweep claimed the ticket', async function () {
+      const open: Gate = buildGate({ kind: 'code_review' });
+      const modified: string = new Date(Date.now() - 60_000).toISOString();
+      const claimed: PipelineTicket = buildPipelineTicket({
+        id: ticketId,
+        station: 'review',
+        modified,
+      });
+
+      model.transaction.mockImplementation((work) => work(model));
+      model.listMergePending.mockResolvedValue([ticketId]);
+      model.getByIdForUpdate.mockResolvedValue(claimed);
+      // NOTE: the claim saw a merge pending; the first merge ends right after it, before the choice is read
+      model.touch.mockImplementation(async () => {
+        const merged: number = Date.now();
+        const { id, kind, created }: Gate = open;
+        const gate: OpenGate = { id, kind, created };
+
+        lists({ ...forge, merged }, { ...agent, merged }, controller);
+        reads({ status: 'waiting', gate, gates: [partial, open] });
+        model.getByIdForUpdate.mockResolvedValue({ ...claimed, status: 'waiting', gate });
+      });
+
+      await pullRequests.sweep(Date.now());
+
+      expect(model.touch).toHaveBeenCalledExactlyOnceWith(ticketId);
+      expect(model.getById).toHaveBeenCalledExactlyOnceWith(ticketId);
+      expect(github.requests).toEqual([]);
+      expect(model.setMerged).not.toHaveBeenCalled();
+      expect(model.updateState).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
 
     it.each<{ name: string; toApproval: () => Partial<Gate>; merges: boolean }>([
       {
