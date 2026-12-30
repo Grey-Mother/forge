@@ -296,11 +296,15 @@ describe('Epics and their tasks', function () {
 
     it('should show none at a budget gate', async function () {
       const created: Types.Ticket = await Pipeline.createTicket('R1');
-      const waiting: Types.Ticket = await Pipeline.succeedOverCap(created, 'plan', {
+      const proposed: Types.Ticket = await Pipeline.succeedOverCap(created, 'plan', {
         repositories,
         parts: buildReportedParts(2),
       });
 
+      const waiting: Types.Ticket = await decide(proposed, { status: 'approved', split: false });
+
+      expect(proposed.gate?.kind).toBe('plan_approval');
+      expect(proposed.proposed_parts).toHaveLength(2);
       expect(waiting.gate?.kind).toBe('budget');
       expect(waiting).not.toHaveProperty('proposed_parts');
     });
@@ -539,8 +543,12 @@ describe('Epics and their tasks', function () {
 
       await sweep();
 
-      expect(Pipeline.stateOf(held)).toEqual({ status: 'waiting', station: 'build' });
-      expect(held.gate?.kind).toBe('budget');
+      expect(Pipeline.stateOf(held)).toEqual({
+        status: 'waiting',
+        station: 'build',
+        gate: { id: expect.any(String), kind: 'budget', created: expect.any(String) },
+      });
+
       expect(await runsOf(1)).toEqual(['build:1', 'review:1']);
       expect(await runsOf(2)).toEqual([]);
       await reachesEpic(OPEN);
@@ -719,7 +727,7 @@ describe('Epics and their tasks', function () {
       { name: 'retried', retried: true, expected: DONE },
       { name: 'cancelled', retried: false, expected: CANCELLED },
     ])(
-      'should stay open while a task failed, and end once it is $name',
+      'should stay open while a task waits after its build failed twice, and end once it is $name',
       async function ({ retried, expected }) {
         await splitInto(buildReportedParts(2));
 
@@ -730,7 +738,7 @@ describe('Epics and their tasks', function () {
 
         await sweep();
 
-        expect(failed.status).toBe('failed');
+        expect(Pipeline.stateOf(failed)).toEqual({ status: 'waiting', station: 'build' });
         expect(await runsOf(2)).toEqual([]);
         await reachesEpic(OPEN);
         await cancel(second);
@@ -809,16 +817,25 @@ describe('Epics and their tasks', function () {
       ];
 
       const [merged, rest]: Pipeline.PullRequestRef[] = pulls;
+      const repositories: string[] = pulls.map(({ repository }) => repository);
 
-      await splitInto(buildReportedParts(2), 'R1');
+      await splitInto(
+        [buildReportedPart({ repositories }), buildReportedPart({ waits_for: [1] })],
+        'R1',
+      );
 
       const first: Types.Ticket = await taskOf(1);
       const reviewing: Types.Ticket = await Pipeline.build(first, pulls);
+      const waiting: Types.Ticket = await Pipeline.succeed(
+        reviewing,
+        'review',
+        Pipeline.reviewResultOf(pulls),
+      );
 
-      await Pipeline.succeed(reviewing, 'review', Pipeline.reviewResultOf(pulls));
       await deliver(pullRequestEvent(merged, 'octocat'));
       await sweep();
 
+      expect(waiting.gate?.kind).toBe('code_review');
       expect(await runsOf(2)).toEqual([]);
       await reachesEpic(OPEN);
       await deliver(pullRequestEvent(rest, 'octocat'));
