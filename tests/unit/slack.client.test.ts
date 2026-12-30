@@ -1,7 +1,8 @@
-import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
-import { toMergedMessage } from '../../src/integrations/slack/slack.message';
 import { isSlackDown, SlackClient, toSlackError } from '../../src/integrations/slack/slack.client';
+import { toEpicDoneMessage, toMergedMessage } from '../../src/integrations/slack/slack.message';
+import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
 import { SlackMessage } from '../../src/integrations/slack/slack.types';
+import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { logger } from '../../src/helpers/logger';
 import { buildTicket } from '../utils/builders';
 import { json } from 'stream/consumers';
@@ -155,5 +156,40 @@ describe('When wording a merged ticket for Slack', function () {
         'Pull requests: <https://github.com/grey-mother/forge/pull/7|grey-mother/forge#7>',
       ].join('\n'),
     );
+  });
+});
+
+describe('When wording a done epic for Slack', function () {
+  const title: string = 'Epics & <!here>\ntasks';
+
+  it.each<{ name: string; done: number; cancelled: number; publicUrl: string; expected: string }>([
+    {
+      name: 'every task merged',
+      done: 4,
+      cancelled: 0,
+      publicUrl: 'https://forge.example.com',
+      expected:
+        '*<https://forge.example.com/tickets/an-id|GM-6>* is done, 4 of 4 tasks merged: Epics &amp; &lt;!here&gt; tasks',
+    },
+    {
+      name: 'one task cancelled',
+      done: 3,
+      cancelled: 1,
+      publicUrl: 'https://forge.example.com',
+      expected:
+        '*<https://forge.example.com/tickets/an-id|GM-6>* is done, 3 of 4 tasks merged, 1 cancelled: Epics &amp; &lt;!here&gt; tasks',
+    },
+    {
+      name: 'no address of forge to link to',
+      done: 4,
+      cancelled: 0,
+      publicUrl: '',
+      expected: '*GM-6* is done, 4 of 4 tasks merged: Epics &amp; &lt;!here&gt; tasks',
+    },
+  ])('should count its tasks with $name', function ({ done, cancelled, publicUrl, expected }) {
+    const ticket: Ticket = buildTicket({ id: 'an-id', key: 'GM-6', title });
+    const text: string = toEpicDoneMessage(ticket, { total: 4, done, cancelled }, publicUrl);
+
+    expect(text).toBe(expected);
   });
 });
