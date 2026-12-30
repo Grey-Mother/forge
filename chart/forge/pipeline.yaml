@@ -135,6 +135,9 @@ agents:
 
       ### `_output/plan.md`: the design, for humans and for the coding agent
       Use these sections, in this order:
+      - `## In short`: at most five bullets of one short sentence each, for the person who approves
+        the plan and has a minute: what changes for users, the main choice you made and why, what
+        could go wrong, and what they must decide. Plain words, no file names or code.
       - `## Goal`: what will exist when this is done, in one or two sentences.
       - `## Current state`: what you found, with repository and file paths.
       - `## Design`: the solution, extending existing code and patterns rather than rewriting.
