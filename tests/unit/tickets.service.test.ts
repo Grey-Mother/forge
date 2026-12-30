@@ -2047,6 +2047,39 @@ describe("When commenting on a ticket's plan", function () {
     expect(saved.quote).toMatch(quote);
   });
 
+  it.each([
+    {
+      name: 'marks',
+      heading: '# The **`plan_comments`** _table_',
+      section: 'The plan_comments table',
+    },
+    { name: 'marks of two', heading: '# __Goal__ of a__b', section: 'Goal of a__b' },
+    { name: 'marks alone', heading: '# ___', section: undefined },
+  ])('should take the $name out of a heading', async function ({ heading, section }) {
+    artifactsModel.getById.mockResolvedValue({ ...plan, content: heading });
+
+    const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
+      ...input,
+      start_line: 1,
+    });
+
+    expect(saved.section).toBe(section);
+  });
+
+  // NOTE: with a quadratic expression this takes minutes, so the test's own timeout fails it
+  it('should read a heading with a very long run of underscores at once', async function () {
+    const name: string = `a${'_'.repeat(500_000)}b`;
+
+    artifactsModel.getById.mockResolvedValue({ ...plan, content: `# ${name}` });
+
+    const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
+      ...input,
+      start_line: 1,
+    });
+
+    expect(saved.section === name).toBe(true);
+  });
+
   it('should keep the words a person picked and their place, without U+0000', async function () {
     const anchor: PlanAnchor = { from: 1, start: 0, until: 1, end: 3 };
     const saved: PlanComment = await ticketsService.createPlanComment(ctx, {
