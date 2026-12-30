@@ -126,6 +126,7 @@ export class PipelineService {
         this.checkSkills(file, name, agent),
       ),
       ...RISK_LEVELS.flatMap((level) => this.checkGates(file, level)),
+      ...this.checkUiChanges(file),
     ];
 
     return problems;
@@ -146,7 +147,7 @@ export class PipelineService {
   // NOTE: a task takes the ticket's values; only its changes take the decisions' comments
   private checkTask(
     key: Types.StationKey,
-    { task, changes, conflicts, failed_checks }: Types.PipelineTask,
+    { task, changes, ui_changes, conflicts, failed_checks }: Types.PipelineTask,
   ): string[] {
     const problems: string[] = [
       ...this.checkText(`tasks.${key}.task`, task, Pipelines.TICKET_PLACEHOLDERS),
@@ -155,6 +156,9 @@ export class PipelineService {
             ...Pipelines.TICKET_PLACEHOLDERS,
             ...Pipelines.CHANGES_PLACEHOLDERS,
           ])
+        : []),
+      ...(isString(ui_changes)
+        ? this.checkText(`tasks.${key}.ui_changes`, ui_changes, Pipelines.UI_CHANGES_PLACEHOLDERS)
         : []),
       ...(isString(conflicts)
         ? this.checkText(`tasks.${key}.conflicts`, conflicts, Pipelines.CONFLICTS_PLACEHOLDERS)
@@ -267,6 +271,17 @@ export class PipelineService {
     const problems: string[] = unknown.map(
       (gate) => `risks.${level}.gates: gate '${gate}' is not defined`,
     );
+
+    return problems;
+  }
+
+  // NOTE: without it a build sent back at ui_check would run again and not know why
+  private checkUiChanges({ tasks, risks }: Types.PipelineFile): string[] {
+    const isListed: boolean = RISK_LEVELS.some((level) => risks[level].gates.includes('ui_check'));
+    const problems: string[] =
+      isListed && !isString(tasks.build.ui_changes)
+        ? ['tasks.build.ui_changes: is missing, and a risk lists the gate ui_check']
+        : [];
 
     return problems;
   }

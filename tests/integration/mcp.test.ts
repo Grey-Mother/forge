@@ -1,6 +1,7 @@
 import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, RunInstructions } from '../../src/servers/tickets/tickets.types';
-import { PlanComment, Ticket } from '../../src/servers/tickets/tickets.types';
+import { PlanComment, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
+import { openGateOf, atUiCheck, getTicket, stateOf } from '../utils/pipeline';
 import { Mcp } from '../../src/helpers/constants';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
@@ -8,9 +9,11 @@ import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
+import { deleteCreated } from '../utils/teardown';
 import { OidcFake } from '../utils/oidc';
 import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
+import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
@@ -277,6 +280,84 @@ describe('MCP server', function () {
     expect(decided.text).toContain(`- ✓ Approve plan · approved by ${approver.user.email}`);
     expect(decided.text).toContain('- ● **build**');
     expect(board.text).toContain(key);
+  });
+
+  describe('When a ticket waits at Check the UI', function () {
+    let token: string;
+    let ticket: Ticket;
+
+    beforeAll(async function () {
+      await githubFake.serve();
+    });
+
+    afterAll(async function () {
+      await deleteCreated();
+      await githubFake.stop();
+    });
+
+    beforeEach(async function () {
+      const { headers }: SignedIn = await forge.signInWith('approver');
+
+      ({ token } = await forge.createToken(headers, 'approve'));
+      ticket = await atUiCheck();
+    });
+
+    it.each([
+      {
+        decision: 'approved',
+        comment: undefined,
+        moved: { status: 'in_progress', station: 'review' },
+      },
+      {
+        decision: 'changes_requested',
+        comment: '### Board, desktop\nToo wide',
+        moved: { status: 'in_progress', station: 'build' },
+      },
+      {
+        decision: 'rejected',
+        comment: undefined,
+        moved: { status: 'cancelled', station: 'build' },
+      },
+    ])(
+      'should show its gate and carry out $decision',
+      async function ({ decision, comment, moved }) {
+        const { id: gate_id }: OpenGate = openGateOf(ticket);
+        const shown: ToolAnswer = await call(token, 'show_ticket', { ticket: ticket.key });
+        const decided: ToolAnswer = await call(token, 'decide_gate', {
+          ticket: ticket.key,
+          gate: 'ui_check',
+          gate_id,
+          decision,
+          comment,
+        });
+
+        const after: Ticket = await getTicket(ticket.id);
+
+        expect(shown.text).toContain('- ◆ **Check the UI**');
+        expect(shown.text).toContain(`gate_id ${gate_id}`);
+        expect(decided.isError).toBe(false);
+        expect(stateOf(after)).toEqual(moved);
+        expect(after.gates.at(-1)).toMatchObject({ kind: 'ui_check', status: decision });
+      },
+    );
+
+    it('should refuse changes_requested without a comment, and leave the gate open', async function () {
+      const { id: gate_id }: OpenGate = openGateOf(ticket);
+      const refused: ToolAnswer = await call(token, 'decide_gate', {
+        ticket: ticket.key,
+        gate: 'ui_check',
+        gate_id,
+        decision: 'changes_requested',
+      });
+
+      const after: Ticket = await getTicket(ticket.id);
+
+      expect(refused).toEqual({
+        isError: true,
+        text: `Gate '${gate_id}' needs a comment that says what to change`,
+      });
+      expect(after.gate).toEqual(ticket.gate);
+    });
   });
 
   describe('When a plan waits for comments', function () {

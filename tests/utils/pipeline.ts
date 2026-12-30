@@ -2,9 +2,9 @@ import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { StationKey, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import * as Types from '../../src/servers/tickets/tickets.types';
+import { buildInstructions, buildImageInput } from './builders';
 import { Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
-import { buildInstructions } from './builders';
 import { randomInt, randomUUID } from 'crypto';
 import { AxiosResponse } from 'axios';
 import { vi } from 'vitest';
@@ -461,8 +461,34 @@ export async function doneTicket(tags: string[] = []): Promise<Types.Ticket> {
   return done;
 }
 
+// NOTE: a build run's result that opened these pull requests and saved a screenshot; a report only names an artifact by id
+export async function shownCodeResultOf(pulls: PullRequestRef[]): Promise<Record<string, unknown>> {
+  const input: CreateArtifactInput = buildImageInput();
+  const sent: Record<string, string> = headers();
+  const { status, data }: AxiosResponse<Artifact> = await API.createArtifact(input, sent);
+
+  if (!isCreated(status)) throw new Error(`Screenshot not created: ${status}`);
+
+  const result: Record<string, unknown> = { ...codeResultOf(pulls), artifacts: [{ id: data.id }] };
+
+  return result;
+}
+
+// NOTE: an R1 ticket whose build opened these pull requests and saved a screenshot, waiting at its ui_check gate
+export async function atUiCheck(
+  pulls: PullRequestRef[] = [newPullRequest()],
+): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket('R1');
+  const planned: Types.Ticket = await succeed(created, 'plan');
+  const result: Record<string, unknown> = await shownCodeResultOf(pulls);
+  const waiting: Types.Ticket = await succeed(planned, 'code', result);
+
+  return waiting;
+}
+
 const gateTickets: Record<Types.GateKind, () => Promise<Types.Ticket>> = {
   plan_approval: atPlanApproval,
+  ui_check: () => atUiCheck(),
   code_review: () => atCodeReview(),
   budget: atBudgetGate,
 };

@@ -147,6 +147,27 @@ describe('PATCH /v1/gates/:id', function () {
         runs: ['plan:succeeded:1'],
       },
       {
+        name: 'an approved ui_check requests review',
+        kind: 'ui_check',
+        decision: 'approved',
+        moved: { status: 'in_progress', station: 'review' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'review:requested:1'],
+      },
+      {
+        name: 'a ui_check with changes requested requests build again',
+        kind: 'ui_check',
+        decision: 'changes_requested',
+        moved: { status: 'in_progress', station: 'build' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1', 'build:requested:2'],
+      },
+      {
+        name: 'a rejected ui_check cancels the ticket',
+        kind: 'ui_check',
+        decision: 'rejected',
+        moved: { status: 'cancelled', station: 'build' },
+        runs: ['plan:succeeded:1', 'build:succeeded:1'],
+      },
+      {
         name: 'an approved code_review merges the pull requests and finishes the ticket at deploy',
         kind: 'code_review',
         decision: 'approved',
@@ -737,37 +758,40 @@ describe('PATCH /v1/gates/:id', function () {
       expect(await listed()).toBeUndefined();
     });
 
-    it('should take one of two decisions sent at the same time: one 200, one 409', async function () {
-      const waiting: Ticket = await Pipeline.atPlanApproval();
-      const gate: OpenGate = Pipeline.openGateOf(waiting);
+    it.each<{ kind: GateKind; runs: string[] }>([
+      { kind: 'plan_approval', runs: ['plan:1', 'build:1'] },
+      { kind: 'ui_check', runs: ['plan:1', 'build:1', 'review:1'] },
+    ])(
+      'should take one of two decisions sent at the same time at $kind: one 200, one 409',
+      async function ({ kind, runs }) {
+        const waiting: Ticket = await Pipeline.atGate(kind);
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
 
-      const responses: AxiosResponse<unknown>[] = await Promise.all([
-        API.decideGate(gate.id, { status: 'approved' }, headers),
-        API.decideGate(gate.id, { status: 'approved' }, headers),
-      ]);
+        const responses: AxiosResponse<unknown>[] = await Promise.all([
+          API.decideGate(gate.id, { status: 'approved' }, headers),
+          API.decideGate(gate.id, { status: 'approved' }, headers),
+        ]);
 
-      const answers: { status: number; body: unknown }[] = responses
-        .map(({ status, data: body }) => ({ status, body }))
-        .toSorted((a, b) => a.status - b.status);
+        const answers: { status: number; body: unknown }[] = responses
+          .map(({ status, data: body }) => ({ status, body }))
+          .toSorted((a, b) => a.status - b.status);
 
-      expect(answers).toEqual([
-        {
-          status: HttpStatusCodes.OK,
-          body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
-        },
-        {
-          status: HttpStatusCodes.CONFLICT,
-          body: { description: `Gate '${gate.id}' was already decided` },
-        },
-      ]);
+        expect(answers).toEqual([
+          {
+            status: HttpStatusCodes.OK,
+            body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
+          },
+          {
+            status: HttpStatusCodes.CONFLICT,
+            body: { description: `Gate '${gate.id}' was already decided` },
+          },
+        ]);
 
-      const after: Ticket = await Pipeline.getTicket(waiting.id);
+        const after: Ticket = await Pipeline.getTicket(waiting.id);
 
-      expect(after.runs.map(({ station, attempt }) => `${station}:${attempt}`)).toEqual([
-        'plan:1',
-        'build:1',
-      ]);
-    });
+        expect(after.runs.map(({ station, attempt }) => `${station}:${attempt}`)).toEqual(runs);
+      },
+    );
   });
 
   describe('4xx', function () {
@@ -798,6 +822,42 @@ describe('PATCH /v1/gates/:id', function () {
         body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
       });
     });
+
+    it.each<{ name: string; sent: { comment?: string }; description: (id: string) => string }>([
+      {
+        name: 'no comment',
+        sent: {},
+        description: (id) => `Gate '${id}' needs a comment that says what to change`,
+      },
+      {
+        name: 'an empty comment',
+        sent: { comment: '' },
+        description: () => '["body/comment should NOT be shorter than 1 characters"]',
+      },
+      {
+        name: 'a comment of only spaces',
+        sent: { comment: ' \n ' },
+        description: (id) => `Gate '${id}' needs a comment that says what to change`,
+      },
+    ])(
+      'should reject changes_requested at ui_check with $name with 400 and leave the gate open',
+      async function ({ sent, description }) {
+        const waiting: Ticket = await Pipeline.atUiCheck();
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
+        const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+          gate.id,
+          { status: 'changes_requested', ...sent },
+          headers,
+        );
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: description(gate.id) },
+        });
+
+        expect(await Pipeline.getTicket(waiting.id)).toEqual(waiting);
+      },
+    );
 
     it('should return 404 for a gate that does not exist', async function () {
       const gateId: string = uuid();
@@ -873,6 +933,7 @@ describe('The gates table', function () {
   // NOTE: straight to the database: the orchestrator never opens a second gate, so no API can
   it.each<{ kind: GateKind }>([
     { kind: 'plan_approval' },
+    { kind: 'ui_check' },
     { kind: 'code_review' },
     { kind: 'budget' },
   ])('should refuse a second open $kind gate on a ticket', async function ({ kind }) {

@@ -581,6 +581,105 @@ describe('When getting the instructions of a run', function () {
     },
   );
 
+  describe('When a person asked for changes at Check the UI', function () {
+    const first: Gate = buildGate({
+      kind: 'ui_check',
+      status: 'changes_requested',
+      comment: '### Board, desktop\nToo wide\n\n### Anything else\nUse the grey',
+      decided: '2026-12-18T09:30:00.000Z',
+    });
+
+    const second: Gate = buildGate({
+      kind: 'ui_check',
+      status: 'changes_requested',
+      comment: 'Still too wide',
+      decided: '2026-12-19T11:00:00.000Z',
+    });
+
+    const approved: Gate = buildGate({ kind: 'ui_check', status: 'approved' });
+    const asked: string =
+      '- ### Board, desktop\n  Too wide\n  \n  ### Anything else\n  Use the grey (2026-12-18T09:30:00.000Z)';
+
+    const askedAgain: string = '- Still too wide (2026-12-19T11:00:00.000Z)';
+
+    it.each<{ name: string; gates: Gate[]; task: string }>([
+      {
+        name: 'one round, with its headings',
+        gates: [first],
+        task: `Build GM-042\n\nLook:\n${asked}`,
+      },
+      {
+        name: 'two rounds, oldest first',
+        gates: [first, second],
+        task: `Build GM-042\n\nLook:\n${asked}\n${askedAgain}`,
+      },
+      {
+        name: 'only what was asked for since the last approval',
+        gates: [first, approved, second],
+        task: `Build GM-042\n\nLook:\n${askedAgain}`,
+      },
+      {
+        name: 'nothing once the last round was approved',
+        gates: [first, approved],
+        task: 'Build GM-042',
+      },
+      {
+        name: 'nothing of the decisions at other gates',
+        gates: [...decisions, buildGate({ kind: 'code_review', status: 'changes_requested' })],
+        task: 'Build GM-042',
+      },
+    ])('should give a build run $name', async function ({ gates, task }) {
+      const instructions: RunInstructions = await instructionsOf(
+        buildRunSummary({ station: 'build' }),
+        { gates },
+      );
+
+      expect(instructions.task).toBe(task);
+    });
+
+    it('should give a retry of the build the same text', async function () {
+      const failed: RunSummary = buildRunSummary({ station: 'build', status: 'failed' });
+      const once: RunInstructions = await instructionsOf(buildRunSummary({ station: 'build' }), {
+        gates: [first],
+      });
+      const again: RunInstructions = await instructionsOf(
+        buildRunSummary({ station: 'build', attempt: 2 }),
+        { gates: [first], runs: [failed] },
+      );
+
+      expect(again.task).toBe(once.task);
+    });
+
+    it('should put it after the changes of code review and before the failed checks', async function () {
+      const url: string = 'https://github.com/grey-mother/forge/pull/7';
+      const checks: Checks = { status: 'failed', failed: [{ name: 'ci/test' }] };
+
+      model.listGates.mockResolvedValue(decisions);
+
+      const instructions: RunInstructions = await instructionsOf(
+        buildRunSummary({ station: 'build' }),
+        {
+          gates: [second],
+          pull_requests: [{ repository: 'grey-mother/forge', number: 7, url, checks }],
+        },
+      );
+
+      expect(instructions.task).toBe(
+        `Build GM-042\n\nFix:\n${comments}\n\nLook:\n${askedAgain}\n\n` +
+          'Red:\n- grey-mother/forge#7: ci/test',
+      );
+    });
+
+    it('should give a review run none of it', async function () {
+      const instructions: RunInstructions = await instructionsOf(
+        buildRunSummary({ station: 'review' }),
+        { gates: [first] },
+      );
+
+      expect(instructions.task).toBe('Review GM-042');
+    });
+  });
+
   it('should leave a conflict out for a ticket whose own copy has no wording for it', async function () {
     const url: string = 'https://github.com/grey-mother/forge/pull/7';
     const pull_requests: TicketPullRequest[] = [

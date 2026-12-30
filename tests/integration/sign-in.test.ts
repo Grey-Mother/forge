@@ -819,6 +819,12 @@ describe('Signing in and roles', function () {
         gates: ['qa_signoff'],
         risk: { level: 'R1', reason: 'A small fix' },
       },
+      {
+        name: 'a risk has only ui_check, which opens only with screenshots',
+        level: 'R2',
+        gates: ['ui_check'],
+        risk: { level: 'R2', reason: 'A new screen' },
+      },
     ] as const)('should hold a member to the same rules when $name', async function (scenario) {
       const { level, gates, risk }: typeof scenario = scenario;
       const input: CreateTicketInput = { ...buildTicketInput(), status: 'ready', risk };

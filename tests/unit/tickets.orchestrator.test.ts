@@ -1,5 +1,7 @@
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
+import { buildArtifactSummary, buildImageInput, buildArtifact } from '../utils/builders';
+import { ArtifactSummary, Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { McpServersService } from '../../src/servers/mcp-servers/mcp-servers.service';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import {
@@ -40,6 +42,7 @@ import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/bu
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
 import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
+import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
@@ -122,6 +125,7 @@ describe('TicketsOrchestrator', function () {
     listChecksPending: vi.fn(),
     listMergeable: vi.fn(),
     listGates: vi.fn(),
+    listArtifacts: vi.fn(),
     getRunCreated: vi.fn(),
     listOpenCodeReviews: vi.fn(),
     setApproved: vi.fn(),
@@ -243,6 +247,7 @@ describe('TicketsOrchestrator', function () {
     model.listChecksPending.mockResolvedValue([]);
     model.listMergeable.mockResolvedValue([]);
     model.listGates.mockResolvedValue([]);
+    model.listArtifacts.mockResolvedValue([]);
     model.listWaitsFor.mockResolvedValue([]);
     model.listParts.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
@@ -3167,6 +3172,85 @@ describe('TicketsOrchestrator', function () {
       expect(publishStationRequested).not.toHaveBeenCalled();
     });
 
+    describe('When it is a ui_check gate', function () {
+      it.each([
+        { status: 'approved', comment: undefined, station: 'review', attempt: 1 },
+        {
+          status: 'changes_requested',
+          comment: '### Board, desktop\nToo wide',
+          station: 'build',
+          attempt: 2,
+        },
+      ] as const)(
+        'should request $station once it is $status, and publish it after the commit',
+        async function ({ status, comment, station, attempt }) {
+          const { gate, ticket } = waitingAt('ui_check');
+          const input: DecideGateInput = { status, ...(comment && { comment }) };
+
+          await orchestrator.decideGate(decisionFor(gate), input);
+
+          expect(model.decideGate).toHaveBeenCalledExactlyOnceWith(gate.id, input, userId);
+          expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+            ticket.id,
+            ticket.key,
+            station,
+            attempt,
+            undefined,
+          );
+          expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+            ticket.id,
+            { status: 'in_progress', station, risk: 'R2' },
+            expect.any(Array),
+            expect.any(Number),
+          );
+          expect(publishStationRequested).toHaveBeenCalledExactlyOnceWith(
+            context,
+            expect.objectContaining({ ticket_id: ticket.id, station, attempt }),
+          );
+          expect(pullRequests.close).not.toHaveBeenCalled();
+        },
+      );
+
+      it('should cancel the ticket on a rejection, then close its pull requests', async function () {
+        const { gate, ticket } = waitingAt('ui_check');
+
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+        await orchestrator.decideGate(decisionFor(gate), { status: 'rejected' });
+
+        expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          { status: 'cancelled', station: 'build', risk: 'R2' },
+          expect.any(Array),
+          expect.any(Number),
+        );
+        expect(pullRequests.close).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ ticket_id: ticket.id }),
+          ticket.id,
+        );
+        expect(publishStationRequested).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { name: 'no comment', comment: undefined },
+        { name: 'an empty comment', comment: '' },
+        { name: 'a comment of only spaces', comment: ' \n ' },
+      ])(
+        'should answer bad request for changes_requested with $name, and change nothing',
+        async function ({ comment }) {
+          const { gate } = waitingAt('ui_check');
+
+          await expect(
+            orchestrator.decideGate(decisionFor(gate), { status: 'changes_requested', comment }),
+          ).rejects.toEqual(
+            new BadRequestError(`Gate '${gate.id}' needs a comment that says what to change`),
+          );
+          expect(model.transaction).not.toHaveBeenCalled();
+          expect(model.decideGate).not.toHaveBeenCalled();
+        },
+      );
+    });
+
     describe('When it is a budget gate', function () {
       beforeEach(function () {
         env.BUDGET_TICKET_CAP_USD = 1;
@@ -4165,6 +4249,210 @@ describe('TicketsOrchestrator', function () {
 
         expect(model.createRun).not.toHaveBeenCalled();
         expect(model.updateState).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('and the build saved screenshots', function () {
+      // NOTE: an artifact as the ticket lists it, saved this long after 1970
+      function saved(created: number, input: Partial<CreateArtifactInput> = {}): ArtifactSummary {
+        const artifact: Artifact = buildArtifact(buildImageInput(input));
+        const summary: ArtifactSummary = {
+          ...buildArtifactSummary(artifact),
+          created: new Date(created).toISOString(),
+        };
+
+        return summary;
+      }
+
+      function decidedAt(decided: number, status: GateStatus): Gate {
+        const gate: Gate = buildGate({
+          kind: 'ui_check',
+          status,
+          decided: new Date(decided).toISOString(),
+        });
+
+        return gate;
+      }
+
+      const screenshot: ArtifactSummary = saved(1_000);
+
+      beforeEach(function () {
+        github.getChecks.mockResolvedValue(passed);
+        model.listArtifacts.mockResolvedValue([screenshot]);
+      });
+
+      it.each<{ name: string; risk?: Risk; gates: Gate[]; artifacts: ArtifactSummary[] }>([
+        { name: 'on R1', risk: { level: 'R1' }, gates: [], artifacts: [screenshot] },
+        { name: 'on R2', risk: { level: 'R2' }, gates: [], artifacts: [screenshot] },
+        { name: 'on R3', risk: { level: 'R3' }, gates: [], artifacts: [screenshot] },
+        { name: 'on no risk', risk: undefined, gates: [], artifacts: [screenshot] },
+        {
+          name: 'after changes were requested, with no new screenshot',
+          risk: { level: 'R1' },
+          gates: [decidedAt(2_000, 'changes_requested')],
+          artifacts: [screenshot],
+        },
+        {
+          name: 'after changes were requested, with a new screenshot',
+          risk: { level: 'R1' },
+          gates: [decidedAt(2_000, 'changes_requested')],
+          artifacts: [screenshot, saved(3_000)],
+        },
+        {
+          name: 'after an approval, with a screenshot saved since',
+          risk: { level: 'R1' },
+          gates: [decidedAt(2_000, 'approved')],
+          artifacts: [screenshot, saved(3_000)],
+        },
+        {
+          name: 'after changes were requested since the last approval',
+          risk: { level: 'R1' },
+          gates: [decidedAt(2_000, 'approved'), decidedAt(3_000, 'changes_requested')],
+          artifacts: [screenshot],
+        },
+      ])(
+        'should wait at ui_check, with no review, $name',
+        async function ({ risk, gates, artifacts }) {
+          const ticket: PipelineTicket = waits({ risk });
+
+          model.listArtifacts.mockResolvedValue(artifacts);
+          model.listGates.mockResolvedValue(gates);
+
+          await orchestrator.sweepChecks();
+
+          expect(model.listGates).toHaveBeenCalledWith(ticket.id, 'ui_check');
+          expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'ui_check');
+          expect(model.createRun).not.toHaveBeenCalled();
+          expect(publishStationRequested).not.toHaveBeenCalled();
+          expect(movedTo()).toMatchObject({ status: 'waiting', station: 'build' });
+          expect(movedTo()).not.toHaveProperty('needsUiCheck');
+        },
+      );
+
+      it.each<{
+        name: string;
+        overrides?: Partial<PipelineTicket>;
+        gates?: Gate[];
+        artifacts?: ArtifactSummary[];
+      }>([
+        { name: 'on R0', overrides: { risk: { level: 'R0' } } },
+        { name: 'with no artifacts', artifacts: [] },
+        {
+          name: 'with only an image without its screen',
+          artifacts: [saved(1_000, { image: undefined })],
+        },
+        {
+          name: "when the ticket's own copy has no such gate",
+          overrides: {
+            copy: buildPipeline({
+              risks: { ...buildPipeline().risks, R1: { gates: ['code_review'] } },
+            }),
+          },
+        },
+        {
+          name: 'after an approval, with no screenshot since',
+          gates: [decidedAt(2_000, 'approved')],
+        },
+        {
+          name: 'after an approval in the same millisecond as the last screenshot',
+          gates: [decidedAt(2_000, 'approved')],
+          artifacts: [saved(2_000)],
+        },
+      ])(
+        'should request the review $name',
+        async function ({ overrides, gates = [], artifacts = [screenshot] }) {
+          const ticket: PipelineTicket = waits({ risk: { level: 'R1' }, ...overrides });
+
+          model.listArtifacts.mockResolvedValue(artifacts);
+          model.listGates.mockResolvedValue(gates);
+
+          await orchestrator.sweepChecks();
+
+          expect(model.createGate).not.toHaveBeenCalled();
+          expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+            ticket.id,
+            ticket.key,
+            'review',
+            1,
+            undefined,
+          );
+        },
+      );
+
+      it("should start the count of the build's own rounds again", async function () {
+        const ticket: PipelineTicket = waits({ risk: { level: 'R1' }, checks_rounds: 2 });
+
+        await orchestrator.sweepChecks();
+
+        expect(model.setChecksRounds).toHaveBeenCalledExactlyOnceWith(ticket.id, 0);
+      });
+
+      it('should fix failed checks after three rounds of a person', async function () {
+        const builds: Run[] = [1, 2, 3, 4].map((attempt) =>
+          buildRun({ station: 'build', status: 'succeeded', attempt, finished: NOW - 200_000 }),
+        );
+
+        const ticket: PipelineTicket = waits({ risk: { level: 'R1' }, runs: builds });
+
+        model.getById.mockResolvedValue(buildTicket({ id: ticket.id, runs: builds.map(toRecord) }));
+        model.listGates.mockResolvedValue(
+          [2_000, 3_000, 4_000].map((decided) => decidedAt(decided, 'changes_requested')),
+        );
+        github.getChecks.mockResolvedValue(failed);
+
+        await orchestrator.sweepChecks();
+
+        expect(model.createGate).not.toHaveBeenCalled();
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          ticket.key,
+          'build',
+          5,
+          undefined,
+        );
+        expect(model.setChecksRounds).toHaveBeenCalledExactlyOnceWith(ticket.id, 1);
+      });
+
+      it('should retry a build that failed after three rounds of a person', async function () {
+        const rounds: Run[] = [1, 2, 3].map((attempt) =>
+          buildRun({ station: 'build', status: 'succeeded', attempt }),
+        );
+
+        const run: Run = buildRun({ station: 'build', status: 'running', attempt: 4 });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          station: 'build',
+          risk: { level: 'R1' },
+          runs: [...rounds, run],
+        });
+
+        reads(ticket);
+
+        await report(ticket, run, { status: 'failed', error: 'The agent stopped' });
+
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(
+          ticket.id,
+          ticket.key,
+          'build',
+          5,
+          undefined,
+        );
+      });
+
+      it('should open one gate when two sweeps read it at once', async function () {
+        const ticket: PipelineTicket = waits({ risk: { level: 'R1' } });
+        const moved: PipelineTicket = {
+          ...ticket,
+          status: 'waiting',
+          gate: { id: randomUUID(), kind: 'ui_check', created: screenshot.created },
+        };
+
+        // NOTE: the lock gives the second sweep the ticket as the first left it
+        model.getByIdForUpdate.mockResolvedValueOnce(ticket).mockResolvedValue(moved);
+
+        await Promise.all([orchestrator.sweepChecks(), wire().sweepChecks()]);
+
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'ui_check');
+        expect(model.createRun).not.toHaveBeenCalled();
       });
     });
 

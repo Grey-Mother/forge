@@ -61,12 +61,14 @@ const briefsSchema = z
   })
   .strict();
 
-// NOTE: what a run of a station is asked to do; changes follows it once a person asked for changes at the station's gate,
-// and conflicts and failed_checks while a pull request of the ticket has them, on a build run only
+// NOTE: what a run of a station is asked to do; changes follows it once a person asked for changes at the station's gate.
+// On a build run only: ui_changes once a person asked for changes at ui_check, and conflicts and failed_checks while a
+// pull request of the ticket has them
 const taskSchema = z
   .object({
     task: z.string(),
     changes: z.string().optional(),
+    ui_changes: z.string().optional(),
     conflicts: z.string().optional(),
     failed_checks: z.string().optional(),
   })

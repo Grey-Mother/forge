@@ -76,6 +76,21 @@ tasks:
       {comments}
 
       Push your fixes to the ticket's existing pull requests. Open no new pull request.
+    ui_changes: |-
+      ## Changes requested at Check the UI
+      {comments}
+
+      A person looked at this ticket's screenshots and asked for the changes above. They count like changes
+      requested at code review: make all of them. A heading names the screenshot its text is about; text
+      under "Anything else", or with no heading, is about the whole change. The last item is the newest; an
+      earlier one may be done already.
+
+      The screenshots are listed in `_input/artifacts.md`, the newest last, and are in `_input/artifacts/`.
+      Open the ones the comments name before you change anything. Then take every screen of the plan's
+      "UI changes" section again, under the same names.
+
+      Push to the ticket's existing pull requests. Open no new pull request. In your final message answer each
+      comment by its heading: what you fixed, or why not.
     conflicts: |-
       ## Merge conflicts
       {conflicts}
@@ -610,6 +625,9 @@ gates:
   plan_approval:
     title: Approve plan
     after: plan
+  ui_check:
+    title: Check the UI
+    after: build
   code_review:
     title: Check and merge
     after: review
@@ -617,8 +635,8 @@ risks:
   R0:
     gates: []
   R1:
-    gates: [code_review]
+    gates: [ui_check, code_review]
   R2:
-    gates: [plan_approval, code_review]
+    gates: [plan_approval, ui_check, code_review]
   R3:
-    gates: [plan_approval, code_review]
+    gates: [plan_approval, ui_check, code_review]
