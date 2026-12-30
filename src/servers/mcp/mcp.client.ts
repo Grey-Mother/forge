@@ -14,7 +14,7 @@ import { env } from '../../helpers/env';
 import * as Shown from './mcp.types';
 
 const identified = z.object({ id: z.string() });
-const commentList = z.object({ data: z.array(planCommentSchema) });
+const commentList = z.object({ metadata: z.unknown(), data: z.array(planCommentSchema) });
 const readableArtifact = z.looseObject({ content: z.string(), type: z.enum(ARTIFACT_TYPES) });
 const listed = z.object({ data: z.array(identified) });
 const refusal = z.object({
@@ -130,6 +130,25 @@ export class ForgeClient {
     };
 
     return numbered;
+  }
+
+  // NOTE: as in getPlan, a picture would load when a client shows the comment
+  async getPlanComments(name: string, unsentOnly?: boolean): Promise<string> {
+    const id: string = await this.toTicketId(name);
+    const query: string = unsentOnly ? Mcp.UNSENT_QUERY : Common.EMPTY_STRING;
+    const answer: unknown = await this.request('GET', `/v1/tickets/${id}/plan-comments${query}`);
+    const { metadata, data }: z.infer<typeof commentList> = commentList.parse(answer);
+    const shown: PlanComment[] = data.map(({ quote, section, body, ...comment }) => ({
+      ...comment,
+      quote: withoutImages(quote),
+      ...(section && { section: withoutImages(section) }),
+      body: withoutImages(body),
+    }));
+
+    const list: z.infer<typeof commentList> = { metadata, data: shown };
+    const text: string = JSON.stringify(list);
+
+    return text;
   }
 
   // NOTE: the last one attached, as the build follows that one, whichever was created last

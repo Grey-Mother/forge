@@ -123,6 +123,43 @@ describe('ForgeClient', function () {
     });
   });
 
+  it.each([
+    { name: 'every comment', unsentOnly: undefined, query: '' },
+    { name: 'the unsent comments', unsentOnly: true, query: '?sent=false' },
+  ])('should list $name with no picture in them', async function ({ unsentOnly, query }) {
+    const comment: PlanComment = {
+      ...buildPlanComment({
+        quote: 'See ![shot](https://e.example/q.png)',
+        section: 'Goal ![s](https://e.example/s.png)',
+        body: 'Why?\n<img\nsrc="https://e.example/b.png">',
+      }),
+      current: true,
+    };
+
+    const plain: PlanComment = { ...buildPlanComment({}), current: true };
+
+    answerWith({
+      [`GET /v1/tickets/${ticket.id}/plan-comments${query}`]: {
+        body: { metadata: { total: 2 }, data: [comment, plain] },
+      },
+    });
+
+    const text: string = await client.getPlanComments(ticket.id, unsentOnly);
+
+    expect(JSON.parse(text)).toEqual({
+      metadata: { total: 2 },
+      data: [
+        {
+          ...comment,
+          quote: 'See !\u200b[shot](https://e.example/q.png)',
+          section: 'Goal !\u200b[s](https://e.example/s.png)',
+          body: 'Why?\n<\u200bimg\nsrc="https://e.example/b.png">',
+        },
+        plain,
+      ],
+    });
+  });
+
   it('should answer nothing for a 204, which has no body to read', async function () {
     const path: string = `/v1/tickets/${ticket.id}/plan-comments/1`;
 

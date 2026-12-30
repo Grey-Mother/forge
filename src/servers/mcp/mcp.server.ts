@@ -10,9 +10,9 @@ import { toTicketCard, toBoardCard, drawTicket, drawBoard } from './mcp.drawing'
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { ticketSummarySchema, Ticket } from '../tickets/tickets.types';
 import { ForgeUnanswered, ForgeRefusal } from '../../helpers/errors';
-import { Common, Mcp } from '../../helpers/constants';
 import { isString } from '../../helpers/utils';
 import { CARD_PAGE, SKILL } from './mcp.skill';
+import { Mcp } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { ForgeClient } from './mcp.client';
 import * as Inputs from './mcp.types';
@@ -286,10 +286,7 @@ function registerListPlanComments(server: McpServer, forge: ForgeClient): void {
     },
     ({ ticket, unsent_only }) =>
       answer(forge, async () => {
-        const id: string = await forge.toTicketId(ticket);
-        const query: string = unsent_only ? Mcp.UNSENT_QUERY : Common.EMPTY_STRING;
-        const list: unknown = await forge.request('GET', `/v1/tickets/${id}/plan-comments${query}`);
-        const text: string = JSON.stringify(list);
+        const text: string = await forge.getPlanComments(ticket, unsent_only);
         const result: CallToolResult = toParts(text, Mcp.COMMENTS_NOTE);
 
         return result;
