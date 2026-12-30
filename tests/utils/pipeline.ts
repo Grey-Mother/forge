@@ -242,12 +242,15 @@ export function shownPullRequestOf(
   return shown;
 }
 
-// NOTE: a review run's result that approves each of these pull requests
-export function reviewResultOf(pulls: PullRequestRef[]): Record<string, unknown> {
+// NOTE: a review run's result that gives each of these pull requests this verdict
+export function reviewResultOf(
+  pulls: PullRequestRef[],
+  verdict: Types.ReviewVerdict = 'approve',
+): Record<string, unknown> {
   const reviews: Record<string, unknown>[] = pulls.map(({ repository, number }) => ({
     repository,
     number,
-    verdict: 'approve',
+    verdict,
   }));
 
   const result: Record<string, unknown> = { reviews };
@@ -422,12 +425,78 @@ export async function atCodeReview(
   return waiting;
 }
 
-// NOTE: an R0 ticket whose build opened these pull requests, with its review run still open
-export async function inReview(pulls: PullRequestRef[]): Promise<Types.Ticket> {
-  const created: Types.Ticket = await atBuild();
-  const reviewing: Types.Ticket = await succeed(created, 'code', codeResultOf(pulls));
+// NOTE: a ticket whose build opened these pull requests, with its review run still open
+export async function inReview(
+  pulls: PullRequestRef[],
+  level: Types.RiskLevel = 'R0',
+): Promise<Types.Ticket> {
+  const created: Types.Ticket = await createTicket(level);
+  const planned: Types.Ticket = await succeed(created, 'plan');
+  const reviewing: Types.Ticket = await build(planned, pulls);
 
   return reviewing;
+}
+
+// NOTE: ends the open build run with these pull requests
+export async function build(
+  building: Types.Ticket,
+  pulls: PullRequestRef[],
+): Promise<Types.Ticket> {
+  const result: Record<string, unknown> = codeResultOf(pulls);
+  const reviewing: Types.Ticket = await succeed(building, 'code', result);
+
+  return reviewing;
+}
+
+// NOTE: ends the open review run asking for changes on each of these pull requests
+async function refuse(reviewing: Types.Ticket, pulls: PullRequestRef[]): Promise<Types.Ticket> {
+  const result: Record<string, unknown> = reviewResultOf(pulls, 'request_changes');
+  const next: Types.Ticket = await succeed(reviewing, 'review', result);
+
+  return next;
+}
+
+// NOTE: a ticket whose first review asked for changes, with its fix build requested
+export async function refusedOnce(
+  pulls: PullRequestRef[],
+  level: Types.RiskLevel = 'R0',
+): Promise<Types.Ticket> {
+  const reviewing: Types.Ticket = await inReview(pulls, level);
+  const fixing: Types.Ticket = await refuse(reviewing, pulls);
+
+  return fixing;
+}
+
+// NOTE: a fix build and the review that refuses it again
+export async function refuseAgain(
+  fixing: Types.Ticket,
+  pulls: PullRequestRef[],
+): Promise<Types.Ticket> {
+  const reviewing: Types.Ticket = await build(fixing, pulls);
+  const next: Types.Ticket = await refuse(reviewing, pulls);
+
+  return next;
+}
+
+// NOTE: an R0 ticket whose two rounds (REVIEW_MAX_ROUNDS) are used up, waiting at its code_review gate
+export async function refusedThrice(pulls: PullRequestRef[]): Promise<Types.Ticket> {
+  const first: Types.Ticket = await refusedOnce(pulls);
+  const second: Types.Ticket = await refuseAgain(first, pulls);
+  const waiting: Types.Ticket = await refuseAgain(second, pulls);
+
+  return waiting;
+}
+
+// NOTE: approves the gate the ticket waits at
+export async function approveGate(ticket: Types.Ticket): Promise<Types.Ticket> {
+  const { id }: Types.OpenGate = openGateOf(ticket);
+  const sent: Record<string, string> = headers();
+
+  await API.decideGate(id, { status: 'approved' }, sent);
+
+  const next: Types.Ticket = await getTicket(ticket.id);
+
+  return next;
 }
 
 // NOTE: an R0 ticket whose merge failed on `failing` after it merged `merged`, waiting at code_review

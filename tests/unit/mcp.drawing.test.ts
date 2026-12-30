@@ -15,13 +15,19 @@ import {
   Detail,
 } from '../../src/servers/mcp/mcp.types';
 import { LinkedTicket, Gate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { buildLinkedTicket, buildGate } from '../utils/builders';
+import { buildLinkedTicket, buildRunSummary, buildGate } from '../utils/builders';
 
 const NOW: number = Date.parse('2026-12-22T12:00:00.000Z');
 const at = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
 
 function view(overrides: Partial<Ticket>, runs: TicketView['runs'] = []): TicketView {
-  return { ticket: buildTicket(overrides), runs, pipeline: buildPipeline(), now: NOW };
+  return {
+    ticket: buildTicket(overrides),
+    runs,
+    pipeline: buildPipeline(),
+    maxReviewRounds: 2,
+    now: NOW,
+  };
 }
 
 // NOTE: the states and names of the path alone, in order
@@ -375,6 +381,158 @@ describe('a budget gate', function () {
     expect(pathOf(card)).toContain('ended Approve more budget');
     expect(pathOf(card)).toContain('ahead build');
   });
+});
+
+describe('a code_review gate after the reviewer asked for changes', function () {
+  const FORGE_PULL: string = 'https://github.com/Grey-Mother/forge/pull/87';
+  const AGENT_PULL: string = 'https://github.com/Grey-Mother/agent/pull/12';
+  const STILL: string = 'the reviewer still asks for changes after';
+  const gate: Gate = buildGate({ kind: 'code_review', status: 'open', created: at(5) });
+  const refusal: Record<string, unknown> = {
+    repository: 'Grey-Mother/Forge',
+    number: 87,
+    verdict: 'request_changes',
+  };
+
+  const approval: Record<string, unknown> = {
+    repository: 'Grey-Mother/agent',
+    number: 12,
+    verdict: 'approve',
+  };
+
+  // NOTE: a ticket at its gate after a first review and as many rounds, its last review begun 10 minutes ago
+  function waiting(rounds: number, overrides: Partial<Ticket> = {}): Partial<Ticket> {
+    const stations: ('build' | 'review')[] = Array.from({ length: rounds + 1 }, () => [
+      'build' as const,
+      'review' as const,
+    ]).flat();
+
+    const runs: Ticket['runs'] = stations.map((station, index) =>
+      buildRunSummary({
+        station,
+        status: 'succeeded',
+        created: at(10 * (stations.length - index)),
+      }),
+    );
+
+    const ticket: Partial<Ticket> = {
+      status: 'waiting',
+      station: 'review',
+      risk: { level: 'R1' },
+      gate: { id: gate.id, kind: 'code_review', created: gate.created },
+      gates: [gate],
+      runs,
+      pull_requests: [
+        { repository: 'grey-mother/forge', number: 87, url: FORGE_PULL },
+        { repository: 'grey-mother/agent', number: 12, url: AGENT_PULL },
+      ],
+      ...overrides,
+    };
+
+    return ticket;
+  }
+
+  function reviewed(reviews: Record<string, unknown>[]): TicketView['runs'] {
+    const runs: TicketView['runs'] = [
+      { station: 'review', status: 'succeeded', result: { reviews } },
+    ];
+
+    return runs;
+  }
+
+  function isMergeGate({ label }: TicketCard['steps'][number]): boolean {
+    const mergeGate: boolean = label === 'Check and merge';
+
+    return mergeGate;
+  }
+
+  function detailsOf(card: TicketCard): Detail[] {
+    const details: Detail[] = card.steps.flatMap((step) => (isMergeGate(step) ? step.details : []));
+
+    return details;
+  }
+
+  it('should say on the refused pull request alone that the rounds are used up', function () {
+    const card: TicketCard = toTicketCard(view(waiting(2), reviewed([refusal, approval])));
+
+    expect(detailsOf(card)).toEqual([{ url: FORGE_PULL, text: `${STILL} 2 rounds` }]);
+    expect(drawTicket(card)).toContain(
+      `- ◆ **Check and merge** · waits for a person 5m · ${FORGE_PULL} · ${STILL} 2 rounds`,
+    );
+  });
+
+  it('should say one round in the singular', function () {
+    const shown: TicketView = view(waiting(1), reviewed([refusal]));
+    const card: TicketCard = toTicketCard({ ...shown, maxReviewRounds: 1 });
+
+    expect(detailsOf(card)).toEqual([{ url: FORGE_PULL, text: `${STILL} 1 round` }]);
+  });
+
+  it('should not make a link of an address that is no pull request', function () {
+    const pull_requests: Ticket['pull_requests'] = [
+      { repository: 'grey-mother/forge', number: 87, url: 'https://evil.example.com/a' },
+    ];
+
+    const card: TicketCard = toTicketCard(view(waiting(2, { pull_requests }), reviewed([refusal])));
+
+    expect(drawTicket(card)).toContain(`${STILL} 2 rounds`);
+    expect(drawTicket(card)).not.toContain('https://evil.example.com');
+  });
+
+  it.each<{
+    name: string;
+    ticket?: Partial<Ticket>;
+    rounds?: number;
+    maxReviewRounds?: number;
+    runs?: TicketView['runs'];
+  }>([
+    { name: 'rounds are left', rounds: 1 },
+    { name: 'the rounds are turned off', rounds: 0, maxReviewRounds: 0 },
+    { name: 'the review commented', runs: reviewed([{ ...refusal, verdict: 'comment' }]) },
+    { name: 'the review approved', runs: reviewed([{ ...refusal, verdict: 'approve' }]) },
+    {
+      name: 'the refused pull request is merged',
+      ticket: {
+        pull_requests: [
+          { repository: 'grey-mother/forge', number: 87, url: FORGE_PULL, merged: at(1) },
+        ],
+      },
+    },
+    {
+      name: 'a failed merge opened the gate after a person approved',
+      ticket: {
+        gates: [
+          buildGate({ kind: 'code_review', status: 'approved', created: at(8), decided: at(6) }),
+          gate,
+        ],
+      },
+    },
+    {
+      name: 'the checks of a later build opened the gate',
+      ticket: {
+        runs: [
+          ...(waiting(2).runs ?? []),
+          buildRunSummary({ station: 'build', status: 'succeeded', created: at(7) }),
+        ],
+      },
+    },
+    {
+      name: 'the result cannot be read',
+      runs: [{ station: 'review', status: 'succeeded', result: { reviews: 'none' } }],
+    },
+    { name: 'the run has no result', runs: [{ station: 'review', status: 'succeeded' }] },
+  ])(
+    'should not say so when $name',
+    function ({ ticket, rounds = 2, maxReviewRounds = 2, runs = reviewed([refusal]) }) {
+      const card: TicketCard = toTicketCard({
+        ...view(waiting(rounds, ticket), runs),
+        maxReviewRounds,
+      });
+
+      expect(pathOf(card)).toContain('gate Check and merge');
+      expect(detailsOf(card)).toEqual([]);
+    },
+  );
 });
 
 describe('what people and agents wrote', function () {

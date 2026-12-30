@@ -60,6 +60,8 @@ export type AgentType = (typeof AGENT_TYPES)[number];
 export type GateKind = (typeof GATE_KINDS)[number];
 export type GateStatus = (typeof GATE_STATUSES)[number];
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
+// NOTE: missing is an unmerged pull request the review left out
+export type JudgedVerdict = ReviewVerdict | 'missing';
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
@@ -126,6 +128,13 @@ export const gateSchema = z
   .strict();
 
 export type Gate = z.infer<typeof gateSchema>;
+
+// NOTE: what the review rounds are counted from: a Run has its times as numbers, a RunSummary as ISO strings
+export interface CountedRun extends Pick<RunSummary, 'station' | 'status'> {
+  created: string | number;
+}
+
+export type CountedGate = Pick<Gate, 'kind' | 'status' | 'decided_by' | 'decided'>;
 
 // NOTE: mirrors DecideGate in swagger.yaml, which already validated the body; parsing only narrows the type
 export const decideGateSchema = z.object({
@@ -838,10 +847,14 @@ export interface RunEndedInput {
   station: Station;
   status: EndedRunStatus;
   failures: number;
-  verdicts?: readonly ReviewVerdict[];
+  verdicts?: readonly JudgedVerdict[];
   // NOTE: of a review run only: a pull request to merge has no checks at all
   unchecked?: boolean;
+  // NOTE: of a succeeded review run only: another build run may fix what it refused, as rounds are left
+  canFixReview?: boolean;
 }
+
+export type ReviewFacts = Pick<RunEndedInput, 'unchecked' | 'canFixReview'>;
 
 // NOTE: passed also when there are none: onReviewed is what stops an R0 ticket then
 // closed: a person closed or merged one on GitHub meanwhile, so a person decides
@@ -1083,7 +1096,7 @@ export interface Recorded {
 // NOTE: a report checked against the run's agent type, with what forge reads from a succeeded run
 export interface CheckedReport {
   report: RunReport;
-  verdicts?: ReviewVerdict[];
+  verdicts?: JudgedVerdict[];
   pullRequests?: ReportedPullRequest[];
   repositories?: string[];
   risk?: Risk;

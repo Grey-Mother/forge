@@ -10,10 +10,12 @@ import { PipelineStation, PipelineBriefs, PipelineSkill } from '../servers/pipel
 import { BlockAttributes, PipelineAgent, PipelineCheck } from '../servers/pipeline/pipeline.types';
 import { ImageMimeType, ImageContent, ArtifactType } from '../servers/artifacts/artifacts.types';
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
+import { PullRequestKey, JudgedVerdict, CountedGate } from '../servers/tickets/tickets.types';
 import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
+import { CountedRun } from '../servers/tickets/tickets.types';
 import { WAIT_TEXTS, Artifacts, Tickets } from './constants';
 import { IncomingMessage, ServerResponse } from 'http';
 import HttpStatusCodes from 'http-status-codes';
@@ -352,6 +354,94 @@ export function toWaitText(tickets: LinkedTicket[]): string {
   const text: string = texts.join(Tickets.WAIT_SEPARATOR);
 
   return text;
+}
+
+function toTime(value: string | number): number {
+  const time: number = new Date(value).getTime();
+
+  return time;
+}
+
+function toDecidedTimes(gates: CountedGate[]): number[] {
+  const times: number[] = gates.flatMap(({ decided }) => (decided ? [toTime(decided)] : []));
+
+  return times;
+}
+
+export function isCodeReviewGate({ kind }: Pick<CountedGate, 'kind'>): boolean {
+  const codeReview: boolean = kind === 'code_review';
+
+  return codeReview;
+}
+
+function isChangesRequested({ status }: CountedGate): boolean {
+  const changesRequested: boolean = status === 'changes_requested';
+
+  return changesRequested;
+}
+
+export function isDecidedByForge({ decided_by }: Pick<CountedGate, 'decided_by'>): boolean {
+  const byForge: boolean = decided_by === Tickets.DECIDED_BY_FORGE;
+
+  return byForge;
+}
+
+export function isRequestChanges(verdict: JudgedVerdict): boolean {
+  const requestChanges: boolean = verdict === 'request_changes';
+
+  return requestChanges;
+}
+
+function isBuildRun({ station }: CountedRun): boolean {
+  const build: boolean = station === 'build';
+
+  return build;
+}
+
+export function isSucceededReview({ station, status }: Omit<CountedRun, 'created'>): boolean {
+  const succeededReview: boolean = station === 'review' && status === 'succeeded';
+
+  return succeededReview;
+}
+
+// NOTE: repositories are named in any case, by agents and people
+export function isSamePullRequest(one: PullRequestKey, other: PullRequestKey): boolean {
+  const isSameRepository: boolean = one.repository.toLowerCase() === other.repository.toLowerCase();
+  const same: boolean = isSameRepository && one.number === other.number;
+
+  return same;
+}
+
+// NOTE: the builds forge started after a refused review since a person last asked; one a gate started is no round
+export function countReviewRounds(
+  runs: readonly CountedRun[],
+  gates: readonly CountedGate[],
+): number {
+  const reviewGates: CountedGate[] = gates.filter((gate) => isCodeReviewGate(gate));
+  const decided: number[] = toDecidedTimes(reviewGates);
+  const asked: CountedGate[] = reviewGates.filter(
+    (gate) => isChangesRequested(gate) && !isDecidedByForge(gate),
+  );
+
+  const askedTimes: number[] = toDecidedTimes(asked);
+  const lastAsked: number = Math.max(0, ...askedTimes);
+
+  const rounds: CountedRun[] = runs.filter((run, index) => {
+    const before: CountedRun | undefined = runs[index - 1];
+
+    if (!before || !isBuildRun(run) || !isSucceededReview(before)) return false;
+
+    const from: number = toTime(before.created);
+    const to: number = toTime(run.created);
+    const isStartedByGate: boolean = decided.some((time) => time > from && time <= to);
+    const isRound: boolean = to > lastAsked && !isStartedByGate;
+
+    return isRound;
+  });
+
+  const count: number = rounds.length;
+
+  return count;
 }
 
 export function isPersonalToken(token: string): boolean {

@@ -81,6 +81,7 @@ const env: Record<string, number | undefined> = vi.hoisted(() => ({
   CHECKS_TIMEOUT: 3_600_000,
   CHECKS_GRACE: 120_000,
   CONFLICTS_MAX_ROUNDS: 2,
+  REVIEW_MAX_ROUNDS: 2,
 }));
 
 vi.mock('../../src/helpers/env', () => ({ env }));
@@ -1896,8 +1897,10 @@ describe('TicketsOrchestrator', function () {
       );
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ repo: 'grey-mother/forge', number: 88 }),
-        'The review left out a pull request of the run; counted as changes requested',
+        'The review left out a pull request of the run; a person decides',
       );
+      expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+      expect(model.createRun).not.toHaveBeenCalled();
     });
 
     it('should merge the rest of an R0 ticket when the review leaves out a pull request merged already', async function () {
@@ -1921,12 +1924,29 @@ describe('TicketsOrchestrator', function () {
     });
 
     it.each([
-      { name: 'approves it, then asks for changes', verdicts: ['approve', 'request_changes'] },
-      { name: 'asks for changes, then approves it', verdicts: ['request_changes', 'approve'] },
-      { name: 'approves it, then comments', verdicts: ['approve', 'comment'] },
+      {
+        name: 'approves it, then asks for changes',
+        verdicts: ['approve', 'request_changes'],
+        next: { status: 'in_progress', station: 'build' },
+      },
+      {
+        name: 'asks for changes, then approves it',
+        verdicts: ['request_changes', 'approve'],
+        next: { status: 'in_progress', station: 'build' },
+      },
+      {
+        name: 'comments, then asks for changes',
+        verdicts: ['comment', 'request_changes'],
+        next: { status: 'in_progress', station: 'build' },
+      },
+      {
+        name: 'approves it, then comments',
+        verdicts: ['approve', 'comment'],
+        next: { status: 'waiting', station: 'review' },
+      },
     ])(
-      'should not merge an R0 run when its review lists a pull request twice and $name',
-      async function ({ verdicts }) {
+      'should take the worst verdict and not merge an R0 run when its review lists a pull request twice and $name',
+      async function ({ verdicts, next }) {
         const run: Run = buildRun({ station: 'review', status: 'running' });
         const ticket: PipelineTicket = buildPipelineTicket({
           station: 'review',
@@ -1942,18 +1962,124 @@ describe('TicketsOrchestrator', function () {
         const output: Record<string, unknown> = { result: { reviews } };
 
         reads(ticket);
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
 
         await report(ticket, run, { ...output, status: 'succeeded' });
 
         expect(pullRequests.merge).not.toHaveBeenCalled();
         expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
           ticket.id,
-          { status: 'waiting', station: 'review', risk: 'R0' },
+          { ...next, risk: 'R0' },
           expect.any(Array),
           expect.any(Number),
         );
       },
     );
+
+    describe('and the review asks for changes', function () {
+      const refusal: RunReportBody = {
+        status: 'succeeded',
+        result: { reviews: [{ ...approve, verdict: 'request_changes' }] },
+      };
+
+      // NOTE: a ticket whose review runs, after as many fix builds that a review started
+      function reviewedAfter(rounds: number): { ticket: PipelineTicket; run: Run } {
+        const run: Run = buildRun({ station: 'review', status: 'running', created: 10_000 });
+        const before: Run[] = Array.from({ length: rounds }, (_, round) => [
+          buildRun({ station: 'review', status: 'succeeded', created: 1_000 * round + 1 }),
+          buildRun({ station: 'build', status: 'succeeded', created: 1_000 * round + 2 }),
+        ]).flat();
+
+        const first: Run = buildRun({ station: 'build', status: 'succeeded', created: 0 });
+        const ticket: PipelineTicket = buildPipelineTicket({
+          station: 'review',
+          risk: { level: 'R0' },
+          runs: [first, ...before, run],
+        });
+
+        reads(ticket);
+        model.listPullRequests.mockResolvedValue([buildPullRequest()]);
+
+        return { ticket, run };
+      }
+
+      function startsBuild(ticket: PipelineTicket): void {
+        expect(model.createRun).toHaveBeenCalledOnce();
+        expect(model.createRun.mock.calls[0]).toEqual(expect.arrayContaining([ticket.id, 'build']));
+        expect(model.createGate).not.toHaveBeenCalled();
+        expect(publishStationRequested).toHaveBeenCalledOnce();
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+      }
+
+      function opensGate(ticket: PipelineTicket): void {
+        expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+        expect(model.createRun).not.toHaveBeenCalled();
+        expect(publishStationRequested).not.toHaveBeenCalled();
+        expect(pullRequests.merge).not.toHaveBeenCalled();
+      }
+
+      afterEach(function () {
+        env.REVIEW_MAX_ROUNDS = 2;
+      });
+
+      it.each([{ rounds: 0 }, { rounds: 1 }])(
+        'should start a build after $rounds rounds of 2',
+        async function ({ rounds }) {
+          const { ticket, run } = reviewedAfter(rounds);
+
+          await report(ticket, run, refusal);
+
+          startsBuild(ticket);
+        },
+      );
+
+      it('should open the gate after 2 rounds of 2', async function () {
+        const { ticket, run } = reviewedAfter(2);
+
+        await report(ticket, run, refusal);
+
+        opensGate(ticket);
+      });
+
+      it('should start a build after 2 rounds once a person asked for changes', async function () {
+        const { ticket, run } = reviewedAfter(2);
+        const asked: Gate = buildGate({
+          kind: 'code_review',
+          status: 'changes_requested',
+          decided_by: userId,
+          decided: new Date(5_000).toISOString(),
+        });
+
+        model.listGates.mockResolvedValue([asked]);
+
+        await report(ticket, run, refusal);
+
+        startsBuild(ticket);
+        expect(model.listGates).toHaveBeenCalledExactlyOnceWith(ticket.id, 'code_review');
+      });
+
+      it('should open the gate at once when the rounds are turned off', async function () {
+        const { ticket, run } = reviewedAfter(0);
+
+        env.REVIEW_MAX_ROUNDS = 0;
+
+        await report(ticket, run, refusal);
+
+        opensGate(ticket);
+      });
+
+      it('should start one build when the same report is sent twice', async function () {
+        const { ticket, run } = reviewedAfter(0);
+
+        await report(ticket, run, refusal);
+
+        reads({ ...ticket, station: 'build', runs: [{ ...run, status: 'succeeded' }] });
+
+        await report(ticket, run, refusal);
+
+        startsBuild(ticket);
+      });
+    });
 
     it.each([
       { name: 'no result', output: {} },
@@ -5483,6 +5609,90 @@ describe('TicketsOrchestrator', function () {
         await orchestrator.sweepReviews();
 
         startsFix('Merge conflict: grey-mother/forge#7 conflicts with its base branch main');
+      });
+
+      describe('and the last review has its verdicts stored', function () {
+        const FIXED: string =
+          'Merge conflict: grey-mother/forge#7 conflicts with its base branch main';
+
+        // NOTE: the output of the ticket's last review run, one verdict for each pull request number
+        function judged(verdicts: Record<number, string>): void {
+          const reviews: Record<string, unknown>[] = Object.entries(verdicts).map(
+            ([number, verdict]) => ({
+              repository: 'Grey-Mother/forge',
+              number: Number(number),
+              verdict,
+            }),
+          );
+
+          model.getRunOutcome.mockResolvedValue({ output: { result: { reviews } }, reason: null });
+        }
+
+        beforeEach(function () {
+          github.getReviews.mockResolvedValueOnce(conflicting).mockResolvedValueOnce(reviewed([]));
+        });
+
+        it.each<{ name: string; verdicts: Record<number, string>; before: Partial<Gate>[] }>([
+          {
+            name: 'asked for changes',
+            verdicts: { 7: 'request_changes', 3: 'approve' },
+            before: [],
+          },
+          { name: 'could not judge one', verdicts: { 7: 'approve', 3: 'comment' }, before: [] },
+          { name: 'left one out', verdicts: { 7: 'approve' }, before: [] },
+          {
+            name: 'asked for changes after a person did',
+            verdicts: { 7: 'request_changes', 3: 'approve' },
+            before: [{ status: 'approved' }, byPerson],
+          },
+        ])(
+          'should only say that it conflicts when the review $name',
+          async function ({ verdicts, before }) {
+            judged(verdicts);
+            decidedBefore(...before);
+
+            await orchestrator.sweepReviews();
+
+            waitsForPerson();
+            expect(model.getRunOutcome).toHaveBeenCalledExactlyOnceWith(review.id);
+            expect(model.setConflict).toHaveBeenLastCalledWith(forge.id, 'main', PLAIN);
+          },
+        );
+
+        it('should request a run once a person approved what the review refused', async function () {
+          judged({ 7: 'request_changes', 3: 'request_changes' });
+          decidedBefore({ status: 'approved', decided_by: randomUUID() });
+
+          await orchestrator.sweepReviews();
+
+          startsFix(FIXED);
+        });
+
+        it('should request a run when the review approved', async function () {
+          judged({ 7: 'approve', 3: 'approve' });
+
+          await orchestrator.sweepReviews();
+
+          startsFix(FIXED);
+        });
+
+        it('should request a run when the output of the review cannot be read', async function () {
+          model.getRunOutcome.mockResolvedValue({ output: { result: 'none' }, reason: null });
+
+          await orchestrator.sweepReviews();
+
+          startsFix(FIXED);
+        });
+
+        it('should not read the review when no rounds are left', async function () {
+          judged({ 7: 'request_changes', 3: 'approve' });
+          decidedBefore(byForge, byForge);
+
+          await orchestrator.sweepReviews();
+
+          waitsForPerson();
+          expect(model.getRunOutcome).not.toHaveBeenCalled();
+        });
       });
 
       it('should hold the run at a budget gate when the ticket is over its cap', async function () {

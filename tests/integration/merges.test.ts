@@ -78,8 +78,10 @@ describe('Merging a ticket', function () {
     const created: Ticket = await atBuild();
     const built: Ticket = await succeed(created, 'code', codeResultOf([pull, other]));
     const reviewed: Ticket = await succeed(built, 'review', reviewResultOf([pull]));
+    const gate: OpenGate = openGateOf(reviewed);
 
-    expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review' });
+    expect(stateOf(reviewed)).toEqual({ status: 'waiting', station: 'review', gate });
+    expect(gate.kind).toBe('code_review');
     expect([githubFake.mergesOf(pull), githubFake.mergesOf(other)]).toEqual([[], []]);
   });
 

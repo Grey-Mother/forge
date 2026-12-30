@@ -1,7 +1,6 @@
 import { CreatePlanCommentInput, PlanCommentList } from '../../src/servers/tickets/tickets.types';
 import { CreateTicketInput, RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PlanComment, OpenGate, Ticket } from '../../src/servers/tickets/tickets.types';
-import { openGateOf, atUiCheck, getTicket, stateOf } from '../utils/pipeline';
 import { Mcp } from '../../src/helpers/constants';
 import { Artifact } from '../../src/servers/artifacts/artifacts.types';
 import { buildPipeline, buildTicketInput } from '../utils/builders';
@@ -9,10 +8,11 @@ import { buildImageInput, IMAGE_DATA } from '../utils/builders';
 import { CreatedToken } from '../../src/servers/tokens/tokens.types';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import { buildSignInApp, signInSettings } from '../utils/sign-in-app';
-import { deleteCreated } from '../utils/teardown';
 import { OidcFake } from '../utils/oidc';
 import Koa, { Middleware, Context, Next } from 'koa';
+import { deleteCreated } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
+import * as Pipeline from '../utils/pipeline';
 import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
@@ -53,6 +53,7 @@ describe('MCP server', function () {
   }
 
   beforeAll(async function () {
+    await githubFake.serve();
     Object.assign(signIn, await signInSettings(provider, forge));
 
     const app: Koa = await buildSignInApp(pool, buildPipeline());
@@ -61,6 +62,8 @@ describe('MCP server', function () {
   });
 
   afterAll(async function () {
+    await deleteCreated();
+    await githubFake.stop();
     await forge.stop();
     await provider.stop();
     await pool.end();
@@ -286,20 +289,11 @@ describe('MCP server', function () {
     let token: string;
     let ticket: Ticket;
 
-    beforeAll(async function () {
-      await githubFake.serve();
-    });
-
-    afterAll(async function () {
-      await deleteCreated();
-      await githubFake.stop();
-    });
-
     beforeEach(async function () {
       const { headers }: SignedIn = await forge.signInWith('approver');
 
       ({ token } = await forge.createToken(headers, 'approve'));
-      ticket = await atUiCheck();
+      ticket = await Pipeline.atUiCheck();
     });
 
     it.each([
@@ -321,7 +315,7 @@ describe('MCP server', function () {
     ])(
       'should show its gate and carry out $decision',
       async function ({ decision, comment, moved }) {
-        const { id: gate_id }: OpenGate = openGateOf(ticket);
+        const { id: gate_id }: OpenGate = Pipeline.openGateOf(ticket);
         const shown: ToolAnswer = await call(token, 'show_ticket', { ticket: ticket.key });
         const decided: ToolAnswer = await call(token, 'decide_gate', {
           ticket: ticket.key,
@@ -331,18 +325,18 @@ describe('MCP server', function () {
           comment,
         });
 
-        const after: Ticket = await getTicket(ticket.id);
+        const after: Ticket = await Pipeline.getTicket(ticket.id);
 
         expect(shown.text).toContain('- ◆ **Check the UI**');
         expect(shown.text).toContain(`gate_id ${gate_id}`);
         expect(decided.isError).toBe(false);
-        expect(stateOf(after)).toEqual(moved);
+        expect(Pipeline.stateOf(after)).toEqual(moved);
         expect(after.gates.at(-1)).toMatchObject({ kind: 'ui_check', status: decision });
       },
     );
 
     it('should refuse changes_requested without a comment, and leave the gate open', async function () {
-      const { id: gate_id }: OpenGate = openGateOf(ticket);
+      const { id: gate_id }: OpenGate = Pipeline.openGateOf(ticket);
       const refused: ToolAnswer = await call(token, 'decide_gate', {
         ticket: ticket.key,
         gate: 'ui_check',
@@ -350,7 +344,7 @@ describe('MCP server', function () {
         decision: 'changes_requested',
       });
 
-      const after: Ticket = await getTicket(ticket.id);
+      const after: Ticket = await Pipeline.getTicket(ticket.id);
 
       expect(refused).toEqual({
         isError: true,
@@ -708,6 +702,36 @@ describe('MCP server', function () {
     expect(JSON.parse(found.text)).toMatchObject({ status: 'ready', runs: [] });
     expect(started.isError).toBe(false);
     expect(JSON.parse(started.text)).toMatchObject({ status: 'in_progress', station: 'plan' });
+  });
+
+  it('should say which pull request the reviewer still refuses once the rounds are used up', async function () {
+    const { headers }: SignedIn = await forge.signInWith('viewer');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    const pull: Pipeline.PullRequestRef = Pipeline.newPullRequest();
+    const other: Pipeline.PullRequestRef = Pipeline.newPullRequest('Grey-Mother/agent');
+    const built: Record<string, unknown> = Pipeline.codeResultOf([pull, other]);
+    const reviews: object[] = [
+      { ...pull, verdict: 'request_changes' },
+      { ...other, verdict: 'approve' },
+    ];
+
+    const first: Ticket = await Pipeline.inReview([pull, other]);
+    const fixing: Ticket = await Pipeline.succeed(first, 'review', { reviews });
+    const second: Ticket = await Pipeline.succeed(fixing, 'code', built);
+    const fixingAgain: Ticket = await Pipeline.succeed(second, 'review', { reviews });
+    const early: ToolAnswer = await call(token, 'show_ticket', { ticket: first.key });
+    const third: Ticket = await Pipeline.succeed(fixingAgain, 'code', built);
+
+    await Pipeline.succeed(third, 'review', { reviews });
+
+    const shown: ToolAnswer = await call(token, 'show_ticket', { ticket: first.key });
+    const refused: string = `https://github.com/${pull.repository}/pull/${pull.number}`;
+    const approved: string = `https://github.com/${other.repository}/pull/${other.number}`;
+    const reason: string = 'the reviewer still asks for changes after 2 rounds';
+
+    expect(early.text).not.toContain('the reviewer still asks for changes');
+    expect(shown.text).toContain(`${refused} · ${reason}`);
+    expect(shown.text).not.toContain(`${approved} · ${reason}`);
   });
 
   it('should list an epic with the progress of its tasks', async function () {

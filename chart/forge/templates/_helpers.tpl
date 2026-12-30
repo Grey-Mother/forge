@@ -191,6 +191,7 @@ not the code's defaults, are what runs.
 - { name: CHECKS_TIMEOUT, value: {{ int64 .Values.checks.timeoutMs | quote }} }
 - { name: CHECKS_GRACE, value: {{ int64 .Values.checks.graceMs | quote }} }
 - { name: CONFLICTS_MAX_ROUNDS, value: {{ int64 .Values.conflicts.maxRounds | quote }} }
+- { name: REVIEW_MAX_ROUNDS, value: {{ int64 .Values.review.maxRounds | quote }} }
 {{- /* Always set, so every env.ts setting is in the chart; "" when null loads as unset (no limit), and 0 stays a limit. A null budget block sets no limits. */}}
 {{- $budget := .Values.budget | default dict }}
 - { name: BUDGET_MONTHLY_USD, value: {{ if kindIs "invalid" $budget.monthlyUsd }}""{{ else }}{{ $budget.monthlyUsd | quote }}{{ end }} }

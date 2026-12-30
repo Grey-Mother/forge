@@ -10,11 +10,14 @@ import {
 } from './mcp.types';
 import { TicketSummary, PlanComment, GateStatus, GateKind } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
+import { reviewOutputSchema, PullRequestReview } from '../tickets/tickets.types';
+import { isRequestChanges, toWaitText, isEmpty } from '../../helpers/utils';
+import { isSamePullRequest, isSucceededReview } from '../../helpers/utils';
+import { countReviewRounds, isCodeReviewGate } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
+import { LinkedTicket, ReviewOutput } from '../tickets/tickets.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
 import { Station, Ticket } from '../tickets/tickets.types';
-import { toWaitText, isEmpty } from '../../helpers/utils';
-import { LinkedTicket } from '../tickets/tickets.types';
 
 // NOTE: a stop on the ticket's way: a station, or the gate after it
 interface Step {
@@ -311,7 +314,7 @@ function toStep(view: TicketView, step: Step, offset: number): TicketCard['steps
     state: offset < 0 ? 'passed' : currentState(view.ticket),
     label,
     notes: gate ? gateNotes(view, gate, offset) : stationNotes(view, step, offset),
-    details: gate ? [] : detailsOf(view, station),
+    details: gate ? gateDetails(view, gate, offset) : detailsOf(view, station),
   };
 }
 
@@ -393,6 +396,66 @@ function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
     ...(station === 'build' ? pulls : []),
     ...(error ? [{ text: short(error) }] : []),
   ];
+}
+
+function gateDetails(view: TicketView, kind: GateKind, offset: number): Detail[] {
+  const isHere: boolean = isZero(offset) && isCodeReviewGate({ kind });
+
+  if (!isHere || !isOpenedByReview(view.ticket)) return [];
+
+  const { ticket, runs, maxReviewRounds }: TicketView = view;
+  const rounds: number = countReviewRounds(ticket.runs, ticket.gates);
+
+  if (isZero(maxReviewRounds) || rounds < maxReviewRounds) return [];
+
+  const refused: PullRequestReview[] = toRefusals(runs);
+  const text: string = `the reviewer still asks for changes after ${rounds} ${isOne(rounds) ? 'round' : 'rounds'}`;
+  const details: Detail[] = ticket.pull_requests
+    .filter((pull) => !pull.merged && refused.some((review) => isSamePullRequest(review, pull)))
+    .map(({ url }) => ({ url, text }));
+
+  return details;
+}
+
+// NOTE: a second code_review gate since the review is not the review's own: a failed merge opened it
+function isOpenedByReview({ gate, gates, runs }: Ticket): boolean {
+  const last: Ticket['runs'][number] | undefined = runs.at(-1);
+
+  if (!gate || !last || !isSucceededReview(last)) return false;
+
+  const reviewed: number = Date.parse(last.created);
+  const since: Ticket['gates'] = gates.filter(
+    (opened) => isCodeReviewGate(opened) && Date.parse(opened.created) >= reviewed,
+  );
+
+  const isOnly: boolean = isOne(since.length);
+
+  return isOnly;
+}
+
+function toRefusals(runs: readonly ShownRun[]): PullRequestReview[] {
+  const review: ShownRun | undefined = runs.find((run) => isSucceededReview(run));
+  const { data }: { data?: ReviewOutput['result'] } = reviewOutputSchema.shape.result.safeParse(
+    review?.result,
+  );
+
+  const refused: PullRequestReview[] = (data?.reviews ?? []).filter(({ verdict }) =>
+    isRequestChanges(verdict),
+  );
+
+  return refused;
+}
+
+function isZero(count: number): boolean {
+  const zero: boolean = count === 0;
+
+  return zero;
+}
+
+function isOne(count: number): boolean {
+  const one: boolean = count === 1;
+
+  return one;
 }
 
 // NOTE: such as "waits for GM-6, GM-8"; none without links

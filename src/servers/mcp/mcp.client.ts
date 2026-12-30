@@ -196,6 +196,7 @@ export class ForgeClient {
       ticket,
       runs: shown,
       pipeline: Shown.shownPipelineSchema.parse(pipeline),
+      maxReviewRounds: env.REVIEW_MAX_ROUNDS,
       ...(env.PUBLIC_URL && { url: `${env.PUBLIC_URL}/tickets/${ticket.id}` }),
       now: Date.now(),
     };

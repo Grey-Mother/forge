@@ -7,7 +7,7 @@ import {
   PipelineInput,
   PipelineState,
   BudgetedState,
-  ReviewVerdict,
+  JudgedVerdict,
   AgentStation,
   Transition,
   RiskLevel,
@@ -50,10 +50,15 @@ const transition = (state: PipelineState, input: PipelineInput): Transition | un
   service['transition'](state, input);
 
 const RISKS: (RiskLevel | undefined)[] = ['R0', 'R1', 'R2', 'R3', undefined];
-const NOT_APPROVED: ReviewVerdict[][] = [
-  ['approve', 'request_changes'],
-  ['approve', 'comment'],
+const REFUSED: JudgedVerdict[][] = [['request_changes'], ['approve', 'request_changes']];
+// NOTE: the review could not judge every pull request
+const NOT_JUDGED: JudgedVerdict[][] = [
   ['comment'],
+  ['approve', 'comment'],
+  ['request_changes', 'comment'],
+  ['request_changes', 'missing'],
+  ['approve', 'missing'],
+  ['missing'],
   [],
 ];
 
@@ -243,6 +248,18 @@ describe('When moving a ticket through the pipeline', function () {
   describe('When a review run ends', function () {
     const review = (risk?: RiskLevel): PipelineState => at('review', risk);
 
+    const reviewed = (
+      verdicts: readonly JudgedVerdict[],
+      canFixReview: boolean,
+    ): PipelineInput => ({
+      type: 'run_ended',
+      station: 'review',
+      status: 'succeeded',
+      failures: 0,
+      verdicts,
+      canFixReview,
+    });
+
     it.each<Row>([
       ...RISKS.map((risk) => ({
         name: `every PR approved on ${risk ?? 'no risk'} ${risk === 'R0' ? 'merges' : 'opens code_review and waits'}`,
@@ -256,18 +273,30 @@ describe('When moving a ticket through the pipeline', function () {
         } as const,
         expected: risk === 'R0' ? merging(review(risk)) : waiting(review(risk), 'code_review'),
       })),
-      ...NOT_APPROVED.map((verdicts) => ({
-        name: `verdicts [${verdicts.join(', ')}] on R0 count as changes requested and wait`,
-        state: review('R0'),
-        input: {
-          type: 'run_ended',
-          station: 'review',
-          status: 'succeeded',
-          failures: 0,
-          verdicts,
-        } as const,
-        expected: waiting(review('R0')),
-      })),
+      ...RISKS.flatMap((risk) =>
+        REFUSED.flatMap((verdicts) => [
+          {
+            name: `[${verdicts.join(', ')}] on ${risk ?? 'no risk'} requests build while rounds are left`,
+            state: review(risk),
+            input: reviewed(verdicts, true),
+            expected: requested(review(risk), 'build'),
+          },
+          {
+            name: `[${verdicts.join(', ')}] on ${risk ?? 'no risk'} opens code_review with no rounds left`,
+            state: review(risk),
+            input: reviewed(verdicts, false),
+            expected: waiting(review(risk), 'code_review'),
+          },
+        ]),
+      ),
+      ...RISKS.flatMap((risk) =>
+        NOT_JUDGED.map((verdicts) => ({
+          name: `[${verdicts.join(', ')}] on ${risk ?? 'no risk'} opens code_review, also while rounds are left`,
+          state: review(risk),
+          input: reviewed(verdicts, true),
+          expected: waiting(review(risk), 'code_review'),
+        })),
+      ),
       ...(['incomplete', 'failed'] as const).flatMap((status) => [
         {
           name: `a first ${status} retries review`,
@@ -784,6 +813,15 @@ describe('When moving a ticket through the pipeline', function () {
     const heldAt = (state: PipelineState, station: AgentStation): Transition =>
       waiting({ ...state, station }, 'budget');
 
+    const refused: PipelineInput = {
+      type: 'run_ended',
+      station: 'review',
+      status: 'succeeded',
+      failures: 0,
+      verdicts: ['request_changes'],
+      canFixReview: true,
+    };
+
     it.each<Row>([
       {
         name: 'a new ticket waits at a budget gate at plan instead of requesting plan',
@@ -904,6 +942,18 @@ describe('When moving a ticket through the pipeline', function () {
         state: over(at('build', 'R1')),
         input: { type: 'gate_decided', kind: 'budget', decision: 'approved' },
         expected: undefined,
+      },
+      {
+        name: 'a refused review waits at a budget gate at build',
+        state: over(at('review', 'R0')),
+        input: refused,
+        expected: heldAt(over(at('review', 'R0')), 'build'),
+      },
+      {
+        name: "a refused review requests build when the creator's plan pays",
+        state: onPlan(over(at('review', 'R0')), 'build'),
+        input: refused,
+        expected: requested(onPlan(over(at('review', 'R0')), 'build'), 'build'),
       },
       {
         name: 'every PR approved on R0 still merges',

@@ -239,6 +239,8 @@ const env = cleanEnv(process.env, {
   CHECKS_GRACE: bounded('CHECKS_GRACE'),
   // NOTE: how many build runs in a row may fix merge conflicts before a person decides; 0 turns them off
   CONFLICTS_MAX_ROUNDS: bounded('CONFLICTS_MAX_ROUNDS', CHECKS_ROUNDS_LIMIT),
+  // NOTE: how many build runs may fix what forge's reviewer refused before a person decides; 0 turns them off
+  REVIEW_MAX_ROUNDS: bounded('REVIEW_MAX_ROUNDS', CHECKS_ROUNDS_LIMIT),
   GITHUB_APP_ID: str(forOneApp()),
   // NOTE: the organization of a ticket that names none; with the one App of GITHUB_APP_ID, the only one
   GITHUB_ORG: login(),
