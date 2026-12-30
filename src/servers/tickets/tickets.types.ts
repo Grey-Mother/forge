@@ -127,6 +127,13 @@ export const gateSchema = z
 
 export type Gate = z.infer<typeof gateSchema>;
 
+// NOTE: what the review rounds are counted from: a Run has its times as numbers, a RunSummary as ISO strings
+export interface CountedRun extends Pick<RunSummary, 'station' | 'status'> {
+  created: string | number;
+}
+
+export type CountedGate = Pick<Gate, 'kind' | 'status' | 'decided_by' | 'decided'>;
+
 // NOTE: mirrors DecideGate in swagger.yaml, which already validated the body; parsing only narrows the type
 export const decideGateSchema = z.object({
   status: z.enum(GATE_STATUSES).exclude(['open']),

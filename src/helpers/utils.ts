@@ -12,6 +12,7 @@ import { ImageMimeType, ImageContent, ArtifactType } from '../servers/artifacts/
 import { artifactSummarySchema, ArtifactSummary } from '../servers/artifacts/artifacts.types';
 import { StationValues, LinkedTicket, RunValues } from '../servers/tickets/tickets.types';
 import { Pipelines, Prompts, Common, GitHub, Tokens, Names } from './constants';
+import { CountedGate, CountedRun } from '../servers/tickets/tickets.types';
 import { ArtifactRow } from '../integrations/postgres/postgres.types';
 import { Http2ServerResponse, Http2ServerRequest } from 'http2';
 import { WAIT_TEXTS, Artifacts, Tickets } from './constants';
@@ -352,6 +353,78 @@ export function toWaitText(tickets: LinkedTicket[]): string {
   const text: string = texts.join(Tickets.WAIT_SEPARATOR);
 
   return text;
+}
+
+function toTime(value: string | number): number {
+  const time: number = new Date(value).getTime();
+
+  return time;
+}
+
+function toDecidedTimes(gates: CountedGate[]): number[] {
+  const times: number[] = gates.flatMap(({ decided }) => (decided ? [toTime(decided)] : []));
+
+  return times;
+}
+
+function isCodeReviewGate({ kind }: CountedGate): boolean {
+  const codeReview: boolean = kind === 'code_review';
+
+  return codeReview;
+}
+
+function isChangesRequested({ status }: CountedGate): boolean {
+  const changesRequested: boolean = status === 'changes_requested';
+
+  return changesRequested;
+}
+
+function isDecidedByForge({ decided_by }: CountedGate): boolean {
+  const byForge: boolean = decided_by === Tickets.DECIDED_BY_FORGE;
+
+  return byForge;
+}
+
+function isBuildRun({ station }: CountedRun): boolean {
+  const build: boolean = station === 'build';
+
+  return build;
+}
+
+export function isSucceededReview({ station, status }: Omit<CountedRun, 'created'>): boolean {
+  const succeededReview: boolean = station === 'review' && status === 'succeeded';
+
+  return succeededReview;
+}
+
+// NOTE: the build runs forge started by itself after its reviewer asked for changes, since a person last did. A
+// code_review gate decided between the review and the build started that build, so it is no round
+export function countReviewRounds(
+  runs: readonly CountedRun[],
+  gates: readonly CountedGate[],
+): number {
+  const reviewGates: CountedGate[] = gates.filter((gate) => isCodeReviewGate(gate));
+  const decided: number[] = toDecidedTimes(reviewGates);
+  const asked: CountedGate[] = reviewGates.filter(
+    (gate) => isChangesRequested(gate) && !isDecidedByForge(gate),
+  );
+
+  const lastAsked: number = Math.max(0, ...toDecidedTimes(asked));
+
+  const rounds: CountedRun[] = runs.filter((run, index) => {
+    const before: CountedRun | undefined = runs[index - 1];
+
+    if (!before || !isBuildRun(run) || !isSucceededReview(before)) return false;
+
+    const from: number = toTime(before.created);
+    const to: number = toTime(run.created);
+    const isStartedByGate: boolean = decided.some((time) => time > from && time <= to);
+    const isRound: boolean = to > lastAsked && !isStartedByGate;
+
+    return isRound;
+  });
+
+  return rounds.length;
 }
 
 export function isPersonalToken(token: string): boolean {
