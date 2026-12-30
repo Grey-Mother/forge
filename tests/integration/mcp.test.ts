@@ -16,6 +16,9 @@ import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 import { Pool } from 'pg';
 import { bearer } from '../utils/sign-in';
+import { deleteCreated } from '../utils/teardown';
+import * as Pipeline from '../utils/pipeline';
+import githubFake from '../utils/github';
 import DB from '../utils/db';
 
 const signIn: Record<string, unknown> = vi.hoisted(() => ({}));
@@ -50,6 +53,7 @@ describe('MCP server', function () {
   }
 
   beforeAll(async function () {
+    await githubFake.serve();
     Object.assign(signIn, await signInSettings(provider, forge));
 
     const app: Koa = await buildSignInApp(pool, buildPipeline());
@@ -58,6 +62,8 @@ describe('MCP server', function () {
   });
 
   afterAll(async function () {
+    await deleteCreated();
+    await githubFake.stop();
     await forge.stop();
     await provider.stop();
     await pool.end();
@@ -627,6 +633,36 @@ describe('MCP server', function () {
     expect(JSON.parse(found.text)).toMatchObject({ status: 'ready', runs: [] });
     expect(started.isError).toBe(false);
     expect(JSON.parse(started.text)).toMatchObject({ status: 'in_progress', station: 'plan' });
+  });
+
+  it('should say which pull request the reviewer still refuses once the rounds are used up', async function () {
+    const { headers }: SignedIn = await forge.signInWith('viewer');
+    const { token }: CreatedToken = await forge.createToken(headers);
+    const pull: Pipeline.PullRequestRef = Pipeline.newPullRequest();
+    const other: Pipeline.PullRequestRef = Pipeline.newPullRequest('Grey-Mother/agent');
+    const built: Record<string, unknown> = Pipeline.codeResultOf([pull, other]);
+    const reviews: object[] = [
+      { ...pull, verdict: 'request_changes' },
+      { ...other, verdict: 'approve' },
+    ];
+
+    const first: Ticket = await Pipeline.inReview([pull, other]);
+    const fixing: Ticket = await Pipeline.succeed(first, 'review', { reviews });
+    const second: Ticket = await Pipeline.succeed(fixing, 'code', built);
+    const fixingAgain: Ticket = await Pipeline.succeed(second, 'review', { reviews });
+    const early: ToolAnswer = await call(token, 'show_ticket', { ticket: first.key });
+    const third: Ticket = await Pipeline.succeed(fixingAgain, 'code', built);
+
+    await Pipeline.succeed(third, 'review', { reviews });
+
+    const shown: ToolAnswer = await call(token, 'show_ticket', { ticket: first.key });
+    const refused: string = `https://github.com/${pull.repository}/pull/${pull.number}`;
+    const approved: string = `https://github.com/${other.repository}/pull/${other.number}`;
+    const reason: string = 'the reviewer still asks for changes after 2 rounds';
+
+    expect(early.text).not.toContain('the reviewer still asks for changes');
+    expect(shown.text).toContain(`${refused} · ${reason}`);
+    expect(shown.text).not.toContain(`${approved} · ${reason}`);
   });
 
   it('should list an epic with the progress of its tasks', async function () {

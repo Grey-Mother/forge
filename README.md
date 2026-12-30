@@ -423,7 +423,9 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Checks failed                                     | Request build to fix them, up to `CHECKS_MAX_ROUNDS` times in a row                           |
 | Checks still failed, unfinished, or a PR closed   | Open a `code_review` gate and wait, `R0` too                                                  |
 | Review succeeded, every PR approved               | `R1`+: open a `code_review` gate and wait. `R0`: merge, or a gate too when a PR has no checks |
-| Review succeeded, changes requested               | Wait for a person (`comment` counts as changes requested)                                     |
+| Review succeeded, changes requested, rounds left  | Request build to [fix it](#review-rounds), up to `REVIEW_MAX_ROUNDS` times, `R0` to `R3`      |
+| Review succeeded, changes requested, none left    | Open a `code_review` gate and wait, `R0` too                                                  |
+| Review commented on a PR, or left one out         | Open a `code_review` gate and wait, `R0` too, also with rounds left                           |
 | A PR conflicts with its base at `code_review`     | Request build to [fix it](#merge-conflicts), up to `CONFLICTS_MAX_ROUNDS` times in a row      |
 | A run incomplete, failed, timed out               | Retry once; then wait, except a plan the agent failed twice fails it                          |
 | Merged, in progress or waiting at build or review | Post to [Slack](#slack) at station `deploy`, or done there when forge has no channel          |
@@ -485,7 +487,8 @@ stateDiagram-v2
 
     review --> reviewGate: every PR approve, R1 to R3, or R0 without checks
     review --> merging: every PR approve, R0
-    review --> person: changes requested or comment
+    review --> build: changes requested, rounds left
+    review --> reviewGate: changes requested with no rounds left, comment, or a PR left out
     review --> review: first miss, retry
     review --> person: second miss
 
@@ -555,7 +558,7 @@ while `AI_CREDENTIALS_KEY` is set. The pod only reports on that run:
   `owner/name`, none twice) are in the contract, closed like
   artifacts: a malformed one is a `400` and the run stays open. A succeeded review without verdicts is recorded
   as `failed` with reason `invalid review output`; an unmerged pull request the review leaves out
-  counts as `request_changes`, so the ticket is not merged. A succeeded build run is recorded as
+  opens a `code_review` gate, so a person decides and the ticket is not merged. A succeeded build run is recorded as
   `failed` with reason `invalid code output` when its pull requests are missing, name a repository
   outside the ticket's `repositories` (case-insensitive), list one twice, or include one another
   ticket still in the pipeline holds. Either keeps its output and is retried like any failed run.
@@ -1031,7 +1034,8 @@ requests a build run, a fix run. Its `task` is the build task followed by the bu
 `changes`, with every `code_review` decision that asked for changes, oldest first; the default
 wording tells the agent to push its fixes to the ticket's existing pull requests and open no new
 one. Forge names no branch and no pull request in it: the agent reads them from the ticket. A fix run is retried like any build run, up to the pipeline's
-`max_attempts`. Review then runs again, its `task` followed by the review entry's `changes`. When it approves, a new `code_review` gate opens if the
+`max_attempts`. Review then runs again, its `task` followed by the review entry's `changes`. When it asks for
+changes, its [rounds](#review-rounds) start from the beginning. When it approves, a new `code_review` gate opens if the
 ticket's pipeline has one for its risk; without one (`R0`) forge merges. A pull request merged on
 GitHub during the fix round still finishes the ticket. A rejected `code_review` cancels the ticket
 and closes its unmerged pull requests the App opened (best effort: a failure is logged).
@@ -1115,6 +1119,33 @@ the hook up, see
 **Known gap.** When the gate is approved in forge, or there is none (`R0`), forge merges each pull
 request's head as it is at merge time, so a commit pushed after the review is merged unreviewed.
 
+## Review rounds
+
+When forge's reviewer asks for changes, forge starts a build run that fixes them, at every risk, and
+nobody is asked. Checks and a new review follow, and the ticket goes on as usual once every pull request
+is approved.
+
+- **What is a round.** One build run that forge started because the review before it asked for changes. A
+  retry of that run, a run that fixes its checks and a run that fixes a [conflict](#merge-conflicts) are not
+  rounds.
+- **The limit.** After `REVIEW_MAX_ROUNDS` rounds a review that still asks for changes opens a
+  `code_review` gate, `R0` too, and `show_ticket` names the pull requests it refuses. With `0` the first such
+  review opens it.
+- **What starts the count again.** Only a person who asks for changes at a `code_review` gate, in forge
+  or on GitHub. An approval whose merge then fails does not.
+- **What goes to a person at once.** A review that gives a pull request a `comment`, or leaves out one that
+  is not merged: forge cannot tell what to fix, so it opens the gate, also when the review asks for changes on
+  another. A pull request the review lists twice gets its worst verdict, and `comment` is worse than
+  `approve` but not than `request_changes`.
+- **At that gate** forge starts no run by itself, not for a conflict either: the `merge_error` names the
+  conflict, and the run a person asks for gets it.
+- **Cost.** A round is a build run and a review run like any other: they count against the ticket's cap,
+  which may open a `budget` gate first, and the monthly limit. A round held there counts once it starts.
+
+**When you upgrade,** a ticket that already waits at `review` with no gate stays there. Start it, and its
+`code_review` gate opens. The setting is read when a review ends, so a new value also applies to tickets
+under way.
+
 ## Merge conflicts
 
 While a ticket waits at a `code_review` gate, its base branch moves on. When GitHub then says that an
@@ -1139,8 +1170,8 @@ reads the reviews reads this with them, so it costs no extra request.
   `merge_error` says so. A decision of a person at a `code_review` gate starts the count again; a conflict
   that was fixed and came back without one counts too. The gate also stays open, and the `merge_error`
   only names the conflict, when the setting is `0`, when the ticket's pipeline copy has no `conflicts`
-  wording, and at a gate that opened before the review (checks that failed or never finished) until a
-  person approves it.
+  wording, and at a gate that opened before the review (checks that failed or never finished) or after a
+  [review that did not approve](#review-rounds), until a person approves it.
 - **Cost.** It is a build run like any other: it counts against the ticket's cap, which may open a
   `budget` gate first, and the monthly limit.
 

@@ -316,8 +316,9 @@ paths:
           done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
           again never is. On a stopped ticket (failed, or
           waiting with no open `gate`) it tries again: one new run of the station it stopped at.
-          If that run fails too, the ticket stops again. One whose review did not approve gets no
-          new run: a `code_review` gate opens, where a person asks for a fix or approves. Over the
+          If that run fails too, the ticket stops again. One that an older Forge stopped after a
+          review that did not approve gets no new run: a `code_review` gate opens, where a person
+          asks for a fix or approves. Over the
           ticket's cap, a `budget` gate opens instead of the run. A ticket at an open gate is 409:
           decide the gate.
         - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
@@ -1285,7 +1286,9 @@ paths:
           `code_review` gate. rejected: the ticket is
           cancelled and forge closes the run's unmerged pull requests the App opened. changes_requested: build is
           requested, its `task` carries the decision, through `{comments}`, and the build agent pushes its fixes to the same
-          pull requests; it does not count as a failure. Review runs again after it. When it approves, a
+          pull requests; it does not count as a failure. Review runs again after it. When it asks for
+          changes, Forge starts up to `REVIEW_MAX_ROUNDS` more builds by itself: a person's
+          changes_requested starts that count again. When it approves, a
           new `code_review` gate opens if the ticket's pipeline has one for its risk; without one (R0)
           forge merges, unless a pull request has no checks.
         - `budget` approved: the run it held is requested, and the ticket's cap becomes its spend
@@ -3585,7 +3588,9 @@ components:
       type: object
       description: >-
         A decision point on a ticket: plan_approval after plan, code_review after review. Forge
-        opens them from the ticket's risk. budget opens instead of a run once the ticket's spend
+        opens them from the ticket's risk. code_review also opens at any risk when the review asked for
+        changes and no rounds are left (`REVIEW_MAX_ROUNDS`), and when it commented on a pull request or
+        left one out. budget opens instead of a run once the ticket's spend
         reaches its cap (`BUDGET_TICKET_CAP_USD`), at the station of the run it holds. A person
         decides it.
       required:
@@ -5067,8 +5072,8 @@ components:
         result.artifacts, result.reviews, result.pull_requests, result.risk and result.repositories
         are checked here (400 when one is malformed). What the contract cannot check, forge checks
         for a succeeded run, and records the run as failed (and retries it) when it does not hold: a
-        review run needs at least one review (an unmerged pull request without one counts as
-        request_changes); a code run needs at least one pull request, each repository one of the
+        review run needs at least one review (an unmerged pull request without one opens a
+        code_review gate); a code run needs at least one pull request, each repository one of the
         ticket's repositories as they are stored (its own result.repositories is not read), none
         listed twice, none held by another ticket still in the pipeline (one of an ended ticket moves
         to this run). result.risk of any agent run is optional: a level higher than the ticket's
@@ -5112,7 +5117,11 @@ components:
                 $ref: '#/components/schemas/AttachArtifact'
             reviews:
               type: array
-              description: A review run's verdicts, one per pull request of the run
+              description: >-
+                A review run's verdicts, one per pull request of the run. When every one is approve, the
+                ticket goes on. request_changes starts a build that fixes it, up to `REVIEW_MAX_ROUNDS`
+                times, then opens a code_review gate. comment on any of them, or an unmerged pull request
+                left out, opens the gate at once. One listed twice gets its worst verdict.
               items:
                 $ref: '#/components/schemas/ReportedReview'
             pull_requests:

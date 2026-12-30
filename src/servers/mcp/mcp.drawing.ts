@@ -10,11 +10,13 @@ import {
 } from './mcp.types';
 import { TicketSummary, PlanComment, GateStatus, GateKind } from '../tickets/tickets.types';
 import { GATE_STATIONS, UNSET_RISK, Tickets, Time, Mcp } from '../../helpers/constants';
+import { reviewOutputSchema, PullRequestReview } from '../tickets/tickets.types';
+import { countReviewRounds, isSucceededReview } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
+import { LinkedTicket, ReviewOutput } from '../tickets/tickets.types';
 import { GATE_KINDS, STATIONS } from '../tickets/tickets.types';
 import { Station, Ticket } from '../tickets/tickets.types';
 import { toWaitText, isEmpty } from '../../helpers/utils';
-import { LinkedTicket } from '../tickets/tickets.types';
 
 // NOTE: a stop on the ticket's way: a station, or the gate after it
 interface Step {
@@ -302,7 +304,7 @@ function toStep(view: TicketView, step: Step, offset: number): TicketCard['steps
     state: offset < 0 ? 'passed' : currentState(view.ticket),
     label,
     notes: gate ? gateNotes(view, gate, offset) : stationNotes(view, step, offset),
-    details: gate ? [] : detailsOf(view, station),
+    details: gate ? gateDetails(view, gate, offset) : detailsOf(view, station),
   };
 }
 
@@ -384,6 +386,85 @@ function detailsOf({ ticket, runs }: TicketView, station: Station): Detail[] {
     ...(station === 'build' ? pulls : []),
     ...(error ? [{ text: short(error) }] : []),
   ];
+}
+
+function gateDetails(view: TicketView, kind: GateKind, offset: number): Detail[] {
+  const isHere: boolean = offset === 0 && isCodeReview(kind);
+
+  if (!isHere || !isOpenedByReview(view.ticket)) return [];
+
+  const { ticket, runs, maxReviewRounds }: TicketView = view;
+  const rounds: number = countReviewRounds(ticket.runs, ticket.gates);
+
+  if (isZero(maxReviewRounds) || rounds < maxReviewRounds) return [];
+
+  const refused: PullRequestReview[] = toRefusals(runs);
+  const text: string = `the reviewer still asks for changes after ${rounds} ${isOne(rounds) ? 'round' : 'rounds'}`;
+  const details: Detail[] = ticket.pull_requests
+    .filter((pull) => !pull.merged && refused.some((review) => isReviewOf(review, pull)))
+    .map(({ url }) => ({ url, text }));
+
+  return details;
+}
+
+// NOTE: a second code_review gate since the review is not the review's own: a failed merge opened it
+function isOpenedByReview({ gate, gates, runs }: Ticket): boolean {
+  const last: Ticket['runs'][number] | undefined = runs.at(-1);
+
+  if (!gate || !last || !isSucceededReview(last)) return false;
+
+  const reviewed: number = Date.parse(last.created);
+  const since: Ticket['gates'] = gates.filter(
+    ({ kind, created }) => isCodeReview(kind) && Date.parse(created) >= reviewed,
+  );
+
+  const isOnly: boolean = isOne(since.length) && since[0].id === gate.id;
+
+  return isOnly;
+}
+
+function toRefusals(runs: readonly ShownRun[]): PullRequestReview[] {
+  const review: ShownRun | undefined = runs.find((run) => isSucceededReview(run));
+  const { data }: { data?: ReviewOutput['result'] } = reviewOutputSchema.shape.result.safeParse(
+    review?.result,
+  );
+
+  const refused: PullRequestReview[] = (data?.reviews ?? []).filter((given) => isRefusal(given));
+
+  return refused;
+}
+
+function isReviewOf(review: PullRequestReview, pull: Ticket['pull_requests'][number]): boolean {
+  const isSameRepository: boolean =
+    review.repository.toLowerCase() === pull.repository.toLowerCase();
+
+  const isOf: boolean = isSameRepository && review.number === pull.number;
+
+  return isOf;
+}
+
+function isRefusal({ verdict }: PullRequestReview): boolean {
+  const refusal: boolean = verdict === 'request_changes';
+
+  return refusal;
+}
+
+function isCodeReview(kind: GateKind): boolean {
+  const codeReview: boolean = kind === 'code_review';
+
+  return codeReview;
+}
+
+function isZero(count: number): boolean {
+  const zero: boolean = count === 0;
+
+  return zero;
+}
+
+function isOne(count: number): boolean {
+  const one: boolean = count === 1;
+
+  return one;
 }
 
 // NOTE: such as "waits for GM-6, GM-8"; none without links

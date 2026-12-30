@@ -197,7 +197,10 @@ export const shownRunSchema = z.object({
   started: z.string().optional(),
   finished: z.string().optional(),
   error: z.string().optional(),
-}) satisfies z.ZodType<Pick<RunResource, 'station' | 'status' | 'started' | 'finished' | 'error'>>;
+  result: z.record(z.string(), z.unknown()).optional(),
+}) satisfies z.ZodType<
+  Pick<RunResource, 'station' | 'status' | 'started' | 'finished' | 'error' | 'result'>
+>;
 
 export const shownPipelineSchema = z.object({
   gates: z.array(
@@ -231,6 +234,7 @@ export interface TicketView {
   ticket: Ticket;
   runs: ShownRun[];
   pipeline: z.infer<typeof shownPipelineSchema>;
+  maxReviewRounds: number;
   url?: string;
   now: number;
 }
