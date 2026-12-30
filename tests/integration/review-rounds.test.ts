@@ -212,6 +212,7 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
       station: 'build',
       gate: { kind: 'budget' },
     });
+
     expect(stationsOf(held)).toEqual(FIRST);
 
     const fixing: Ticket = await Pipeline.approveGate(held);
