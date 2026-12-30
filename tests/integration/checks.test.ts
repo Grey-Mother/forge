@@ -1,4 +1,5 @@
 import { RunInstructions, Checks, Ticket } from '../../src/servers/tickets/tickets.types';
+import { RunResource, RunSummary } from '../../src/servers/tickets/tickets.types';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import HttpStatusCodes from 'http-status-codes';
 import * as Steps from '../utils/pipeline';
@@ -193,13 +194,17 @@ describe('Waiting for the checks of a build', function () {
         gate: { kind: 'ui_check' },
       });
 
-      const { status }: AxiosResponse<unknown> = await API.reportRun(
+      const { id: runId }: RunSummary = waiting.runs[1];
+      const { data: run }: AxiosResponse<RunResource> = await API.getRun(waiting.id, runId);
+      const { status, data: body }: AxiosResponse<RunResource> = await API.reportRun(
         waiting.id,
-        waiting.runs[1].id,
+        runId,
         { status: 'succeeded', result },
       );
 
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect(run).toMatchObject({ id: runId, station: 'build', status: 'succeeded' });
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: run });
+
       // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep would have opened a second one
       await new Promise((resolve) => setTimeout(resolve, 2_500));
 
