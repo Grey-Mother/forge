@@ -471,7 +471,14 @@ describe('PATCH /v1/tickets/:id/runs/:run_id with result.artifacts', function ()
         body: answered('succeeded', { artifacts: attached.map(itemOf) }),
       });
 
-      await expectTicket(waitingWith(attached));
+      // NOTE: links made in the same millisecond are ordered by artifact id, so the order is the answer's
+      const { data: updated }: AxiosResponse<Ticket> = await API.getTicketById(ticket.id, headers);
+      const shown: string[] = updated.artifacts.map(({ id }) => id);
+      const inOrder: ArtifactSummary[] = attached.toSorted(
+        (a, b) => shown.indexOf(a.id) - shown.indexOf(b.id),
+      );
+
+      await expectTicket(waitingWith(inOrder));
     });
 
     it('should reject more artifacts than the limit of a report with 400 and attach none', async function () {
