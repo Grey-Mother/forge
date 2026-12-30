@@ -64,6 +64,7 @@ export class TicketsService {
     gate_decided: 'it does not wait at this gate',
     merged: 'it is not being merged',
     merge_failed: 'it is not being merged',
+    parts_ended: 'it does not wait for its tasks',
   };
 
   constructor(
@@ -1310,23 +1311,16 @@ export class TicketsService {
 
         return next;
       }
-      case 'checks_ended': {
-        const next: Types.Transition | undefined = this.onChecksEnded(state, input);
-
-        return next;
-      }
       case 'gate_decided': {
         const next: Types.Transition | undefined = this.onGateDecided(state, input);
 
         return next;
       }
-      case 'merged': {
-        const next: Types.Transition | undefined = this.onMerged(state);
-
-        return next;
-      }
+      case 'checks_ended':
+      case 'parts_ended':
+      case 'merged':
       case 'merge_failed': {
-        const next: Types.Transition | undefined = this.onMergeFailed(state);
+        const next: Types.Transition | undefined = this.transitionByForge(state, input);
 
         return next;
       }
@@ -1402,6 +1396,39 @@ export class TicketsService {
       }
       case 'cancelled': {
         const next: Types.Transition | undefined = this.onCancelled(state);
+
+        return next;
+      }
+      default: {
+        const unhandled: never = input;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private transitionByForge(
+    state: Types.PipelineState,
+    input: Types.ForgeInput,
+  ): Types.Transition | undefined {
+    switch (input.type) {
+      case 'checks_ended': {
+        const next: Types.Transition | undefined = this.onChecksEnded(state, input);
+
+        return next;
+      }
+      case 'parts_ended': {
+        const next: Types.Transition | undefined = this.onPartsEnded(state, input);
+
+        return next;
+      }
+      case 'merged': {
+        const next: Types.Transition | undefined = this.onMerged(state);
+
+        return next;
+      }
+      case 'merge_failed': {
+        const next: Types.Transition | undefined = this.onMergeFailed(state);
 
         return next;
       }
@@ -1490,8 +1517,9 @@ export class TicketsService {
   private onCreated(state: Types.PipelineState): Types.Transition | undefined {
     if (!this.isBacklog(state)) return undefined;
 
-    // NOTE: every ticket starts at plan, as only a plan names the build's repositories; a stored copy's old skip is ignored
-    const next: Types.Transition = this.requestRun(state, 'plan');
+    // NOTE: only a plan names the build's repositories, and a task has its epic's; a stored copy's old skip is ignored
+    const station: Types.AgentStation = state.hasParent ? 'build' : 'plan';
+    const next: Types.Transition = this.requestRun(state, station);
 
     return next;
   }
@@ -1628,10 +1656,11 @@ export class TicketsService {
     return failed;
   }
 
+  // NOTE: a plan with parts waits on every risk, as only a person decides whether to split the ticket
   private onPlanned(state: Types.PipelineState): Types.Transition {
     const { planApproval }: Types.RiskPipeline = state.pipeline;
 
-    if (planApproval) {
+    if (planApproval || state.proposesParts) {
       const next: Types.Transition = this.wait(state, 'plan_approval');
 
       return next;
@@ -1710,25 +1739,23 @@ export class TicketsService {
     state: Types.PipelineState,
     input: Types.GateDecidedInput,
   ): Types.Transition | undefined {
-    const { kind, decision }: Types.GateDecidedInput = input;
     const isWaitingAtGate: boolean =
-      this.isWaiting(state.status) && this.isAtGateStation(state, kind);
+      this.isWaiting(state.status) && this.isAtGateStation(state, input.kind);
 
     if (!isWaitingAtGate) return undefined;
 
-    const next: Types.Transition | undefined = this.moveAfterDecision(state, kind, decision);
+    const next: Types.Transition | undefined = this.moveAfterDecision(state, input);
 
     return next;
   }
 
   private moveAfterDecision(
     state: Types.PipelineState,
-    kind: Types.GateKind,
-    decision: Types.GateDecision,
+    { kind, decision, split }: Types.GateDecidedInput,
   ): Types.Transition | undefined {
     switch (kind) {
       case 'plan_approval': {
-        const next: Types.Transition | undefined = this.onPlanDecided(state, decision);
+        const next: Types.Transition | undefined = this.onPlanDecided(state, decision, split);
 
         return next;
       }
@@ -1768,10 +1795,11 @@ export class TicketsService {
   private onPlanDecided(
     state: Types.PipelineState,
     decision: Types.GateDecision,
+    split: boolean = false,
   ): Types.Transition {
     switch (decision) {
       case 'approved': {
-        const next: Types.Transition = this.requestRun(state, 'build');
+        const next: Types.Transition = split ? this.split(state) : this.requestRun(state, 'build');
 
         return next;
       }
@@ -1787,6 +1815,38 @@ export class TicketsService {
       }
       default: {
         const unhandled: never = decision;
+
+        return unhandled;
+      }
+    }
+  }
+
+  // NOTE: the epic stays in progress at plan, with no run of its own, until its tasks end
+  private split(state: Types.PipelineState): Types.Transition {
+    return { state: { ...state, status: 'in_progress' }, actions: [{ type: 'create_parts' }] };
+  }
+
+  private onPartsEnded(
+    state: Types.PipelineState,
+    { outcome }: Types.PartsEndedInput,
+  ): Types.Transition | undefined {
+    const isOpen: boolean = this.isInProgress(state.status) && this.isPlan(state.station);
+
+    if (!isOpen) return undefined;
+
+    switch (outcome) {
+      case 'done': {
+        const next: Types.Transition = this.deploy(state);
+
+        return next;
+      }
+      case 'cancelled': {
+        const next: Types.Transition = this.end(state, 'cancelled');
+
+        return next;
+      }
+      default: {
+        const unhandled: never = outcome;
 
         return unhandled;
       }
@@ -1984,6 +2044,8 @@ export class TicketsService {
       needsUiCheck: _needsUiCheck,
       payers: _payers,
       postsToSlack: _postsToSlack,
+      hasParent: _hasParent,
+      proposesParts: _proposesParts,
       ...moved
     }: Types.PipelineState = state;
 
@@ -2042,10 +2104,45 @@ export class TicketsService {
     const overCap: boolean = this.isOverCap(budget);
     const payers: Types.StationPayers | undefined = await this.choosePayers(model, ticket);
     const needsUiCheck: boolean = await this.readNeedsUiCheck(model, ticket);
-    const state: Types.PipelineState = this.toState(ticket, overCap, needsUiCheck, payers);
+    const proposesParts: boolean = await this.readProposesParts(model, ticket);
+    const state: Types.PipelineState = this.toState(
+      ticket,
+      overCap,
+      needsUiCheck,
+      proposesParts,
+      payers,
+    );
+
     const read: Types.BudgetedState = { state, ...(budget && { budget }) };
 
     return read;
+  }
+
+  private async readProposesParts(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<boolean> {
+    if (!this.isPlan(ticket.station)) return false;
+
+    const parts: Types.PlanPart[] = await this.readProposedParts(model, ticket.id);
+    const proposesParts: boolean = !isEmpty(parts);
+
+    return proposesParts;
+  }
+
+  // NOTE: the one rule for whether a plan has parts: a stored value that does not fit counts as none, so it builds as one
+  private async readProposedParts(
+    model: TicketsModel,
+    ticketId: string,
+  ): Promise<Types.PlanPart[]> {
+    const [row]: Types.ProposedRow[] = await model.listProposedRows([ticketId]);
+    const parsed: ZodSafeParseResult<Types.PlanPart[]> = Types.planPartsSchema.safeParse(
+      row?.parts,
+    );
+
+    const parts: Types.PlanPart[] = parsed.data ?? [];
+
+    return parts;
   }
 
   // NOTE: a build with screenshots, unless a person approved them and none was saved since
@@ -2221,6 +2318,7 @@ export class TicketsService {
     ticket: Types.PipelineTicket,
     overCap: boolean,
     needsUiCheck: boolean,
+    proposesParts: boolean,
     payers?: Types.StationPayers,
   ): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
@@ -2239,6 +2337,8 @@ export class TicketsService {
       postsToSlack: this.slack !== undefined,
       canFixChecks,
       needsUiCheck,
+      hasParent: ticket.parent_id !== undefined,
+      proposesParts,
       ...(payers && { payers }),
     };
 
@@ -2303,17 +2403,41 @@ export class TicketsService {
         return requested;
       }
       case 'open_gate':
-        await model.createGate(ticket.id, action.kind);
-
-        return undefined;
       case 'raise_cap':
-        await this.raiseCap(model, ticket.id);
+      case 'create_parts':
+        await this.performWithoutRun(model, ticket, action);
 
         return undefined;
       // NOTE: both call GitHub, so they run after the commit (afterCommit)
       case 'merge':
       case 'close_pull_requests':
         return undefined;
+      default: {
+        const unhandled: never = action;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private async performWithoutRun(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    action: Types.RunlessAction,
+  ): Promise<void> {
+    switch (action.type) {
+      case 'open_gate':
+        await model.createGate(ticket.id, action.kind);
+
+        return;
+      case 'raise_cap':
+        await this.raiseCap(model, ticket.id);
+
+        return;
+      case 'create_parts':
+        await this.createParts(model, ticket);
+
+        return;
       default: {
         const unhandled: never = action;
 
@@ -2354,6 +2478,95 @@ export class TicketsService {
     const requested: Types.RequestedRun = { ...run, station };
 
     return requested;
+  }
+
+  // NOTE: in the transaction of the gate's decision, so an error leaves the gate open and no task
+  private async createParts(model: TicketsModel, epic: Types.PipelineTicket): Promise<void> {
+    const parts: Types.PlanPart[] = await this.readProposedParts(model, epic.id);
+    const artifacts: ArtifactSummary[] = await this.listPartArtifacts(model, epic.id);
+    const taskIds: string[] = [];
+
+    // NOTE: sequential on purpose, as in performAll
+    for (const [index, part] of parts.entries()) {
+      const { id }: Types.PipelineTicket = await this.createPart(
+        model,
+        epic,
+        part,
+        index + 1,
+        parts.length,
+      );
+
+      for (const artifact of artifacts) await model.attachArtifact(id, artifact.id, epic.user_id);
+
+      taskIds.push(id);
+    }
+
+    for (const [index, { waits_for }] of parts.entries()) {
+      const waitsForIds: string[] = waits_for.map((number) => taskIds[number - 1]);
+
+      await model.replaceWaits(taskIds[index], waitsForIds, epic.user_id);
+    }
+  }
+
+  // NOTE: with the epic's own pipeline copy, so its tasks run by the rules its plan was approved under
+  private async createPart(
+    model: TicketsModel,
+    epic: Types.PipelineTicket,
+    part: Types.PlanPart,
+    number: number,
+    total: number,
+  ): Promise<Types.PipelineTicket> {
+    const boundary: string = fill(Constants.Tickets.PART_BOUNDARY, {
+      number: String(number),
+      total: String(total),
+      key: epic.key,
+    });
+
+    const input: Types.CreateTicketInput = this.toPartInput(epic, part, boundary);
+    const family: Types.NewPart = {
+      parent_id: epic.id,
+      part_number: number,
+      start_by_hand: part.start_by_hand,
+    };
+
+    const task: Types.PipelineTicket = await model.create(input, epic.user_id, epic.copy, family);
+
+    return task;
+  }
+
+  private toPartInput(
+    epic: Types.PipelineTicket,
+    { title, description, done, repositories }: Types.PlanPart,
+    boundary: string,
+  ): Types.CreateTicketInput {
+    const { type, origin, risk, tags, priority }: Types.PipelineTicket = epic;
+    const { organization, project_id }: Types.PipelineTicket = epic;
+    const input: Types.CreateTicketInput = {
+      title,
+      description: `${boundary}${Constants.Tickets.SECTION_SEPARATOR}${description}`,
+      dod: done,
+      repositories,
+      type,
+      origin,
+      risk,
+      organization,
+      tags,
+      priority,
+      project_id,
+    };
+
+    return input;
+  }
+
+  // NOTE: the plan that was approved and what is no plan; an older plan would only mislead an agent
+  private async listPartArtifacts(model: TicketsModel, epicId: string): Promise<ArtifactSummary[]> {
+    const artifacts: ArtifactSummary[] = await model.listArtifacts(epicId);
+    const plan: ArtifactSummary | undefined = this.findPlan({ artifacts });
+    const passed: ArtifactSummary[] = artifacts.filter(
+      (artifact) => !this.isPlanArtifact(artifact) || artifact === plan,
+    );
+
+    return passed;
   }
 
   // NOTE: unset since the gate opened, no cap applies, so there is none to raise
@@ -4970,7 +5183,13 @@ export class TicketsService {
     waitsFor: Types.LinkedTicket[],
   ): Types.Applied {
     // NOTE: the pipeline copy stays in the database; the ticket shows only its reference
-    const { copy: _copy, checks_rounds: _rounds, ...fields }: Types.PipelineTicket = created;
+    const {
+      copy: _copy,
+      checks_rounds: _rounds,
+      parent_id: _parentId,
+      ...fields
+    }: Types.PipelineTicket = created;
+
     const ticket: Types.Ticket = {
       ...fields,
       runs: [],

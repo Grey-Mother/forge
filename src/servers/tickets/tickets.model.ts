@@ -156,8 +156,9 @@ export class TicketsModel {
     input: Types.CreateTicketInput,
     user_id: string,
     pipeline: Pipeline,
+    family?: Types.NewPart,
   ): Promise<Types.PipelineTicket> {
-    const values: NewTicketRow = this.toNewRow(input, user_id, pipeline);
+    const values: NewTicketRow = this.toNewRow(input, user_id, pipeline, family);
 
     const [row]: Types.TicketColumns[] = await this.db
       .insert(tickets)
@@ -169,6 +170,7 @@ export class TicketsModel {
       runs: [],
       copy: pipeline,
       checks_rounds: row.checks_rounds,
+      ...(row.parent_id && { parent_id: row.parent_id }),
     };
 
     return ticket;
@@ -179,6 +181,7 @@ export class TicketsModel {
     input: Types.CreateTicketInput,
     user_id: string,
     pipeline: Pipeline,
+    family?: Types.NewPart,
   ): NewTicketRow {
     const { risk, type = 'triage', tags = [], ...fields }: Types.CreateTicketInput = input;
     const { repositories = [] }: Types.CreateTicketInput = input;
@@ -186,6 +189,7 @@ export class TicketsModel {
     const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
     const values: NewTicketRow = {
       ...fields,
+      ...family,
       id: randomUUID(),
       key,
       type,
@@ -238,7 +242,7 @@ export class TicketsModel {
 
     const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
     // NOTE: read apart, as row keeps it: toFields takes the whole row and drops it
-    const { cost_cap_usd, checks_rounds }: Types.LockedTicketColumns = locked;
+    const { cost_cap_usd, checks_rounds, parent_id }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = this.openGateIn(await this.listGateRows(ticketId));
@@ -248,6 +252,7 @@ export class TicketsModel {
       copy,
       checks_rounds,
       ...(cost_cap_usd !== null && { cost_cap_usd }),
+      ...(parent_id && { parent_id }),
     };
 
     return ticket;
@@ -690,7 +695,7 @@ export class TicketsModel {
   }
 
   // NOTE: of the latest succeeded plan run, with parts or without, so an older plan's never show
-  private async listProposedRows(ticketIds: string[]): Promise<Types.ProposedRow[]> {
+  async listProposedRows(ticketIds: string[]): Promise<Types.ProposedRow[]> {
     if (isEmpty(ticketIds)) return [];
 
     const conditions: SQL[] = [

@@ -145,6 +145,7 @@ describe('TicketsOrchestrator', function () {
     findLinked: vi.fn(),
     hasParts: vi.fn(),
     listParts: vi.fn(),
+    listProposedRows: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -251,6 +252,7 @@ describe('TicketsOrchestrator', function () {
     model.listArtifacts.mockResolvedValue([]);
     model.listWaitsFor.mockResolvedValue([]);
     model.listParts.mockResolvedValue([]);
+    model.listProposedRows.mockResolvedValue([]);
     model.getRunCreated.mockResolvedValue(1);
     github.getBotLogin.mockResolvedValue('forge[bot]');
     model.listOpenCodeReviews.mockResolvedValue([]);
@@ -2916,6 +2918,31 @@ describe('TicketsOrchestrator', function () {
       expect(model.createGate).toHaveBeenCalledExactlyOnceWith(ticket.id, 'plan_approval');
       expect(logger.warn).not.toHaveBeenCalled();
     });
+
+    it.each<{ name: string; parts: unknown; gates: number; builds: number }>([
+      { name: 'a plan with parts', parts: buildReportedParts(2), gates: 1, builds: 0 },
+      { name: 'a plan without parts', parts: null, gates: 0, builds: 1 },
+      {
+        name: 'a stored plan whose parts do not fit',
+        parts: [{ title: 'Add the new checkout' }],
+        gates: 0,
+        builds: 1,
+      },
+    ])(
+      'should open $gates plan gates and request $builds builds on R0 for $name',
+      async function ({ parts, gates, builds }) {
+        const low: PipelineTicket = { ...ticket, risk: { level: 'R0' } };
+
+        reads(low);
+        model.listProposedRows.mockResolvedValue([{ ticket_id: low.id, parts }]);
+
+        await report(low, run, { status: 'succeeded', result: { repositories } });
+
+        expect(model.listProposedRows).toHaveBeenCalledWith([low.id]);
+        expect(model.createGate).toHaveBeenCalledTimes(gates);
+        expect(model.createRun).toHaveBeenCalledTimes(builds);
+      },
+    );
 
     it("should fail a run whose parts break a rule, log the rule, try again and keep the ticket's repositories", async function () {
       const title: string = 'x'.repeat(301);
