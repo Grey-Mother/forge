@@ -13,11 +13,11 @@ import Koa, { Middleware, Context, Next } from 'koa';
 import { deleteCreated } from '../utils/teardown';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
+import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
 import { Pool } from 'pg';
-import githubFake from '../utils/github';
 import { bearer } from '../utils/sign-in';
 import DB from '../utils/db';
 

@@ -227,22 +227,29 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
 
   it('should start one build when the same report is sent twice at once, and again later', async function () {
     const reviewing: Ticket = await Pipeline.inReview([pull]);
-    const { id }: RunSummary = reviewing.runs[2];
+    const run: RunSummary = reviewing.runs[2];
     const result: Record<string, unknown> = Pipeline.reviewResultOf([pull], 'request_changes');
     const report: Record<string, unknown> = { status: 'succeeded', result };
     const together: AxiosResponse<unknown>[] = await Promise.all([
-      API.reportRun(reviewing.id, id, report),
-      API.reportRun(reviewing.id, id, report),
+      API.reportRun(reviewing.id, run.id, report),
+      API.reportRun(reviewing.id, run.id, report),
     ]);
 
-    const later: AxiosResponse<unknown> = await API.reportRun(reviewing.id, id, report);
+    const later: AxiosResponse<unknown> = await API.reportRun(reviewing.id, run.id, report);
     const answers: { status: number; body: unknown }[] = [...together, later].map(
       ({ status, data: body }) => ({ status, body }),
     );
 
     const recorded: Record<string, unknown> = {
       status: HttpStatusCodes.OK,
-      body: expect.objectContaining({ id, ...report }),
+      body: {
+        ...run,
+        ...report,
+        ticket_id: reviewing.id,
+        finished: expect.any(String),
+        created: expect.any(String),
+        modified: expect.any(String),
+      },
     };
 
     const fixing: Ticket = await Pipeline.getTicket(reviewing.id);
@@ -268,7 +275,6 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
 
   it('should cancel the ticket during a fix build', async function () {
     const fixing: Ticket = await Pipeline.refusedOnce([pull]);
-
     const sent: Record<string, string> = Pipeline.headers();
 
     await API.updateTicket(fixing.id, { status: 'cancelled' }, sent);
