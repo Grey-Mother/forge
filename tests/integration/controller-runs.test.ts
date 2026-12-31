@@ -254,6 +254,18 @@ describe('The runs the controller asks for', function () {
       expect(requested).toEqual([messageOf(ticket, {})]);
     });
 
+    it('should leave out only the run whose code cannot be made', async function () {
+      const planned: SignedIn = await forge.signInWithPlan();
+      const blocked: Ticket = await forge.createTicketOf(planned);
+
+      settings.AI_CREDENTIALS_KEY = undefined;
+
+      const ticket: Ticket = await forge.createTicketOf(person);
+      const requested: StationRequested[] = await requestedOf(blocked, ticket);
+
+      expect(requested).toEqual([messageOf(ticket, {})]);
+    });
+
     it('should list the oldest first, and the same again when asked again', async function () {
       const newer: Ticket = await forge.createTicketOf(person);
       const older: Ticket = await forge.createTicketOf(person);
@@ -386,16 +398,15 @@ describe('The runs the controller asks for', function () {
 
     const withToken: Answer = await ask({}, controller);
     const signedIn: Answer = await ask({}, person.headers);
-    const { status, data }: AxiosResponse = await forge.client.get('v1/unknown', {
-      headers: person.headers,
-    });
 
     expect(withToken).toEqual({
       status: HttpStatusCodes.UNAUTHORIZED,
       body: { description: 'Sign in first' },
     });
 
-    expect(signedIn).toEqual({ status, body: data });
-    expect(status).toBe(HttpStatusCodes.NOT_FOUND);
+    expect(signedIn).toEqual({
+      status: HttpStatusCodes.NOT_FOUND,
+      body: { description: `The requested endpoint 'GET /${url}' does not exist` },
+    });
   });
 });

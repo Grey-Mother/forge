@@ -693,7 +693,8 @@ with `Authorization: Bearer <CONTROLLER_TOKEN>` and no session. With `RUN_QUEUE=
 
 - **`requested`** has every run that waits for its agent, the oldest first, each with the fields of its
   `station.requested` message. Reading changes nothing, so a run is there on every call until its agent
-  reports, also after a restart of forge; the controller must not start it twice.
+  reports, also after a restart of forge; the controller must not start it twice. A run on a plan that
+  waits while `AI_CREDENTIALS_KEY` is gone is logged and left out, and fails once it times out.
 - **`ended`** has the runs of `?running=<run_id>,<run_id>` that are over: finished, cancelled, timed out,
   of a deleted ticket, or not known to forge. The controller stops what still runs for them.
 - **Headers:** `X-Request-Id` may be left out here. The token is checked before the query: `401` without

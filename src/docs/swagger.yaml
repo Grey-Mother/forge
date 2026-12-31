@@ -1235,8 +1235,9 @@ paths:
       description: >-
         For the runner controller with `RUN_QUEUE=poll`, which asks for its work instead of reading it
         from Kafka; with `RUN_QUEUE=kafka` there is no such route. `requested` has every run that
-        waits for its agent, the oldest first. Reading changes nothing: a run stays there until its
-        agent reports, so the caller sees it again and must not start it twice. `ended` has the runs
+        waits for its agent, the oldest first; one whose codes cannot be made, as without
+        `AI_CREDENTIALS_KEY`, is logged and left out. Reading changes nothing: a run stays there until
+        its agent reports, so the caller sees it again and must not start it twice. `ended` has the runs
         of `running` that are over, also those Forge does not know. Needs no session: the caller sends
         the secret it shares with Forge, as `Authorization: Bearer <CONTROLLER_TOKEN>`, which is
         checked before the query. Not paged.

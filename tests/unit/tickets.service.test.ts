@@ -24,6 +24,7 @@ import { Pipelines, Artifacts, Headers, Tickets } from '../../src/helpers/consta
 import { PipelineCheck, Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { CreatePlanCommentInput } from '../../src/servers/tickets/tickets.types';
 import { PipelineService } from '../../src/servers/pipeline/pipeline.service';
+import { ControllerRuns, Run } from '../../src/servers/tickets/tickets.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { buildPlanComment } from '../utils/builders';
@@ -186,6 +187,50 @@ describe('When publishing station.requested', function () {
       expect.any(String),
     );
     expect(logger.info).not.toHaveBeenCalled();
+  });
+});
+
+describe('When the controller asks for the waiting runs', function () {
+  const listRequestedRuns = vi.fn();
+  const ticketsService: TicketsService = new TicketsService(
+    { listRequestedRuns } as unknown as TicketsModel,
+    {} as ArtifactsModel,
+    undefined,
+    buildGitHubApps(),
+    buildPipeline(),
+    {} as BudgetService,
+    new AiCredentialsService({} as AiCredentialsModel),
+    new McpServersService({} as McpServersModel),
+    buildModelsService(buildPipeline()),
+  );
+
+  beforeEach(function () {
+    vi.resetAllMocks();
+  });
+
+  it('should log and leave out a run whose code cannot be made, and list the others', async function () {
+    const ticket: Ticket = buildTicket();
+    const blocked: Run = buildRun({ status: 'requested', paid_by: 'plan' });
+    const waiting: Run = buildRun({ status: 'requested', paid_by: 'gateway' });
+
+    listRequestedRuns.mockResolvedValue([
+      { run: blocked, ticket },
+      { run: waiting, ticket },
+    ]);
+
+    const { requested, ended }: ControllerRuns = await ticketsService.listControllerRuns({});
+
+    expect(requested.map(({ run_id }) => run_id)).toEqual([waiting.id]);
+    expect(ended).toEqual([]);
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      {
+        err: expect.objectContaining({ message: 'AI_CREDENTIALS_KEY is not set' }),
+        run_id: blocked.id,
+        ticket_id: ticket.id,
+        ticket_key: ticket.key,
+      },
+      'Failed to list a waiting run for the controller',
+    );
   });
 });
 

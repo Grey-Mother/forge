@@ -258,14 +258,9 @@ export class TicketsService {
     running = Constants.Common.EMPTY_STRING,
   }: Types.ControllerRunFilters): Promise<Types.ControllerRuns> {
     const waiting: Types.WaitingRun[] = await this.ticketsModel.listRequestedRuns();
-    const requested: Types.StationRequested[] = waiting.flatMap(({ run, ticket }) => {
-      const { station }: Types.Run = run;
-      const messages: Types.StationRequested[] = this.isAgentStation(station)
-        ? [this.toStationRequested(run, station, ticket)]
-        : [];
-
-      return messages;
-    });
+    const requested: Types.StationRequested[] = waiting.flatMap((item) =>
+      this.toWaitingMessages(item),
+    );
 
     const ids: string[] = running.split(Constants.Common.LIST_SEPARATOR).filter(isSent);
     const ended: string[] = await this.listEnded(ids);
@@ -4060,6 +4055,26 @@ export class TicketsService {
     };
 
     return message;
+  }
+
+  // NOTE: none when it cannot be made, so one run never holds up the others; the sweep fails that run
+  private toWaitingMessages({ run, ticket }: Types.WaitingRun): Types.StationRequested[] {
+    const { id: run_id, station }: Types.Run = run;
+
+    if (!this.isAgentStation(station)) return [];
+
+    try {
+      const message: Types.StationRequested = this.toStationRequested(run, station, ticket);
+
+      return [message];
+    } catch (err) {
+      logger.error(
+        { err: toLoggable(err), run_id, ticket_id: ticket.id, ticket_key: ticket.key },
+        'Failed to list a waiting run for the controller',
+      );
+
+      return [];
+    }
   }
 
   // NOTE: one forge does not know counts as ended too: its ticket is gone
