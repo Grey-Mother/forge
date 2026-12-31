@@ -5460,7 +5460,7 @@ export class TicketsService {
     const { status, waits_for, start_anyway, ...edit }: Types.UpdateTicketInput = input;
     const locked: Types.PipelineTicket = await this.lockTicket(model, ticketId);
     const ticket: Types.PipelineTicket = this.isStart(locked, status)
-      ? await this.restamp(ctx, model, locked)
+      ? await this.restamp(ctx, model, locked, edit)
       : locked;
 
     await this.checkUpdate(ctx, model, ticket, edit);
@@ -5499,14 +5499,16 @@ export class TicketsService {
     ctx: Context,
     model: TicketsModel,
     ticket: Types.PipelineTicket,
+    { risk = ticket.risk }: Types.TicketEdit,
   ): Promise<Types.PipelineTicket> {
     if (ticket.parent_id || ticket.copy.config === this.pipeline.config) return ticket;
 
     const level: Types.RiskLevel = ticket.risk?.level ?? Constants.UNSET_RISK;
 
-    // NOTE: else work that was saved when a person had to approve it could merge without one
+    // NOTE: else work that was saved when a person had to approve it could merge without one. By the risk it starts
+    // with, as the same request may raise it to one with gates
     if (!this.isUngated(ticket.copy, level)) {
-      this.requireApprover(ctx, this.pipeline, 'start a ticket with risk', ticket.risk);
+      this.requireApprover(ctx, this.pipeline, 'start a ticket with risk', risk);
     }
 
     await model.setPipeline(ticket.id, this.pipeline);

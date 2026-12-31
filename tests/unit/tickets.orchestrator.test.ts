@@ -845,12 +845,13 @@ describe('TicketsOrchestrator', function () {
         risks: { ...loaded.risks, R0: { gates: ['plan_approval', 'code_review'] } },
       });
 
-      function startAs(role: Role, ticket: PipelineTicket): Promise<Ticket> {
+      function startAs(role: Role, ticket: PipelineTicket, risk?: Risk): Promise<Ticket> {
         const ctx: Context = requestFor(ticket.id);
+        const input: UpdateTicketInput = { status: 'in_progress', ...(risk && { risk }) };
 
         ctx.state.user = { id: userId, email: 'dana@example.com', role };
 
-        return orchestrator.update(ctx, { status: 'in_progress' });
+        return orchestrator.update(ctx, input);
       }
 
       it('should refuse with 403 a start by a member, and save nothing', async function () {
@@ -869,6 +870,22 @@ describe('TicketsOrchestrator', function () {
 
         expect(model.setPipeline).not.toHaveBeenCalled();
         expect(model.createRun).not.toHaveBeenCalled();
+      });
+
+      it('should let a member start it when the same request raises the risk to one with gates', async function () {
+        const risk: Risk = { level: 'R2' };
+        const ticket: PipelineTicket = locks({
+          status: 'ready',
+          station: 'intake',
+          risk: { level: 'R0' },
+          copy: gated,
+        });
+
+        await startAs('member', ticket, risk);
+
+        expect(model.setPipeline).toHaveBeenCalledExactlyOnceWith(ticket.id, loaded);
+        expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, { risk });
+        expect(model.createRun).toHaveBeenCalledOnce();
       });
 
       it('should let an approver start it', async function () {
