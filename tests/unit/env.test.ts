@@ -510,6 +510,46 @@ describe('When loading the environment', function () {
     });
   });
 
+  it.each([
+    { cluster: 'local', interval: 500 },
+    { cluster: 'production', interval: 1_000 },
+  ])(
+    'should accept RUN_SWEEP_INTERVAL=$interval, the lowest when CLUSTER is $cluster',
+    async function ({ cluster, interval }) {
+      const sweep: string = String(interval);
+      const loading: Promise<Record<string, unknown>> = loadEnv(
+        { CLUSTER: cluster, RUN_SWEEP_INTERVAL: sweep },
+        required,
+      );
+
+      await expect(loading).resolves.toMatchObject({ RUN_SWEEP_INTERVAL: interval });
+    },
+  );
+
+  it.each([
+    { cluster: 'local', interval: '499', min: 500 },
+    { cluster: 'production', interval: '999', min: 1_000 },
+    { cluster: undefined, interval: '999', min: 1_000 },
+  ])(
+    'should refuse RUN_SWEEP_INTERVAL=$interval when CLUSTER is $cluster',
+    async function ({ cluster, interval, min }) {
+      const report: string = invalidReport(
+        'RUN_SWEEP_INTERVAL',
+        `Expected between ${min} and 2147483647, got "${interval}"`,
+      );
+
+      const loading: Promise<Record<string, unknown>> = loadEnv(
+        { CLUSTER: cluster, RUN_SWEEP_INTERVAL: interval },
+        required,
+      );
+
+      await expect(loading).rejects.toBe(exitError);
+
+      expect(console.error).toHaveBeenCalledWith(report);
+      expect(process.exit).toHaveBeenCalledWith(1);
+    },
+  );
+
   it('should accept the run sweep values at their upper bounds', async function () {
     const bounds = {
       RUN_SWEEP_INTERVAL: '2147483647',
@@ -529,7 +569,6 @@ describe('When loading the environment', function () {
       name: 'a RUN_RUNNING_TIMEOUT that is not a whole number',
       overrides: { RUN_RUNNING_TIMEOUT: '1.5' },
     },
-    { name: 'a RUN_SWEEP_INTERVAL under 1s', overrides: { RUN_SWEEP_INTERVAL: '999' } },
     {
       name: 'a RUN_SWEEP_INTERVAL Node would run every 1 ms',
       overrides: { RUN_SWEEP_INTERVAL: '2147483648' },

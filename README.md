@@ -1632,7 +1632,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `OIDC_CLIENT_ID`                | required | none                                 | any string                                                     | The client of the sign-in provider.                                                                                                                                                                 |
 | `OIDC_CLIENT_SECRET`            | required | none                                 | any string                                                     | That client's secret.                                                                                                                                                                               |
 | `ADMIN_EMAILS`                  | required | none                                 | emails, comma-separated                                        | People who become admins when they sign in (see [Signing in and roles](#signing-in-and-roles)).                                                                                                     |
-| `CLUSTER`                       | optional | `production`                         | any string                                                     | `local` allows plain http for `GITHUB_API_URL`, `OIDC_ISSUER_URL` and `PUBLIC_URL`, and `AUTH_DISABLED`.                                                                                            |
+| `CLUSTER`                       | optional | `production`                         | any string                                                     | `local` allows plain http for `GITHUB_API_URL`, `OIDC_ISSUER_URL` and `PUBLIC_URL`, `AUTH_DISABLED`, and a `RUN_SWEEP_INTERVAL` from `500`.                                                         |
 | `LOG_LEVEL`                     | optional | `info`                               | a pino level: `trace` to `fatal`, `silent`                     | Pino log verbosity: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` for none.                                                                                                       |
 | `APP_NAME`                      | optional | `forge`                              | any string                                                     | Service name in logs.                                                                                                                                                                               |
 | `PORT`                          | optional | `3000`                               | whole number                                                   | HTTP server port.                                                                                                                                                                                   |
@@ -1645,7 +1645,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `KAFKA_ACKS`                    | optional | `1`                                  | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                                                                        |
 | `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`            | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                                                                             |
 | `TICKET_KEY_PREFIX`             | optional | `GM`                                 | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                                                                              |
-| `RUN_SWEEP_INTERVAL`            | optional | `60000`                              | whole number, `1000` to `2147483647`                           | How often forge fails runs that timed out, and reads merges, reviews and checks from GitHub (ms).                                                                                                   |
+| `RUN_SWEEP_INTERVAL`            | optional | `60000`                              | whole number, `1000` (`500` when `local`) to `2147483647`      | How often forge fails runs that timed out, and reads merges, reviews and checks from GitHub (ms).                                                                                                   |
 | `RUN_REQUESTED_TIMEOUT`         | optional | `900000`                             | whole number, `60000` to `2147483647`                          | A run still `requested` this long is failed (ms).                                                                                                                                                   |
 | `RUN_RUNNING_TIMEOUT`           | optional | `3600000`                            | whole number, `3300000` to `2147483647`                        | A run still `running` this long is failed (ms). At least the agent Job's 55-minute deadline.                                                                                                        |
 | `RUN_MERGE_TIMEOUT`             | optional | `300000`                             | whole number, `60000` to `2147483647`                          | A ticket still waiting for its merge this long after it last moved is merged again by the sweep (ms).                                                                                               |
@@ -1691,7 +1691,7 @@ What it does:
 
 - Deletes the old `.env` and writes a fresh one.
 - Writes the local values that differ from the defaults: `CLUSTER=local`, port `4500`, the
-  devstack's Postgres and Kafka, log level `debug`, 1 ms shutdown timings and a 1 s sweep.
+  devstack's Postgres and Kafka, log level `debug`, 1 ms shutdown timings and a 0.5 s sweep.
 - Writes fake GitHub App settings with a throwaway key, and points `GITHUB_API_URL` at the fake
   GitHub the integration tests serve. Never put a real key here.
 - Turns sign-in off with `AUTH_DISABLED=true`.
@@ -1728,7 +1728,7 @@ curl http://localhost:4500/health
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
 - Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
-- Kafka UI on `http://localhost:8080`
+- Kafka UI on `http://localhost:8080`; not started with `--app-image`, as no test uses it
 - Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 
 Prerequisites:
@@ -1746,6 +1746,8 @@ Notes:
 
 - The compose file lives at `scripts/dependencies/docker-compose.yaml`.
 - `pnpm devstack` also applies the database migrations once Postgres is ready.
+- `pnpm devstack --app-image <image>` also starts forge from that image, once per integration test
+  worker (see [Testing](#testing)).
 
 ### Testing:
 
@@ -1759,6 +1761,19 @@ pnpm devstack
 pnpm start # in another terminal
 pnpm integration-tests
 ```
+
+In CI the integration test files run in parallel, one forge per test worker.
+`pnpm devstack --app-image <image>` starts the forges, each with its own port, database,
+`station.requested` topic and fake GitHub address, and waits until all of them are healthy. It writes
+these settings to `.env.worker-<id>`, which the forge and its test worker both read on top of `.env`.
+Vitest runs as many workers as there are such files.
+
+- **Change the number** with `FORGES` in `scripts/devstack.sh`, up to 10. Nothing else sets it.
+- **Without `--app-image`**, as above, there is one worker, against the forge you start.
+- **In parallel locally:** use `pnpm devstack --app-image <image>` and do not start a forge yourself.
+  A plain `pnpm devstack` goes back to one worker; first remove the forge containers still running
+  (`forge`, `forge-2` and so on), as the first one has the port of `pnpm start`.
+- **A test that fails only in parallel** shares state with another file. Give it its own; do not retry it.
 
 ### Postman
 
@@ -1795,7 +1810,7 @@ Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
 | `tests:unit`                 | all            | `pnpm unit-tests`                                                                                          |
 | `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                                |
 | `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                                        |
-| `tests:integration`          | all            | Starts the devstack and the image just built, with the repo's `pipeline.yaml` mounted, then runs the tests |
+| `tests:integration`          | all            | Starts the devstack and one forge per test worker, all from the image just built, then runs the test files |
 | `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                            |
 
 `lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
@@ -1933,7 +1948,8 @@ To change the schema:
 
 How migrations run:
 
-- **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready.
+- **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready, with
+  `--app-image` to each worker's database.
 - **Deployments:** run `node dist/integrations/postgres/migrate.js` from the app image before each
   rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails. It needs
   only `DATABASE_URL`; `LOG_LEVEL` is optional (default `info`). The Helm chart does this with a

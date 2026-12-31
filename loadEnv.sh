@@ -136,7 +136,7 @@ setv KAFKA_HOST="$HOST_IP:9092" # pnpm devstack
 setv KAFKAJS_NO_PARTITIONER_WARNING=1
 setv SERVER_SHUTDOWN_TIMEOUT=1
 setv SERVER_SHUTDOWN_DELAY=1
-setv RUN_SWEEP_INTERVAL=1000 # Short, so the integration tests see the sweep
+setv RUN_SWEEP_INTERVAL=500 # Short, so the integration tests see the sweep; only CLUSTER=local may go below 1000
 setv CHECKS_GRACE=0 # The fake GitHub has a pull request's checks at once
 setv GITHUB_APP_ID=1 # Fake, like the rest of the GitHub settings: only the fake GitHub sees them
 setv GITHUB_ORG=Grey-Mother # The organization of every ticket: the integration tests' repositories are its own

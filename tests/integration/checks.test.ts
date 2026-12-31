@@ -4,6 +4,7 @@ import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import HttpStatusCodes from 'http-status-codes';
 import * as Steps from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
+import { sweep } from '../utils/sweep';
 import { AxiosResponse } from 'axios';
 import githubFake, { checkRun, review } from '../utils/github';
 import API from '../utils/api';
@@ -205,8 +206,8 @@ describe('Waiting for the checks of a build', function () {
       expect(run).toMatchObject({ id: runId, station: 'build', status: 'succeeded' });
       expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: run });
 
-      // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep would have opened a second one
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      // NOTE: long enough that a sweep would have opened a second one
+      await sweep();
 
       const after: Ticket = await Steps.getTicket(waiting.id);
 
@@ -316,8 +317,8 @@ describe('Waiting for the checks of a build', function () {
       status: 'succeeded',
       result: Steps.codeResultOf([pull]),
     });
-    // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read them
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    // NOTE: long enough that a sweep read them
+    await sweep();
 
     const waiting: Ticket = await Steps.getTicket(ticket.id);
 
@@ -481,8 +482,8 @@ describe('Waiting for the checks of a build', function () {
       state: 'closed',
     });
 
-    // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read the request
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    // NOTE: long enough that a sweep read the request
+    await sweep();
 
     expect(Steps.openGateOf(await Steps.getTicket(waiting.id)).id).toBe(
       Steps.openGateOf(waiting).id,
@@ -497,8 +498,8 @@ describe('Waiting for the checks of a build', function () {
       checks: { contexts: [checkRun('lint', null)] },
     });
 
-    // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read the approval
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    // NOTE: long enough that a sweep read the approval
+    await sweep();
 
     expect(Steps.openGateOf(await Steps.getTicket(waiting.id)).id).toBe(
       Steps.openGateOf(waiting).id,
@@ -532,8 +533,8 @@ describe('Waiting for the checks of a build', function () {
       return read;
     }, WAIT);
 
-    // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read the old approval again
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    // NOTE: long enough that a sweep read the old approval again
+    await sweep();
 
     expect(Steps.openGateOf(await Steps.getTicket(waiting.id)).id).toBe(Steps.openGateOf(again).id);
     expect(githubFake.mergesOf(pull)).toHaveLength(1);

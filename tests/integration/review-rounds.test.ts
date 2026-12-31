@@ -4,6 +4,7 @@ import { deliver, pullRequestEvent } from '../utils/hooks';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
+import { sweep } from '../utils/sweep';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
 import API from '../utils/api';
@@ -20,8 +21,6 @@ afterAll(async function () {
 
 describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () {
   const WAIT: { timeout: number; interval: number } = { timeout: 10_000, interval: 200 };
-  // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read GitHub
-  const SWEPT: number = 2_500;
   const RUNNING_OVERDUE: number = Number(process.env.RUN_RUNNING_TIMEOUT) + 60_000;
   const FIRST: string[] = ['plan', 'build', 'review'];
   const ROUND: string[] = ['build', 'review'];
@@ -38,10 +37,6 @@ describe('A review that asks for changes (REVIEW_MAX_ROUNDS is 2)', function () 
     const stations: string[] = runs.map(({ station }) => station);
 
     return stations;
-  }
-
-  async function sweep(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, SWEPT));
   }
 
   // NOTE: the ticket once a sweep moved it to these stations

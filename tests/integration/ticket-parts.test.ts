@@ -10,6 +10,7 @@ import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import { MockInstance, vi } from 'vitest';
 import githubFake from '../utils/github';
+import { sweep } from '../utils/sweep';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 import { Context } from 'koa';
@@ -311,8 +312,6 @@ describe('Epics and their tasks', function () {
   });
 
   describe('When a plan is split', function () {
-    // NOTE: longer than RUN_SWEEP_INTERVAL, so the running forge swept
-    const SWEPT: number = 2_500;
     const WAIT: { timeout: number; interval: number } = { timeout: 10_000, interval: 200 };
     const DONE: Partial<Types.Ticket> = { status: 'done', station: 'deploy' };
     const CANCELLED: Partial<Types.Ticket> = { status: 'cancelled', station: 'plan' };
@@ -323,10 +322,6 @@ describe('Epics and their tasks', function () {
       buildReportedPart({ title: 'The agent', repositories: ['Grey-Mother/agent'] }),
       buildReportedPart({ title: 'The page', waits_for: [1, 2] }),
     ];
-
-    async function sweep(): Promise<void> {
-      await new Promise((resolve) => setTimeout(resolve, SWEPT));
-    }
 
     async function splitInto(
       parts: Record<string, unknown>[],

@@ -164,6 +164,9 @@ export const EnvBounds = {
   LLM_TIMEOUT: 1_000,
 };
 
+// NOTE: the lowest RUN_SWEEP_INTERVAL when CLUSTER is local, so the integration tests wait less for the sweep
+export const LOCAL_RUN_SWEEP_INTERVAL: number = 500;
+
 // NOTE: each round is a build run that costs money
 export const CHECKS_ROUNDS_LIMIT: number = 10;
 

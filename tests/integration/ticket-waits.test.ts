@@ -3,6 +3,7 @@ import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
 import githubFake from '../utils/github';
+import { sweep } from '../utils/sweep';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
 import { randomUUID } from 'crypto';
@@ -26,9 +27,6 @@ describe('Tickets that wait for others', function () {
     name: string;
     refOf: (ticket: Types.Ticket) => string;
   }
-
-  // NOTE: longer than RUN_SWEEP_INTERVAL, so the running forge swept
-  const SWEPT: number = 2_500;
 
   let headers: Record<string, string>;
   let first: Types.Ticket;
@@ -350,7 +348,7 @@ describe('Tickets that wait for others', function () {
       const done: Types.Ticket = await Pipeline.doneTicket();
       const ticket: Types.Ticket = await Pipeline.createWaiting([done.key]);
 
-      await new Promise((resolve) => setTimeout(resolve, SWEPT));
+      await sweep();
 
       const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
 

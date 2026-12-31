@@ -16,8 +16,7 @@ import { PullRequestRef } from './pipeline';
 import { AddressInfo } from 'net';
 import dotenv from 'dotenv';
 
-// NOTE: override, since GitHub Actions sets GITHUB_API_URL to the real GitHub on every runner
-dotenv.config({ path: `.env`, quiet: true, override: true });
+dotenv.config({ path: `.env`, quiet: true });
 
 // NOTE: a fake GitHub over HTTP recording every request; integration tests serve() it
 
