@@ -481,6 +481,7 @@ describe('When the model maps a run to its summary', function () {
       cost_usd: null,
       paid_by: null,
       fallback_reason: null,
+      reason: null,
       token_given: null,
       started: null,
       finished: null,
@@ -504,6 +505,20 @@ describe('When the model maps a run to its summary', function () {
       attempt,
       created: new Date(created).toISOString(),
       ...expected,
+    });
+  });
+
+  it('should tell why the run did not succeed', function () {
+    const { id, station, attempt, created }: Types.RunColumns = row;
+    const record: Types.RunSummary = toRecord({ ...row, status: 'failed', reason: 'timeout' });
+
+    expect(record).toStrictEqual({
+      id,
+      station,
+      status: 'failed',
+      attempt,
+      reason: 'timeout',
+      created: new Date(created).toISOString(),
     });
   });
 
@@ -550,6 +565,7 @@ describe('When the model maps a row to a run', function () {
       cost_usd: null,
       paid_by: null,
       fallback_reason: null,
+      reason: null,
       token_given: null,
       started: null,
       finished: null,
@@ -580,6 +596,20 @@ describe('When the model maps a row to a run', function () {
       usage: { model: 'opus', input_tokens: 10, output_tokens: 0, cost: 1.25 },
       started: NOW + 1,
       finished: NOW + 2,
+      created: NOW,
+      modified: NOW,
+    });
+  });
+
+  it('should answer why the run did not succeed', function () {
+    const run: Types.Run = toRun({ ...row, status: 'failed', reason: 'timeout' });
+
+    expect(run).toStrictEqual({
+      id: row.id,
+      station: 'build',
+      status: 'failed',
+      attempt: 1,
+      reason: 'timeout',
       created: NOW,
       modified: NOW,
     });

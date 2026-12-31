@@ -714,7 +714,9 @@ function isOpenRun({ status }: Types.RunSummary): boolean {
 export function cancelledOf(before: Types.Ticket): Types.Ticket {
   const { gate: _gate, ...rest }: Types.Ticket = before;
   const runs: Types.RunSummary[] = before.runs.map((run): Types.RunSummary =>
-    isOpenRun(run) ? { ...run, status: 'failed', finished: expect.any(String) } : run,
+    isOpenRun(run)
+      ? { ...run, status: 'failed', reason: 'cancelled', finished: expect.any(String) }
+      : run,
   );
 
   const cancelled: Types.Ticket = {

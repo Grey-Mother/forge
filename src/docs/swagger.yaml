@@ -4857,6 +4857,13 @@ components:
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+        reason:
+          type: string
+          maxLength: 2000
+          description: >-
+            Why the run did not succeed; left out when there is none. `cancelled` when its ticket was
+            cancelled, `timeout` when it took too long. The run in full has it as `error`.
+          example: timeout
         cost_usd:
           type: number
           minimum: 0

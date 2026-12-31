@@ -161,7 +161,13 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 1.25,
         runs: [
-          { ...run, status: 'failed', cost_usd: 0.5, finished: expect.any(String) },
+          {
+            ...run,
+            status: 'failed',
+            reason: 'The agent stopped',
+            cost_usd: 0.5,
+            finished: expect.any(String),
+          },
           { ...retry, status: 'succeeded', cost_usd: 0.75, finished: expect.any(String) },
         ],
       });
@@ -192,7 +198,13 @@ describe('The cost of runs, through PATCH and GET /v1/tickets/:id/runs/:run_id',
       expect({ cost_usd: after.cost_usd, runs: after.runs }).toEqual({
         cost_usd: 0.5,
         runs: [
-          { ...run, status: 'failed', cost_usd: 0.5, finished: expect.any(String) },
+          {
+            ...run,
+            status: 'failed',
+            reason: 'The agent stopped',
+            cost_usd: 0.5,
+            finished: expect.any(String),
+          },
           { ...retry, status: 'succeeded', finished: expect.any(String) },
         ],
       });
@@ -516,7 +528,7 @@ describe('GET /v1/tickets/:id/runs', function () {
 
     expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: { data: ticket.runs } });
     expect(ticket.runs).toMatchObject([
-      { station: 'plan', attempt: 1, status: 'failed' },
+      { station: 'plan', attempt: 1, status: 'failed', reason: 'no' },
       { station: 'plan', attempt: 2, status: 'requested' },
     ]);
   });

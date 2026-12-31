@@ -387,7 +387,13 @@ describe('PATCH /v1/tickets/:id/runs/:run_id', function () {
       const after: Types.Ticket = await getTicket(ticket.id);
 
       expect(after.runs).toEqual([
-        { ...planRun, status: 'failed', cost_usd: REPORTED_COST, finished: expect.any(String) },
+        {
+          ...planRun,
+          status: 'failed',
+          reason: 'clone failed',
+          cost_usd: REPORTED_COST,
+          finished: expect.any(String),
+        },
         {
           id: expect.any(String),
           station: 'plan',
@@ -1158,7 +1164,13 @@ describe('When runs time out', function () {
     const after: Types.Ticket = await waitForRuns(ticket.id, 2);
 
     expect(after.runs).toEqual([
-      { ...planRun, status: 'failed', created: expect.any(String), finished: expect.any(String) },
+      {
+        ...planRun,
+        status: 'failed',
+        reason: 'timeout',
+        created: expect.any(String),
+        finished: expect.any(String),
+      },
       {
         id: expect.any(String),
         station: 'plan',
@@ -1202,6 +1214,7 @@ describe('When runs time out', function () {
         {
           ...reviewRun,
           status: 'failed',
+          reason: 'timeout',
           created: expect.any(String),
           finished: expect.any(String),
         },

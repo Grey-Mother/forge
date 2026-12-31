@@ -84,6 +84,8 @@ export const runSummarySchema = z
     station: z.enum(STATIONS),
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
+    // NOTE: why it did not succeed; a run on its own answers it as `error`
+    reason: z.string().optional(),
     cost_usd: z.number().optional(),
     // NOTE: left out of a run requested while AI plans were off
     paid_by: z.enum(PAYERS).optional(),
@@ -1051,7 +1053,7 @@ export interface RunOutcome {
 }
 
 // NOTE: a run as GET and PATCH /v1/tickets/{id}/runs/{run_id} answer it (Run in swagger.yaml)
-export interface RunResource extends RunSummary {
+export interface RunResource extends Omit<RunSummary, 'reason'> {
   ticket_id: string;
   error?: string;
   result?: Record<string, unknown>;
@@ -1149,10 +1151,7 @@ export interface Cutoffs {
 }
 
 // NOTE: a run's row as the model reads it: its documents only where they are needed
-export type RunColumns = Omit<
-  RunRow,
-  'ticket_id' | 'ticket_key' | 'output' | 'reason' | 'has_events'
->;
+export type RunColumns = Omit<RunRow, 'ticket_id' | 'ticket_key' | 'output' | 'has_events'>;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {
