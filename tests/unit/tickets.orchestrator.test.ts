@@ -144,6 +144,7 @@ describe('TicketsOrchestrator', function () {
     listWaitsFor: vi.fn(),
     replaceWaits: vi.fn(),
     attachArtifact: vi.fn(),
+    attachArtifacts: vi.fn(),
     findLinked: vi.fn(),
     hasParts: vi.fn(),
     listParts: vi.fn(),
@@ -3504,12 +3505,11 @@ describe('TicketsOrchestrator', function () {
 
         const [first, second]: string[] = await createdIds();
 
-        expect(model.attachArtifact.mock.calls).toEqual([
-          [first, brief.id, ticket.user_id],
-          [first, latest.id, ticket.user_id],
-          [second, brief.id, ticket.user_id],
-          [second, latest.id, ticket.user_id],
-        ]);
+        expect(model.attachArtifacts).toHaveBeenCalledExactlyOnceWith(
+          [first, second],
+          [brief.id, latest.id],
+          ticket.user_id,
+        );
       });
 
       it('should fail the decision when the second task cannot be created, and start nothing', async function () {
@@ -3544,6 +3544,7 @@ describe('TicketsOrchestrator', function () {
           .mockResolvedValueOnce(ticket)
           .mockResolvedValueOnce({ ...ticket, status: 'in_progress', gate: undefined })
           .mockResolvedValueOnce(task);
+
         model.listParts.mockResolvedValue([
           buildPartRow(ticket.id, { id: task.id }),
           buildPartRow(ticket.id, { number: 2, waits: [{ status: 'ready', part_number: 1 }] }),
@@ -4160,7 +4161,7 @@ describe('TicketsOrchestrator', function () {
           part_number: number,
         }));
 
-        return buildPartRow(epic.id, {
+        const row: PartRow = buildPartRow(epic.id, {
           id,
           number: index + 1,
           status,
@@ -4169,6 +4170,8 @@ describe('TicketsOrchestrator', function () {
           parts_paused: isPaused,
           waits,
         });
+
+        return row;
       });
 
       return parts;
@@ -4239,9 +4242,11 @@ describe('TicketsOrchestrator', function () {
 
         const runs: Run[] = ticket.runs.map((run) => (run.id === runId ? { ...run, status } : run));
 
+        const updated: Run | undefined = runs.find(({ id }) => id === runId);
+
         tickets.set(ticket.id, { ...ticket, runs });
 
-        return runs.find(({ id }) => id === runId);
+        return updated;
       });
     }
 
@@ -4249,9 +4254,11 @@ describe('TicketsOrchestrator', function () {
       model.update.mockImplementation(async (id: string, input: UpdateTicketInput) => {
         const { parts_paused = isPaused }: UpdateTicketInput = input;
 
+        const updated: Ticket = buildTicket({ id });
+
         isPaused = parts_paused;
 
-        return buildTicket({ id });
+        return updated;
       });
 
       model.updateState.mockImplementation(async (id: string, state: TicketState) => {
@@ -4259,9 +4266,7 @@ describe('TicketsOrchestrator', function () {
         const ticket: PipelineTicket = { ...tickets.get(id)!, status, station };
         const { key, title }: PipelineTicket = epic;
 
-        tickets.set(id, ticket);
-
-        return buildTicket({
+        const updated: Ticket = buildTicket({
           id,
           status,
           station,
@@ -4270,6 +4275,10 @@ describe('TicketsOrchestrator', function () {
             parent: { id: epic.id, key, title, status: epic.status, parts_total: specs.length },
           }),
         });
+
+        tickets.set(id, ticket);
+
+        return updated;
       });
     }
 
@@ -4483,7 +4492,9 @@ describe('TicketsOrchestrator', function () {
       function lastRun(): Run {
         const { runs }: PipelineTicket = tickets.get(epic.id)!;
 
-        return runs[runs.length - 1];
+        const last: Run = runs[runs.length - 1];
+
+        return last;
       }
 
       // NOTE: the epic as the sweep finds it, two minutes after its post was left open
@@ -4565,7 +4576,7 @@ describe('TicketsOrchestrator', function () {
         expect(post).not.toHaveBeenCalled();
         expect(logger.error).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ ticket_id: epic.id, err }),
-          'Failed to save how a post to Slack went',
+          'Failed to post to Slack or to save how it went, the next sweep tries again',
         );
 
         expect(lastRun()).toMatchObject({ station: 'deploy', status: 'running' });

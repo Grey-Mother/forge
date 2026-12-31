@@ -843,6 +843,25 @@ export class TicketsModel {
       .values({ ticket_id: ticketId, artifact_id: artifactId, user_id, created });
   }
 
+  // NOTE: every artifact to every ticket; `created` goes up by 1 ms each, as listArtifacts orders by it
+  async attachArtifacts(
+    ticketIds: string[],
+    artifactIds: string[],
+    user_id: string,
+  ): Promise<void> {
+    const now: number = Date.now();
+    const rows: TicketArtifactRow[] = ticketIds.flatMap((ticket_id) =>
+      artifactIds.map((artifact_id, index) => ({
+        ticket_id,
+        artifact_id,
+        user_id,
+        created: now + index,
+      })),
+    );
+
+    if (!isEmpty(rows)) await this.db.insert(ticketArtifacts).values(rows);
+  }
+
   // NOTE: deletes only the link, never the artifact
   async detachArtifact(ticketId: string, artifactId: string): Promise<boolean> {
     const where: SQL = this.whereLink(ticketId, artifactId);
@@ -1601,12 +1620,17 @@ export class TicketsModel {
 
   // NOTE: in progress at the station with no open run: forge itself has the next step
   private async listIdle(station: Types.AgentStation, modifiedBefore: number): Promise<string[]> {
-    const idle: SQL | undefined = this.whereIdle(station);
+    const conditions: (SQL | undefined)[] = [
+      this.whereIdle(station),
+      lt(tickets.modified, modifiedBefore),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
 
     const rows: Pick<TicketRow, 'id'>[] = await this.db
       .select({ id: tickets.id })
       .from(tickets)
-      .where(and(idle, lt(tickets.modified, modifiedBefore)))
+      .where(where)
       .orderBy(asc(tickets.modified))
       .limit(Runs.SWEEP_LIMIT);
 

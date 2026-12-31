@@ -2500,6 +2500,7 @@ export class TicketsService {
   private async createParts(model: TicketsModel, epic: Types.PipelineTicket): Promise<void> {
     const parts: Types.PlanPart[] = await this.readProposedParts(model, epic.id);
     const artifacts: ArtifactSummary[] = await this.listPartArtifacts(model, epic.id);
+    const artifactIds: string[] = artifacts.map(({ id }) => id);
     const taskIds: string[] = [];
 
     // NOTE: sequential on purpose, as in performAll
@@ -2513,10 +2514,10 @@ export class TicketsService {
         parts.length,
       );
 
-      for (const artifact of artifacts) await model.attachArtifact(id, artifact.id, epic.user_id);
-
       taskIds.push(id);
     }
+
+    await model.attachArtifacts(taskIds, artifactIds, epic.user_id);
 
     for (const [index, { waits_for }] of parts.entries()) {
       const waitsForIds: string[] = waits_for.map((number) => taskIds[number - 1]);
@@ -2540,7 +2541,6 @@ export class TicketsService {
     };
 
     const boundary: string = fill(Constants.Tickets.PART_BOUNDARY, values);
-
     const input: Types.CreateTicketInput = this.toPartInput(epic, part, boundary);
     const family: Types.NewPart = {
       parent_id: epic.id,
@@ -3865,7 +3865,10 @@ export class TicketsService {
 
       if (recorded.applied) await this.afterCommit(context, recorded.applied);
     } catch (err) {
-      logger.error({ ...log, err: toLoggable(err) }, 'Failed to save how a post to Slack went');
+      logger.error(
+        { ...log, err: toLoggable(err) },
+        'Failed to post to Slack or to save how it went, the next sweep tries again',
+      );
     }
   }
 
@@ -4947,7 +4950,7 @@ export class TicketsService {
       type: 'gate_decided',
       kind: gate.kind,
       decision: input.status,
-      split: input.split,
+      ...(this.isSplitSent(input) && { split: input.split }),
     };
 
     const applied: Types.Applied = await this.apply(model, context, ticket, decision);

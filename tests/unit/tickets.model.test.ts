@@ -64,6 +64,56 @@ describe('When the model marks the tasks that waited for a deleted one', functio
   });
 });
 
+describe('When the model attaches artifacts to the tasks of an epic', function () {
+  const now: number = 1_700_000_000_000;
+
+  let statements: { sql: string; params: unknown[] }[];
+  let model: TicketsModel;
+
+  beforeEach(function () {
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+
+    statements = [];
+    model = new TicketsModel(
+      drizzle(async (text: string, params: unknown[]): Promise<{ rows: string[][] }> => {
+        statements.push({ sql: text, params });
+
+        return { rows: [] };
+      }) as unknown as Postgres,
+    );
+  });
+
+  afterEach(function () {
+    vi.restoreAllMocks();
+  });
+
+  it('should link every artifact to every task in one statement, in the order given', async function () {
+    const [first, second, brief, plan]: string[] = Array.from({ length: 4 }, () => randomUUID());
+
+    await model.attachArtifacts([first, second], [brief, plan], '*');
+
+    expect(statements).toEqual([
+      {
+        sql:
+          'insert into "ticket_artifacts" ("ticket_id", "artifact_id", "user_id", "created") values ' +
+          '($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12), ($13, $14, $15, $16)',
+        params: [
+          ...[first, brief, '*', now],
+          ...[first, plan, '*', now + 1],
+          ...[second, brief, '*', now],
+          ...[second, plan, '*', now + 1],
+        ],
+      },
+    ]);
+  });
+
+  it('should send nothing when there is no artifact', async function () {
+    await model.attachArtifacts([randomUUID()], [], '*');
+
+    expect(statements).toEqual([]);
+  });
+});
+
 describe('When the model lists the epics whose tasks have not all ended', function () {
   it('should look for tickets in progress at plan with a task and no open run, without a limit', async function () {
     const ids: string[] = [randomUUID(), randomUUID()];
