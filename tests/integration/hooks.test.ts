@@ -206,6 +206,26 @@ describe('POST /v1/hooks/github', function () {
       });
     });
 
+    it('should finish a ticket a person stopped at review', async function () {
+      const reviewing: Ticket = await inReview([pull]);
+
+      const { data: stopped }: AxiosResponse<Ticket> = await API.updateTicket(
+        reviewing.id,
+        { status: 'waiting' },
+        headers,
+      );
+
+      const { status, data: body }: AxiosResponse<unknown> = await deliver(
+        pullRequestEvent(pull, login),
+      );
+
+      const merged: Ticket = await getTicket(reviewing.id);
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: 'OK' });
+      expect(stateOf(stopped)).toEqual({ status: 'waiting', station: 'review' });
+      expect(stateOf(merged)).toEqual({ status: 'done', station: 'deploy' });
+    });
+
     it('should finish a two-repo run only once both of its pull requests merged', async function () {
       const waiting: Ticket = await atCodeReview([pull, other]);
       const gate: OpenGate = openGateOf(waiting);

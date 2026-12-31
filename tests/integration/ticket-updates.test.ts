@@ -422,6 +422,133 @@ describe('PATCH /v1/tickets/:id', function () {
       });
     });
 
+    it.each(stops)(
+      'should try $name again once stopped, with one new run at $station and no gate',
+      async function ({ station, setup }) {
+        const before: Types.Ticket = await setup();
+        const published: Types.StationRequested[] = await listener.settled(before.id);
+
+        const { data: stopped }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+          before.id,
+          { status: 'waiting' },
+          headers,
+        );
+
+        const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+          before.id,
+          { status: 'in_progress' },
+          headers,
+        );
+
+        const stored: Types.Ticket = await Pipeline.getTicket(before.id);
+        const events: Types.StationRequested[] = await listener.settled(before.id);
+        const requested: Types.RunSummary = {
+          id: expect.any(String),
+          station,
+          status: 'requested',
+          attempt: 2,
+          created: expect.any(String),
+        };
+
+        const again: Types.Ticket = {
+          ...stopped,
+          status: 'in_progress',
+          runs: [...stopped.runs, requested],
+          modified: expect.any(String),
+        };
+
+        const run_id: string | undefined = stored.runs.at(-1)?.id;
+
+        expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: again });
+        expect(stored).toEqual(body);
+        expect(events).toEqual([
+          ...published,
+          expect.objectContaining({ run_id, station, attempt: 2 }),
+        ]);
+      },
+    );
+
+    it('should cancel a stopped ticket, and close its open pull requests', async function () {
+      const ticket: Types.Ticket = await Pipeline.inReview([pull]);
+
+      const { data: stopped }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        ticket.id,
+        { status: 'waiting' },
+        headers,
+      );
+
+      const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        ticket.id,
+        { status: 'cancelled' },
+        headers,
+      );
+
+      const cancelled: Types.Ticket = Pipeline.cancelledOf(stopped);
+      const updates: (FakeBody | undefined)[] = updatesOfPull();
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: cancelled });
+      expect(updates).toEqual([{ state: 'closed' }]);
+    });
+
+    it('should store the usage of a late report on a stopped run once, and move nothing', async function () {
+      const ticket: Types.Ticket = await Pipeline.whileBuilding();
+      const [, run]: Types.RunSummary[] = ticket.runs;
+      const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
+      const report: Record<string, unknown> = {
+        status: 'succeeded',
+        result,
+        usage: { cost: 1.25 },
+      };
+      const published: Types.StationRequested[] = await listener.settled(ticket.id);
+
+      const { data: stopped }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        ticket.id,
+        { status: 'waiting' },
+        headers,
+      );
+
+      const first: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, report);
+      const once: Types.Ticket = await Pipeline.getTicket(ticket.id);
+      const second: AxiosResponse<unknown> = await API.reportRun(ticket.id, run.id, report);
+      const twice: Types.Ticket = await Pipeline.getTicket(ticket.id);
+      const events: Types.StationRequested[] = await listener.settled(ticket.id);
+      const updates: (FakeBody | undefined)[] = updatesOfPull();
+      const [plan, build]: Types.RunSummary[] = stopped.runs;
+      const late: Record<string, unknown> = {
+        id: run.id,
+        ticket_id: ticket.id,
+        station: 'build',
+        attempt: 1,
+        status: 'failed',
+        error: 'stopped',
+        cost_usd: 1.25,
+        usage: { cost: 1.25 },
+        started: expect.any(String),
+        finished: expect.any(String),
+        created: expect.any(String),
+        modified: expect.any(String),
+      };
+
+      const charged: Types.Ticket = {
+        ...stopped,
+        cost_usd: 1.25,
+        runs: [plan, { ...build, cost_usd: 1.25 }],
+        modified: expect.any(String),
+      };
+
+      expect([
+        { status: first.status, body: first.data },
+        { status: second.status, body: second.data },
+      ]).toEqual([
+        { status: HttpStatusCodes.OK, body: late },
+        { status: HttpStatusCodes.OK, body: late },
+      ]);
+      expect(once).toEqual(charged);
+      expect(twice).toEqual(once);
+      expect(events).toEqual(published);
+      expect(updates).toEqual([]);
+    });
+
     const cancels: CancelCase[] = [
       {
         name: 'a backlog ticket',
