@@ -24,7 +24,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `POST /v1/tickets/`: Submit a ticket; answers `201` with the saved ticket, or `409` when it would start while a ticket it waits for is not done
 - `GET /v1/tickets/`: List tickets, filtered, sorted and paged; `200` with `{ metadata, data }`
 - `GET /v1/tickets/:id`: Retrieve a ticket by ID with its runs, gates and artifacts; `404` when it does not exist
-- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change or it is started while a ticket it waits for is not done
+- `PATCH /v1/tickets/:id`: Edit a ticket's fields and `rank`, start a backlog ticket or try a stopped one again (`status: in_progress`), stop a running one (`status: waiting`), or cancel one (`status: cancelled`); `200` with the ticket, `400` for a read-only field or a lower risk without a reason, `409` when its state cannot take the change or it is started while a ticket it waits for is not done
 - `DELETE /v1/tickets/:id`: Delete a ticket with its gates and its links to artifacts and other tickets, keeping its runs' cost records; `204`, or `404` when it does not exist
 - `POST /v1/tickets/:id/artifacts`: Attach an artifact to a ticket; `201` with the artifact without its content, `200` when the ticket already has it, `409` when the ticket has 50 artifacts
 - `DELETE /v1/tickets/:id/artifacts/:artifact_id`: Remove an artifact from a ticket; `204`, or `404` when the ticket or the link does not exist
@@ -105,7 +105,7 @@ request; every router mounted after it in `src/app.ts` needs one, else the answe
 | Role       | Can do                                                                                                                                                                                                                                         |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `viewer`   | Read everything.                                                                                                                                                                                                                               |
-| `member`   | Also create, edit, reorder, start and cancel tickets; add and edit artifacts, attach and detach them.                                                                                                                                          |
+| `member`   | Also create, edit, reorder, start, stop and cancel tickets; add and edit artifacts, attach and detach them.                                                                                                                                    |
 | `approver` | Also decide gates, set a risk that opens no gate (`R0`; a ticket without a risk counts as `R3`) or its reason, and change the work or the artifacts of a ticket that has one, or such an artifact's content, since it merges without a person. |
 | `admin`    | Also delete tickets and artifacts, invite people, change their role, remove and restore them, save the model and effort of each agent, and manage the MCP servers of the agents.                                                               |
 
@@ -324,12 +324,20 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   without tasks is a `409`. While it is paused forge starts none of its
   tasks; those that run go on, and a person can still start one. Taking the pause away starts what is ready.
 - **Read-only:** fields such as `key`, `pipeline`, `station` and `runs` are set by Forge;
-  sending one is a `400`. `status` takes only `ready` and `in_progress` on submit, and `in_progress`
-  and `cancelled` on `PATCH`.
+  sending one is a `400`. `status` takes only `ready` and `in_progress` on submit, and `in_progress`,
+  `waiting` and `cancelled` on `PATCH`.
 - **Edit:** `PATCH /v1/tickets/:id` changes the fields sent (`title`, `description`, `dod`,
   `repositories`, `tags`, `priority`, `type`, `risk`, `rank`) under the ticket's lock. A run already
   going is not restarted: its next `GET .../instructions` reads the edit. A done or cancelled ticket takes
   only `rank` (`409` for anything else). A `400` or `409` saves nothing, the other fields included.
+- **Stop:** `PATCH` with `status: waiting`, on a ticket whose agent run is open: the run ends `failed`
+  with reason `stopped`, and the ticket is `waiting` at the same station with no gate. No new run is
+  requested and its pull requests stay open. `status: in_progress` tries it again with one new run of
+  that station. The stopped run counts as a failed attempt, so with `max_attempts` 2 the next failure is
+  not retried. Without an open agent run (in the backlog, at a gate, stopped already, waiting for checks,
+  at `deploy`, `done` or `cancelled`) it is a `409`, and so is a ticket forge is merging. The agent's pod is
+  not told yet: it may still push commits and spend money, and trying again soon can put two agents on
+  one branch. Its late report moves nothing; only its usage is stored.
 - **Cancel:** `PATCH` with `status: cancelled`, on any ticket that is not done or cancelled: the open
   gate closes as `rejected` (decided by the signed-in person), the open run ends `failed` with reason
   `cancelled`, and forge closes the unmerged pull requests after the commit, as a rejected
@@ -365,7 +373,8 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   cap (see [Budget](#budget)). At most one gate of a kind is open per ticket (a partial unique index).
 - **Runs:** one record per run, that is one attempt of a station on the ticket: `id` (the
   `run_id`), `station`, `status` (`requested`, `running`, `succeeded`, `incomplete`, `failed`), `attempt`,
-  `cost_usd` once its report sent a `usage.cost`, and `paid_by` and `fallback_reason` (see
+  `reason` when it did not succeed (`stopped` by a person, `cancelled`, `timeout`, or the agent's error;
+  the run on its own has it as `error`), `cost_usd` once its report sent a `usage.cost`, and `paid_by` and `fallback_reason` (see
   [AI plans](#ai-plans)). A field without a value is left out, never `null`.
 - **Cost:** `cost_usd` on the ticket (get and list) is the sum of its runs' `cost_usd` in US dollars,
   `0` when none has one. The list reads it in the page's query, not once per ticket.
@@ -447,6 +456,7 @@ The pipeline. A ticket with no risk is treated as `R3` until something sets one.
 | Any of the above requests a run, spend at the cap | Open a `budget` gate and wait at the run's station; request no run                            |
 | `budget` approved                                 | Request the held run, and raise the ticket's cap                                              |
 | `budget` rejected                                 | Cancel, and close the run's unmerged pull requests                                            |
+| Stopped by a person, an agent's run open          | Fail the open run, reason `stopped`, and wait at the station with no gate; PRs stay open      |
 | Cancelled by a person, unless done                | Cancel, reject the open gate, fail the open run, close unmerged PRs                           |
 
 Gate decisions come from `PATCH /v1/gates/:id` or, for `code_review`, from reviews on GitHub. Merges come
@@ -484,6 +494,7 @@ stateDiagram-v2
     plan --> plan: first miss, retry
     plan --> failed: second miss, agent failed
     plan --> person: second miss, incomplete or timeout
+    plan --> person: stopped by a person
 
     planGate --> build: approved, as one (GM-025)
     planGate --> epic: approved with split (GM-044)
@@ -500,6 +511,7 @@ stateDiagram-v2
     checks --> done: merged on GitHub
     build --> build: first miss, retry
     build --> person: second miss
+    build --> person: stopped by a person
 
     uiGate --> review: approved
     uiGate --> build: changes requested, fix the PRs, comment goes in the task
@@ -512,6 +524,7 @@ stateDiagram-v2
     review --> reviewGate: changes requested with no rounds left, comment, or a PR left out
     review --> review: first miss, retry
     review --> person: second miss
+    review --> person: stopped by a person
 
     person --> plan: tried again at plan
     person --> build: tried again at build
