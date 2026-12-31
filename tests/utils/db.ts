@@ -61,7 +61,7 @@ class DB {
     await this.db.delete(gates).where(and(eq(gates.ticket_id, ticketId), eq(gates.status, 'open')));
   }
 
-  // NOTE: no API writes a ticket's pipeline copy: forge stamps it once at submit
+  // NOTE: no API writes a ticket's pipeline copy: forge stamps it at submit, and when it leaves the backlog
   async setTicketPipeline(ticketId: string, pipeline: Pipeline): Promise<void> {
     await this.db.update(tickets).set({ pipeline }).where(eq(tickets.id, ticketId));
   }

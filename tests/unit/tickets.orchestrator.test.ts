@@ -1,3 +1,4 @@
+import { Role } from '../../src/servers/users/users.types';
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
 import { buildArtifactSummary, buildImageInput, buildArtifact } from '../utils/builders';
@@ -37,7 +38,12 @@ import {
   buildRun,
 } from '../utils/builders';
 import { PullRequestReviews, PullRequestReview } from '../../src/integrations/github/github.types';
-import { BadRequestError, ConflictError, NotFoundError } from '../../src/helpers/errors';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} from '../../src/helpers/errors';
 import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
@@ -136,6 +142,7 @@ describe('TicketsOrchestrator', function () {
     setConflict: vi.fn(),
     clearConflict: vi.fn(),
     setChecksRounds: vi.fn(),
+    setPipeline: vi.fn(),
     clearPendingChecks: vi.fn(),
     getRunLog: vi.fn(),
     markHasEvents: vi.fn(),
@@ -791,6 +798,109 @@ describe('TicketsOrchestrator', function () {
         1,
         undefined,
       );
+    });
+
+    it('should start a backlog ticket on the loaded pipeline, saved before its run', async function () {
+      const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });
+
+      await update(ticket, { status: 'in_progress' });
+
+      expect(model.setPipeline).toHaveBeenCalledExactlyOnceWith(ticket.id, loaded);
+      expect(model.setPipeline.mock.invocationCallOrder[0]).toBeLessThan(
+        model.createRun.mock.invocationCallOrder[0],
+      );
+    });
+
+    it.each<{ name: string; overrides: Partial<PipelineTicket>; input: UpdateTicketInput }>([
+      {
+        name: 'a backlog ticket that is only edited',
+        overrides: { status: 'ready', station: 'intake' },
+        input: { title: 'New title' },
+      },
+      {
+        name: 'a stopped ticket that is tried again',
+        overrides: { status: 'failed', station: 'build' },
+        input: { status: 'in_progress' },
+      },
+      {
+        name: 'a task of an epic',
+        overrides: { status: 'ready', station: 'intake', parent_id: randomUUID() },
+        input: { status: 'in_progress' },
+      },
+      {
+        name: 'a ticket that already has the loaded pipeline',
+        overrides: { status: 'ready', station: 'intake', copy: loaded },
+        input: { status: 'in_progress' },
+      },
+    ])('should keep the pipeline copy of $name', async function ({ overrides, input }) {
+      const ticket: PipelineTicket = locks(overrides);
+
+      await update(ticket, input);
+
+      expect(model.setPipeline).not.toHaveBeenCalled();
+    });
+
+    describe('When the loaded pipeline has no gates for a risk that had them', function () {
+      const gated: Pipeline = buildPipeline({
+        risks: { ...loaded.risks, R0: { gates: ['plan_approval', 'code_review'] } },
+      });
+
+      function startAs(role: Role, ticket: PipelineTicket, risk?: Risk): Promise<Ticket> {
+        const ctx: Context = requestFor(ticket.id);
+        const input: UpdateTicketInput = { status: 'in_progress', ...(risk && { risk }) };
+
+        ctx.state.user = { id: userId, email: 'dana@example.com', role };
+
+        return orchestrator.update(ctx, input);
+      }
+
+      it('should refuse with 403 a start by a member, and save nothing', async function () {
+        const ticket: PipelineTicket = locks({
+          status: 'ready',
+          station: 'intake',
+          risk: { level: 'R0' },
+          copy: gated,
+        });
+
+        await expect(startAs('member', ticket)).rejects.toEqual(
+          new ForbiddenError(
+            'Your role, member, cannot start a ticket with risk R0: nobody would approve the ticket before it merges',
+          ),
+        );
+
+        expect(model.setPipeline).not.toHaveBeenCalled();
+        expect(model.createRun).not.toHaveBeenCalled();
+      });
+
+      it('should let a member start it when the same request raises the risk to one with gates', async function () {
+        const risk: Risk = { level: 'R2' };
+        const ticket: PipelineTicket = locks({
+          status: 'ready',
+          station: 'intake',
+          risk: { level: 'R0' },
+          copy: gated,
+        });
+
+        await startAs('member', ticket, risk);
+
+        expect(model.setPipeline).toHaveBeenCalledExactlyOnceWith(ticket.id, loaded);
+        expect(model.update).toHaveBeenCalledExactlyOnceWith(ticket.id, { risk });
+        expect(model.createRun).toHaveBeenCalledOnce();
+      });
+
+      it('should let an approver start it', async function () {
+        const ticket: PipelineTicket = locks({
+          status: 'ready',
+          station: 'intake',
+          risk: { level: 'R0' },
+          copy: gated,
+        });
+
+        await startAs('approver', ticket);
+
+        expect(model.setPipeline).toHaveBeenCalledExactlyOnceWith(ticket.id, loaded);
+        expect(model.createRun).toHaveBeenCalledOnce();
+      });
     });
 
     interface Unfinished {

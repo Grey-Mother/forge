@@ -274,7 +274,7 @@ export class TicketsModel {
     await this.db.update(tickets).set({ cost_cap_usd: cap }).where(eq(tickets.id, ticketId));
   }
 
-  // NOTE: the copy stamped on the ticket at submit; undefined when the ticket is gone
+  // NOTE: the copy stamped on the ticket; undefined when the ticket is gone
   async getPipeline(ticketId: string): Promise<Pipeline | undefined> {
     const [row]: Pick<TicketRow, 'pipeline'>[] = await this.db
       .select({ pipeline: tickets.pipeline })
@@ -284,6 +284,11 @@ export class TicketsModel {
     const pipeline: Pipeline | undefined = row?.pipeline;
 
     return pipeline;
+  }
+
+  // NOTE: the ticket keeps its pipeline id: only the copy is replaced
+  async setPipeline(ticketId: string, pipeline: Pipeline): Promise<void> {
+    await this.db.update(tickets).set({ pipeline }).where(eq(tickets.id, ticketId));
   }
 
   // NOTE: the encrypted token of the person who created the ticket, saved on it by email; none once they lost access

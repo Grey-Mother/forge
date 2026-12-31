@@ -313,10 +313,12 @@ async function end(
   return next;
 }
 
-// NOTE: in progress at build with no open run: forge's next sweep reads the checks from the fake GitHub
+// NOTE: in progress at build with no open build run: forge's next sweep reads the checks from the fake GitHub. An open
+// run of another station counts as waiting: forge reads a ticket and its runs apart, so a read while it moves on can
+// still say build next to the new review run
 export function waitsForChecks({ status, station, runs }: Types.Ticket): boolean {
-  const waits: boolean =
-    status === 'in_progress' && station === 'build' && !runs.some((run) => isOpenRun(run));
+  const isBuilding: boolean = runs.some((run) => run.station === 'build' && isOpenRun(run));
+  const waits: boolean = status === 'in_progress' && station === 'build' && !isBuilding;
 
   return waits;
 }

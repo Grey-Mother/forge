@@ -283,7 +283,7 @@ mirrored by the Zod schemas in `src/servers/tickets/tickets.types.ts`.
   `type` `triage` and no `tags` unless sent. Submitting starts the pipeline (see below), so the `201`
   already shows the ticket `in_progress` at `plan`, whatever its risk, with one `requested` run.
   With `status: ready` it is saved to the backlog instead: `ready` at `intake`, with no run, until
-  `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline stamped at submit.
+  `PATCH /v1/tickets/:id` with `status: in_progress` starts it on the pipeline loaded then.
 - **Repositories:** the ones a build run may open pull requests in. The plan run names them: when it
   succeeds, its `result.repositories` replace the ticket's `repositories`, before the ticket moves.
   A plan that names none leaves them as they are. Every ticket is planned, `R0` too. `R0` has no
@@ -847,7 +847,10 @@ from the risk levels `R0` to `R3` and the free-text `title`.
   column) and answers `pipeline: { id, config, version }`: the ticket's pipeline id, and the
   sha256 (`config`) and schema version of the file the copy came from. From then on its gates, retries and
   its runs' instructions come from that copy: a later rollout does not change a ticket
-  in flight. The exception is the model and effort of each agent, which are today's: a release that
+  in flight. A ticket that waited in the backlog is stamped again when a person starts it, so it runs on
+  the pipeline loaded then, not on the one it was saved under. When that one has no approval gates for the
+  ticket's risk and the old copy did, starting it needs the permission `risks:ungate`. A task of an epic keeps
+  its copy, as its plan was approved under it. The exception is the model and effort of each agent, which are today's: a release that
   changes `defaults.model` or `defaults.effort`, or a setting an admin saves, also changes the next run of a ticket in flight. Every ticket has its copy (the column is `NOT NULL`).
 - **Not used yet.** The `deploy` station's `promoter` is loaded and validated, and no run starts it.
   Forge itself reads the gates `plan_approval`, `ui_check` and `code_review`, and `max_attempts`.
@@ -1280,7 +1283,7 @@ reads the reviews reads this with them, so it costs no extra request.
 - **Cost.** It is a build run like any other: it counts against the ticket's cap, which may open a
   `budget` gate first, and the monthly limit.
 
-**When you upgrade,** a ticket created before keeps its pipeline copy, without the wording: its
+**When you upgrade,** a ticket started before keeps its pipeline copy, without the wording: its
 conflicts wait for a person. Add `tasks.build.conflicts` to a pipeline file of your own
 (`pipeline.existingConfigMap`), or new tickets wait too. An older forge refuses a file that has it, so
 roll the file back with the image. An agent that merges changes to `.github/workflows/` can only push

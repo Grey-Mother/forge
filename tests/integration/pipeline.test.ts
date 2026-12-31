@@ -8,7 +8,7 @@ import { RunInstructions } from '../../src/servers/tickets/tickets.types';
 import { PipelineCheck } from '../../src/servers/pipeline/pipeline.types';
 import { headers, stateOf, succeed } from '../utils/pipeline';
 import { Common, Headers } from '../../src/helpers/constants';
-import { getTicket, summaryOf } from '../utils/pipeline';
+import { createBacklogTicket, getTicket, summaryOf } from '../utils/pipeline';
 import HttpStatusCodes from 'http-status-codes';
 import { tearDown } from '../utils/teardown';
 import { AxiosResponse } from 'axios';
@@ -127,7 +127,33 @@ describe("A ticket's pipeline copy", function () {
     });
   });
 
-  // NOTE: the copy is written through the database: no API changes a ticket's pipeline once it is stamped
+  describe('When a backlog ticket was saved under an older pipeline', function () {
+    it('should start it on the loaded one, and give its plan run those instructions', async function () {
+      const saved: Ticket = await createBacklogTicket('R2');
+      const { tasks: _tasks, ...older }: Pipeline = { ...loaded, config: buildPipelineConfig() };
+
+      await DB.setTicketPipeline(saved.id, older as Pipeline);
+
+      const { status, data: started }: AxiosResponse<Ticket> = await API.updateTicket(
+        saved.id,
+        { status: 'in_progress' },
+        headers(),
+      );
+
+      const [planRun]: RunSummary[] = started.runs;
+      const expected: RunInstructions = await getInstructions('plan', started);
+      const { data: instructions }: AxiosResponse<RunInstructions> = await API.getRunInstructions(
+        saved.id,
+        planRun.id,
+      );
+
+      expect(status).toBe(HttpStatusCodes.OK);
+      expect(started.pipeline).toEqual(saved.pipeline);
+      expect(instructions).toEqual(expected);
+    });
+  });
+
+  // NOTE: the copy is written through the database: no API changes the pipeline of a ticket that has started
   describe('When the ticket has a copy that differs from the loaded pipeline', function () {
     let ticket: Ticket;
     let copy: Pipeline;

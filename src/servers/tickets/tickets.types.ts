@@ -798,14 +798,14 @@ export interface Run extends Omit<RunSummary, 'created' | 'started' | 'finished'
 // NOTE: a ticket inside a TicketsService transaction, locked or just created, with its runs' times
 export interface PipelineTicket extends TicketFields {
   runs: Run[];
-  // NOTE: the pipeline stamped at submit
+  // NOTE: the pipeline stamped at submit, and again when it leaves the backlog
   copy: Pipeline;
   // NOTE: left out until a budget gate is approved; the cap is the higher of it and BUDGET_TICKET_CAP_USD
   cost_cap_usd?: number;
+  // NOTE: the epic it is a task of; left out for any other ticket
+  parent_id?: string;
   // NOTE: the build runs in a row that were asked to fix failed checks
   checks_rounds: number;
-  // NOTE: the epic of a task; left out for any other ticket
-  parent_id?: string;
 }
 
 // NOTE: what makes a new ticket a task of an epic; never on createTicketSchema, as only a split sets it
