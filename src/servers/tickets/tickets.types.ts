@@ -39,8 +39,8 @@ export const TICKET_STATUSES = [
   'rolled_back',
 ] as const;
 
-// NOTE: the statuses a person may set: in_progress starts a backlog ticket, cancelled cancels one
-export const SETTABLE_STATUSES = ['in_progress', 'cancelled'] as const;
+// NOTE: a person may set these: in_progress starts a ticket or tries it again, waiting stops its run
+export const SETTABLE_STATUSES = ['in_progress', 'waiting', 'cancelled'] as const;
 // NOTE: the statuses a ticket can be created at: ready saves it to the backlog, in_progress starts it
 export const CREATE_STATUSES = ['ready', 'in_progress'] as const;
 
@@ -84,6 +84,8 @@ export const runSummarySchema = z
     station: z.enum(STATIONS),
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().min(1),
+    // NOTE: why it did not succeed; a run on its own answers it as `error`
+    reason: z.string().optional(),
     cost_usd: z.number().optional(),
     // NOTE: left out of a run requested while AI plans were off
     paid_by: z.enum(PAYERS).optional(),
@@ -891,13 +893,19 @@ export interface PartsEndedInput {
   outcome: 'done' | 'cancelled';
 }
 
-// NOTE: the inputs a person causes: a ticket created or started, a stopped one tried again, and one cancelled
-export type PersonInput = { type: 'created' } | RetriedInput | { type: 'cancelled' };
+// NOTE: the inputs a person causes; those forge finds itself are in ForgeInput
+export type PersonInput = { type: 'created' } | RetriedInput | StoppedInput | { type: 'cancelled' };
 
 // NOTE: refused: it stopped as its review did not approve, not as a run went wrong
 export interface RetriedInput {
   type: 'retried';
   refused: boolean;
+}
+
+// NOTE: running: a run is open; without one there is nothing to stop
+export interface StoppedInput {
+  type: 'stopped';
+  running: boolean;
 }
 
 // NOTE: the inputs forge finds itself: at GitHub, or in the tasks of an epic
@@ -1051,7 +1059,7 @@ export interface RunOutcome {
 }
 
 // NOTE: a run as GET and PATCH /v1/tickets/{id}/runs/{run_id} answer it (Run in swagger.yaml)
-export interface RunResource extends RunSummary {
+export interface RunResource extends Omit<RunSummary, 'reason'> {
   ticket_id: string;
   error?: string;
   result?: Record<string, unknown>;
@@ -1149,10 +1157,7 @@ export interface Cutoffs {
 }
 
 // NOTE: a run's row as the model reads it: its documents only where they are needed
-export type RunColumns = Omit<
-  RunRow,
-  'ticket_id' | 'ticket_key' | 'output' | 'reason' | 'has_events'
->;
+export type RunColumns = Omit<RunRow, 'ticket_id' | 'ticket_key' | 'output' | 'has_events'>;
 
 // NOTE: a ticket's row as the model reads it: the config and version of its pipeline copy, not the copy
 export type TicketColumns = Omit<TicketRow, 'pipeline'> & {

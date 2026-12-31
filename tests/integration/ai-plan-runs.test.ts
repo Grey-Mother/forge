@@ -894,6 +894,7 @@ describe('Runs on an AI plan', function () {
         {
           ...onPlan.runs[0],
           status: 'failed',
+          reason: 'timeout',
           created: expect.any(String),
           finished: expect.any(String),
         },

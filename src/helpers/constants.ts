@@ -563,13 +563,14 @@ export const Artifacts = {
   IMAGE_START_BYTES: 12,
 };
 
-// NOTE: why forge, not the agent, ended a run
+// NOTE: why forge, not the agent, ended a run; the UI tells a person's stop by STOPPED
 export const RunReasons = {
   TIMEOUT: 'timeout',
   INVALID_REVIEW_OUTPUT: 'invalid review output',
   INVALID_CODE_OUTPUT: 'invalid code output',
   INVALID_PLAN_OUTPUT: 'invalid plan output',
   CANCELLED: 'cancelled',
+  STOPPED: 'stopped',
   MERGED: 'the ticket was merged before this run ended',
 } as const;
 

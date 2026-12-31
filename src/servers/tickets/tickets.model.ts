@@ -70,7 +70,6 @@ const {
   ticket_key: _key,
   ticket_id: _ticketId,
   output: _output,
-  reason: _reason,
   has_events: _hasEvents,
   ...runColumns
 } = getTableColumns(runs);
@@ -972,8 +971,8 @@ export class TicketsModel {
 
   // NOTE: GET /v1/tickets/{id}/runs/{run_id}: one of the ticket's runs, with its output and reason
   async getStoredRun(ticketId: string, runId: string): Promise<Types.StoredRun | undefined> {
-    const [row]: (Types.RunColumns & Types.RunOutcome)[] = await this.db
-      .select({ ...runColumns, output: runs.output, reason: runs.reason })
+    const [row]: (Types.RunColumns & Pick<Types.RunOutcome, 'output'>)[] = await this.db
+      .select({ ...runColumns, output: runs.output })
       .from(runs)
       .where(and(eq(runs.id, runId), eq(runs.ticket_id, ticketId)));
 
@@ -1692,7 +1691,7 @@ export class TicketsModel {
   private toRun(row: Types.RunColumns): Types.Run {
     const { job_name, started, finished, token_given, created, modified }: Types.RunColumns = row;
     const summary: Types.RunSummary = this.toRunSummary(row);
-    const { id, station, status, attempt, cost_usd, paid_by, fallback_reason } = summary;
+    const { id, station, status, attempt, reason, cost_usd, paid_by, fallback_reason } = summary;
     const usage: Types.RunUsageRecord = this.toUsage(row);
     const usageFields: string[] = Object.keys(usage);
     const hasUsage: boolean = !isEmpty(usageFields);
@@ -1701,6 +1700,7 @@ export class TicketsModel {
       station,
       status,
       attempt,
+      ...(reason && { reason }),
       ...(cost_usd !== undefined && { cost_usd }),
       ...(paid_by && { paid_by }),
       ...(fallback_reason && { fallback_reason }),
@@ -1745,6 +1745,7 @@ export class TicketsModel {
     station,
     status,
     attempt,
+    reason,
     cost_usd,
     paid_by,
     fallback_reason,
@@ -1757,6 +1758,7 @@ export class TicketsModel {
       station,
       status,
       attempt,
+      ...(reason && { reason }),
       ...(this.hasCost(cost_usd) && { cost_usd }),
       ...(paid_by && { paid_by }),
       ...(fallback_reason && { fallback_reason }),

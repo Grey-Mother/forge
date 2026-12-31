@@ -290,7 +290,7 @@ paths:
 
     patch:
       operationId: updateTicket
-      summary: Edit, start, try again or cancel a ticket
+      summary: Edit, start, stop, try again or cancel a ticket
       description: |
         Changes the fields sent and leaves the rest, in one transaction under the ticket's lock.
         A `risk` whose tickets open no gate needs an approver, and so does a change to its
@@ -326,6 +326,15 @@ paths:
           asks for a fix or approves. Over the
           ticket's cap, a `budget` gate opens instead of the run. A ticket at an open gate is 409:
           decide the gate.
+        - `status` waiting stops a ticket whose agent run is open: the run ends as failed with reason
+          `stopped`, and the ticket waits at the same station with no open `gate`, until a person tries it
+          again with in_progress or cancels it. No new run is requested and its pull requests stay open.
+          The agent's pod is not told yet: it may work on for a while. A late report from it moves
+          nothing: the run only takes what it had not stored, such as its usage. The stopped run counts as a failed attempt. Without an open agent run
+          (in the backlog, at a gate, stopped already, waiting for checks, at deploy, done or cancelled)
+          it is 409: `Ticket '<id>' is <status> at <station>; it has no agent run to stop`. So is a
+          ticket forge is merging:
+          `Ticket '<id>' is merging; it cannot be stopped until the merge ends`.
         - `status` cancelled cancels any ticket that is not done or cancelled: the open gate closes
           as rejected, decided by the signed-in person; the open run ends as failed with reason `cancelled`,
           so a late report from its pod changes nothing; after the commit forge closes the
@@ -341,7 +350,7 @@ paths:
         A done or cancelled ticket takes only `rank`; any other field is 409:
         `Ticket '<id>' is <status>; only its rank can change`. A status change the
         ticket's state cannot take (in_progress on a ticket that is neither in the backlog nor
-        stopped, any change on a done or cancelled ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
+        stopped, waiting on one with no open agent run, any change on a done or cancelled ticket) is 409. A 400 or 409 changes nothing, the other fields sent included. Read-only
         fields, such as `station`, any other `status` and an empty body are 400. Decide a gate with
         `PATCH /v1/gates/{id}`. 503 when the ticket stays locked or the database is too slow; the
         request can be sent again.
@@ -3251,8 +3260,10 @@ components:
           example: -1796724900000
         status:
           type: string
-          enum: [in_progress, cancelled]
-          description: in_progress starts a backlog ticket or tries a stopped one again; cancelled cancels the ticket
+          enum: [in_progress, waiting, cancelled]
+          description: >-
+            in_progress starts a backlog ticket or tries a stopped one again; waiting stops the open agent
+            run; cancelled cancels the ticket
           example: cancelled
         waits_for:
           type: array
@@ -4857,6 +4868,13 @@ components:
           minimum: 1
           description: Counts up each time the ticket loops back to this station
           example: 1
+        reason:
+          type: string
+          maxLength: 2000
+          description: >-
+            Why the run did not succeed; left out when there is none. `stopped` when a person stopped
+            it, `cancelled` when its ticket was cancelled. The run in full has it as `error`.
+          example: stopped
         cost_usd:
           type: number
           minimum: 0
