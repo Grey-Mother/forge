@@ -241,6 +241,8 @@ function forOneApp(): { default?: string } {
   return spec;
 }
 
+const sweepMin: number = minSweepInterval();
+
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
 const env = cleanEnv(process.env, {
   CLUSTER: str({ default: EnvDefaults.CLUSTER }),
@@ -260,7 +262,7 @@ const env = cleanEnv(process.env, {
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
   TICKET_KEY_PREFIX: keyPrefix({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // NOTE: how often the timeout sweep looks for stuck runs (ms)
-  RUN_SWEEP_INTERVAL: bounded('RUN_SWEEP_INTERVAL', Common.MAX_TIMER_DELAY, minSweepInterval()),
+  RUN_SWEEP_INTERVAL: bounded('RUN_SWEEP_INTERVAL', Common.MAX_TIMER_DELAY, sweepMin),
   // NOTE: a run still requested this long after it was created is failed (ms)
   RUN_REQUESTED_TIMEOUT: bounded('RUN_REQUESTED_TIMEOUT'),
   // NOTE: at least the Job's 55-minute deadline, or the sweep would fail runs the pod still works on

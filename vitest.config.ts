@@ -12,6 +12,8 @@ import { defineConfig } from 'vitest/config';
  * so unit tests mock modules that import it rather than relying on a .env being present.
  */
 const shared = { globals: true } as const;
+const directory: string = process.cwd();
+const maxWorkers: number = countWorkers(directory);
 
 export default defineConfig({
   test: {
@@ -26,7 +28,7 @@ export default defineConfig({
           include: ['tests/integration/**/*.test.ts'],
           pool: 'forks',
           setupFiles: ['tests/utils/worker-env.ts'],
-          maxWorkers: countWorkers(process.cwd()),
+          maxWorkers,
           // NOTE: Vitest refuses projects of one group with different maxWorkers
           sequence: { groupOrder: 1 },
           testTimeout: 30_000,

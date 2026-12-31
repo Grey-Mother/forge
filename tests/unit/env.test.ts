@@ -537,6 +537,7 @@ describe('When loading the environment', function () {
         'RUN_SWEEP_INTERVAL',
         `Expected between ${min} and 2147483647, got "${interval}"`,
       );
+
       const loading: Promise<Record<string, unknown>> = loadEnv(
         { CLUSTER: cluster, RUN_SWEEP_INTERVAL: interval },
         required,

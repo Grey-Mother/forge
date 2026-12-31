@@ -77,20 +77,7 @@ load_env_file() {
   fi
 }
 
-spin_devstack() {
-  local compose_file="$1"
-  local services=(kafka postgres)
-
-  # No test uses Kafka UI
-  if [ "$RUN_APP" = false ]; then
-    services+=(kafka-ui)
-  fi
-
-  echo "🔧 Spinning up devstack..."
-  echo
-
-  docker compose -f "$compose_file" up -d --wait "${services[@]}"
-
+print_endpoints() {
   echo ""
   echo "🚀 Services are starting... here’s what’s available:"
   echo ""
@@ -106,6 +93,23 @@ spin_devstack() {
   echo ""
   echo "💡 Tip: Use 'docker compose logs -f' to watch logs or 'docker compose ps' to check status."
   echo ""
+}
+
+spin_devstack() {
+  local compose_file="$1"
+  local services=(kafka postgres)
+
+  # No test uses Kafka UI
+  if [ "$RUN_APP" = false ]; then
+    services+=(kafka-ui)
+  fi
+
+  echo "🔧 Spinning up devstack..."
+  echo
+
+  docker compose -f "$compose_file" up -d --wait "${services[@]}"
+
+  print_endpoints
 
   echo
   echo "📦 Container statuses:"

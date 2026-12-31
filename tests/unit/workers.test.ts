@@ -7,7 +7,10 @@ describe('The workers of the integration tests', function () {
   let directory: string;
 
   beforeEach(function () {
-    directory = mkdtempSync(join(tmpdir(), 'forge-workers-'));
+    const parent: string = tmpdir();
+    const prefix: string = join(parent, 'forge-workers-');
+
+    directory = mkdtempSync(prefix);
   });
 
   afterEach(function () {
@@ -23,12 +26,20 @@ describe('The workers of the integration tests', function () {
       count: 4,
     },
   ])('should be $count with $name', function ({ files, count }) {
-    files.forEach((file) => writeFileSync(join(directory, file), ''));
+    files.forEach((file) => {
+      const path: string = join(directory, file);
 
-    expect(countWorkers(directory)).toBe(count);
+      writeFileSync(path, '');
+    });
+
+    const workers: number = countWorkers(directory);
+
+    expect(workers).toBe(count);
   });
 
   it('should each read an env file of their own', function () {
-    expect(workerEnvFile(2)).toBe('.env.worker-2');
+    const file: string = workerEnvFile(2);
+
+    expect(file).toBe('.env.worker-2');
   });
 });
