@@ -293,7 +293,7 @@ export class TicketsModel {
 
   // NOTE: the encrypted token of the person who created the ticket, saved on it by email; none once they lost access
   async getCreatorToken(ticketId: string, provider: AiProvider): Promise<SealedToken | undefined> {
-    const isOwner: SQL = this.whereOwner();
+    const isOwner: SQL | undefined = this.whereOwner();
     const isTheirs: SQL = eq(aiCredentials.user_id, users.id);
     const conditions: SQL[] = [
       eq(tickets.id, ticketId),
@@ -335,7 +335,7 @@ export class TicketsModel {
     ticketId: string,
     { provider, before, problem }: Types.PlanProblem,
   ): Promise<void> {
-    const isOwner: SQL = this.whereOwner();
+    const isOwner: SQL | undefined = this.whereOwner();
     const isTicket: SQL = eq(tickets.id, ticketId);
     const owner: SQLWrapper = this.db
       .select({ id: users.id })
@@ -355,11 +355,15 @@ export class TicketsModel {
     await this.db.update(aiCredentials).set({ problem, last_failed }).where(where);
   }
 
-  // NOTE: whose AI plan pays for a ticket: its creator's, or without sign-in the one local plan
-  private whereOwner(): SQL {
-    const isOwner: SQL = env.AUTH_DISABLED
-      ? eq(users.id, LocalUser.ID)
-      : eq(users.email, tickets.user_id);
+  // NOTE: whose AI plan pays for a ticket: its creator's, or without sign-in the one local plan, whose email old tickets still name
+  private whereOwner(): SQL | undefined {
+    const isLocalUser: SQL = eq(users.id, LocalUser.ID);
+    const isCreator: SQL | undefined = and(
+      eq(users.email, tickets.user_id),
+      ne(users.id, LocalUser.ID),
+    );
+
+    const isOwner: SQL | undefined = env.AUTH_DISABLED ? isLocalUser : isCreator;
 
     return isOwner;
   }

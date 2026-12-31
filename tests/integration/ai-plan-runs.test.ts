@@ -597,6 +597,41 @@ describe('Runs on an AI plan', function () {
 
       expect(runs).toEqual([requestedRun({ paid_by: 'gateway', fallback_reason: 'no_token' })]);
     });
+
+    it('should not give its token for an anonymous ticket once sign-in is on', async function () {
+      const { id, user_id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      signIn.AUTH_DISABLED = false;
+
+      const answer: Answer = await askToken(message);
+
+      expect(user_id).toBe('anonymous');
+      expect(answer).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: "The ticket's creator has no claude plan to use" },
+      });
+    });
+
+    it('should not pay for the next run of an anonymous ticket once sign-in is on', async function () {
+      const { id, user_id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      signIn.AUTH_DISABLED = false;
+
+      const { headers }: SignedIn = await forge.signInWith('member');
+
+      await report(message, { status: 'failed', error: 'clone failed' });
+
+      const { data }: AxiosResponse<Ticket> = await forge.client.get(`v1/tickets/${id}`, {
+        headers,
+      });
+
+      expect(user_id).toBe('anonymous');
+      expect(data.runs[1]).toEqual(
+        requestedRun({ attempt: 2, paid_by: 'gateway', fallback_reason: 'no_token' }),
+      );
+    });
   });
 
   describe('When a run on a plan reports', function () {
