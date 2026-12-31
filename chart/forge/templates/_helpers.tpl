@@ -132,13 +132,14 @@ organizations, which only SQL can undo, so the order of a list must never decide
 {{/*
 The Kafka brokers as the comma-separated list Forge reads: the chart's own value, or the
 umbrella chart's global one. Each may be a list or an already comma-separated string.
+Empty with runQueue poll and no brokers, as Forge then uses no Kafka.
 */}}
 {{- define "forge.kafkaBrokers" -}}
 {{- $brokers := .Values.kafka.brokers | default (dig "kafka" "brokers" "" (.Values.global | default dict)) }}
-{{- if not $brokers }}
+{{- if and (not $brokers) (ne .Values.runQueue "poll") }}
 {{- fail "kafka.brokers is required: the addresses (host:port) of your Kafka brokers. Kafka is a prerequisite; this chart does not install it" }}
 {{- end }}
-{{- if kindIs "string" $brokers }}
+{{- if or (not $brokers) (kindIs "string" $brokers) }}
 {{- $brokers }}
 {{- else }}
 {{- join "," $brokers }}
@@ -163,6 +164,9 @@ not the code's defaults, are what runs.
 {{- if not (has (int .Values.kafka.acks) (list -1 1)) }}
 {{- fail "kafka.acks must be 1 (the leader confirms) or -1 (all in-sync replicas confirm)" }}
 {{- end }}
+{{- if not (has .Values.runQueue (list "kafka" "poll")) }}
+{{- fail "runQueue must be kafka or poll" }}
+{{- end }}
 {{- if not (has .Values.logLevel (list "trace" "debug" "info" "warn" "error" "fatal" "silent")) }}
 {{- fail "logLevel must be one of pino's levels: trace, debug, info, warn, error, fatal or silent" }}
 {{- end -}}
@@ -177,6 +181,17 @@ not the code's defaults, are what runs.
 - { name: EXIT_ON_PROCESS_ERROR, value: {{ .Values.exitOnProcessError | quote }} }
 {{ include "forge.databaseUrlEnv" . }}
 - { name: DATABASE_STATEMENT_TIMEOUT, value: {{ int64 .Values.postgres.statementTimeoutMs | quote }} }
+- { name: RUN_QUEUE, value: {{ .Values.runQueue | quote }} }
+{{- $controllerToken := (.Values.controllerToken | default dict).secret | default dict }}
+{{- if eq .Values.runQueue "poll" }}
+- name: CONTROLLER_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "controllerToken.secret.name is required with runQueue poll: the Secret with the token forge-controller sends" $controllerToken.name }}
+      key: {{ required "controllerToken.secret.key is required with runQueue poll" $controllerToken.key }}
+{{- else }}
+- { name: CONTROLLER_TOKEN, value: "" }
+{{- end }}
 - { name: KAFKA_HOST, value: {{ include "forge.kafkaBrokers" . | quote }} }
 - { name: KAFKA_ACKS, value: {{ int64 .Values.kafka.acks | quote }} }
 - { name: KAFKA_STATION_REQUESTED_TOPIC, value: {{ required "kafka.stationRequestedTopic is required" .Values.kafka.stationRequestedTopic | quote }} }

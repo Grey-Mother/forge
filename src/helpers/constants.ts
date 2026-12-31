@@ -108,6 +108,11 @@ export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 's
 // NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
 const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
 
+// NOTE: how the controller gets the runs to start: from the Kafka topic, or by asking forge
+export const RunQueues = ['kafka', 'poll'] as const;
+export const POLL_QUEUE: (typeof RunQueues)[number] = 'poll';
+const RUN_QUEUE: (typeof RunQueues)[number] = 'kafka';
+
 // NOTE: as Intl names them in English, in lower case
 export const Weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 const DAILY_REPORT_DAYS: Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu'];
@@ -124,6 +129,7 @@ export const EnvDefaults = {
   SERVER_SHUTDOWN_DELAY: 5_000,
   EXIT_ON_PROCESS_ERROR: false,
   DATABASE_STATEMENT_TIMEOUT: 10_000,
+  RUN_QUEUE,
   KAFKA_ACKS: 1,
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   TICKET_KEY_PREFIX: 'GM',

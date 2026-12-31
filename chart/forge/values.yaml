@@ -3,7 +3,8 @@
 # Prerequisites. The chart installs none of them:
 #   - A Postgres database, and a Secret in the release's namespace with its connection string
 #     (see postgres.urlSecret).
-#   - A Kafka cluster Forge can reach. Set kafka.brokers; the chart refuses to install without it.
+#   - A Kafka cluster Forge can reach, unless runQueue is poll. Set kafka.brokers; the chart refuses
+#     to install without it.
 #   - The Kafka topic named in kafka.stationRequestedTopic. Forge does not create it and does not
 #     start without it.
 #   - The GitHub App's Secret in the release's namespace (see github.appSecret).
@@ -62,8 +63,20 @@ migrations:
   # Upgrading from a chart whose Job took extraEnv: copy the database variables there to here first.
   extraEnv: []
 
+# How forge-controller learns which runs to start. kafka: from the topic below. poll: it asks Forge
+# (GET /v1/controller/runs) with the token of controllerToken, and Forge uses no Kafka. Set the same
+# in forge-controller.
+runQueue: kafka
+
+# The secret Forge and forge-controller share with runQueue poll.
+controllerToken:
+  # Secret, in the release's namespace. Its name is required with poll, and not read with kafka.
+  secret:
+    name: ''
+    key: controller-token
+
 kafka:
-  # Required, here or in global.kafka.brokers. Broker addresses as host:port.
+  # Required with runQueue kafka, here or in global.kafka.brokers. Broker addresses as host:port.
   # Forge connects without TLS and without authentication.
   brokers: []
   # The topic Forge publishes a station request to. It must exist.

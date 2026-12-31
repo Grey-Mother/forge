@@ -14,6 +14,7 @@ import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num, url } f
 import { RUN_EVENTS_TTL_LIMIT, CHECKS_ROUNDS_LIMIT, Weekdays, Reports } from './constants';
 import { Weekday } from '../servers/reports/reports.types';
 import { LOCAL_RUN_SWEEP_INTERVAL } from './constants';
+import { POLL_QUEUE, RunQueues } from './constants';
 import { isHttps, isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
 
@@ -241,6 +242,32 @@ function forOneApp(): { default?: string } {
   return spec;
 }
 
+function isPollQueue(): boolean {
+  const isPoll: boolean = process.env.RUN_QUEUE === POLL_QUEUE;
+
+  return isPoll;
+}
+
+// NOTE: required, unless the controller asks forge for the runs and nothing reads it
+function forKafka(): { default?: string } {
+  const spec: { default?: string } = isPollQueue() ? { default: Common.EMPTY_STRING } : {};
+
+  return spec;
+}
+
+// NOTE: set but empty means no gateway; left out means the default one. envalid itself reads both as unset
+function isGatewayOff(): boolean {
+  const isOff: boolean = process.env.LLM_BASE_URL?.trim() === Common.EMPTY_STRING;
+
+  return isOff;
+}
+
+function defaultGateway(): string {
+  const address: string = isGatewayOff() ? Common.EMPTY_STRING : EnvDefaults.LLM_BASE_URL;
+
+  return address;
+}
+
 const sweepMin: number = minSweepInterval();
 
 // NOTE: a setting without a default is required; the defaults match the Helm chart's values
@@ -256,7 +283,11 @@ const env = cleanEnv(process.env, {
   EXIT_ON_PROCESS_ERROR: bool({ default: EnvDefaults.EXIT_ON_PROCESS_ERROR }),
   DATABASE_URL: str(),
   DATABASE_STATEMENT_TIMEOUT: int({ default: EnvDefaults.DATABASE_STATEMENT_TIMEOUT }),
-  KAFKA_HOST: str(),
+  // NOTE: poll runs forge without Kafka: the controller asks GET /v1/controller/runs for the runs
+  RUN_QUEUE: str({ choices: RunQueues, default: EnvDefaults.RUN_QUEUE }),
+  // NOTE: the secret the controller sends with poll; not read with kafka
+  CONTROLLER_TOKEN: str({ default: undefined, requiredWhen: isPollQueue }),
+  KAFKA_HOST: str(forKafka()),
   // NOTE: 0 is rejected: the broker confirms nothing, so a lost send would look like a success
   KAFKA_ACKS: num({ choices: Kafka.ACKS_CHOICES, default: EnvDefaults.KAFKA_ACKS }),
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
@@ -294,8 +325,8 @@ const env = cleanEnv(process.env, {
   BUDGET_MONTHLY_USD: usd({ default: undefined }),
   // NOTE: optional: unset, a ticket's spend has no limit
   BUDGET_TICKET_CAP_USD: usd({ default: undefined }),
-  // NOTE: optional: unset, nobody can save an AI plan token and LiteLLM pays for every run
-  AI_CREDENTIALS_KEY: secretKey({ default: undefined }),
+  // NOTE: optional: unset, nobody can save an AI plan token and LiteLLM pays for every run; without a gateway only a plan can pay
+  AI_CREDENTIALS_KEY: secretKey({ default: undefined, requiredWhen: isGatewayOff }),
   // NOTE: optional: unset or empty, a merged ticket is done with no post
   SLACK_CHANNEL: slackChannel({ default: undefined }),
   // NOTE: optional, but needed with SLACK_CHANNEL
@@ -306,8 +337,8 @@ const env = cleanEnv(process.env, {
   DAILY_REPORT_DAYS: weekdays({ default: EnvDefaults.DAILY_REPORT_DAYS }),
   DAILY_REPORT_TIME: clockTime({ default: EnvDefaults.DAILY_REPORT_TIME }),
   DAILY_REPORT_TIME_ZONE: timeZone({ default: EnvDefaults.DAILY_REPORT_TIME_ZONE }),
-  // NOTE: the LLM gateway of the agents; plain http is fine, as it runs in the cluster
-  LLM_BASE_URL: url({ default: EnvDefaults.LLM_BASE_URL }),
+  // NOTE: the LLM gateway of the agents; plain http is fine, as it runs in the cluster; set but empty, there is none
+  LLM_BASE_URL: url({ default: defaultGateway() }),
   // NOTE: optional: unset, GET /v1/models says so and no model can be saved for an agent
   LLM_API_KEY: str({ default: undefined }),
   LLM_TIMEOUT: bounded('LLM_TIMEOUT'),

@@ -30,6 +30,8 @@ describe('When loading the environment', function () {
     SERVER_SHUTDOWN_DELAY: undefined,
     EXIT_ON_PROCESS_ERROR: undefined,
     DATABASE_STATEMENT_TIMEOUT: undefined,
+    RUN_QUEUE: undefined,
+    CONTROLLER_TOKEN: undefined,
     KAFKA_ACKS: undefined,
     KAFKA_STATION_REQUESTED_TOPIC: undefined,
     TICKET_KEY_PREFIX: undefined,
@@ -109,6 +111,8 @@ describe('When loading the environment', function () {
     SERVER_SHUTDOWN_DELAY: 5_000,
     EXIT_ON_PROCESS_ERROR: false,
     DATABASE_STATEMENT_TIMEOUT: 10_000,
+    RUN_QUEUE: 'kafka',
+    CONTROLLER_TOKEN: undefined,
     KAFKA_ACKS: 1,
     KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
     TICKET_KEY_PREFIX: 'GM',
@@ -199,6 +203,49 @@ describe('When loading the environment', function () {
     const loading: Promise<Record<string, unknown>> = loadEnv({ [name]: undefined }, required);
 
     await expect(loading).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(report);
+    expect(process.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('should load without KAFKA_HOST when the controller polls', async function () {
+    const overrides: Record<string, string | undefined> = {
+      RUN_QUEUE: 'poll',
+      CONTROLLER_TOKEN: 'controller-secret',
+      KAFKA_HOST: undefined,
+    };
+
+    await expect(loadEnv(overrides, required)).resolves.toMatchObject({
+      RUN_QUEUE: 'poll',
+      CONTROLLER_TOKEN: 'controller-secret',
+      KAFKA_HOST: '',
+    });
+  });
+
+  it.each([
+    { name: 'missing', token: undefined },
+    { name: 'empty', token: '' },
+    { name: 'blank', token: ' ' },
+  ])(
+    'should exit with a report naming CONTROLLER_TOKEN when it is $name with poll',
+    async function ({ token }) {
+      const report: string = missingReport('CONTROLLER_TOKEN');
+      const loading: Promise<Record<string, unknown>> = loadEnv(
+        { RUN_QUEUE: 'poll', CONTROLLER_TOKEN: token },
+        required,
+      );
+
+      await expect(loading).rejects.toBe(exitError);
+
+      expect(console.error).toHaveBeenCalledWith(report);
+      expect(process.exit).toHaveBeenCalledWith(1);
+    },
+  );
+
+  it('should exit with a report naming RUN_QUEUE when there is no such queue', async function () {
+    const report: string = invalidReport('RUN_QUEUE', 'Value "redis" not in choices [kafka,poll]');
+
+    await expect(loadEnv({ RUN_QUEUE: 'redis' })).rejects.toBe(exitError);
 
     expect(console.error).toHaveBeenCalledWith(report);
     expect(process.exit).toHaveBeenCalledWith(1);
@@ -413,6 +460,38 @@ describe('When loading the environment', function () {
       LLM_TIMEOUT: 1_000,
     });
   });
+
+  it.each([
+    { name: 'empty', url: '' },
+    { name: 'blank', url: ' ' },
+  ])('should load without a gateway when LLM_BASE_URL is $name', async function ({ url }) {
+    const key: string = 'a1'.repeat(32);
+    const overrides: Record<string, string> = { LLM_BASE_URL: url, AI_CREDENTIALS_KEY: key };
+
+    await expect(loadEnv(overrides, required)).resolves.toMatchObject({
+      LLM_BASE_URL: '',
+      AI_CREDENTIALS_KEY: key,
+    });
+  });
+
+  it.each([
+    { name: 'missing', key: undefined },
+    { name: 'empty', key: '' },
+  ])(
+    'should exit with a report naming AI_CREDENTIALS_KEY when it is $name without a gateway',
+    async function ({ key }) {
+      const report: string = missingReport('AI_CREDENTIALS_KEY');
+      const loading: Promise<Record<string, unknown>> = loadEnv(
+        { LLM_BASE_URL: '', AI_CREDENTIALS_KEY: key },
+        required,
+      );
+
+      await expect(loading).rejects.toBe(exitError);
+
+      expect(console.error).toHaveBeenCalledWith(report);
+      expect(process.exit).toHaveBeenCalledWith(1);
+    },
+  );
 
   it.each([
     { name: 'unset', key: undefined, expected: undefined },
