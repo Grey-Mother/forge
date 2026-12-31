@@ -1,7 +1,7 @@
 import { isSlackDown, SlackClient, toSlackError } from '../../src/integrations/slack/slack.client';
 import { toEpicDoneMessage, toMergedMessage } from '../../src/integrations/slack/slack.message';
-import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
 import { SlackBlock, SlackMessage } from '../../src/integrations/slack/slack.types';
+import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { logger } from '../../src/helpers/logger';
 import { buildTicket } from '../utils/builders';

@@ -454,9 +454,7 @@ describe('Epics and their tasks', function () {
         });
 
         expect(inheritedOf(task)).toEqual(inheritedOf(epic));
-        expect(task.artifacts.map(({ id }) => id).toSorted()).toEqual(
-          [design.id, plan.id].toSorted(),
-        );
+        expect(task.artifacts.map(({ id }) => id)).toEqual([design.id, plan.id]);
       });
 
       expect([first, second, third].map(Pipeline.stateOf)).toEqual([

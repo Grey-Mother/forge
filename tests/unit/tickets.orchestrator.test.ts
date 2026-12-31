@@ -4241,7 +4241,6 @@ describe('TicketsOrchestrator', function () {
         )!;
 
         const runs: Run[] = ticket.runs.map((run) => (run.id === runId ? { ...run, status } : run));
-
         const updated: Run | undefined = runs.find(({ id }) => id === runId);
 
         tickets.set(ticket.id, { ...ticket, runs });
@@ -4253,7 +4252,6 @@ describe('TicketsOrchestrator', function () {
     function mockTicketWrites(): void {
       model.update.mockImplementation(async (id: string, input: UpdateTicketInput) => {
         const { parts_paused = isPaused }: UpdateTicketInput = input;
-
         const updated: Ticket = buildTicket({ id });
 
         isPaused = parts_paused;
@@ -4491,7 +4489,6 @@ describe('TicketsOrchestrator', function () {
 
       function lastRun(): Run {
         const { runs }: PipelineTicket = tickets.get(epic.id)!;
-
         const last: Run = runs[runs.length - 1];
 
         return last;
