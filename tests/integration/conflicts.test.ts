@@ -7,6 +7,7 @@ import HttpStatusCodes from 'http-status-codes';
 import { buildReplica } from '../utils/replica';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
+import { sweep } from '../utils/sweep';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
 import { vi } from 'vitest';
@@ -22,8 +23,6 @@ afterAll(async function () {
 
 describe('A pull request that conflicts with its base branch at code_review', function () {
   const WAIT: { timeout: number; interval: number } = { timeout: 10_000, interval: 200 };
-  // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep read GitHub
-  const SWEPT: number = 2_500;
   const FIXED_SHA: string = 'c'.repeat(40);
   const CONFLICT: string = 'it conflicts with its base branch main';
 
@@ -84,10 +83,6 @@ describe('A pull request that conflicts with its base branch at code_review', fu
     }, WAIT);
 
     return moved;
-  }
-
-  async function sweep(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, SWEPT));
   }
 
   // NOTE: the task of the ticket's last run
