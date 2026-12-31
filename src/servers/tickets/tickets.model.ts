@@ -1584,6 +1584,42 @@ export class TicketsModel {
     return overdue;
   }
 
+  // NOTE: every requested run of a ticket, the oldest first, also one of deploy, which no agent runs
+  async listRequestedRuns(): Promise<Types.WaitingRun[]> {
+    const rows: Types.WaitingRow[] = await this.db
+      .select({
+        run: runColumns,
+        ticket: {
+          id: tickets.id,
+          key: tickets.key,
+          repositories: tickets.repositories,
+          organization: tickets.organization,
+        },
+      })
+      .from(runs)
+      .innerJoin(tickets, eq(tickets.id, runs.ticket_id))
+      .where(eq(runs.status, 'requested'))
+      .orderBy(asc(runs.created), asc(runs.id));
+
+    const waiting: Types.WaitingRun[] = rows.map((row) => this.toWaitingRun(row));
+
+    return waiting;
+  }
+
+  // NOTE: those of `ids` that did not end; one forge does not know is not among them
+  async listOpenRunIds(ids: string[]): Promise<string[]> {
+    const isOpen: SQL = inArray(runs.status, [...Types.OPEN_RUN_STATUSES]);
+    const where: SQL | undefined = and(inArray(runs.id, ids), isOpen);
+    const rows: Pick<RunRow, 'id'>[] = await this.db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(where);
+
+    const open: string[] = rows.map(({ id }) => id);
+
+    return open;
+  }
+
   // NOTE: TicketsService.isMergePending defines merge-pending too; change both together
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const ids: string[] = await this.listIdle('review', modifiedBefore);
@@ -1714,6 +1750,17 @@ export class TicketsModel {
     };
 
     return run;
+  }
+
+  private toWaitingRun({ run, ticket }: Types.WaitingRow): Types.WaitingRun {
+    const { organization }: Types.WaitingRow['ticket'] = ticket;
+    const waiting: Types.WaitingRun = {
+      run: this.toRun(run),
+      // NOTE: a row an older pod wrote has none until forge's next start fills it
+      ticket: { ...ticket, organization: organization ?? toLogin(env.GITHUB_ORG) },
+    };
+
+    return waiting;
   }
 
   private toRunEvent({ seq, created, type, text }: RunEventRow): Types.RunEvent {

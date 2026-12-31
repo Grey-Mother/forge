@@ -555,6 +555,17 @@ export const stationRequestedSchema = z
 
 export type StationRequested = z.infer<typeof stationRequestedSchema>;
 
+// NOTE: the query of GET /v1/controller/runs, which swagger.yaml validated: the ids of the runs the controller has
+export const controllerRunFiltersSchema = z.object({ running: z.string().optional() });
+
+export type ControllerRunFilters = z.infer<typeof controllerRunFiltersSchema>;
+
+// NOTE: what the controller asks for with RUN_QUEUE=poll: the runs to start, and those of its own that ended
+export interface ControllerRuns {
+  requested: StationRequested[];
+  ended: string[];
+}
+
 // NOTE: mirrors RunReport in swagger.yaml; stored whole, so the agent can add fields without a change here
 export const runReportSchema = z
   .object({
@@ -964,6 +975,20 @@ export interface Transition {
 // NOTE: a run just requested: of an agent, or forge's own at deploy
 export interface RequestedRun extends Run {
   station: RunStation;
+}
+
+// NOTE: what the message that starts an agent says of the run's ticket
+export type StartedTicket = Pick<Ticket, 'id' | 'key' | 'repositories' | 'organization'>;
+
+// NOTE: a run that is requested and has not started, with its ticket
+export interface WaitingRun {
+  run: Run;
+  ticket: StartedTicket;
+}
+
+export interface WaitingRow {
+  run: RunColumns;
+  ticket: Pick<TicketRow, 'id' | 'key' | 'repositories' | 'organization'>;
 }
 
 // NOTE: `actions` are the move's actions: those that call out run after the commit

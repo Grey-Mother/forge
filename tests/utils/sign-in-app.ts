@@ -28,6 +28,7 @@ import { OidcClient } from '../../src/integrations/oidc/oidc.client';
 import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { isPolled } from '../../src/helpers/setup';
 import { createApplication } from '../../src/app';
 import { SignInForge, SignedIn } from './sign-in';
 import { Mocked, vi } from 'vitest';
@@ -79,6 +80,11 @@ export async function buildSignInServices(
   const ticketsModel: TicketsModel = new TicketsModel(db);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
   const producer: SignInServices['producer'] = { send: vi.fn() };
+  // NOTE: as index.ts does, forge has no producer while the controller asks for its runs
+  const sender: KafkaProducer | undefined = isPolled()
+    ? undefined
+    : (producer as unknown as KafkaProducer);
+
   const budgetService: BudgetService = new BudgetService(new BudgetModel(db));
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
     new AiCredentialsModel(db),
@@ -96,7 +102,7 @@ export async function buildSignInServices(
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
-    producer as unknown as KafkaProducer,
+    sender,
     github,
     pipeline,
     budgetService,

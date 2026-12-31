@@ -67,6 +67,8 @@ export const Common = {
     // NOTE: the token of a person's AI plan
     '/v1/users/me/ai-credentials/:provider',
     '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
+    // NOTE: the run codes and MCP codes of the runs that wait
+    '/v1/controller/runs',
     // NOTE: the tokens of MCP servers
     '/v1/mcp-servers',
     '/v1/mcp-servers/:id',

@@ -80,11 +80,19 @@ export function createRunCode(purpose: string, runId: string): string {
 }
 
 export function isRunCode(purpose: string, runId: string, code: string): boolean {
-  const sent: Buffer = Buffer.from(code);
-  const expectedCode: string = createRunCode(purpose, runId);
-  const expected: Buffer = Buffer.from(expectedCode);
+  const expected: string = createRunCode(purpose, runId);
+  const isSame: boolean = isSameSecret(code, expected);
+
+  return isSame;
+}
+
+// NOTE: takes as long for a nearly right one as for any other, so its time tells nothing
+export function isSameSecret(sent: string, expected: string): boolean {
+  const sentBytes: Buffer = Buffer.from(sent);
+  const expectedBytes: Buffer = Buffer.from(expected);
   // NOTE: timingSafeEqual throws on buffers of different lengths
-  const isSame: boolean = sent.length === expected.length && timingSafeEqual(sent, expected);
+  const isSame: boolean =
+    sentBytes.length === expectedBytes.length && timingSafeEqual(sentBytes, expectedBytes);
 
   return isSame;
 }

@@ -18,6 +18,7 @@ import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { isDecidedByForge, isRequestChanges } from '../../helpers/utils';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { ownerOf, toLines, toLogin, isSent } from '../../helpers/utils';
 import { McpServersService } from '../mcp-servers/mcp-servers.service';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
@@ -26,7 +27,6 @@ import { GitHubApps } from '../../integrations/github/github.apps';
 import { RunMcpServers } from '../mcp-servers/mcp-servers.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { ForbiddenError, AppError } from '../../helpers/errors';
-import { ownerOf, toLines, toLogin } from '../../helpers/utils';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
@@ -248,6 +248,27 @@ export class TicketsService {
     const { runs }: Types.Ticket = ctx.state.ticket;
     const data: Types.RunSummary[] = station ? runs.filter((run) => run.station === station) : runs;
     const list: Types.RunList = { data };
+
+    return list;
+  }
+
+  // NOTE: changes nothing: a run stays requested until its agent reports, so the controller sees it again
+  async listControllerRuns({
+    running = Constants.Common.EMPTY_STRING,
+  }: Types.ControllerRunFilters): Promise<Types.ControllerRuns> {
+    const waiting: Types.WaitingRun[] = await this.ticketsModel.listRequestedRuns();
+    const requested: Types.StationRequested[] = waiting.flatMap(({ run, ticket }) => {
+      const { station }: Types.Run = run;
+      const messages: Types.StationRequested[] = this.isAgentStation(station)
+        ? [this.toStationRequested(run, station, ticket)]
+        : [];
+
+      return messages;
+    });
+
+    const ids: string[] = running.split(Constants.Common.LIST_SEPARATOR).filter(isSent);
+    const ended: string[] = await this.listEnded(ids);
+    const list: Types.ControllerRuns = { requested, ended };
 
     return list;
   }
@@ -4001,27 +4022,50 @@ export class TicketsService {
       if (!this.isAgentStation(station)) continue;
 
       try {
-        await this.publishStationRequested(context, {
-          run_id: run.id,
-          ticket_id: ticket.id,
-          ticket_key: ticket.key,
-          station,
-          agent_type: Types.STATION_AGENT_TYPES[station],
-          attempt: run.attempt,
-          repositories: ticket.repositories,
-          organization: ticket.organization,
-          // NOTE: both codes are made here and never stored
-          ...(this.isPaidByPlan(run) && {
-            run_code: this.aiCredentialsService.createRunCode(run.id),
-          }),
-          ...(this.mcpServersService.isOn() && {
-            mcp_code: this.mcpServersService.createCode(run.id),
-          }),
-        });
+        const message: Types.StationRequested = this.toStationRequested(run, station, ticket);
+
+        await this.publishStationRequested(context, message);
       } catch {
         // NOTE: logged by publishStationRequested; the sweep fails the requested run and it retries
       }
     }
+  }
+
+  // NOTE: the message that starts an agent, the same from Kafka and from GET /v1/controller/runs
+  private toStationRequested(
+    run: Types.Run,
+    station: Types.AgentStation,
+    ticket: Types.StartedTicket,
+  ): Types.StationRequested {
+    const message: Types.StationRequested = {
+      run_id: run.id,
+      ticket_id: ticket.id,
+      ticket_key: ticket.key,
+      station,
+      agent_type: Types.STATION_AGENT_TYPES[station],
+      attempt: run.attempt,
+      repositories: ticket.repositories,
+      organization: ticket.organization,
+      // NOTE: both codes are made here and never stored
+      ...(this.isPaidByPlan(run) && {
+        run_code: this.aiCredentialsService.createRunCode(run.id),
+      }),
+      ...(this.mcpServersService.isOn() && {
+        mcp_code: this.mcpServersService.createCode(run.id),
+      }),
+    };
+
+    return message;
+  }
+
+  // NOTE: one forge does not know counts as ended too: its ticket is gone
+  private async listEnded(ids: string[]): Promise<string[]> {
+    if (isEmpty(ids)) return [];
+
+    const open: string[] = await this.ticketsModel.listOpenRunIds(ids);
+    const ended: string[] = ids.filter((id) => !open.includes(id));
+
+    return ended;
   }
 
   // NOTE: a merge that throws leaves the ticket merge-pending, so the sweep merges it again

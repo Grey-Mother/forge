@@ -8,6 +8,7 @@ import { mcpServersRouter } from './servers/mcp-servers/mcp-servers.routes';
 import { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { artifactsRouter } from './servers/artifacts/artifacts.routes';
 import { ArtifactsModel } from './servers/artifacts/artifacts.model';
+import { controllerRouter } from './servers/tickets/tickets.routes';
 import { pipelineRouter } from './servers/pipeline/pipeline.routes';
 import { TicketsService } from './servers/tickets/tickets.service';
 import { koaMiddleware as metrics } from 'prometheus-api-metrics';
@@ -39,6 +40,7 @@ import { Common, Runs } from './helpers/constants';
 import { BadRequestError } from './helpers/errors';
 import { identity } from './middlewares/identity';
 import { context } from './middlewares/context';
+import { isPolled } from './helpers/setup';
 import { logger } from './helpers/logger';
 import bodyParser from 'koa-bodyparser';
 import { exit } from './helpers/utils';
@@ -114,6 +116,9 @@ async function createApplication(
   app.use(agentRouter(ticketsModel, ticketsService));
   // NOTE: the runner controller reads it and has no session
   app.use(budgetRouter(budgetService));
+
+  if (isPolled()) app.use(controllerRouter(ticketsService));
+
   app.use(authRouter(authService));
 
   // NOTE: every router below needs a signed-in person; one above it is open to anyone who reaches forge

@@ -49,6 +49,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `PATCH /v1/mcp-servers/:id`: Change one (admin); without a `token` it keeps the saved one; `200`, or `409` when the name is taken
 - `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
+- `GET /v1/controller/runs`: Only with `RUN_QUEUE=poll`: the runs that wait for their agent, and which of `?running=<run_id>,<run_id>` ended (runner controller, with `Authorization: Bearer <CONTROLLER_TOKEN>`); `200` with `{ requested, ended }`, not paged, `401` without the right token; see [The runs of a polling controller](#the-runs-of-a-polling-controller)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, `pull_requests` to approve only some at `code_review`, and `split` to say how to build a plan with tasks) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, or without a comment on a `ui_check` gate, or a choice of pull requests that cannot be made, or a `split` that is missing or sent [where it does not belong](#epics). `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
 - `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
@@ -155,7 +156,8 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
   forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Also
   `GET /v1/budget`, which the runner controller reads, and the token of a run's AI plan and its MCP servers, which each also
   take a code of the run (see [AI plans](#ai-plans) and [MCP servers of the agents](#mcp-servers-of-the-agents)). Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
-  [NetworkPolicy](#networkpolicy) on.
+  [NetworkPolicy](#networkpolicy) on. `GET /v1/controller/runs`, which is there only with `RUN_QUEUE=poll`, takes
+  no session either, but the `CONTROLLER_TOKEN` forge-controller shares with forge.
 - **Setting up Google:** in the Google Cloud console of your Workspace, set the OAuth consent screen
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
   `<PUBLIC_URL>/api/v1/auth/callback`. Its ID and secret are `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
@@ -674,6 +676,20 @@ bounds below are checked at startup.
 Every TicketsService transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
 `info`, or at `warn` when the ticket fails or waits for a person without a gate.
+
+### The runs of a polling controller
+
+With `RUN_QUEUE=poll` forge needs no Kafka: forge-controller asks `GET /v1/controller/runs` for its work,
+with `Authorization: Bearer <CONTROLLER_TOKEN>` and no session. With `RUN_QUEUE=kafka` there is no such route.
+
+- **`requested`** has every run that waits for its agent, the oldest first, each with the fields of its
+  `station.requested` message. Reading changes nothing, so a run is there on every call until its agent
+  reports, also after a restart of forge; the controller must not start it twice.
+- **`ended`** has the runs of `?running=<run_id>,<run_id>` that are over: finished, cancelled, timed out,
+  of a deleted ticket, or not known to forge. The controller stops what still runs for them.
+- **Headers:** `X-Request-Id` may be left out here. The token is checked before the query: `401` without
+  the right one, `400` for a `running` that is not a list of ids.
+- The answer has the codes that open a run's tokens, so forge never logs its body.
 
 ## Pipeline config
 
