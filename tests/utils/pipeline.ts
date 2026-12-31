@@ -710,19 +710,33 @@ function isOpenRun({ status }: Types.RunSummary): boolean {
   return open;
 }
 
+function endedRunsOf({ runs }: Types.Ticket, reason: string): Types.RunSummary[] {
+  const ended: Types.RunSummary[] = runs.map((run): Types.RunSummary =>
+    isOpenRun(run) ? { ...run, status: 'failed', reason, finished: expect.any(String) } : run,
+  );
+
+  return ended;
+}
+
+// NOTE: a ticket as a stop answers it: its open run failed, at the same station and rank, with no new gate
+export function stoppedOf(before: Types.Ticket): Types.Ticket {
+  const stopped: Types.Ticket = {
+    ...before,
+    status: 'waiting',
+    runs: endedRunsOf(before, 'stopped'),
+    modified: expect.any(String),
+  };
+
+  return stopped;
+}
+
 // NOTE: a ticket as a cancel answers it: its open run failed and its gate gone, at the same station and rank
 export function cancelledOf(before: Types.Ticket): Types.Ticket {
   const { gate: _gate, ...rest }: Types.Ticket = before;
-  const runs: Types.RunSummary[] = before.runs.map((run): Types.RunSummary =>
-    isOpenRun(run)
-      ? { ...run, status: 'failed', reason: 'cancelled', finished: expect.any(String) }
-      : run,
-  );
-
   const cancelled: Types.Ticket = {
     ...rest,
     status: 'cancelled',
-    runs,
+    runs: endedRunsOf(before, 'cancelled'),
     gates: gatesAfter(before, 'rejected'),
     modified: expect.any(String),
   };
@@ -730,13 +744,23 @@ export function cancelledOf(before: Types.Ticket): Types.Ticket {
   return cancelled;
 }
 
-// NOTE: an R0 ticket a person cancelled while its build was running; its build run ended cancelled
-export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
+// NOTE: an R0 ticket whose build run is running
+export async function whileBuilding(): Promise<Types.Ticket> {
   const ticket: Types.Ticket = await atBuild();
   const [, run]: Types.RunSummary[] = ticket.runs;
-  const sent: Record<string, string> = headers();
 
   await API.reportRun(ticket.id, run.id, { status: 'running' });
+
+  const building: Types.Ticket = await getTicket(ticket.id);
+
+  return building;
+}
+
+// NOTE: an R0 ticket a person cancelled while its build was running; its build run ended cancelled
+export async function cancelledWhileBuilding(): Promise<Types.Ticket> {
+  const ticket: Types.Ticket = await whileBuilding();
+  const sent: Record<string, string> = headers();
+
   await API.updateTicket(ticket.id, { status: 'cancelled' }, sent);
 
   const cancelled: Types.Ticket = await getTicket(ticket.id);

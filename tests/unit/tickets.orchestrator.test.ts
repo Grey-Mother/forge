@@ -53,7 +53,7 @@ import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
-import { OverdueRun, RunEvent } from '../../src/servers/tickets/tickets.types';
+import { OverdueRun, RunStatus, RunEvent, Station } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
@@ -1133,6 +1133,56 @@ describe('TicketsOrchestrator', function () {
         ticket.rank,
       );
     });
+
+    it('should stop a running ticket: end its run with reason stopped, and request, publish and close nothing', async function () {
+      const run: Run = buildRun({ station: 'build', status: 'running' });
+      const ticket: PipelineTicket = locks({ station: 'build', runs: [run] });
+
+      await update(ticket, { status: 'waiting' });
+
+      expect(model.updateRun).toHaveBeenCalledExactlyOnceWith(
+        run.id,
+        { status: 'failed', reason: 'stopped', finished: expect.any(Number) },
+        expect.any(Number),
+      );
+      expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+        ticket.id,
+        { status: 'waiting', station: 'build' },
+        [run],
+        ticket.rank,
+      );
+      expect(model.createRun).not.toHaveBeenCalled();
+      expect(model.createGate).not.toHaveBeenCalled();
+      expect(publishStationRequested).not.toHaveBeenCalled();
+      expect(pullRequests.close).not.toHaveBeenCalled();
+    });
+
+    it.each<{ name: string; station: Station; status: RunStatus; reason: string }>([
+      {
+        name: 'forge is merging',
+        station: 'review',
+        status: 'succeeded',
+        reason: 'is merging; it cannot be stopped until the merge ends',
+      },
+      {
+        name: 'forge is posting to Slack',
+        station: 'deploy',
+        status: 'running',
+        reason: 'is in_progress at deploy; it has no agent run to stop',
+      },
+    ])(
+      'should refuse to stop a ticket $name, and change nothing',
+      async function ({ station, status, reason }) {
+        const run: Run = buildRun({ station, status });
+        const ticket: PipelineTicket = locks({ status: 'in_progress', station, runs: [run] });
+
+        await expect(update(ticket, { status: 'waiting' })).rejects.toEqual(
+          new ConflictError(`Ticket '${ticket.id}' ${reason}`),
+        );
+        expect(model.updateState).not.toHaveBeenCalled();
+        expect(model.updateRun).not.toHaveBeenCalled();
+      },
+    );
 
     it('should cancel a backlog ticket, with no gate or run to close', async function () {
       const ticket: PipelineTicket = locks({ status: 'ready', station: 'intake' });

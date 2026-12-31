@@ -1,9 +1,10 @@
-import githubFake, { FakePullRequest, BOT_LOGIN, FakeBody, FakeRequest } from '../utils/github';
+import githubFake, { FakePullRequest, FakeRequest, FakeBody } from '../utils/github';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
+import { BOT_LOGIN, checkRun } from '../utils/github';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
@@ -34,6 +35,18 @@ describe('PATCH /v1/tickets/:id', function () {
     name: string;
     setup: () => Promise<Types.Ticket>;
     closes: FakeBody[];
+  }
+
+  interface StopCase {
+    name: string;
+    station: Types.AgentStation;
+    setup: () => Promise<Types.Ticket>;
+  }
+
+  interface UnstoppableCase {
+    name: string;
+    setup: () => Promise<Types.Ticket>;
+    state: string;
   }
 
   interface LateCase {
@@ -298,6 +311,117 @@ describe('PATCH /v1/tickets/:id', function () {
       ]);
     });
 
+    const stops: StopCase[] = [
+      {
+        name: 'a ticket whose plan run is requested',
+        station: 'plan',
+        setup: (): Promise<Types.Ticket> => Pipeline.createTicket('R1'),
+      },
+      {
+        name: 'a ticket whose build run is running',
+        station: 'build',
+        setup: Pipeline.whileBuilding,
+      },
+      {
+        name: 'a ticket whose review run is requested',
+        station: 'review',
+        setup: (): Promise<Types.Ticket> => Pipeline.inReview([pull]),
+      },
+    ];
+
+    it.each(stops)(
+      'should stop $name: end its run and hold it there, with no gate, no event and its pull requests open',
+      async function ({ setup }) {
+        const before: Types.Ticket = await setup();
+        const published: Types.StationRequested[] = await listener.settled(before.id);
+
+        const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+          before.id,
+          { status: 'waiting' },
+          headers,
+        );
+
+        const stored: Types.Ticket = await Pipeline.getTicket(before.id);
+        const events: Types.StationRequested[] = await listener.settled(before.id);
+        const stopped: Types.Ticket = Pipeline.stoppedOf(before);
+        const updates: (FakeBody | undefined)[] = updatesOfPull();
+
+        expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: stopped });
+        expect(stored).toEqual(body);
+        expect(events).toEqual(published);
+        expect(updates).toEqual([]);
+      },
+    );
+
+    it('should save the fields sent with a stop', async function () {
+      const ticket: Types.Ticket = await Pipeline.createTicket('R1');
+      const title: string = 'Remove the old checkout flag';
+
+      const { status, data: body }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        ticket.id,
+        { status: 'waiting', title },
+        headers,
+      );
+
+      const stopped: Types.Ticket = { ...Pipeline.stoppedOf(ticket), title };
+
+      expect({ status, body }).toEqual({ status: HttpStatusCodes.OK, body: stopped });
+    });
+
+    it('should stop a ticket once when two stops are sent at the same time', async function () {
+      const ticket: Types.Ticket = await Pipeline.createTicket('R1');
+
+      const responses: AxiosResponse<unknown>[] = await Promise.all([
+        API.updateTicket(ticket.id, { status: 'waiting' }, headers),
+        API.updateTicket(ticket.id, { status: 'waiting' }, headers),
+      ]);
+
+      const answers: Answer[] = answersOf(responses);
+      const stopped: Types.Ticket = Pipeline.stoppedOf(ticket);
+      const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
+
+      expect(answers).toEqual([
+        { status: HttpStatusCodes.OK, body: stopped },
+        {
+          status: HttpStatusCodes.CONFLICT,
+          body: {
+            description: `Ticket '${ticket.id}' is waiting at plan; it has no agent run to stop`,
+          },
+        },
+      ]);
+      expect(stored).toEqual(stopped);
+    });
+
+    it('should list a stopped run with its reason, and answer it alone with that as its error', async function () {
+      const ticket: Types.Ticket = await Pipeline.createTicket('R1');
+      const [run]: Types.RunSummary[] = ticket.runs;
+
+      await API.updateTicket(ticket.id, { status: 'waiting' }, headers);
+
+      const { runs }: Types.Ticket = Pipeline.stoppedOf(ticket);
+      const listed: AxiosResponse<unknown> = await API.listRuns(ticket.id);
+      const read: AxiosResponse<unknown> = await API.getRun(ticket.id, run.id);
+
+      expect({ status: listed.status, body: listed.data }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { data: runs },
+      });
+      expect({ status: read.status, body: read.data }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          id: run.id,
+          ticket_id: ticket.id,
+          station: 'plan',
+          attempt: 1,
+          status: 'failed',
+          error: 'stopped',
+          finished: expect.any(String),
+          created: expect.any(String),
+          modified: expect.any(String),
+        },
+      });
+    });
+
     const cancels: CancelCase[] = [
       {
         name: 'a backlog ticket',
@@ -316,14 +440,7 @@ describe('PATCH /v1/tickets/:id', function () {
       },
       {
         name: 'a ticket whose build run is running',
-        setup: async (): Promise<Types.Ticket> => {
-          const ticket: Types.Ticket = await Pipeline.atBuild();
-          const [, build]: Types.RunSummary[] = ticket.runs;
-
-          await API.reportRun(ticket.id, build.id, { status: 'running' });
-
-          return ticket;
-        },
+        setup: Pipeline.whileBuilding,
         closes: [],
       },
       {
@@ -663,7 +780,7 @@ describe('PATCH /v1/tickets/:id', function () {
         name: 'a status a person cannot set',
         change: { status: 'done' },
         description:
-          '["body/status should be equal to one of the allowed values [in_progress,cancelled]"]',
+          '["body/status should be equal to one of the allowed values [in_progress,waiting,cancelled]"]',
       },
       {
         name: 'the station',
@@ -790,6 +907,144 @@ describe('PATCH /v1/tickets/:id', function () {
         },
       });
       expect(stored).toEqual(ticket);
+    });
+
+    const unstoppable: UnstoppableCase[] = [
+      {
+        name: 'in the backlog',
+        setup: (): Promise<Types.Ticket> => Pipeline.createBacklogTicket('R1'),
+        state: 'ready at intake',
+      },
+      {
+        name: 'at an open gate',
+        setup: Pipeline.atPlanApproval,
+        state: 'waiting at plan',
+      },
+      {
+        name: 'that is stopped already',
+        setup: async (): Promise<Types.Ticket> => {
+          const ticket: Types.Ticket = await Pipeline.atBuild();
+
+          await API.updateTicket(ticket.id, { status: 'waiting' }, headers);
+
+          return ticket;
+        },
+        state: 'waiting at build',
+      },
+      {
+        name: 'that failed',
+        setup: async (): Promise<Types.Ticket> => {
+          const ticket: Types.Ticket = await Pipeline.createTicket('R1');
+          const retried: Types.Ticket = await Pipeline.fail(ticket, 'plan');
+          const failed: Types.Ticket = await Pipeline.fail(retried, 'plan');
+
+          return failed;
+        },
+        state: 'failed at plan',
+      },
+      {
+        name: 'that waits for its checks',
+        setup: async (): Promise<Types.Ticket> => {
+          const ticket: Types.Ticket = await Pipeline.atBuild();
+          const [, run]: Types.RunSummary[] = ticket.runs;
+          const result: Record<string, unknown> = Pipeline.codeResultOf([pull]);
+
+          githubFake.setPull(pull.repository, pull.number, {
+            checks: { contexts: [checkRun('lint', null)] },
+          });
+
+          await API.reportRun(ticket.id, run.id, { status: 'succeeded', result });
+
+          return ticket;
+        },
+        state: 'in_progress at build',
+      },
+      {
+        name: 'that is done',
+        setup: (): Promise<Types.Ticket> => Pipeline.doneTicket(),
+        state: 'done at deploy',
+      },
+      {
+        name: 'that is cancelled',
+        setup: Pipeline.cancelledWhileBuilding,
+        state: 'cancelled at build',
+      },
+    ];
+
+    it.each(unstoppable)(
+      'should refuse to stop a ticket $name with 409, and change nothing',
+      async function ({ setup, state }) {
+        const { id }: Types.Ticket = await setup();
+        const before: Types.Ticket = await Pipeline.getTicket(id);
+
+        const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+          id,
+          { status: 'waiting' },
+          headers,
+        );
+
+        const stored: Types.Ticket = await Pipeline.getTicket(id);
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.CONFLICT,
+          body: { description: `Ticket '${id}' is ${state}; it has no agent run to stop` },
+        });
+        expect(stored).toEqual(before);
+      },
+    );
+
+    it('should save none of the fields sent with a refused stop', async function () {
+      const ticket: Types.Ticket = await Pipeline.createBacklogTicket('R1');
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        ticket.id,
+        { title: 'Remove the old checkout flag', status: 'waiting' },
+        headers,
+      );
+
+      const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: {
+          description: `Ticket '${ticket.id}' is ready at intake; it has no agent run to stop`,
+        },
+      });
+      expect(stored).toEqual(ticket);
+    });
+
+    it('should refuse to stop a ticket while forge merges it with 409, and still merge it', async function () {
+      const waiting: Types.Ticket = await Pipeline.atCodeReview([pull]);
+      const gate: string = Pipeline.openGateOf(waiting).id;
+      const release: () => void = githubFake.holdMerges();
+
+      const deciding: Promise<AxiosResponse<Types.Gate>> = API.decideGate(
+        gate,
+        { status: 'approved' },
+        headers,
+      );
+
+      await vi.waitFor(() => expect(githubFake.mergesOf(pull)).toHaveLength(1));
+
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        waiting.id,
+        { status: 'waiting' },
+        headers,
+      );
+
+      release();
+      await deciding;
+
+      const merged: Types.Ticket = await Pipeline.getTicket(waiting.id);
+      const state: Record<string, unknown> = Pipeline.stateOf(merged);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: {
+          description: `Ticket '${waiting.id}' is merging; it cannot be stopped until the merge ends`,
+        },
+      });
+      expect(state).toEqual({ status: 'done', station: 'deploy' });
     });
 
     it('should refuse to cancel a ticket while forge merges it with 409, and still merge it', async function () {

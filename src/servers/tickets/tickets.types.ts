@@ -39,8 +39,9 @@ export const TICKET_STATUSES = [
   'rolled_back',
 ] as const;
 
-// NOTE: the statuses a person may set: in_progress starts a backlog ticket, cancelled cancels one
-export const SETTABLE_STATUSES = ['in_progress', 'cancelled'] as const;
+// NOTE: the statuses a person may set: in_progress starts a backlog ticket or tries a stopped one again, waiting
+// stops a running one, cancelled cancels one
+export const SETTABLE_STATUSES = ['in_progress', 'waiting', 'cancelled'] as const;
 // NOTE: the statuses a ticket can be created at: ready saves it to the backlog, in_progress starts it
 export const CREATE_STATUSES = ['ready', 'in_progress'] as const;
 

@@ -5802,6 +5802,11 @@ export class TicketsService {
 
         return applied;
       }
+      case 'waiting': {
+        const applied: Types.Applied = await this.stop(model, context, ticket);
+
+        return applied;
+      }
       case 'cancelled': {
         const applied: Types.Applied = await this.cancel(model, context, ticket, userId);
 
@@ -5830,6 +5835,28 @@ export class TicketsService {
       this.isReview(station) && !!last && this.isReview(last.station) && this.isSucceeded(last);
 
     return refused;
+  }
+
+  // NOTE: not through the run-ended path, which would retry the run; pull requests stay open for the next one
+  private async stop(
+    model: TicketsModel,
+    context: RequestContext,
+    ticket: Types.PipelineTicket,
+  ): Promise<Types.Applied> {
+    if (this.isMergePending(ticket)) {
+      throw new ConflictError(
+        `Ticket '${ticket.id}' is merging; it cannot be stopped until the merge ends`,
+      );
+    }
+
+    const open: Types.Run | undefined = this.findOpenRun(ticket);
+    const input: Types.StoppedInput = { type: 'stopped', running: !!open };
+    const applied: Types.Applied = await this.apply(model, context, ticket, input);
+    const ended: Types.RunReport = { status: 'failed', reason: Constants.RunReasons.STOPPED };
+
+    if (open) await this.saveRun(model, ticket, open, ended);
+
+    return applied;
   }
 
   // NOTE: like a rejected gate; the Applied it answers has a stale gate and runs, read only by afterCommit
