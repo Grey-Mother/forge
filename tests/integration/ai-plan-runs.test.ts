@@ -632,6 +632,23 @@ describe('Runs on an AI plan', function () {
         requestedRun({ attempt: 2, paid_by: 'gateway', fallback_reason: 'no_token' }),
       );
     });
+
+    it('should not show a problem of an anonymous ticket on it once sign-in is on', async function () {
+      const { id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      signIn.AUTH_DISABLED = false;
+
+      await report(message, { status: 'failed', fallback_reason: 'limit' });
+
+      signIn.AUTH_DISABLED = true;
+
+      const plans: AiCredential[] = await readPlans();
+
+      expect(plans).toEqual([
+        { user_id: LocalUser.ID, provider: 'claude', created: expect.any(String) },
+      ]);
+    });
   });
 
   describe('When a run on a plan reports', function () {

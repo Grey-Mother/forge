@@ -259,6 +259,19 @@ describe('When loading the environment', function () {
     },
   );
 
+  // NOTE: what the chart sets with kafka
+  it('should load with an empty CONTROLLER_TOKEN with kafka', async function () {
+    const loading: Promise<Record<string, unknown>> = loadEnv(
+      { RUN_QUEUE: 'kafka', CONTROLLER_TOKEN: '' },
+      required,
+    );
+
+    await expect(loading).resolves.toMatchObject({
+      RUN_QUEUE: 'kafka',
+      CONTROLLER_TOKEN: undefined,
+    });
+  });
+
   it('should exit with a report naming RUN_QUEUE when there is no such queue', async function () {
     const report: string = invalidReport('RUN_QUEUE', 'Value "redis" not in choices [kafka,poll]');
 
