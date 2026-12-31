@@ -1,4 +1,4 @@
-# The address the other Grey-Mother components call Forge at.
+# The address the other Forge components call the forge API at.
 apiVersion: v1
 kind: Service
 metadata:

@@ -4,8 +4,8 @@
 
 # Forge
 
-Forge is the API of the software factory. It owns tickets and the stations they pass through, and is
-the only service that writes them to Postgres.
+This is the forge API, the API of Forge, the software factory. It owns tickets and the stations they
+pass through, and is the only service that writes them to Postgres.
 
 It is a Koa.js service with typed, validated configuration, Pino logging, request validation from an
 OpenAPI schema, Prometheus metrics, graceful shutdown, and environment management through
@@ -1397,7 +1397,7 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | --------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
 | `postgres.urlSecret.name`, `postgres.urlSecret.key` | `forge-postgres`, `DATABASE_URL`     | The Secret and key that hold `DATABASE_URL`.                                |
 | `kafka.brokers`                                     | none, required                       | Broker addresses (`host:port`): a list, or one comma-separated string.      |
-| `global.kafka.brokers`                              | none                                 | The same, set once for every Grey-Mother chart by an umbrella chart.        |
+| `global.kafka.brokers`                              | none                                 | The same, set once for every Forge chart by an umbrella chart.              |
 | `kafka.stationRequestedTopic`                       | `forge.station.requested`            | `KAFKA_STATION_REQUESTED_TOPIC`.                                            |
 | `kafka.acks`                                        | `1`                                  | `KAFKA_ACKS`: `1` or `-1`.                                                  |
 | `ticketKeyPrefix`                                   | `GM`                                 | `TICKET_KEY_PREFIX`.                                                        |
