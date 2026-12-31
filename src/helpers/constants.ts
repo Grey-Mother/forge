@@ -486,6 +486,11 @@ export const Tickets = {
   // NOTE: how many parts a plan may split its ticket into
   MIN_PARTS: 2,
   MAX_PARTS: 6,
+  // NOTE: what a task's description starts with, as its agents read the plan of the whole epic
+  PART_BOUNDARY:
+    'This is task {number} of {total} of {key}. The attached plan covers all tasks: build **only this one**. ' +
+    'The tasks it waits for are merged, so where their code differs from the plan, follow the code. ' +
+    'Where this text differs from the plan, follow this text.',
   // NOTE: how a ticket's values are written into a run's task: its lists, and its task from its changes
   LIST_ITEM_PREFIX: '- ',
   SECTION_SEPARATOR: '\n\n',

@@ -5,6 +5,7 @@ import { PullRequestReviews, PullRequestReview } from '../../integrations/github
 import { toSlackError, isSlackDown, SlackClient } from '../../integrations/slack/slack.client';
 import { countReviewRounds, isSamePullRequest, isSucceededReview } from '../../helpers/utils';
 import { SealedToken, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
+import { toEpicDoneMessage, toMergedMessage } from '../../integrations/slack/slack.message';
 import { RunAiCredential, FallbackReason } from '../ai-credentials/ai-credentials.types';
 import { PullRequestRow, RunEventRow } from '../../integrations/postgres/postgres.types';
 import { FALLBACK_REASONS, AI_PROBLEMS } from '../ai-credentials/ai-credentials.types';
@@ -15,7 +16,6 @@ import { AiCredentialsService } from '../ai-credentials/ai-credentials.service';
 import { GitHubPullRequest } from '../../integrations/github/github.types';
 import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
-import { toMergedMessage } from '../../integrations/slack/slack.message';
 import { isDecidedByForge, isRequestChanges } from '../../helpers/utils';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
 import { McpServersService } from '../mcp-servers/mcp-servers.service';
@@ -64,6 +64,7 @@ export class TicketsService {
     gate_decided: 'it does not wait at this gate',
     merged: 'it is not being merged',
     merge_failed: 'it is not being merged',
+    parts_ended: 'it does not wait for its tasks',
   };
 
   constructor(
@@ -1305,28 +1306,17 @@ export class TicketsService {
 
         return next;
       }
-      case 'run_ended': {
-        const next: Types.Transition | undefined = this.onRunEnded(state, input);
-
-        return next;
-      }
-      case 'checks_ended': {
-        const next: Types.Transition | undefined = this.onChecksEnded(state, input);
-
-        return next;
-      }
+      case 'run_ended':
       case 'gate_decided': {
-        const next: Types.Transition | undefined = this.onGateDecided(state, input);
+        const next: Types.Transition | undefined = this.transitionByStation(state, input);
 
         return next;
       }
-      case 'merged': {
-        const next: Types.Transition | undefined = this.onMerged(state);
-
-        return next;
-      }
+      case 'checks_ended':
+      case 'parts_ended':
+      case 'merged':
       case 'merge_failed': {
-        const next: Types.Transition | undefined = this.onMergeFailed(state);
+        const next: Types.Transition | undefined = this.transitionByForge(state, input);
 
         return next;
       }
@@ -1402,6 +1392,62 @@ export class TicketsService {
       }
       case 'cancelled': {
         const next: Types.Transition | undefined = this.onCancelled(state);
+
+        return next;
+      }
+      default: {
+        const unhandled: never = input;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private transitionByStation(
+    state: Types.PipelineState,
+    input: Types.StationInput,
+  ): Types.Transition | undefined {
+    switch (input.type) {
+      case 'run_ended': {
+        const next: Types.Transition | undefined = this.onRunEnded(state, input);
+
+        return next;
+      }
+      case 'gate_decided': {
+        const next: Types.Transition | undefined = this.onGateDecided(state, input);
+
+        return next;
+      }
+      default: {
+        const unhandled: never = input;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private transitionByForge(
+    state: Types.PipelineState,
+    input: Types.ForgeInput,
+  ): Types.Transition | undefined {
+    switch (input.type) {
+      case 'checks_ended': {
+        const next: Types.Transition | undefined = this.onChecksEnded(state, input);
+
+        return next;
+      }
+      case 'parts_ended': {
+        const next: Types.Transition | undefined = this.onPartsEnded(state, input);
+
+        return next;
+      }
+      case 'merged': {
+        const next: Types.Transition | undefined = this.onMerged(state);
+
+        return next;
+      }
+      case 'merge_failed': {
+        const next: Types.Transition | undefined = this.onMergeFailed(state);
 
         return next;
       }
@@ -1490,8 +1536,9 @@ export class TicketsService {
   private onCreated(state: Types.PipelineState): Types.Transition | undefined {
     if (!this.isBacklog(state)) return undefined;
 
-    // NOTE: every ticket starts at plan, as only a plan names the build's repositories; a stored copy's old skip is ignored
-    const next: Types.Transition = this.requestRun(state, 'plan');
+    // NOTE: only a plan names the build's repositories, and a task has its epic's; a stored copy's old skip is ignored
+    const station: Types.AgentStation = state.hasParent ? 'build' : 'plan';
+    const next: Types.Transition = this.requestRun(state, station);
 
     return next;
   }
@@ -1628,10 +1675,11 @@ export class TicketsService {
     return failed;
   }
 
+  // NOTE: a plan with parts waits on every risk, as only a person decides whether to split the ticket
   private onPlanned(state: Types.PipelineState): Types.Transition {
     const { planApproval }: Types.RiskPipeline = state.pipeline;
 
-    if (planApproval) {
+    if (planApproval || state.proposesParts) {
       const next: Types.Transition = this.wait(state, 'plan_approval');
 
       return next;
@@ -1710,25 +1758,23 @@ export class TicketsService {
     state: Types.PipelineState,
     input: Types.GateDecidedInput,
   ): Types.Transition | undefined {
-    const { kind, decision }: Types.GateDecidedInput = input;
     const isWaitingAtGate: boolean =
-      this.isWaiting(state.status) && this.isAtGateStation(state, kind);
+      this.isWaiting(state.status) && this.isAtGateStation(state, input.kind);
 
     if (!isWaitingAtGate) return undefined;
 
-    const next: Types.Transition | undefined = this.moveAfterDecision(state, kind, decision);
+    const next: Types.Transition | undefined = this.moveAfterDecision(state, input);
 
     return next;
   }
 
   private moveAfterDecision(
     state: Types.PipelineState,
-    kind: Types.GateKind,
-    decision: Types.GateDecision,
+    { kind, decision, split }: Types.GateDecidedInput,
   ): Types.Transition | undefined {
     switch (kind) {
       case 'plan_approval': {
-        const next: Types.Transition | undefined = this.onPlanDecided(state, decision);
+        const next: Types.Transition | undefined = this.onPlanDecided(state, decision, split);
 
         return next;
       }
@@ -1768,10 +1814,11 @@ export class TicketsService {
   private onPlanDecided(
     state: Types.PipelineState,
     decision: Types.GateDecision,
+    split: boolean = false,
   ): Types.Transition {
     switch (decision) {
       case 'approved': {
-        const next: Types.Transition = this.requestRun(state, 'build');
+        const next: Types.Transition = split ? this.split(state) : this.requestRun(state, 'build');
 
         return next;
       }
@@ -1787,6 +1834,38 @@ export class TicketsService {
       }
       default: {
         const unhandled: never = decision;
+
+        return unhandled;
+      }
+    }
+  }
+
+  // NOTE: the epic stays in progress at plan, with no run of its own, until its tasks end
+  private split(state: Types.PipelineState): Types.Transition {
+    return { state: { ...state, status: 'in_progress' }, actions: [{ type: 'create_parts' }] };
+  }
+
+  private onPartsEnded(
+    state: Types.PipelineState,
+    { outcome }: Types.PartsEndedInput,
+  ): Types.Transition | undefined {
+    const isOpen: boolean = this.isInProgress(state.status) && this.isPlan(state.station);
+
+    if (!isOpen) return undefined;
+
+    switch (outcome) {
+      case 'done': {
+        const next: Types.Transition = this.deploy(state);
+
+        return next;
+      }
+      case 'cancelled': {
+        const next: Types.Transition = this.end(state, 'cancelled');
+
+        return next;
+      }
+      default: {
+        const unhandled: never = outcome;
 
         return unhandled;
       }
@@ -1984,6 +2063,8 @@ export class TicketsService {
       needsUiCheck: _needsUiCheck,
       payers: _payers,
       postsToSlack: _postsToSlack,
+      hasParent: _hasParent,
+      proposesParts: _proposesParts,
       ...moved
     }: Types.PipelineState = state;
 
@@ -2042,10 +2123,42 @@ export class TicketsService {
     const overCap: boolean = this.isOverCap(budget);
     const payers: Types.StationPayers | undefined = await this.choosePayers(model, ticket);
     const needsUiCheck: boolean = await this.readNeedsUiCheck(model, ticket);
-    const state: Types.PipelineState = this.toState(ticket, overCap, needsUiCheck, payers);
+    const proposesParts: boolean = await this.readProposesParts(model, ticket);
+    const state: Types.PipelineState = this.toState(
+      ticket,
+      overCap,
+      needsUiCheck,
+      proposesParts,
+      payers,
+    );
+
     const read: Types.BudgetedState = { state, ...(budget && { budget }) };
 
     return read;
+  }
+
+  private async readProposesParts(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<boolean> {
+    if (!this.isPlan(ticket.station)) return false;
+
+    const parts: Types.PlanPart[] = await this.readProposedParts(model, ticket.id);
+    const proposesParts: boolean = !isEmpty(parts);
+
+    return proposesParts;
+  }
+
+  // NOTE: the one rule for whether a plan has parts: a stored value that does not fit counts as none, so it builds as one
+  private async readProposedParts(
+    model: TicketsModel,
+    ticketId: string,
+  ): Promise<Types.PlanPart[]> {
+    const [row]: Types.ProposedRow[] = await model.listProposedRows([ticketId]);
+    const { data: parts = [] }: ZodSafeParseResult<Types.PlanPart[]> =
+      Types.planPartsSchema.safeParse(row?.parts);
+
+    return parts;
   }
 
   // NOTE: a build with screenshots, unless a person approved them and none was saved since
@@ -2221,6 +2334,7 @@ export class TicketsService {
     ticket: Types.PipelineTicket,
     overCap: boolean,
     needsUiCheck: boolean,
+    proposesParts: boolean,
     payers?: Types.StationPayers,
   ): Types.PipelineState {
     const { copy: pipeline }: Types.PipelineTicket = ticket;
@@ -2239,6 +2353,8 @@ export class TicketsService {
       postsToSlack: this.slack !== undefined,
       canFixChecks,
       needsUiCheck,
+      hasParent: ticket.parent_id !== undefined,
+      proposesParts,
       ...(payers && { payers }),
     };
 
@@ -2303,17 +2419,41 @@ export class TicketsService {
         return requested;
       }
       case 'open_gate':
-        await model.createGate(ticket.id, action.kind);
-
-        return undefined;
       case 'raise_cap':
-        await this.raiseCap(model, ticket.id);
+      case 'create_parts':
+        await this.performWithoutRun(model, ticket, action);
 
         return undefined;
       // NOTE: both call GitHub, so they run after the commit (afterCommit)
       case 'merge':
       case 'close_pull_requests':
         return undefined;
+      default: {
+        const unhandled: never = action;
+
+        return unhandled;
+      }
+    }
+  }
+
+  private async performWithoutRun(
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+    action: Types.RunlessAction,
+  ): Promise<void> {
+    switch (action.type) {
+      case 'open_gate':
+        await model.createGate(ticket.id, action.kind);
+
+        return;
+      case 'raise_cap':
+        await this.raiseCap(model, ticket.id);
+
+        return;
+      case 'create_parts':
+        await this.createParts(model, ticket);
+
+        return;
       default: {
         const unhandled: never = action;
 
@@ -2354,6 +2494,98 @@ export class TicketsService {
     const requested: Types.RequestedRun = { ...run, station };
 
     return requested;
+  }
+
+  // NOTE: in the transaction of the gate's decision, so an error leaves the gate open and no task
+  private async createParts(model: TicketsModel, epic: Types.PipelineTicket): Promise<void> {
+    const parts: Types.PlanPart[] = await this.readProposedParts(model, epic.id);
+    const artifacts: ArtifactSummary[] = await this.listPartArtifacts(model, epic.id);
+    const artifactIds: string[] = artifacts.map(({ id }) => id);
+    const taskIds: string[] = [];
+
+    // NOTE: sequential on purpose, as in performAll
+    for (const [index, part] of parts.entries()) {
+      const number: number = index + 1;
+      const { id }: Types.PipelineTicket = await this.createPart(
+        model,
+        epic,
+        part,
+        number,
+        parts.length,
+      );
+
+      taskIds.push(id);
+    }
+
+    await model.attachArtifacts(taskIds, artifactIds, epic.user_id);
+
+    for (const [index, { waits_for }] of parts.entries()) {
+      const waitsForIds: string[] = waits_for.map((number) => taskIds[number - 1]);
+
+      await model.replaceWaits(taskIds[index], waitsForIds, epic.user_id);
+    }
+  }
+
+  // NOTE: with the epic's own pipeline copy, so its tasks run by the rules its plan was approved under
+  private async createPart(
+    model: TicketsModel,
+    epic: Types.PipelineTicket,
+    part: Types.PlanPart,
+    number: number,
+    total: number,
+  ): Promise<Types.PipelineTicket> {
+    const values: Record<string, string> = {
+      number: `${number}`,
+      total: `${total}`,
+      key: epic.key,
+    };
+
+    const boundary: string = fill(Constants.Tickets.PART_BOUNDARY, values);
+    const input: Types.CreateTicketInput = this.toPartInput(epic, part, boundary);
+    const family: Types.NewPart = {
+      parent_id: epic.id,
+      part_number: number,
+      start_by_hand: part.start_by_hand,
+    };
+
+    const task: Types.PipelineTicket = await model.create(input, epic.user_id, epic.copy, family);
+
+    return task;
+  }
+
+  private toPartInput(
+    epic: Types.PipelineTicket,
+    { title, description, done, repositories }: Types.PlanPart,
+    boundary: string,
+  ): Types.CreateTicketInput {
+    const { type, origin, risk, tags, priority }: Types.PipelineTicket = epic;
+    const { organization, project_id }: Types.PipelineTicket = epic;
+    const input: Types.CreateTicketInput = {
+      title,
+      description: `${boundary}${Constants.Tickets.SECTION_SEPARATOR}${description}`,
+      dod: done,
+      repositories,
+      type,
+      origin,
+      risk,
+      organization,
+      tags,
+      priority,
+      project_id,
+    };
+
+    return input;
+  }
+
+  // NOTE: the plan that was approved and what is no plan; an older plan would only mislead an agent
+  private async listPartArtifacts(model: TicketsModel, epicId: string): Promise<ArtifactSummary[]> {
+    const artifacts: ArtifactSummary[] = await model.listArtifacts(epicId);
+    const plan: ArtifactSummary | undefined = this.findPlan({ artifacts });
+    const passed: ArtifactSummary[] = artifacts.filter(
+      (artifact) => !this.isPlanArtifact(artifact) || artifact === plan,
+    );
+
+    return passed;
   }
 
   // NOTE: unset since the gate opened, no cap applies, so there is none to raise
@@ -3481,6 +3713,126 @@ export class TicketsService {
     for (const run of requested) {
       if (this.isDeploy(run.station)) this.startPosting(context, ticket, run);
     }
+
+    await this.continueEpic(context, applied);
+  }
+
+  // NOTE: the one hook for every way a task ends, and for a split; a sweep repeats what this could not do
+  private async continueEpic(
+    context: RequestContext,
+    { ticket, actions }: Types.Applied,
+  ): Promise<void> {
+    const isSplit: boolean = actions.some((action) => this.isCreateParts(action));
+
+    if (isSplit) await this.startParts(context, ticket.id);
+
+    if (this.isClosed(ticket) && ticket.parent) await this.startParts(context, ticket.parent.id);
+  }
+
+  // NOTE: never throws, as the move that led here is saved and answers as usual
+  private async startParts(context: RequestContext, parentId: string): Promise<void> {
+    try {
+      await this.moveParts(context, parentId);
+    } catch (err) {
+      logger.error(
+        { context, ticket_id: parentId, err: toLoggable(err) },
+        'Failed to start the tasks of an epic, the next sweep tries again',
+      );
+    }
+  }
+
+  private async moveParts(context: RequestContext, parentId: string): Promise<void> {
+    const moves: Types.Applied[] = await this.startReadyParts(context, parentId);
+
+    for (const applied of moves) await this.afterCommit(context, applied);
+  }
+
+  // NOTE: the epic's lock first, waited for, so of two tasks that finish together the second sees both; never the reverse
+  private async startReadyParts(
+    context: RequestContext,
+    parentId: string,
+  ): Promise<Types.Applied[]> {
+    const moves: Types.Applied[] = await this.ticketsModel.transaction(async (model) => {
+      const epic: Types.PipelineTicket | undefined = await model.getByIdForUpdate(parentId, false);
+
+      if (!epic || !this.isPartsPending(epic)) return [];
+
+      const parts: Types.PartRow[] = await model.listParts([parentId]);
+
+      if (isEmpty(parts)) return [];
+
+      const applied: Types.Applied[] = await this.applyToParts(model, context, epic, parts);
+
+      return applied;
+    });
+
+    return moves;
+  }
+
+  // NOTE: a paused epic still ends, as pausing only holds back starts
+  private async applyToParts(
+    model: TicketsModel,
+    context: RequestContext,
+    epic: Types.PipelineTicket,
+    parts: Types.PartRow[],
+  ): Promise<Types.Applied[]> {
+    if (parts.every((part) => this.isClosed(part))) {
+      const outcome: Types.PartsEndedInput['outcome'] = parts.some((part) => this.isDone(part))
+        ? 'done'
+        : 'cancelled';
+
+      const ended: Types.PartsEndedInput = { type: 'parts_ended', outcome };
+      const applied: Types.Applied = await this.apply(model, context, epic, ended);
+
+      return [applied];
+    }
+
+    const ready: Types.PartRow[] = parts.filter((part) => this.isPartReady(part));
+    const started: Types.Applied[] = [];
+
+    // NOTE: sequential on purpose, as in performAll
+    for (const { id } of ready) {
+      const applied: Types.Applied | undefined = await this.startPart(model, context, id);
+
+      if (applied) started.push(applied);
+    }
+
+    return started;
+  }
+
+  private isPartReady(part: Types.PartRow): boolean {
+    const isHeld: boolean = part.parts_paused || part.start_by_hand;
+    const isReady: boolean =
+      !isHeld && this.isBacklog(part) && part.waits.every((wait) => this.isDone(wait));
+
+    return isReady;
+  }
+
+  // NOTE: checked again under the task's lock, as a person may have edited it; a held one is left to the next sweep
+  private async startPart(
+    model: TicketsModel,
+    context: RequestContext,
+    partId: string,
+  ): Promise<Types.Applied | undefined> {
+    const part: Types.PipelineTicket | undefined = await model.getByIdForUpdate(partId, true);
+
+    if (!part || !this.isBacklog(part)) return undefined;
+
+    const waitsFor: Types.LinkedTicket[] = await model.listWaitsFor(partId);
+
+    if (!waitsFor.every((ticket) => this.isDone(ticket))) return undefined;
+
+    const applied: Types.Applied = await this.apply(model, context, part, { type: 'created' });
+
+    return applied;
+  }
+
+  // NOTE: a split epic whose tasks have not all ended (also TicketsModel.listOpenParents; change both)
+  private isPartsPending(epic: Types.PipelineTicket): boolean {
+    const pending: boolean =
+      this.isInProgress(epic.status) && this.isPlan(epic.station) && !this.hasOpenRun(epic);
+
+    return pending;
   }
 
   // NOTE: not awaited, so whoever approved the merge does not wait for Slack; close() waits for it
@@ -3513,7 +3865,10 @@ export class TicketsService {
 
       if (recorded.applied) await this.afterCommit(context, recorded.applied);
     } catch (err) {
-      logger.error({ ...log, err: toLoggable(err) }, 'Failed to save how a post to Slack went');
+      logger.error(
+        { ...log, err: toLoggable(err) },
+        'Failed to post to Slack or to save how it went, the next sweep tries again',
+      );
     }
   }
 
@@ -3560,11 +3915,12 @@ export class TicketsService {
     { attempt }: Types.RequestedRun,
   ): Promise<Types.RunReport | undefined> {
     const cost_usd: number = Constants.Slack.COST_USD;
+    // NOTE: outside the try, as a failed read is no failed post: the run stays open and the sweep posts again
+    const text: string = await this.toDoneMessage(ticket);
 
     try {
       if (!this.slack) throw new Error('SLACK_CHANNEL is not set');
 
-      const text: string = toMergedMessage(ticket, env.PUBLIC_URL);
       const message: SlackMessage = await this.slack.post(text);
       const posted: Types.RunReport = {
         status: 'succeeded',
@@ -3586,10 +3942,31 @@ export class TicketsService {
     }
   }
 
+  private async toDoneMessage(ticket: Types.Ticket): Promise<string> {
+    const parts: Types.PartRow[] = await this.ticketsModel.listParts([ticket.id]);
+
+    if (isEmpty(parts)) {
+      const merged: string = toMergedMessage(ticket, env.PUBLIC_URL);
+
+      return merged;
+    }
+
+    const progress: Types.PartsProgress = this.toPartsProgress(parts, ticket.cost_usd);
+    const ended: string = toEpicDoneMessage(ticket, progress, env.PUBLIC_URL);
+
+    return ended;
+  }
+
   private isMerge(action: Types.PipelineAction): boolean {
     const merge: boolean = action.type === 'merge';
 
     return merge;
+  }
+
+  private isCreateParts(action: Types.PipelineAction): boolean {
+    const createParts: boolean = action.type === 'create_parts';
+
+    return createParts;
   }
 
   private isClose(action: Types.PipelineAction): boolean {
@@ -3732,6 +4109,17 @@ export class TicketsService {
       pending,
       'Failed to merge again a ticket left waiting for its merge',
       (context, ticketId) => this.mergeAgain(context, ticketId, cutoff),
+    );
+  }
+
+  // NOTE: the backstop for a start cut short after a task ended, e.g. by a crash
+  private async sweepParts(): Promise<void> {
+    if (this.closing) return;
+
+    const parentIds: string[] = await this.ticketsModel.listOpenParents();
+
+    await this.sweepEach(parentIds, 'Failed to start the tasks of an epic', (context, parentId) =>
+      this.moveParts(context, parentId),
     );
   }
 
@@ -4523,6 +4911,8 @@ export class TicketsService {
     const decided: Types.DecidedGate = await this.ticketsModel.transaction(async (model) => {
       const ticket: Types.PipelineTicket = await this.lockGateTicket(model, open);
 
+      await this.checkSplit(model, open, input);
+
       const chosen: PullRequestRow[] | undefined = await this.resolveChoice(model, open, input);
       const chosenIds: string[] | undefined = chosen?.map(({ id }) => id);
       const resolved: Types.DecideGateInput = this.withChoice(input, chosen);
@@ -4560,6 +4950,7 @@ export class TicketsService {
       type: 'gate_decided',
       kind: gate.kind,
       decision: input.status,
+      ...(this.isSplitSent(input) && { split: input.split }),
     };
 
     const applied: Types.Applied = await this.apply(model, context, ticket, decision);
@@ -4637,6 +5028,47 @@ export class TicketsService {
         'Choose at least one pull request, or leave pull_requests out to approve all of them',
       );
     }
+  }
+
+  // NOTE: under the ticket's lock and before the first write, so a lost race is still a 409 and a 400 saves nothing
+  private async checkSplit(
+    model: TicketsModel,
+    gate: Types.Gate,
+    input: Types.DecideGateInput,
+  ): Promise<void> {
+    const isSent: boolean = this.isSplitSent(input);
+
+    if (isSent) this.checkSplitPlace(gate, input);
+
+    if (!this.isPlanApproval(gate.kind) || !this.isApprovedStatus(input.status)) return;
+
+    const parts: Types.PlanPart[] = await this.readProposedParts(model, gate.ticket_id);
+    const hasParts: boolean = !isEmpty(parts);
+
+    if (hasParts && !isSent) {
+      throw new BadRequestError(
+        "The plan has tasks: say with 'split' whether to split the ticket or build it as one",
+      );
+    }
+
+    if (!hasParts && isSent) throw new BadRequestError('The plan has no tasks; leave split out');
+  }
+
+  private isSplitSent({ split }: Types.DecideGateInput): boolean {
+    const isSent: boolean = split !== undefined;
+
+    return isSent;
+  }
+
+  private checkSplitPlace({ id, kind }: Types.Gate, { status }: Types.DecideGateInput): void {
+    if (!this.isPlanApproval(kind)) {
+      throw new BadRequestError(
+        `Gate '${id}' is a ${kind} gate; split can only be sent at a plan_approval gate`,
+      );
+    }
+
+    if (!this.isApprovedStatus(status))
+      throw new BadRequestError('Split can only be sent with an approval');
   }
 
   // NOTE: only a plan sent back takes the line comments along; approved or rejected, they stay unsent
@@ -5006,7 +5438,15 @@ export class TicketsService {
 
     if (updated.applied) await this.afterCommit(context, updated.applied);
 
+    if (this.isResume(input)) await this.startParts(context, updated.ticket.id);
+
     return updated.ticket;
+  }
+
+  private isResume({ parts_paused }: Types.UpdateTicketInput): boolean {
+    const resume: boolean = parts_paused === false;
+
+    return resume;
   }
 
   private async updateLocked(
@@ -5494,7 +5934,8 @@ export class TicketsService {
 
     await this.sweepRuns(now);
     await this.sweepMerges(mergeCutoff);
-    // NOTE: last, so a delete that fails never holds up overdue runs or merges
+    await this.sweepParts();
+    // NOTE: last, so a delete that fails never holds up overdue runs, merges or the tasks of epics
     await this.ticketsModel.deleteRunEvents(eventsCutoff);
   }
 

@@ -1,10 +1,10 @@
 import { FallbackReason, AiProvider, AiProblem } from '../ai-credentials/ai-credentials.types';
 import { PullRequestChecks, CHECKS_STATUSES } from '../../integrations/github/github.types';
+import { PullRequestRow, NewTicketRow } from '../../integrations/postgres/postgres.types';
 import { FALLBACK_REASONS, PAYERS, Payer } from '../ai-credentials/ai-credentials.types';
 import { artifactSummarySchema, ArtifactSummaryRow } from '../artifacts/artifacts.types';
 import { TicketRow, GateRow, RunRow } from '../../integrations/postgres/postgres.types';
 import { PullRequestReviews } from '../../integrations/github/github.types';
-import { PullRequestRow } from '../../integrations/postgres/postgres.types';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { RequestContext } from '../../middlewares/context';
 import type { Pipelines } from '../../helpers/constants';
@@ -141,6 +141,7 @@ export const decideGateSchema = z.object({
   status: z.enum(GATE_STATUSES).exclude(['open']),
   comment: z.string().optional(),
   pull_requests: z.array(pullRequestKeySchema).optional(),
+  split: z.boolean().optional(),
 });
 
 export type DecideGateInput = z.infer<typeof decideGateSchema>;
@@ -302,6 +303,8 @@ export const partsProgressSchema = z
   .strict();
 
 export type PartsProgress = z.infer<typeof partsProgressSchema>;
+
+export type EndedParts = Pick<PartsProgress, 'total' | 'done' | 'cancelled'>;
 
 // NOTE: a part of the plan that waits for its approval, before it is a task
 export const proposedPartSchema = z
@@ -805,6 +808,9 @@ export interface PipelineTicket extends TicketFields {
   checks_rounds: number;
 }
 
+// NOTE: what makes a new ticket a task of an epic; never on createTicketSchema, as only a split sets it
+export type NewPart = Pick<NewTicketRow, 'parent_id' | 'part_number' | 'start_by_hand'>;
+
 export type OverdueRun = Pick<Run, 'id'> & { ticket_id: string };
 
 // NOTE: what the pipeline turns on for a risk level; every level must decide every step
@@ -839,6 +845,10 @@ export interface PipelineState {
   payers?: StationPayers;
   // NOTE: whether a merged ticket is posted to Slack before it is done
   postsToSlack: boolean;
+  // NOTE: a task of an epic, whose plan is the epic's, so it starts at build
+  hasParent: boolean;
+  // NOTE: whether the ticket's latest plan has parts, so a person decides about a split; only ever true at plan
+  proposesParts: boolean;
 }
 
 export type GateDecision = Exclude<GateStatus, 'open'>;
@@ -871,6 +881,14 @@ export interface GateDecidedInput {
   type: 'gate_decided';
   kind: GateKind;
   decision: GateDecision;
+  // NOTE: of an approved plan with parts only: whether each part becomes a task
+  split?: boolean;
+}
+
+// NOTE: every task of an epic is done or cancelled, at least one of them done unless the outcome is cancelled
+export interface PartsEndedInput {
+  type: 'parts_ended';
+  outcome: 'done' | 'cancelled';
 }
 
 // NOTE: the inputs a person causes: a ticket created or started, a stopped one tried again, and one cancelled
@@ -882,28 +900,35 @@ export interface RetriedInput {
   refused: boolean;
 }
 
-export type PipelineInput =
-  | PersonInput
-  | RunEndedInput
-  | ChecksEndedInput
-  | GateDecidedInput
-  | { type: 'merged' }
-  | { type: 'merge_failed' };
+// NOTE: the inputs forge finds itself: at GitHub, or in the tasks of an epic
+export type ForgeInput =
+  ChecksEndedInput | PartsEndedInput | { type: 'merged' } | { type: 'merge_failed' };
+
+// NOTE: the inputs of the station a ticket is at: its run ended, or its gate was decided
+export type StationInput = RunEndedInput | GateDecidedInput;
+
+export type PipelineInput = PersonInput | StationInput | ForgeInput;
 
 export interface RequestRunAction {
   type: 'request_run';
   station: AgentStation;
 }
 
+// NOTE: the actions that write rows in the move's transaction and request no run
+export type RunlessAction =
+  | { type: 'open_gate'; kind: GateKind }
+  // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
+  | { type: 'raise_cap' }
+  // NOTE: one task per part of the approved plan
+  | { type: 'create_parts' };
+
 export type PipelineAction =
   | RequestRunAction
-  | { type: 'open_gate'; kind: GateKind }
+  | RunlessAction
   | { type: 'merge' }
   | { type: 'close_pull_requests' }
   // NOTE: a run of the deploy station, by forge itself
-  | { type: 'post_to_slack' }
-  // NOTE: an approved budget gate gives the ticket another BUDGET_TICKET_CAP_USD from its spend now
-  | { type: 'raise_cap' };
+  | { type: 'post_to_slack' };
 
 // NOTE: the ticket's spend and the cap it is held at, read only while BUDGET_TICKET_CAP_USD is set
 export interface TicketBudget {
@@ -927,6 +952,8 @@ export type MovedState = Omit<
   | 'needsUiCheck'
   | 'payers'
   | 'postsToSlack'
+  | 'hasParent'
+  | 'proposesParts'
 >;
 
 export interface Transition {
