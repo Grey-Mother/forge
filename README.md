@@ -1728,7 +1728,7 @@ curl http://localhost:4500/health
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
 - Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
-- Kafka UI on `http://localhost:8080`
+- Kafka UI on `http://localhost:8080`; not started with `--app-image`, as no test uses it
 - Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 
 Prerequisites:
@@ -1746,6 +1746,8 @@ Notes:
 
 - The compose file lives at `scripts/dependencies/docker-compose.yaml`.
 - `pnpm devstack` also applies the database migrations once Postgres is ready.
+- `pnpm devstack --app-image <image>` also starts forge from that image, once per integration test
+  worker (see [Testing](#testing)).
 
 ### Testing:
 
@@ -1759,6 +1761,19 @@ pnpm devstack
 pnpm start # in another terminal
 pnpm integration-tests
 ```
+
+In CI the integration test files run in parallel, one forge per test worker.
+`pnpm devstack --app-image <image>` starts the forges, each with its own port, database,
+`station.requested` topic and fake GitHub address, and waits until all of them are healthy. It writes
+these settings to `.env.worker-<id>`, which the forge and its test worker both read on top of `.env`.
+Vitest runs as many workers as there are such files.
+
+- **Change the number** with `FORGES` in `scripts/devstack.sh`, up to 10. Nothing else sets it.
+- **Without `--app-image`**, as above, there is one worker, against the forge you start.
+- **In parallel locally:** use `pnpm devstack --app-image <image>` and do not start a forge yourself.
+  A plain `pnpm devstack` goes back to one worker; first remove the forge containers still running
+  (`forge`, `forge-2` and so on), as the first one has the port of `pnpm start`.
+- **A test that fails only in parallel** shares state with another file. Give it its own; do not retry it.
 
 ### Postman
 
@@ -1788,15 +1803,15 @@ Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
 
 ### deploy:branch
 
-| Job                          | Branches       | Notes                                                                                                      |
-| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                                                |
-| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges                                     |
-| `tests:unit`                 | all            | `pnpm unit-tests`                                                                                          |
-| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                                |
-| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                                        |
-| `tests:integration`          | all            | Starts the devstack and the image just built, with the repo's `pipeline.yaml` mounted, then runs the tests |
-| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                            |
+| Job                          | Branches       | Notes                                                                                             |
+| ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
+| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                                       |
+| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges                            |
+| `tests:unit`                 | all            | `pnpm unit-tests`                                                                                 |
+| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                       |
+| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                               |
+| `tests:integration`          | all            | Starts the devstack and one forge per test worker, from the image just built, then runs the tests |
+| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                   |
 
 `lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
 only for the builds, so it still runs when one of those three fails; the run as a whole is red either
@@ -1933,7 +1948,8 @@ To change the schema:
 
 How migrations run:
 
-- **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready.
+- **Local and CI integration tests:** `pnpm devstack` applies them after Postgres is ready, with
+  `--app-image` to each worker's database.
 - **Deployments:** run `node dist/integrations/postgres/migrate.js` from the app image before each
   rollout (for example as a pre-deploy hook). It exits non-zero when a migration fails. It needs
   only `DATABASE_URL`; `LOG_LEVEL` is optional (default `info`). The Helm chart does this with a
