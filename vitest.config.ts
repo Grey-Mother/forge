@@ -1,11 +1,12 @@
+import { countWorkers } from './tests/utils/workers';
 import { defineConfig } from 'vitest/config';
 
 /**
  * One config, two projects (run a single suite with `vitest run --project <name>`):
  *  - unit:        fast, isolated; parallel. `pnpm unit-tests`.
  *  - integration: hits a running app (tests/utils/api) and the real Postgres from
- *                 `pnpm devstack`; serial (containers/brokers shouldn't contend).
- *                 `pnpm integration-tests`.
+ *                 `pnpm devstack`. One worker per forge that devstack started, each on its own
+ *                 forge (tests/utils/worker-env), or a single one. `pnpm integration-tests`.
  *
  * Split by directory, matching the existing tests/ layout — no files move. env.ts requires every var,
  * so unit tests mock modules that import it rather than relying on a .env being present.
@@ -24,8 +25,10 @@ export default defineConfig({
           name: 'integration',
           include: ['tests/integration/**/*.test.ts'],
           pool: 'forks',
-          fileParallelism: false,
-          maxWorkers: 1,
+          setupFiles: ['tests/utils/worker-env.ts'],
+          maxWorkers: countWorkers(process.cwd()),
+          // NOTE: Vitest refuses projects of one group with different maxWorkers
+          sequence: { groupOrder: 1 },
           testTimeout: 30_000,
           hookTimeout: 30_000,
         },
