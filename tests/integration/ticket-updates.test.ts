@@ -1,10 +1,10 @@
 import githubFake, { FakePullRequest, FakeRequest, FakeBody } from '../utils/github';
 import * as Types from '../../src/servers/tickets/tickets.types';
 import { Common, Headers } from '../../src/helpers/constants';
+import { BOT_LOGIN, checkRun } from '../utils/github';
 import HttpStatusCodes from 'http-status-codes';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
-import { BOT_LOGIN, checkRun } from '../utils/github';
 import { randomUUID as uuid } from 'crypto';
 import listener from '../utils/kafka';
 import { AxiosResponse } from 'axios';
@@ -467,6 +467,30 @@ describe('PATCH /v1/tickets/:id', function () {
         ]);
       },
     );
+
+    it('should count a stopped run as a failed attempt, so the next failure is not retried', async function () {
+      const ticket: Types.Ticket = await Pipeline.createTicket('R1');
+
+      await API.updateTicket(ticket.id, { status: 'waiting' }, headers);
+
+      const { data: again }: AxiosResponse<Types.Ticket> = await API.updateTicket(
+        ticket.id,
+        { status: 'in_progress' },
+        headers,
+      );
+
+      const failed: Types.Ticket = await Pipeline.fail(again, 'plan');
+      const events: Types.StationRequested[] = await listener.settled(ticket.id);
+      const attempts: number[] = events.map(({ attempt }) => attempt);
+      const state: Record<string, unknown> = Pipeline.stateOf(failed);
+
+      expect(state).toEqual({ status: 'failed', station: 'plan' });
+      expect(failed.runs).toEqual([
+        expect.objectContaining({ status: 'failed', reason: 'stopped', attempt: 1 }),
+        expect.objectContaining({ status: 'failed', reason: 'The agent stopped', attempt: 2 }),
+      ]);
+      expect(attempts).toEqual([1, 2]);
+    });
 
     it('should cancel a stopped ticket, and close its open pull requests', async function () {
       const ticket: Types.Ticket = await Pipeline.inReview([pull]);

@@ -39,8 +39,7 @@ export const TICKET_STATUSES = [
   'rolled_back',
 ] as const;
 
-// NOTE: the statuses a person may set: in_progress starts a backlog ticket or tries a stopped one again, waiting
-// stops a running one, cancelled cancels one
+// NOTE: a person may set these: in_progress starts a ticket or tries it again, waiting stops its run
 export const SETTABLE_STATUSES = ['in_progress', 'waiting', 'cancelled'] as const;
 // NOTE: the statuses a ticket can be created at: ready saves it to the backlog, in_progress starts it
 export const CREATE_STATUSES = ['ready', 'in_progress'] as const;
@@ -894,8 +893,7 @@ export interface PartsEndedInput {
   outcome: 'done' | 'cancelled';
 }
 
-// NOTE: the inputs a person causes: a ticket created or started, a stopped one tried again, a running one stopped,
-// and one cancelled
+// NOTE: the inputs a person causes; those forge finds itself are in ForgeInput
 export type PersonInput = { type: 'created' } | RetriedInput | StoppedInput | { type: 'cancelled' };
 
 // NOTE: refused: it stopped as its review did not approve, not as a run went wrong

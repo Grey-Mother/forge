@@ -44,6 +44,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../src/helpers/errors';
+import { OverdueRun, RunStatus, RunEvent, Station } from '../../src/servers/tickets/tickets.types';
 import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
@@ -53,7 +54,6 @@ import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import type { GitHubApps } from '../../src/integrations/github/github.apps';
-import { OverdueRun, RunStatus, RunEvent, Station } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { SlackClient } from '../../src/integrations/slack/slack.client';
 import { BudgetService } from '../../src/servers/budget/budget.service';
