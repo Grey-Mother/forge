@@ -29,10 +29,10 @@ import { OauthModel } from './servers/oauth/oauth.model';
 import { StatsModel } from './servers/stats/stats.model';
 import { UsersModel } from './servers/users/users.model';
 import { Postgres, Pg } from './integrations/postgres';
+import { hasGateway, isPolled } from './helpers/setup';
 import { AuthModel } from './servers/auth/auth.model';
 import { Callback, exit } from './helpers/utils';
 import { Common } from './helpers/constants';
-import { isPolled } from './helpers/setup';
 import { createApplication } from './app';
 import { logger } from './helpers/logger';
 import Provider from 'oidc-provider';
@@ -178,7 +178,7 @@ function wire(pg: Postgres, pipeline: Pipeline, producer?: KafkaProducer): Wired
 
 function wireModels(pg: Postgres, pipeline: Pipeline): ModelsService {
   const modelsModel: ModelsModel = new ModelsModel(pg);
-  const llmClient: LlmClient = new LlmClient();
+  const llmClient: LlmClient | undefined = hasGateway() ? new LlmClient() : undefined;
   const modelsService: ModelsService = new ModelsService(modelsModel, llmClient, pipeline);
 
   return modelsService;

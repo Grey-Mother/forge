@@ -824,6 +824,15 @@ export const Models = {
   SEPARATOR: ', ',
   // NOTE: from Anthropic's documentation (README, Models and effort): the first row that matches wins, so the exceptions come before every later model of a family
   EFFORTS: MODEL_EFFORTS,
+  // NOTE: the list of a forge without a gateway, by name; add new models by hand
+  BUILT_IN: [
+    'claude-fable-5-2',
+    'claude-haiku-5-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
+  ],
 };
 
 // NOTE: the LLM gateway forge reads the list of models from

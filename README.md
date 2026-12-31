@@ -42,7 +42,7 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, each with the model and effort its next run gets, and the gates
 - `PUT /v1/pipeline/agents/:name/settings`: Save or clear the `model` and `effort` of a worker, check or advisor (admin); `200` with what is now saved, `400` for a model that is not available or an effort it does not support, `404` for an unknown agent, `503` when forge never got a list of models; see [Models and effort](#models-and-effort)
-- `GET /v1/models`: The Claude models of the LLM gateway with the effort levels of each; `200` with `{ metadata, data }`, also when the gateway does not answer
+- `GET /v1/models`: The Claude models of the LLM gateway with the effort levels of each; `200` with `{ metadata, data }`, also when the gateway does not answer. Without a gateway, the list built into forge
 - `GET /v1/organizations`: The GitHub organizations forge has a GitHub App for, ordered by login, with the default one marked; see [GitHub organizations](#github-organizations)
 - `GET /v1/mcp-servers`: The MCP servers of the agents by name, never with their tokens (admin); `200` with `{ metadata, data }`, not paged. This route and the next three answer `409` without `AI_CREDENTIALS_KEY`; see [MCP servers of the agents](#mcp-servers-of-the-agents)
 - `POST /v1/mcp-servers`: Add one with its token (admin); `201`, or `409` when the name is taken
@@ -905,6 +905,9 @@ already.
   at the same time share one call. When the gateway does not answer, the last good list stays,
   `metadata.available` is false and `metadata.error` says why. Starting forge, `GET /v1/pipeline` and a
   run's instructions never call it.
+- **Without a gateway** (`LLM_BASE_URL` set but empty) the list is `Models.BUILT_IN` in
+  `src/helpers/constants.ts`, with `metadata.source` `builtin` and no `fetched`. A setting is checked against it.
+  Add a new model there by hand.
 - **Effort levels** come from `Models.EFFORTS` in `src/helpers/constants.ts`, a table by model family, so a
   new model of a family needs no change. Levels that the gateway declares for a model
   (`capabilities.effort`, as Anthropic's Models API does; LiteLLM does not) win over it. A name no row

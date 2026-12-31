@@ -230,6 +230,54 @@ describe('Models and effort', function () {
     });
   });
 
+  describe('When there is no gateway', function () {
+    let address: unknown;
+
+    beforeEach(async function () {
+      address = signIn.LLM_BASE_URL;
+      signIn.LLM_BASE_URL = '';
+      await served.stop();
+      served = await serve();
+    });
+
+    afterEach(function () {
+      signIn.LLM_BASE_URL = address;
+    });
+
+    it('should list the built-in models, and check a saved model against them', async function () {
+      const ids: string[] = [
+        'claude-fable-5-2',
+        'claude-haiku-5-5',
+        'claude-opus-5-5',
+        'claude-opus-5-6',
+        'claude-sonnet-5-5',
+        'claude-sonnet-5-6',
+      ];
+
+      const answer: Answer = await served.get('v1/models', admin.headers);
+      const unlisted: Answer = await save('planner', { model: 'claude-opus-4-5' });
+      const taken: Answer = await save('planner', { model: 'claude-fable-5-2' });
+
+      expect(answer).toEqual({
+        status: HttpStatusCodes.OK,
+        body: {
+          metadata: { source: 'builtin', available: true },
+          data: ids.map((id) => ({ id, efforts: all })),
+        },
+      });
+
+      expect(unlisted).toEqual(
+        refused(
+          HttpStatusCodes.BAD_REQUEST,
+          `Model 'claude-opus-4-5' is not available. Use one of: ${ids.join(', ')}`,
+        ),
+      );
+
+      expect(taken).toEqual(saved({ name: 'planner', model: 'claude-fable-5-2' }));
+      expect(gateway.requests).toEqual([]);
+    });
+  });
+
   describe('PUT /v1/pipeline/agents/:name/settings', function () {
     it.each([
       { kind: 'worker', name: 'planner' },

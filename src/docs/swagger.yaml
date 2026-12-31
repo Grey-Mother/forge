@@ -1041,6 +1041,7 @@ paths:
         The Claude models of the LLM gateway, by name, each with the effort levels it supports. Forge
         asks the gateway when this is read, at most about once a minute. 200 also when the gateway does
         not answer: `available` is then false, `error` says why, and `data` is the last list Forge got.
+        Without a gateway (`LLM_BASE_URL` set but empty) it is the list built into Forge.
       tags:
         - Models
       parameters:
@@ -2950,7 +2951,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     ModelList:
-      description: The Claude models of the LLM gateway, and whether the latest read of them worked
+      description: The Claude models agents can run on, and whether the latest read of them worked
       content:
         application/json:
           schema:
@@ -6155,8 +6156,8 @@ components:
           properties:
             source:
               type: string
-              enum: [gateway]
-              description: Where the list comes from, the LLM gateway
+              enum: [gateway, builtin]
+              description: Where the list comes from, the LLM gateway or, without one, Forge itself
             available:
               type: boolean
               description: Whether the latest read of the list worked
@@ -6164,7 +6165,9 @@ components:
             fetched:
               type: string
               format: date-time
-              description: When `data` was read; left out when Forge never got a list, and `data` is then empty
+              description: >-
+                When `data` was read. Left out of the built-in list, and when Forge never got a list from
+                the gateway, and `data` is then empty
               example: '2026-12-28T10:00:00.000Z'
             error:
               type: string

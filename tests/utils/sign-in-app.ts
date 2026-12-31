@@ -28,7 +28,7 @@ import { OidcClient } from '../../src/integrations/oidc/oidc.client';
 import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { isPolled } from '../../src/helpers/setup';
+import { hasGateway, isPolled } from '../../src/helpers/setup';
 import { createApplication } from '../../src/app';
 import { SignInForge, SignedIn } from './sign-in';
 import { Mocked, vi } from 'vitest';
@@ -95,7 +95,7 @@ export async function buildSignInServices(
 
   const modelsService: ModelsService = new ModelsService(
     new ModelsModel(db),
-    new LlmClient(),
+    hasGateway() ? new LlmClient() : undefined,
     pipeline,
   );
 

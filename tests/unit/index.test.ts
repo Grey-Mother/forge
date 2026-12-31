@@ -5,6 +5,8 @@ import { createApplication } from '../../src/app';
 import { exit } from '../../src/helpers/utils';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
+import { ModelsService } from '../../src/servers/models/models.service';
+import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { vi } from 'vitest';
 
 const env: Record<string, unknown> = vi.hoisted(() => ({
@@ -162,6 +164,29 @@ describe('When booting the server', function () {
 
       expect(closeClients).toHaveBeenCalledWith([Pg]);
       expect(KafkaProducer).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Without a gateway', function () {
+    beforeEach(function () {
+      env.LLM_BASE_URL = '';
+    });
+
+    afterEach(function () {
+      delete env.LLM_BASE_URL;
+    });
+
+    it('should ask none for its models', async function () {
+      await boot();
+
+      await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
+
+      expect(LlmClient).not.toHaveBeenCalled();
+      expect(ModelsService).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        undefined,
+        undefined,
+      );
     });
   });
 
