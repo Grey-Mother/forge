@@ -69,7 +69,13 @@ export const tickets = pgTable(
       'tickets_organization_lower_check',
       sql`${table.organization} = lower(${table.organization})`,
     ),
-    index('tickets_parent_id_idx').on(table.parent_id),
+    // NOTE: also the index of an epic's tasks, as it starts with parent_id; nulls never collide
+    uniqueIndex('tickets_parent_id_part_number_idx').on(table.parent_id, table.part_number),
+    // NOTE: says "is not null", as a null number makes the check null, which Postgres lets pass
+    check(
+      'tickets_part_number_check',
+      sql`${table.parent_id} is null or (${table.part_number} is not null and ${table.part_number} >= 1)`,
+    ),
   ],
 );
 

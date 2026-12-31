@@ -141,7 +141,7 @@ export class ScratchDatabase {
     );
   }
 
-  async setParent(id: string, parentId: string, partNumber: number): Promise<void> {
+  async setParent(id: string, parentId: string, partNumber: number | null): Promise<void> {
     await this.query('UPDATE tickets SET parent_id = $2, part_number = $3 WHERE id = $1', [
       id,
       parentId,

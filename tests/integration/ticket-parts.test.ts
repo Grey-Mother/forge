@@ -1,12 +1,20 @@
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { buildReportedParts, buildReportedPart } from '../utils/builders';
+import { Artifact } from '../../src/servers/artifacts/artifacts.types';
+import { TicketsModel } from '../../src/servers/tickets/tickets.model';
 import * as Types from '../../src/servers/tickets/tickets.types';
+import { deliver, pullRequestEvent } from '../utils/hooks';
 import HttpStatusCodes from 'http-status-codes';
+import { buildReplica } from '../utils/replica';
 import * as Pipeline from '../utils/pipeline';
 import { tearDown } from '../utils/teardown';
+import { MockInstance, vi } from 'vitest';
 import githubFake from '../utils/github';
 import { AxiosResponse } from 'axios';
 import API from '../utils/api';
+import { Context } from 'koa';
 import DB from '../utils/db';
+import { Pool } from 'pg';
 
 beforeAll(async function () {
   await githubFake.serve();
@@ -252,7 +260,10 @@ describe('Epics and their tasks', function () {
     it('should show them at the plan gate, the same in the list, and no more once approved', async function () {
       const summary: Types.TicketSummary | undefined = await listed(planned);
       const { title }: Record<string, unknown> = buildReportedPart();
-      const approved: Types.Ticket = await decide(planned, { status: 'approved' });
+      const approved: Types.Ticket = await decide(planned, {
+        status: 'approved',
+        split: false,
+      });
 
       expect(planned.proposed_parts).toEqual([
         { number: 1, title, repositories, waits_for: [], start_by_hand: false },
@@ -285,13 +296,552 @@ describe('Epics and their tasks', function () {
 
     it('should show none at a budget gate', async function () {
       const created: Types.Ticket = await Pipeline.createTicket('R1');
-      const waiting: Types.Ticket = await Pipeline.succeedOverCap(created, 'plan', {
+      const proposed: Types.Ticket = await Pipeline.succeedOverCap(created, 'plan', {
         repositories,
         parts: buildReportedParts(2),
       });
 
+      const waiting: Types.Ticket = await decide(proposed, { status: 'approved', split: false });
+
+      expect(proposed.gate?.kind).toBe('plan_approval');
+      expect(proposed.proposed_parts).toHaveLength(2);
       expect(waiting.gate?.kind).toBe('budget');
       expect(waiting).not.toHaveProperty('proposed_parts');
+    });
+  });
+
+  describe('When a plan is split', function () {
+    // NOTE: longer than RUN_SWEEP_INTERVAL, so the running forge swept
+    const SWEPT: number = 2_500;
+    const WAIT: { timeout: number; interval: number } = { timeout: 10_000, interval: 200 };
+    const DONE: Partial<Types.Ticket> = { status: 'done', station: 'deploy' };
+    const CANCELLED: Partial<Types.Ticket> = { status: 'cancelled', station: 'plan' };
+    const OPEN: Partial<Types.Ticket> = { status: 'in_progress', station: 'plan' };
+    // NOTE: two tasks that wait for nothing, in two repositories, and one that waits for both
+    const DIAMOND: Record<string, unknown>[] = [
+      buildReportedPart({ title: 'The API' }),
+      buildReportedPart({ title: 'The agent', repositories: ['Grey-Mother/agent'] }),
+      buildReportedPart({ title: 'The page', waits_for: [1, 2] }),
+    ];
+
+    async function sweep(): Promise<void> {
+      await new Promise((resolve) => setTimeout(resolve, SWEPT));
+    }
+
+    async function splitInto(
+      parts: Record<string, unknown>[],
+      level: Types.RiskLevel = 'R0',
+    ): Promise<void> {
+      const waiting: Types.Ticket = await Pipeline.atEpicApproval(parts, level);
+
+      epic = await Pipeline.split(waiting);
+    }
+
+    async function taskOf(number: number): Promise<Types.Ticket> {
+      const { parts = [] }: Types.Ticket = await Pipeline.getTicket(epic.id);
+      const part: Types.TicketPart | undefined = parts.find((task) => task.number === number);
+
+      if (!part) throw new Error(`Epic '${epic.id}' has no task ${number}`);
+
+      const task: Types.Ticket = await Pipeline.getTicket(part.id);
+
+      return task;
+    }
+
+    // NOTE: what a task takes over from its epic
+    function inheritedOf(ticket: Types.Ticket): Partial<Types.Ticket> {
+      const { type, origin, risk, organization }: Types.Ticket = ticket;
+      const { tags, priority, project_id, user_id }: Types.Ticket = ticket;
+
+      return { type, origin, risk, organization, tags, priority, project_id, user_id };
+    }
+
+    // NOTE: the station and attempt of each run of a task
+    async function runsOf(number: number): Promise<string[]> {
+      const { runs }: Types.Ticket = await taskOf(number);
+      const shown: string[] = runs.map(({ station, attempt }) => `${station}:${attempt}`);
+
+      return shown;
+    }
+
+    // NOTE: builds and approves an R0 task, which forge then merges
+    async function finishTask(
+      number: number,
+      pulls: Pipeline.PullRequestRef[] = [Pipeline.newPullRequest()],
+    ): Promise<void> {
+      const task: Types.Ticket = await taskOf(number);
+      const reviewing: Types.Ticket = await Pipeline.build(task, pulls);
+      const done: Types.Ticket = await Pipeline.succeed(
+        reviewing,
+        'review',
+        Pipeline.reviewResultOf(pulls),
+      );
+
+      expect(Pipeline.stateOf(done)).toEqual(DONE);
+    }
+
+    async function change(
+      { id }: Types.Ticket,
+      input: Types.UpdateTicketInput,
+    ): Promise<{ status: number; body: unknown }> {
+      const { status, data: body }: AxiosResponse<unknown> = await API.updateTicket(
+        id,
+        input,
+        Pipeline.headers(),
+      );
+
+      return { status, body };
+    }
+
+    async function reachesEpic(expected: Partial<Types.Ticket>): Promise<void> {
+      await vi.waitFor(async () => {
+        const read: Types.Ticket = await Pipeline.getTicket(epic.id);
+
+        expect(Pipeline.stateOf(read)).toEqual(expected);
+      }, WAIT);
+    }
+
+    async function reachesRuns(number: number, expected: string[]): Promise<void> {
+      await vi.waitFor(async () => {
+        expect(await runsOf(number)).toEqual(expected);
+      }, WAIT);
+    }
+
+    it('should wait at the plan gate on R0 too, as a person chooses how to build it', async function () {
+      const waiting: Types.Ticket = await Pipeline.atEpicApproval(DIAMOND, 'R0');
+
+      expect(waiting).toMatchObject({ status: 'waiting', station: 'plan' });
+      expect(waiting.gate?.kind).toBe('plan_approval');
+    });
+
+    it('should make one task per part with what the epic has, and start those that wait for nothing', async function () {
+      const waiting: Types.Ticket = await Pipeline.atEpicApproval(DIAMOND);
+
+      await Pipeline.attachPlan(waiting.id, 'The old plan');
+
+      const { data: design }: AxiosResponse<Artifact> = await API.createArtifact(
+        { type: 'design', name: 'Design', content: 'A page' },
+        Pipeline.headers(),
+      );
+
+      await API.attachArtifacts(waiting.id, [design], Pipeline.headers());
+
+      const plan: Artifact = await Pipeline.attachPlan(waiting.id, 'The plan');
+
+      epic = await Pipeline.split(waiting);
+
+      const tasks: Types.Ticket[] = [await taskOf(1), await taskOf(2), await taskOf(3)];
+      const [first, second, third]: Types.Ticket[] = tasks;
+
+      expect(Pipeline.stateOf(epic)).toEqual(OPEN);
+      expect(epic.runs.map(({ station }) => station)).toEqual(['plan']);
+      expect(epic.parts_progress).toMatchObject({ total: 3, done: 0, running: 2 });
+
+      tasks.forEach((task, index) => {
+        const { title, description, done, repositories }: Record<string, unknown> = DIAMOND[index];
+
+        expect(task).toMatchObject({
+          title,
+          description:
+            `This is task ${index + 1} of 3 of ${epic.key}. The attached plan covers all tasks: ` +
+            'build **only this one**. The tasks it waits for are merged, so where their code differs ' +
+            'from the plan, follow the code. Where this text differs from the plan, follow this text.' +
+            `\n\n${description}`,
+          dod: done,
+          repositories,
+          parent: { id: epic.id, parts_total: 3 },
+          part_number: index + 1,
+        });
+
+        expect(inheritedOf(task)).toEqual(inheritedOf(epic));
+        expect(task.artifacts.map(({ id }) => id)).toEqual([design.id, plan.id]);
+      });
+
+      expect([first, second, third].map(Pipeline.stateOf)).toEqual([
+        { status: 'in_progress', station: 'build' },
+        { status: 'in_progress', station: 'build' },
+        { status: 'ready', station: 'intake' },
+      ]);
+
+      expect(third.waits_for.map(({ id }) => id).toSorted()).toEqual(
+        [first.id, second.id].toSorted(),
+      );
+
+      expect([await runsOf(1), await runsOf(2), await runsOf(3)]).toEqual([
+        ['build:1'],
+        ['build:1'],
+        [],
+      ]);
+    });
+
+    // NOTE: not through the API: no call makes Postgres refuse the second task alone
+    it('should create no task and leave the gate open when the second task cannot be saved', async function () {
+      const err: Error = new Error('connection lost');
+      const waiting: Types.Ticket = await Pipeline.atEpicApproval(DIAMOND);
+
+      await Pipeline.attachPlan(waiting.id, 'The plan');
+
+      const before: Types.Ticket = await Pipeline.getTicket(waiting.id);
+      const { id: gateId }: Types.OpenGate = Pipeline.openGateOf(before);
+      const { data: gate }: AxiosResponse<Types.Gate> = await API.getGateById(
+        gateId,
+        Pipeline.headers(),
+      );
+
+      const pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      const replica: TicketsService = buildReplica(pool);
+      const create: TicketsModel['create'] = TicketsModel.prototype.create;
+      const creating: MockInstance<TicketsModel['create']> = vi
+        .spyOn(TicketsModel.prototype, 'create')
+        .mockImplementationOnce(function (this: TicketsModel, ...input) {
+          const task: Promise<Types.PipelineTicket> = create.apply(this, input);
+
+          return task;
+        })
+        .mockRejectedValueOnce(err);
+
+      const ctx: Context = {
+        context: {},
+        state: { gate },
+        get: () => before.user_id,
+      } as unknown as Context;
+
+      const [decided]: PromiseSettledResult<Types.Gate>[] = await Promise.allSettled([
+        replica.decideGate(ctx, { status: 'approved', split: true }),
+      ]);
+
+      const calls: number = creating.mock.calls.length;
+
+      creating.mockRestore();
+      await pool.end();
+
+      const { data: page }: AxiosResponse<Types.TicketList> = await API.listTickets(
+        { user_id: before.user_id },
+        Pipeline.headers(),
+      );
+
+      expect(decided).toEqual({ status: 'rejected', reason: err });
+      expect(calls).toBe(2);
+      expect(await Pipeline.getTicket(before.id)).toEqual(before);
+      expect(page.data.map(({ id }) => id)).toEqual([before.id]);
+    });
+
+    it('should hold a task whose own spend reached its cap at a budget gate at build', async function () {
+      const pulls: Pipeline.PullRequestRef[] = [Pipeline.newPullRequest()];
+
+      await splitInto(buildReportedParts(2), 'R1');
+
+      const first: Types.Ticket = await taskOf(1);
+      const reviewing: Types.Ticket = await Pipeline.build(first, pulls);
+      const held: Types.Ticket = await Pipeline.succeedOverCap(
+        reviewing,
+        'review',
+        Pipeline.reviewResultOf(pulls, 'request_changes'),
+      );
+
+      await sweep();
+
+      expect(Pipeline.stateOf(held)).toEqual({
+        status: 'waiting',
+        station: 'build',
+        gate: { id: expect.any(String), kind: 'budget', created: expect.any(String) },
+      });
+
+      expect(await runsOf(1)).toEqual(['build:1', 'review:1']);
+      expect(await runsOf(2)).toEqual([]);
+      await reachesEpic(OPEN);
+    });
+
+    it('should start each task when what it waits for is done, and be done with the last', async function () {
+      await splitInto(buildReportedParts(3));
+
+      expect([await runsOf(2), await runsOf(3)]).toEqual([[], []]);
+
+      await finishTask(1);
+      await reachesRuns(2, ['build:1']);
+
+      expect(await runsOf(3)).toEqual([]);
+
+      await finishTask(2);
+      await reachesRuns(3, ['build:1']);
+      await reachesEpic(OPEN);
+      await finishTask(3);
+      await reachesEpic(DONE);
+
+      const { parts_progress }: Types.Ticket = await Pipeline.getTicket(epic.id);
+
+      expect(parts_progress).toMatchObject({ total: 3, done: 3 });
+    });
+
+    it('should start a task once when the two it waits for are merged at the same time', async function () {
+      const pulls: Pipeline.PullRequestRef[] = [
+        Pipeline.newPullRequest(),
+        Pipeline.newPullRequest('Grey-Mother/agent'),
+      ];
+
+      await splitInto(DIAMOND, 'R1');
+
+      for (const [index, pull] of pulls.entries()) {
+        const task: Types.Ticket = await taskOf(index + 1);
+        const reviewing: Types.Ticket = await Pipeline.build(task, [pull]);
+        const waiting: Types.Ticket = await Pipeline.succeed(
+          reviewing,
+          'review',
+          Pipeline.reviewResultOf([pull]),
+        );
+
+        expect(waiting.gate?.kind).toBe('code_review');
+      }
+
+      const responses: AxiosResponse<unknown>[] = await Promise.all(
+        pulls.map((pull) => deliver(pullRequestEvent(pull, 'octocat'))),
+      );
+
+      await reachesRuns(3, ['build:1']);
+      await sweep();
+
+      expect(responses.map(({ status, data: body }) => ({ status, body }))).toEqual([
+        { status: HttpStatusCodes.OK, body: 'OK' },
+        { status: HttpStatusCodes.OK, body: 'OK' },
+      ]);
+
+      expect(await runsOf(3)).toEqual(['build:1']);
+    });
+
+    // NOTE: not through the API: no call stops forge between a task's end and the next start, nor makes replicas sweep at once
+    it('should start the next task once when forge stopped after a task was done', async function () {
+      const pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      const replicas: TicketsService[] = [buildReplica(pool), buildReplica(pool)];
+
+      await splitInto(buildReportedParts(2));
+
+      const first: Types.Ticket = await taskOf(1);
+
+      await finish(first);
+      await Promise.all(replicas.map((replica) => replica.sweep()));
+      await pool.end();
+      await sweep();
+
+      expect(await runsOf(2)).toEqual(['build:1']);
+    });
+
+    it('should start nothing while paused, but let a person start a task, and go on once resumed', async function () {
+      await splitInto([
+        buildReportedPart(),
+        buildReportedPart({ waits_for: [1] }),
+        buildReportedPart({ repositories: ['Grey-Mother/agent'], waits_for: [1] }),
+        buildReportedPart({ waits_for: [2] }),
+      ]);
+
+      await change(epic, { parts_paused: true });
+      await finishTask(1);
+      await sweep();
+
+      expect([await runsOf(2), await runsOf(3)]).toEqual([[], []]);
+
+      const fourth: Types.Ticket = await taskOf(4);
+      const refused: { status: number; body: unknown } = await change(fourth, {
+        status: 'in_progress',
+      });
+
+      const second: Types.Ticket = await taskOf(2);
+      const { id, key, title, station, status }: Types.Ticket = second;
+      const started: { status: number; body: unknown } = await change(second, {
+        status: 'in_progress',
+      });
+
+      expect(refused).toEqual({
+        status: HttpStatusCodes.CONFLICT,
+        body: {
+          description: `The ticket was not started, as it waits for others: ${key} is not started yet`,
+          unfinished: [{ id, key, title, station, status }],
+        },
+      });
+
+      expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(2) });
+      expect(await runsOf(2)).toEqual(['build:1']);
+      expect(await runsOf(3)).toEqual([]);
+
+      await change(epic, { parts_paused: false });
+
+      expect([await runsOf(3), await runsOf(4)]).toEqual([['build:1'], []]);
+    });
+
+    it('should start nothing of a cancelled epic, but let a person start a task', async function () {
+      await splitInto(buildReportedParts(2));
+      await cancel(epic);
+      await finishTask(1);
+      await sweep();
+
+      expect(await runsOf(2)).toEqual([]);
+
+      const second: Types.Ticket = await taskOf(2);
+      const started: { status: number; body: unknown } = await change(second, {
+        status: 'in_progress',
+      });
+
+      expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(2) });
+      expect(await runsOf(2)).toEqual(['build:1']);
+      await reachesEpic(CANCELLED);
+    });
+
+    it('should leave a task that a person starts by hand until they do, and start it at build', async function () {
+      await splitInto([
+        buildReportedPart({ start_by_hand: true }),
+        buildReportedPart({ waits_for: [1] }),
+      ]);
+
+      await sweep();
+
+      expect(await runsOf(1)).toEqual([]);
+
+      const first: Types.Ticket = await taskOf(1);
+      const started: { status: number; body: unknown } = await change(first, {
+        status: 'in_progress',
+      });
+
+      expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(1) });
+      expect(await runsOf(1)).toEqual(['build:1']);
+    });
+
+    it.each<{ name: string; paused: boolean; finishes: boolean; expected: Partial<Types.Ticket> }>([
+      { name: 'done with one done task', paused: false, finishes: true, expected: DONE },
+      { name: 'done while paused', paused: true, finishes: true, expected: DONE },
+      { name: 'cancelled with none', paused: false, finishes: false, expected: CANCELLED },
+      { name: 'cancelled while paused', paused: true, finishes: false, expected: CANCELLED },
+    ])(
+      'should end as $name when the rest is cancelled',
+      async function ({ paused, finishes, expected }) {
+        await splitInto(buildReportedParts(2));
+        await change(epic, { parts_paused: paused });
+
+        const first: Types.Ticket = await taskOf(1);
+        const second: Types.Ticket = await taskOf(2);
+
+        await (finishes ? finishTask(1) : cancel(first));
+        await reachesEpic(OPEN);
+        await cancel(second);
+        await reachesEpic(expected);
+      },
+    );
+
+    it.each<{ name: string; retried: boolean; expected: Partial<Types.Ticket> }>([
+      { name: 'retried', retried: true, expected: DONE },
+      { name: 'cancelled', retried: false, expected: CANCELLED },
+    ])(
+      'should stay open while a task waits after its build failed twice, and end once it is $name',
+      async function ({ retried, expected }) {
+        await splitInto(buildReportedParts(2));
+
+        const first: Types.Ticket = await taskOf(1);
+        const second: Types.Ticket = await taskOf(2);
+        const again: Types.Ticket = await Pipeline.fail(first, 'code');
+        const failed: Types.Ticket = await Pipeline.fail(again, 'code');
+
+        await sweep();
+
+        expect(Pipeline.stateOf(failed)).toEqual({ status: 'waiting', station: 'build' });
+        expect(await runsOf(2)).toEqual([]);
+        await reachesEpic(OPEN);
+        await cancel(second);
+        await reachesEpic(OPEN);
+
+        if (retried) {
+          await change(failed, { status: 'in_progress' });
+          await finishTask(1);
+        } else {
+          await cancel(failed);
+        }
+
+        await reachesEpic(expected);
+      },
+    );
+
+    it('should start no task of a deleted epic, as it is then an ordinary ticket', async function () {
+      await splitInto(buildReportedParts(2));
+
+      const second: Types.Ticket = await taskOf(2);
+      const first: Types.Ticket = await taskOf(1);
+
+      await Pipeline.deleteTicket(epic);
+      await finish(first);
+      await sweep();
+
+      const { status, station, runs }: Types.Ticket = await Pipeline.getTicket(second.id);
+
+      expect({ status, station, runs }).toEqual({ status: 'ready', station: 'intake', runs: [] });
+    });
+
+    it('should not start the next task while a fix for a review runs, only once that is merged', async function () {
+      const pulls: Pipeline.PullRequestRef[] = [Pipeline.newPullRequest()];
+
+      await splitInto(buildReportedParts(2));
+
+      const first: Types.Ticket = await taskOf(1);
+      const reviewing: Types.Ticket = await Pipeline.build(first, pulls);
+      const fixing: Types.Ticket = await Pipeline.succeed(
+        reviewing,
+        'review',
+        Pipeline.reviewResultOf(pulls, 'request_changes'),
+      );
+
+      await sweep();
+
+      expect(Pipeline.stateOf(fixing)).toEqual({ status: 'in_progress', station: 'build' });
+      expect(await runsOf(1)).toHaveLength(3);
+      expect(await runsOf(2)).toEqual([]);
+
+      await finishTask(1, pulls);
+      await reachesRuns(2, ['build:1']);
+    });
+
+    it('should not start the next task while one waits at ui_check', async function () {
+      await splitInto(buildReportedParts(2), 'R1');
+
+      const first: Types.Ticket = await taskOf(1);
+      const result: Record<string, unknown> = await Pipeline.shownCodeResultOf([
+        Pipeline.newPullRequest(),
+      ]);
+
+      const waiting: Types.Ticket = await Pipeline.succeed(first, 'code', result);
+
+      await sweep();
+
+      expect(waiting.gate?.kind).toBe('ui_check');
+      expect(await runsOf(2)).toEqual([]);
+      await reachesEpic(OPEN);
+    });
+
+    it('should not start the next task while one of two pull requests is merged', async function () {
+      const pulls: Pipeline.PullRequestRef[] = [
+        Pipeline.newPullRequest(),
+        Pipeline.newPullRequest('Grey-Mother/agent'),
+      ];
+
+      const [merged, rest]: Pipeline.PullRequestRef[] = pulls;
+      const repositories: string[] = pulls.map(({ repository }) => repository);
+
+      await splitInto(
+        [buildReportedPart({ repositories }), buildReportedPart({ waits_for: [1] })],
+        'R1',
+      );
+
+      const first: Types.Ticket = await taskOf(1);
+      const reviewing: Types.Ticket = await Pipeline.build(first, pulls);
+      const waiting: Types.Ticket = await Pipeline.succeed(
+        reviewing,
+        'review',
+        Pipeline.reviewResultOf(pulls),
+      );
+
+      await deliver(pullRequestEvent(merged, 'octocat'));
+      await sweep();
+
+      expect(waiting.gate?.kind).toBe('code_review');
+      expect(await runsOf(2)).toEqual([]);
+      await reachesEpic(OPEN);
+      await deliver(pullRequestEvent(rest, 'octocat'));
+      await reachesRuns(2, ['build:1']);
     });
   });
 

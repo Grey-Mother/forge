@@ -156,8 +156,9 @@ export class TicketsModel {
     input: Types.CreateTicketInput,
     user_id: string,
     pipeline: Pipeline,
+    family?: Types.NewPart,
   ): Promise<Types.PipelineTicket> {
-    const values: NewTicketRow = this.toNewRow(input, user_id, pipeline);
+    const values: NewTicketRow = this.toNewRow(input, user_id, pipeline, family);
 
     const [row]: Types.TicketColumns[] = await this.db
       .insert(tickets)
@@ -179,6 +180,7 @@ export class TicketsModel {
     input: Types.CreateTicketInput,
     user_id: string,
     pipeline: Pipeline,
+    family?: Types.NewPart,
   ): NewTicketRow {
     const { risk, type = 'triage', tags = [], ...fields }: Types.CreateTicketInput = input;
     const { repositories = [] }: Types.CreateTicketInput = input;
@@ -186,6 +188,7 @@ export class TicketsModel {
     const key: SQL = sql`${env.TICKET_KEY_PREFIX} || '-' || nextval(${ticketsKeySeq.seqName})`;
     const values: NewTicketRow = {
       ...fields,
+      ...family,
       id: randomUUID(),
       key,
       type,
@@ -238,7 +241,7 @@ export class TicketsModel {
 
     const { pipeline: copy, ...row }: Types.LockedTicketColumns = locked;
     // NOTE: read apart, as row keeps it: toFields takes the whole row and drops it
-    const { cost_cap_usd, checks_rounds }: Types.LockedTicketColumns = locked;
+    const { cost_cap_usd, checks_rounds, parent_id }: Types.LockedTicketColumns = locked;
     const runs: Types.Run[] = await this.listRuns(ticketId);
     // NOTE: not joined: after a lock wait Postgres re-reads the locked row, not the joined one
     const gate: GateRow | null = this.openGateIn(await this.listGateRows(ticketId));
@@ -248,6 +251,7 @@ export class TicketsModel {
       copy,
       checks_rounds,
       ...(cost_cap_usd !== null && { cost_cap_usd }),
+      ...(parent_id && { parent_id }),
     };
 
     return ticket;
@@ -690,7 +694,7 @@ export class TicketsModel {
   }
 
   // NOTE: of the latest succeeded plan run, with parts or without, so an older plan's never show
-  private async listProposedRows(ticketIds: string[]): Promise<Types.ProposedRow[]> {
+  async listProposedRows(ticketIds: string[]): Promise<Types.ProposedRow[]> {
     if (isEmpty(ticketIds)) return [];
 
     const conditions: SQL[] = [
@@ -837,6 +841,25 @@ export class TicketsModel {
     await this.db
       .insert(ticketArtifacts)
       .values({ ticket_id: ticketId, artifact_id: artifactId, user_id, created });
+  }
+
+  // NOTE: every artifact to every ticket; `created` goes up by 1 ms each, as listArtifacts orders by it
+  async attachArtifacts(
+    ticketIds: string[],
+    artifactIds: string[],
+    user_id: string,
+  ): Promise<void> {
+    const now: number = Date.now();
+    const rows: TicketArtifactRow[] = ticketIds.flatMap((ticket_id) =>
+      artifactIds.map((artifact_id, index) => ({
+        ticket_id,
+        artifact_id,
+        user_id,
+        created: now + index,
+      })),
+    );
+
+    if (!isEmpty(rows)) await this.db.insert(ticketArtifacts).values(rows);
   }
 
   // NOTE: deletes only the link, never the artifact
@@ -1597,6 +1620,26 @@ export class TicketsModel {
 
   // NOTE: in progress at the station with no open run: forge itself has the next step
   private async listIdle(station: Types.AgentStation, modifiedBefore: number): Promise<string[]> {
+    const conditions: (SQL | undefined)[] = [
+      this.whereIdle(station),
+      lt(tickets.modified, modifiedBefore),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
+
+    const rows: Pick<TicketRow, 'id'>[] = await this.db
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(where)
+      .orderBy(asc(tickets.modified))
+      .limit(Runs.SWEEP_LIMIT);
+
+    const ids: string[] = rows.map(({ id }) => id);
+
+    return ids;
+  }
+
+  private whereIdle(station: Types.AgentStation): SQL | undefined {
     const openRun: SQLWrapper = this.db
       .select({ id: runs.id })
       .from(runs)
@@ -1604,19 +1647,32 @@ export class TicketsModel {
         and(eq(runs.ticket_id, tickets.id), inArray(runs.status, [...Types.OPEN_RUN_STATUSES])),
       );
 
+    const conditions: SQL[] = [
+      eq(tickets.status, 'in_progress'),
+      eq(tickets.station, station),
+      notExists(openRun),
+    ];
+
+    const where: SQL | undefined = and(...conditions);
+
+    return where;
+  }
+
+  // NOTE: split epics whose tasks have not all ended; no limit, as a waiting epic is never touched and would block others
+  async listOpenParents(): Promise<string[]> {
+    const parents: SQLWrapper = this.db
+      .select({ id: tickets.parent_id })
+      .from(tickets)
+      .where(isNotNull(tickets.parent_id));
+
+    const conditions: (SQL | undefined)[] = [this.whereIdle('plan'), inArray(tickets.id, parents)];
+    const where: SQL | undefined = and(...conditions);
+
     const rows: Pick<TicketRow, 'id'>[] = await this.db
       .select({ id: tickets.id })
       .from(tickets)
-      .where(
-        and(
-          eq(tickets.status, 'in_progress'),
-          eq(tickets.station, station),
-          lt(tickets.modified, modifiedBefore),
-          notExists(openRun),
-        ),
-      )
-      .orderBy(asc(tickets.modified))
-      .limit(Runs.SWEEP_LIMIT);
+      .where(where)
+      .orderBy(asc(tickets.modified));
 
     const ids: string[] = rows.map(({ id }) => id);
 

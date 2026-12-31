@@ -792,9 +792,155 @@ describe('PATCH /v1/gates/:id', function () {
         expect(after.runs.map(({ station, attempt }) => `${station}:${attempt}`)).toEqual(runs);
       },
     );
+
+    it.each<{ name: string; splits: boolean[] }>([
+      { name: 'both split', splits: [true, true] },
+      { name: 'one splits and one builds as one', splits: [true, false] },
+    ])(
+      'should take one of two approvals of a plan with tasks sent at the same time when $name',
+      async function ({ splits }) {
+        const waiting: Ticket = await Pipeline.atEpicApproval();
+        const gate: OpenGate = Pipeline.openGateOf(waiting);
+        const responses: AxiosResponse<unknown>[] = await Promise.all(
+          splits.map((split) => API.decideGate(gate.id, { status: 'approved', split }, headers)),
+        );
+
+        const won: number = responses.findIndex(({ status }) => status === HttpStatusCodes.OK);
+        const [lost]: AxiosResponse<unknown>[] = responses.filter((_, index) => index !== won);
+        const after: Ticket = await Pipeline.getTicket(waiting.id);
+        const { parts = [], runs }: Ticket = after;
+
+        expect({ status: responses[won]?.status, body: responses[won]?.data }).toEqual({
+          status: HttpStatusCodes.OK,
+          body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
+        });
+
+        expect({ status: lost.status, body: lost.data }).toEqual({
+          status: HttpStatusCodes.CONFLICT,
+          body: { description: `Gate '${gate.id}' was already decided` },
+        });
+
+        expect({
+          tasks: parts.length,
+          runs: runs.map(({ station, attempt }) => `${station}:${attempt}`),
+        }).toEqual(
+          splits[won] ? { tasks: 2, runs: ['plan:1'] } : { tasks: 0, runs: ['plan:1', 'build:1'] },
+        );
+      },
+    );
+
+    it('should build a plan with tasks as one ticket with split false', async function () {
+      const waiting: Ticket = await Pipeline.atEpicApproval();
+      const gate: OpenGate = Pipeline.openGateOf(waiting);
+      const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+        gate.id,
+        { status: 'approved', split: false },
+        headers,
+      );
+
+      const after: Ticket = await Pipeline.getTicket(waiting.id);
+
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: Pipeline.decidedGateOf(waiting, gate, 'approved', userId),
+      });
+
+      expect(Pipeline.stateOf(after)).toEqual({ status: 'in_progress', station: 'build' });
+      expect(after.runs.map(({ station }) => station)).toEqual(['plan', 'build']);
+      expect(after).not.toHaveProperty('parts');
+    });
   });
 
   describe('4xx', function () {
+    // NOTE: a ticket at its plan gate with an unsent comment, which a refused decision must not send
+    async function commented(waits: Promise<Ticket>): Promise<Ticket> {
+      const { id }: Ticket = await waits;
+      const plan: Artifact = await Pipeline.attachPlan(id, 'Split the ticket');
+
+      await Pipeline.commentOn(id, plan, {
+        start_line: 1,
+        end_line: 1,
+        quote: 'Split the ticket',
+        body: 'Which way?',
+      });
+
+      const waiting: Ticket = await Pipeline.getTicket(id);
+
+      return waiting;
+    }
+
+    async function commentsOf({ id }: Ticket): Promise<unknown> {
+      const { data: comments }: AxiosResponse<unknown> = await API.listPlanComments(
+        id,
+        {},
+        headers,
+      );
+
+      return comments;
+    }
+
+    it.each<{
+      name: string;
+      wait: () => Promise<Ticket>;
+      sent: Record<string, unknown>;
+      description: (id: string) => string;
+    }>([
+      {
+        name: 'an approval of a plan with tasks without split',
+        wait: () => commented(Pipeline.atEpicApproval()),
+        sent: { status: 'approved' },
+        description: () =>
+          "The plan has tasks: say with 'split' whether to split the ticket or build it as one",
+      },
+      {
+        name: 'a split that is no boolean',
+        wait: () => commented(Pipeline.atEpicApproval()),
+        sent: { status: 'approved', split: 'yes' },
+        description: () => '["body/split should be boolean"]',
+      },
+      ...[true, false].flatMap((split) => [
+        {
+          name: `split ${split} for a plan without tasks`,
+          wait: (): Promise<Ticket> => commented(Pipeline.atPlanApproval()),
+          sent: { status: 'approved', split },
+          description: (): string => 'The plan has no tasks; leave split out',
+        },
+        {
+          name: `split ${split} with a rejection`,
+          wait: (): Promise<Ticket> => commented(Pipeline.atEpicApproval()),
+          sent: { status: 'rejected', split },
+          description: (): string => 'Split can only be sent with an approval',
+        },
+        {
+          name: `split ${split} at a code_review gate`,
+          wait: (): Promise<Ticket> => Pipeline.atCodeReview(),
+          sent: { status: 'approved', split },
+          description: (id: string): string =>
+            `Gate '${id}' is a code_review gate; split can only be sent at a plan_approval gate`,
+        },
+      ]),
+    ])(
+      'should reject $name with 400 and change nothing',
+      async function ({ wait, sent, description }) {
+        const before: Ticket = await wait();
+        const comments: unknown = await commentsOf(before);
+        const gate: OpenGate = Pipeline.openGateOf(before);
+        const { status, data: body }: AxiosResponse<unknown> = await API.decideGate(
+          gate.id,
+          sent,
+          headers,
+        );
+
+        expect({ status, body }).toEqual({
+          status: HttpStatusCodes.BAD_REQUEST,
+          body: { description: description(gate.id) },
+        });
+
+        expect(await Pipeline.getTicket(before.id)).toEqual(before);
+        expect(await commentsOf(before)).toEqual(comments);
+      },
+    );
+
     it('should return 409 for a gate that was already decided, and change nothing', async function () {
       const waiting: Ticket = await Pipeline.atPlanApproval();
       const gate: OpenGate = Pipeline.openGateOf(waiting);

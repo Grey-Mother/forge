@@ -238,3 +238,65 @@ describe('The migration of the epics and their tasks', function () {
     );
   });
 });
+
+// NOTE: straight to Postgres, as forge numbers the tasks of a split itself
+describe('The migration of the task numbers', function () {
+  let scratch: ScratchDatabase;
+  let firstId: string;
+  let otherId: string;
+  let epicId: string;
+
+  beforeAll(async function () {
+    scratch = new ScratchDatabase();
+
+    await scratch.create();
+    await scratch.migrateThrough('0013_sturdy_union_jack');
+  });
+
+  beforeEach(async function () {
+    firstId = randomUUID();
+    otherId = randomUUID();
+    epicId = randomUUID();
+
+    await scratch.insertTicket(epicId);
+    await scratch.insertTicket(firstId);
+    await scratch.insertTicket(otherId);
+    await scratch.setParent(firstId, epicId, 1);
+  });
+
+  afterAll(async function () {
+    await scratch.drop();
+  });
+
+  it('should refuse a second task with the same number in one epic', async function () {
+    await expect(scratch.setParent(otherId, epicId, 1)).rejects.toThrow(
+      'tickets_parent_id_part_number_idx',
+    );
+
+    await expect(scratch.setParent(otherId, epicId, 2)).resolves.toBeUndefined();
+  });
+
+  it.each<{ name: string; partNumber: number | null }>([
+    { name: 'no number', partNumber: null },
+    { name: 'number 0', partNumber: 0 },
+  ])('should refuse a task with $name', async function ({ partNumber }) {
+    await expect(scratch.setParent(otherId, epicId, partNumber)).rejects.toThrow(
+      'tickets_part_number_check',
+    );
+  });
+
+  it('should keep the numbers of the tasks of a deleted epic, also when two are the same', async function () {
+    const secondEpicId: string = randomUUID();
+
+    await scratch.insertTicket(secondEpicId);
+    await scratch.setParent(otherId, secondEpicId, 1);
+    await scratch.deleteTicket(epicId);
+    await scratch.deleteTicket(secondEpicId);
+
+    const first: object[] = await scratch.readTicket(firstId, ['parent_id', 'part_number']);
+    const other: object[] = await scratch.readTicket(otherId, ['parent_id', 'part_number']);
+
+    expect(first).toEqual([{ parent_id: null, part_number: 1 }]);
+    expect(other).toEqual([{ parent_id: null, part_number: 1 }]);
+  });
+});

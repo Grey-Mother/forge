@@ -76,7 +76,7 @@ function at(
     ...(copy && { copy }),
   });
 
-  const state: PipelineState = service['toState'](ticket, false, false);
+  const state: PipelineState = service['toState'](ticket, false, false, false);
 
   return state;
 }
@@ -125,6 +125,21 @@ describe('When moving a ticket through the pipeline', function () {
         input: { type: 'created' } as const,
         expected: requested(intake(risk), 'plan'),
       })),
+      ...RISKS.map((risk) => ({
+        name: `a task of an epic on ${risk ?? 'no risk'} goes to build, as its plan is the epic's`,
+        state: { ...intake(risk), hasParent: true },
+        input: { type: 'created' } as const,
+        expected: requested({ ...intake(risk), hasParent: true }, 'build'),
+      })),
+      {
+        name: 'a task over its cap waits at a budget gate at build',
+        state: { ...intake('R1'), hasParent: true, overCap: true },
+        input: { type: 'created' },
+        expected: waiting(
+          { ...intake('R1'), hasParent: true, overCap: true, station: 'build' },
+          'budget',
+        ),
+      },
       {
         name: 'a ticket already in progress is refused',
         state: at('plan', 'R1'),
@@ -187,6 +202,12 @@ describe('When moving a ticket through the pipeline', function () {
           expected: gated ? waiting(plan(risk), 'plan_approval') : requested(plan(risk), 'build'),
         };
       }),
+      ...RISKS.map((risk) => ({
+        name: `succeeded with parts on ${risk ?? 'no risk'} opens plan_approval and waits`,
+        state: { ...plan(risk), proposesParts: true },
+        input: { type: 'run_ended', station: 'plan', status: 'succeeded', failures: 0 } as const,
+        expected: waiting({ ...plan(risk), proposesParts: true }, 'plan_approval'),
+      })),
       {
         name: 'a first incomplete retries plan',
         state: plan('R1'),
@@ -433,6 +454,79 @@ describe('When moving a ticket through the pipeline', function () {
         name: 'a decision on a ticket that is not waiting is refused',
         state: at('plan', 'R2'),
         input: { type: 'gate_decided', kind: 'plan_approval', decision: 'approved' },
+        expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
+  describe('When a person approves a plan with parts', function () {
+    const gate: PipelineState = { ...at('plan', 'R0', 'waiting'), proposesParts: true };
+    const split: Transition = {
+      state: { ...gate, status: 'in_progress' },
+      actions: [{ type: 'create_parts' }],
+    };
+
+    it.each<Row>([
+      {
+        name: 'to split it, the ticket stays at plan and its tasks are created',
+        state: gate,
+        input: { type: 'gate_decided', kind: 'plan_approval', decision: 'approved', split: true },
+        expected: split,
+      },
+      {
+        name: 'to split it, a ticket at its cap is not held, as it requests no run',
+        state: { ...gate, overCap: true },
+        input: { type: 'gate_decided', kind: 'plan_approval', decision: 'approved', split: true },
+        expected: { ...split, state: { ...split.state, overCap: true } },
+      },
+      {
+        name: 'to build it as one, the ticket goes to build',
+        state: gate,
+        input: { type: 'gate_decided', kind: 'plan_approval', decision: 'approved', split: false },
+        expected: requested(gate, 'build'),
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
+  describe('When the tasks of an epic have ended', function () {
+    const slack: PipelineState = { ...at('plan', 'R1'), postsToSlack: true };
+
+    it.each<Row>([
+      {
+        name: 'with one done, the epic is done',
+        state: at('plan', 'R1'),
+        input: { type: 'parts_ended', outcome: 'done' },
+        expected: done(at('plan', 'R1')),
+      },
+      {
+        name: 'with one done, the epic is posted to Slack first',
+        state: slack,
+        input: { type: 'parts_ended', outcome: 'done' },
+        expected: {
+          state: { ...slack, station: 'deploy' },
+          actions: [{ type: 'post_to_slack' }],
+        },
+      },
+      {
+        name: 'with all cancelled, the epic is cancelled and not posted',
+        state: slack,
+        input: { type: 'parts_ended', outcome: 'cancelled' },
+        expected: ended(slack, 'cancelled'),
+      },
+      ...(['ready', 'waiting', 'done', 'cancelled', 'failed'] as const).map((status) => ({
+        name: `a ticket that is ${status} is refused`,
+        state: at('plan', 'R1', status),
+        input: { type: 'parts_ended', outcome: 'done' } as const,
+        expected: undefined,
+      })),
+      {
+        name: 'a ticket at another station is refused',
+        state: at('build', 'R1'),
+        input: { type: 'parts_ended', outcome: 'done' },
         expected: undefined,
       },
     ])('$name', function ({ state, input, expected }) {
@@ -714,7 +808,7 @@ describe('When moving a ticket through the pipeline', function () {
     ])('should not fix checks when $name', function ({ overrides }) {
       const ticket: PipelineTicket = buildPipelineTicket({ station: 'build', ...overrides });
 
-      expect(service['toState'](ticket, false, false).canFixChecks).toBe(false);
+      expect(service['toState'](ticket, false, false, false).canFixChecks).toBe(false);
     });
   });
 
@@ -737,6 +831,8 @@ describe('When moving a ticket through the pipeline', function () {
           postsToSlack: false,
           canFixChecks: true,
           needsUiCheck: false,
+          hasParent: false,
+          proposesParts: false,
         };
 
         expect(at('plan', risk)).toEqual(expected);
@@ -753,6 +849,8 @@ describe('When moving a ticket through the pipeline', function () {
         postsToSlack: false,
         canFixChecks: true,
         needsUiCheck: false,
+        hasParent: false,
+        proposesParts: false,
       };
 
       expect(at('plan')).toEqual(expected);
@@ -779,6 +877,8 @@ describe('When moving a ticket through the pipeline', function () {
         postsToSlack: false,
         canFixChecks: true,
         needsUiCheck: false,
+        hasParent: false,
+        proposesParts: false,
       };
 
       expect(at('build', 'R1', 'in_progress', copy)).toEqual(expected);
@@ -1013,12 +1113,14 @@ describe('When moving a ticket through the pipeline', function () {
     }
 
     const getCost: Mock = vi.fn();
-    const model: TicketsModel = { getCost } as unknown as TicketsModel;
+    const listProposedRows: Mock = vi.fn();
+    const model: TicketsModel = { getCost, listProposedRows } as unknown as TicketsModel;
     const readState = (ticket: PipelineTicket): Promise<BudgetedState> =>
       service['readState'](model, ticket);
 
     beforeEach(function () {
       vi.resetAllMocks();
+      listProposedRows.mockResolvedValue([]);
     });
 
     afterAll(function () {

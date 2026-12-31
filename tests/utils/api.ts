@@ -224,7 +224,37 @@ class API {
   }
 
   async decideGate(id: string, body: any, headers: any = {}): Promise<AxiosResponse<any>> {
-    return this.client.patch(`v1/gates/${id}`, body, { headers });
+    const response: AxiosResponse<any> = await this.client.patch(`v1/gates/${id}`, body, {
+      headers,
+    });
+
+    if (this.isOk(response) && this.isSplit(body))
+      await this.trackParts(response.data.ticket_id, headers);
+
+    return response;
+  }
+
+  private isOk({ status }: AxiosResponse<any>): boolean {
+    const isOk: boolean = status === HttpStatusCodes.OK;
+
+    return isOk;
+  }
+
+  private isSplit({ split }: any): boolean {
+    const isSplit: boolean = split === true;
+
+    return isSplit;
+  }
+
+  // NOTE: forge made these tickets, not a test, so they are deleted with those the file created
+  private async trackParts(epicId: string, headers: any): Promise<void> {
+    const { data: epic }: AxiosResponse<any> = await this.getTicketById(epicId, headers);
+    const { parts = [] }: any = epic;
+
+    for (const { id, key } of parts) {
+      this.created.push(id);
+      this.createdKeys.push(key);
+    }
   }
 
   // NOTE: the raw body as sent, since its signature covers its exact bytes
