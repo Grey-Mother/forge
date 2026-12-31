@@ -188,6 +188,81 @@ describe('When moving a ticket through the pipeline', function () {
     });
   });
 
+  describe('When a person stops a ticket', function () {
+    const overCap: PipelineState = { ...at('build', 'R2'), overCap: true };
+
+    it.each<Row>([
+      ...(['plan', 'build', 'review'] as const).map((station) => ({
+        name: `a ticket running at ${station} waits there, with no gate`,
+        state: at(station, 'R2'),
+        input: { type: 'stopped', running: true } as const,
+        expected: waiting(at(station, 'R2')),
+      })),
+      {
+        name: 'a ticket past its cap waits with no budget gate',
+        state: overCap,
+        input: { type: 'stopped', running: true },
+        expected: waiting(overCap),
+      },
+      {
+        name: 'a backlog ticket is refused',
+        state: at('intake', 'R2', 'ready'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+      ...(['plan', 'build', 'review'] as const).map((station) => ({
+        name: `a ticket already waiting at ${station} is refused`,
+        state: at(station, 'R2', 'waiting'),
+        input: { type: 'stopped', running: false } as const,
+        expected: undefined,
+      })),
+      {
+        name: 'a failed ticket is refused',
+        state: at('plan', 'R2', 'failed'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+      {
+        name: 'a done ticket is refused',
+        state: at('deploy', 'R2', 'done'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+      {
+        name: 'a cancelled ticket is refused',
+        state: at('build', 'R2', 'cancelled'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+      {
+        name: "forge's own post at deploy is refused",
+        state: at('deploy', 'R2'),
+        input: { type: 'stopped', running: true },
+        expected: undefined,
+      },
+      {
+        name: 'an epic whose tasks are built is refused',
+        state: at('plan', 'R2'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+      {
+        name: 'a ticket waiting for its checks is refused',
+        state: at('build', 'R2'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+      {
+        name: 'a merging ticket is refused',
+        state: at('review', 'R2'),
+        input: { type: 'stopped', running: false },
+        expected: undefined,
+      },
+    ])('$name', function ({ state, input, expected }) {
+      expect(transition(state, input)).toEqual(expected);
+    });
+  });
+
   describe('When a plan run ends', function () {
     const plan = (risk?: RiskLevel): PipelineState => at('plan', risk);
 

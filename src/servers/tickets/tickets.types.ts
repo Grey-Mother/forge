@@ -893,13 +893,20 @@ export interface PartsEndedInput {
   outcome: 'done' | 'cancelled';
 }
 
-// NOTE: the inputs a person causes: a ticket created or started, a stopped one tried again, and one cancelled
-export type PersonInput = { type: 'created' } | RetriedInput | { type: 'cancelled' };
+// NOTE: the inputs a person causes: a ticket created or started, a stopped one tried again, a running one stopped,
+// and one cancelled
+export type PersonInput = { type: 'created' } | RetriedInput | StoppedInput | { type: 'cancelled' };
 
 // NOTE: refused: it stopped as its review did not approve, not as a run went wrong
 export interface RetriedInput {
   type: 'retried';
   refused: boolean;
+}
+
+// NOTE: running: a run is open; without one there is nothing to stop
+export interface StoppedInput {
+  type: 'stopped';
+  running: boolean;
 }
 
 // NOTE: the inputs forge finds itself: at GitHub, or in the tasks of an epic
