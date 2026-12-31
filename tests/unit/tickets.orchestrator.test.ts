@@ -47,7 +47,7 @@ import {
 import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
-import { LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
+import { AgentStation, LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';
@@ -78,7 +78,7 @@ const CHECKS_TIMEOUT: number = 3_600_000;
 const CHECKS_GRACE: number = 120_000;
 
 // NOTE: a plain object, so a test sets the cap it needs; env.ts hard-exits without a .env
-const env: Record<string, number | undefined> = vi.hoisted(() => ({
+const env: Record<string, string | number | undefined> = vi.hoisted(() => ({
   RUN_SWEEP_INTERVAL: 60_000,
   RUN_REQUESTED_TIMEOUT: 900_000,
   RUN_RUNNING_TIMEOUT: 3_600_000,
@@ -157,6 +157,9 @@ describe('TicketsOrchestrator', function () {
     listParts: vi.fn(),
     listProposedRows: vi.fn(),
     listOpenParents: vi.fn(),
+    settings: vi.fn(),
+    getCreatorToken: vi.fn(),
+    savePlanProblem: vi.fn(),
   };
   const publishStationRequested = vi.fn();
   const saveRunArtifacts = vi.fn();
@@ -1818,6 +1821,96 @@ describe('TicketsOrchestrator', function () {
         expect.objectContaining({ reason: reason.slice(0, 200) }),
         'Ticket moved',
       );
+    });
+
+    describe('When there is no gateway', function () {
+      const settings = { list: vi.fn() };
+
+      // NOTE: the stored run keeps the reason, as the real update answers it
+      function readsUnpaid(ticket: PipelineTicket): void {
+        reads(ticket);
+        model.updateRun.mockImplementation(async (id: string, reported: RunReport) => ({
+          ...ticket.runs.find((run) => run.id === id),
+          status: reported.status,
+          fallback_reason: reported.fallback_reason,
+        }));
+      }
+
+      beforeEach(function () {
+        env.LLM_BASE_URL = '';
+        env.AI_CREDENTIALS_KEY = 'a1'.repeat(32);
+        settings.list.mockResolvedValue([]);
+        model.settings.mockReturnValue(settings);
+      });
+
+      afterEach(function () {
+        env.LLM_BASE_URL = undefined;
+        env.AI_CREDENTIALS_KEY = undefined;
+      });
+
+      it.each<{ station: AgentStation; status: TicketStatus }>([
+        { station: 'plan', status: 'failed' },
+        { station: 'build', status: 'waiting' },
+        { station: 'review', status: 'waiting' },
+      ])(
+        'should leave the ticket $status when the plan cannot pay for a $station run',
+        async function ({ station, status }) {
+          const run: Run = buildRun({ station, status: 'running', attempt: 1, paid_by: 'plan' });
+          const ticket: PipelineTicket = buildPipelineTicket({ station, runs: [run] });
+
+          readsUnpaid(ticket);
+
+          await report(ticket, run, { status: 'failed', fallback_reason: 'limit' });
+
+          expect(model.updateState).toHaveBeenCalledExactlyOnceWith(
+            ticket.id,
+            { status, station },
+            expect.any(Array),
+            expect.any(Number),
+          );
+
+          expect(model.createRun).not.toHaveBeenCalled();
+        },
+      );
+
+      it('should retry another failure on the plan, also without a token', async function () {
+        const run: Run = buildRun({
+          station: 'plan',
+          status: 'running',
+          attempt: 1,
+          paid_by: 'plan',
+        });
+
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
+
+        readsUnpaid(ticket);
+
+        await report(ticket, run, { status: 'failed', error: 'oom' });
+
+        expect(model.createRun).toHaveBeenCalledExactlyOnceWith(ticket.id, ticket.key, 'plan', 2, {
+          paid_by: 'plan',
+        });
+      });
+
+      it('should keep the plan as payer of a run that reports a cost', async function () {
+        const run: Run = buildRun({
+          station: 'plan',
+          status: 'running',
+          attempt: 1,
+          paid_by: 'plan',
+        });
+
+        const ticket: PipelineTicket = buildPipelineTicket({ station: 'plan', runs: [run] });
+
+        readsUnpaid(ticket);
+
+        await report(ticket, run, { status: 'failed', error: 'oom', usage: { cost: 7 } });
+
+        const [[, stored]]: RunReport[][] = model.updateRun.mock.calls;
+
+        expect(stored).not.toHaveProperty('paid_by');
+        expect(stored).not.toHaveProperty('cost_usd');
+      });
     });
 
     it('should count failures only since the last success', async function () {

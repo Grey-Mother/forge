@@ -37,6 +37,7 @@ import { AgentSettings } from '../models/models.types';
 import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
 import { ZodSafeParseResult, ZodError } from 'zod';
+import { hasGateway } from '../../helpers/setup';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
 import { can } from '../../helpers/utils';
@@ -2275,6 +2276,9 @@ export class TicketsService {
     hasToken: boolean,
     settings: AgentSettings[],
   ): Types.StationPayer {
+    // NOTE: only the plan can pay then; a run it cannot pay for fails and says why
+    if (!hasGateway()) return { paid_by: 'plan' };
+
     if (!this.isCovered(ticket.copy, station, settings)) return { paid_by: 'gateway' };
 
     const problem: FallbackReason | undefined = this.findPlanProblem(ticket.runs, station);
@@ -6190,7 +6194,8 @@ export class TicketsService {
     if (!this.isPaidByPlan(run)) return paid;
 
     // NOTE: an older controller or agent ignores the run code and spends on LiteLLM
-    if (reported.cost_usd && !run.token_given) return { ...paid, paid_by: 'gateway' };
+    if (hasGateway() && reported.cost_usd && !run.token_given)
+      return { ...paid, paid_by: 'gateway' };
 
     const { cost_usd: _cost, ...free }: Types.RunReport = reported;
 
@@ -6737,9 +6742,12 @@ export class TicketsService {
   }
 
   // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended. None after
-  // one the plan could not pay for: LiteLLM always gets its turn, also on a ticket retried after it stopped
+  // one the plan could not pay for: LiteLLM always gets its turn, also on a ticket retried after it stopped.
+  // Without a gateway nothing else can pay, so the ticket stops
   private countFailures(runs: Types.Run[], ended: Types.Run): number {
-    if (this.isUnpaid(ended)) return 0;
+    const unpaid: number = hasGateway() ? 0 : Constants.Runs.NO_RETRY;
+
+    if (this.isUnpaid(ended)) return unpaid;
 
     const history: Types.Run[] = runs
       .filter((run) => run.station === ended.station && !this.isUnpaid(run))

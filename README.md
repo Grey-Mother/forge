@@ -190,6 +190,11 @@ Settings. The runs of the tickets they create then use that plan instead of Lite
   `refused` or `limit`. Forge requests the station again on LiteLLM, which does not count as one of its
   `max_attempts`. After `refused` or `limit` the plan shows the `problem` and `last_failed` in Settings
   until a run on it succeeds or a new token is saved. A token saved after the run started is not blamed.
+- **Without a gateway** (`LLM_BASE_URL` set but empty) every run is a `plan` run, also one whose model no plan
+  covers or whose creator has no token. When the plan cannot pay, forge does not try again by itself, as the next
+  run would hit the same problem: a plan run fails the ticket, and at any other station the ticket waits for a
+  person. After a new token, or once the limit resets, Retry starts a new run on the plan. A run that fails for
+  another reason is retried as always.
 - **Cost.** A run on a plan stores its tokens but no cost, so no budget counts it. A run that reports a
   cost although its pod never took the token used LiteLLM: it becomes `gateway`, and its cost counts.
 - **Turning it on.** Deploy the forge-controller and agent versions that know `run_code` first, then

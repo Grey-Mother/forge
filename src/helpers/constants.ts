@@ -625,6 +625,8 @@ export const Runs = {
   // NOTE: the agent's error is stored up to MAX_REASON_LENGTH, and logged up to LOGGED_REASON_LENGTH
   MAX_REASON_LENGTH: 2_000,
   LOGGED_REASON_LENGTH: 200,
+  // NOTE: more failures than any max_attempts, for a run whose next one would hit the same problem
+  NO_RETRY: Number.MAX_SAFE_INTEGER,
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
   REPORT_BODY_LIMIT: '10mb',
