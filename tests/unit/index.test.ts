@@ -1,12 +1,12 @@
 import { closeClients, register } from '../../src/helpers/graceful-shutdown';
-import { ReportsService } from '../../src/servers/reports/reports.service';
-import { logger } from '../../src/helpers/logger';
-import { createApplication } from '../../src/app';
-import { exit } from '../../src/helpers/utils';
 import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { ReportsService } from '../../src/servers/reports/reports.service';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { ModelsService } from '../../src/servers/models/models.service';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
+import { logger } from '../../src/helpers/logger';
+import { createApplication } from '../../src/app';
+import { exit } from '../../src/helpers/utils';
 import { vi } from 'vitest';
 
 const env: Record<string, unknown> = vi.hoisted(() => ({
@@ -14,6 +14,7 @@ const env: Record<string, unknown> = vi.hoisted(() => ({
   PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml',
   AUTH_DISABLED: true,
 }));
+
 const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };
 const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
 const server = { on: vi.fn(), listen: vi.fn() };
@@ -152,6 +153,7 @@ describe('When booting the server', function () {
       expect(register).toHaveBeenCalledWith(
         expect.objectContaining({ clients: [Pg, orchestrator, reportsService] }),
       );
+
       expect(exit).not.toHaveBeenCalled();
     });
 

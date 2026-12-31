@@ -5,6 +5,7 @@ import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.type
 import { createOauthProvider } from '../../src/integrations/oauth/oauth.provider';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { AuthService } from '../../src/servers/auth/auth.service';
+import { hasGateway, isPolled } from '../../src/helpers/setup';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { BudgetModel } from '../../src/servers/budget/budget.model';
@@ -28,7 +29,6 @@ import { OidcClient } from '../../src/integrations/oidc/oidc.client';
 import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { hasGateway, isPolled } from '../../src/helpers/setup';
 import { createApplication } from '../../src/app';
 import { SignInForge, SignedIn } from './sign-in';
 import { Mocked, vi } from 'vitest';

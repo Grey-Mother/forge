@@ -1,3 +1,4 @@
+import { AgentStation, LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { Role } from '../../src/servers/users/users.types';
 import { AiCredentialsService } from '../../src/servers/ai-credentials/ai-credentials.service';
 import { AiCredentialsModel } from '../../src/servers/ai-credentials/ai-credentials.model';
@@ -47,7 +48,6 @@ import {
 import { buildReportedParts, buildReportedPart, buildPartRow } from '../utils/builders';
 import { GATE_STATIONS, Artifacts, Headers, Slack } from '../../src/helpers/constants';
 import { buildGitHubApps, ORGANIZATION, buildLinkedTicket } from '../utils/builders';
-import { AgentStation, LinkedTicket, TicketStatus } from '../../src/servers/tickets/tickets.types';
 import { CreateArtifactInput } from '../../src/servers/artifacts/artifacts.types';
 import { PullRequestRow } from '../../src/integrations/postgres/postgres.types';
 import { ArtifactsModel } from '../../src/servers/artifacts/artifacts.model';

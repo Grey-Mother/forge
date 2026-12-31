@@ -5,6 +5,7 @@ import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import type { ModelEfforts } from '../servers/models/models.types';
 import type { Weekday } from '../servers/reports/reports.types';
+import type { Actor } from '../servers/users/users.types';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -551,6 +552,12 @@ export const LocalUser = {
   NAME: 'Local user',
   ROLE: 'viewer',
 } as const;
+
+export const LOCAL_ACTOR: Actor = {
+  id: LocalUser.ID,
+  email: LocalUser.EMAIL,
+  role: LocalUser.ROLE,
+};
 
 // NOTE: how a ticket that another one waits for is doing, as it follows its key
 export const WAIT_TEXTS: Record<TicketStatus, string> = {

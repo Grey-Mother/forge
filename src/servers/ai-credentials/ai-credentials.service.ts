@@ -3,16 +3,14 @@ import { SaveAiCredentialInput, AiCredentialList } from './ai-credentials.types'
 import { hasSecretsKey, createRunCode, isRunCode } from '../../helpers/secrets';
 import { SecretBinding, sealSecret, openSecret } from '../../helpers/secrets';
 import { BadRequestError, ForbiddenError } from '../../helpers/errors';
+import { AiCredentials, LOCAL_ACTOR } from '../../helpers/constants';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
-import { AiCredentials, LocalUser } from '../../helpers/constants';
 import { AiCredentialsModel } from './ai-credentials.model';
 import { Pagination } from '../../middlewares/paginate';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
 import { env } from '../../helpers/env';
 import { Context } from 'koa';
-
-const LOCAL_USER: Actor = { id: LocalUser.ID, email: LocalUser.EMAIL, role: LocalUser.ROLE };
 
 export class AiCredentialsService {
   constructor(private readonly aiCredentialsModel: AiCredentialsModel) {}
@@ -141,7 +139,7 @@ export class AiCredentialsService {
   // NOTE: a personal token cannot manage plans, or a leaked one could make its owner's tickets use another plan
   private getPerson(ctx: Context): Actor {
     // NOTE: without sign-in there is one plan, whoever X-User-Id names
-    if (env.AUTH_DISABLED) return LOCAL_USER;
+    if (env.AUTH_DISABLED) return LOCAL_ACTOR;
 
     if (ctx.state.token) throw new ForbiddenError('Manage AI plans in the UI, not with a token');
 

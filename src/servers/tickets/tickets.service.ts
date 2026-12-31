@@ -6741,9 +6741,7 @@ export class TicketsService {
     return times;
   }
 
-  // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended. None after
-  // one the plan could not pay for: LiteLLM always gets its turn, also on a ticket retried after it stopped.
-  // Without a gateway nothing else can pay, so the ticket stops
+  // NOTE: the station's unsuccessful runs in a row; after one the plan could not pay for LiteLLM always gets its turn, or without a gateway the ticket stops
   private countFailures(runs: Types.Run[], ended: Types.Run): number {
     const unpaid: number = hasGateway() ? 0 : Constants.Runs.NO_RETRY;
 

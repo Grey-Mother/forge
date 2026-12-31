@@ -5,8 +5,8 @@ import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { SignInForge, SignedIn, bearer } from '../utils/sign-in';
 import { buildPipeline, buildAiToken } from '../utils/builders';
 import { User } from '../../src/servers/users/users.types';
-import Koa, { Middleware, Context, Next } from 'koa';
 import { LocalUser } from '../../src/helpers/constants';
+import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
 import { OidcFake } from '../utils/oidc';
 import { AxiosResponse } from 'axios';
@@ -271,7 +271,7 @@ describe('AI plans', function () {
   });
 
   describe('When sign-in is off', function () {
-    const headers: Record<string, string> = { 'x-request-id': randomUUID() };
+    let headers: Record<string, string>;
     const plan: AiCredential = {
       user_id: LocalUser.ID,
       provider: 'claude',
@@ -279,6 +279,7 @@ describe('AI plans', function () {
     };
 
     beforeEach(function () {
+      headers = { 'x-request-id': randomUUID() };
       signIn.AUTH_DISABLED = true;
     });
 

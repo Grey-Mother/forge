@@ -1,20 +1,18 @@
 import { AiCredential, AiProblem } from '../../src/servers/ai-credentials/ai-credentials.types';
+import { buildPipeline, buildAiToken, buildTicketInput, ORGANIZATION } from '../utils/builders';
 import { buildSignInServices, signInSettings, SignInServices } from '../utils/sign-in-app';
-import {
-  AiCredentialList,
-  FallbackReason,
-} from '../../src/servers/ai-credentials/ai-credentials.types';
+import { AiCredentialList } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { StationRequested, RunSummary } from '../../src/servers/tickets/tickets.types';
+import { FallbackReason } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { RunResource, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { buildPipeline, buildAiToken, buildTicketInput, ORGANIZATION } from '../utils/builders';
 import { Budget } from '../../src/servers/budget/budget.types';
 import type * as Constants from '../../src/helpers/constants';
 import { SignInForge, SignedIn } from '../utils/sign-in';
-import Koa, { Middleware, Context, Next } from 'koa';
 import { LocalUser } from '../../src/helpers/constants';
+import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
 import { OidcFake } from '../utils/oidc';
 import { AxiosResponse } from 'axios';
@@ -1031,10 +1029,18 @@ describe('Runs on an AI plan', function () {
       const { runs }: Ticket = await updateTicket(ticket, { status: 'in_progress' }, other);
       const answer: Answer = await askToken(latestOf(ticket));
 
+      expect(answer).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { provider: 'claude', token: expect.any(String) },
+      });
+
+      expect(refused).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: "The ticket's creator has no claude plan to use" },
+      });
+
       expect(ticket.runs).toEqual([requestedRun({ paid_by: 'plan' })]);
-      expect(refused.status).toBe(HttpStatusCodes.NOT_FOUND);
       expect(runs[1]).toEqual(requestedRun({ attempt: 2, paid_by: 'plan' }));
-      expect(answer.status).toBe(HttpStatusCodes.OK);
     });
 
     it('should use the plan for a model no plan covers', async function () {

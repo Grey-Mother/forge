@@ -2,9 +2,9 @@ import { buildSignInServices, signInSettings, SignInServices } from '../utils/si
 import { ControllerRuns, StationRequested } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import type * as Constants from '../../src/helpers/constants';
-import { buildPipeline, ORGANIZATION } from '../utils/builders';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
+import { buildPipeline, ORGANIZATION } from '../utils/builders';
+import type * as Constants from '../../src/helpers/constants';
 import { SignInForge, SignedIn } from '../utils/sign-in';
 import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
@@ -51,11 +51,11 @@ describe('The runs the controller asks for', function () {
   const pool: Pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const pipeline: Pipeline = pipelineOn('claude-opus-5-5');
   const url: string = 'v1/controller/runs';
-  const token: string = `controller-${randomUUID()}`;
-  const controller: Record<string, string> = { authorization: `Bearer ${token}` };
   const code: RegExp = /^[0-9a-f]{64}$/;
   // NOTE: under the timeout of the running app, which sweeps the same database
   const overdue: number = 300_000;
+  let token: string;
+  let controller: Record<string, string>;
   let producer: SignInServices['producer'];
   let ticketsService: TicketsService;
   let person: SignedIn;
@@ -124,6 +124,9 @@ describe('The runs the controller asks for', function () {
   }
 
   beforeAll(async function () {
+    token = `controller-${randomUUID()}`;
+    controller = { authorization: `Bearer ${token}` };
+
     Object.assign(settings, await signInSettings(provider, forge), {
       RUN_QUEUE: 'poll',
       CONTROLLER_TOKEN: token,
@@ -158,14 +161,19 @@ describe('The runs the controller asks for', function () {
       body: { description: 'The controller token is missing or does not match' },
     };
 
-    it.each<{ name: string; headers: Record<string, string> }>([
-      { name: 'no token', headers: {} },
-      { name: 'a wrong token', headers: { authorization: `Bearer controller-${randomUUID()}` } },
-      { name: 'a longer token', headers: { authorization: `Bearer ${token}1` } },
-      { name: 'an empty token', headers: { authorization: 'Bearer ' } },
-      { name: 'another scheme', headers: { authorization: `Basic ${token}` } },
-      { name: 'no scheme', headers: { authorization: token } },
-    ])('should refuse $name, also with a query it would not take', async function ({ headers }) {
+    // NOTE: a wrong token as long as the right one, so only its value differs
+    it.each<{ name: string; toHeaders: () => Record<string, string> }>([
+      { name: 'no token', toHeaders: () => ({}) },
+      {
+        name: 'a wrong token',
+        toHeaders: () => ({ authorization: `Bearer controller-${randomUUID()}` }),
+      },
+      { name: 'a longer token', toHeaders: () => ({ authorization: `Bearer ${token}1` }) },
+      { name: 'an empty token', toHeaders: () => ({ authorization: 'Bearer ' }) },
+      { name: 'another scheme', toHeaders: () => ({ authorization: `Basic ${token}` }) },
+      { name: 'no scheme', toHeaders: () => ({ authorization: token }) },
+    ])('should refuse $name, also with a query it would not take', async function ({ toHeaders }) {
+      const headers: Record<string, string> = toHeaders();
       const answer: Answer = await ask({}, headers);
       const malformed: Answer = await ask({ running: 'not-a-uuid' }, headers);
 
@@ -219,7 +227,7 @@ describe('The runs the controller asks for', function () {
       const ticket: Ticket = await forge.createTicketOf(planned);
       const requested: StationRequested[] = await requestedOf(ticket);
       const [{ run_id, run_code }]: StationRequested[] = requested;
-      const { status }: AxiosResponse = await forge.client.get(
+      const { status, data: body }: AxiosResponse = await forge.client.get(
         `v1/tickets/${ticket.id}/runs/${run_id}/ai-credentials/claude`,
         { headers: { 'x-request-id': randomUUID(), 'x-run-code': String(run_code) } },
       );
@@ -231,7 +239,10 @@ describe('The runs the controller asks for', function () {
         }),
       ]);
 
-      expect(status).toBe(HttpStatusCodes.OK);
+      expect({ status, body }).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { provider: 'claude', token: expect.any(String) },
+      });
     });
 
     it('should give no code while there is no key', async function () {
@@ -379,7 +390,11 @@ describe('The runs the controller asks for', function () {
       headers: person.headers,
     });
 
-    expect(withToken.status).toBe(HttpStatusCodes.UNAUTHORIZED);
+    expect(withToken).toEqual({
+      status: HttpStatusCodes.UNAUTHORIZED,
+      body: { description: 'Sign in first' },
+    });
+
     expect(signedIn).toEqual({ status, body: data });
     expect(status).toBe(HttpStatusCodes.NOT_FOUND);
   });
