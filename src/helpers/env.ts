@@ -193,6 +193,20 @@ const secretKey = makeValidator<string>((input: string): string => {
   return input;
 });
 
+function isLongToken(token: string): boolean {
+  const isLong: boolean = token.length >= Secrets.CONTROLLER_TOKEN_MIN_LENGTH;
+
+  return isLong;
+}
+
+// NOTE: the message leaves the value out, as it is a secret
+const controllerToken = makeValidator<string>((input: string): string => {
+  if (!isLongToken(input))
+    throw new Error(`Expected at least ${Secrets.CONTROLLER_TOKEN_MIN_LENGTH} characters`);
+
+  return input;
+});
+
 // NOTE: without sign-in anyone who reaches forge is an admin, so only a local run may turn it off
 const authDisabled = makeValidator<boolean>((input: string): boolean => {
   const isDisabled: boolean = isTrue(input);
@@ -285,8 +299,8 @@ const env = cleanEnv(process.env, {
   DATABASE_STATEMENT_TIMEOUT: int({ default: EnvDefaults.DATABASE_STATEMENT_TIMEOUT }),
   // NOTE: poll runs forge without Kafka: the controller asks GET /v1/controller/runs for the runs
   RUN_QUEUE: str({ choices: RunQueues, default: EnvDefaults.RUN_QUEUE }),
-  // NOTE: the secret the controller sends with poll; not read with kafka
-  CONTROLLER_TOKEN: str({ default: undefined, requiredWhen: isPollQueue }),
+  // NOTE: the secret the controller sends with poll; not used with kafka
+  CONTROLLER_TOKEN: controllerToken({ default: undefined, requiredWhen: isPollQueue }),
   KAFKA_HOST: str(forKafka()),
   // NOTE: 0 is rejected: the broker confirms nothing, so a lost send would look like a success
   KAFKA_ACKS: num({ choices: Kafka.ACKS_CHOICES, default: EnvDefaults.KAFKA_ACKS }),

@@ -68,7 +68,8 @@ migrations:
 # in forge-controller.
 runQueue: kafka
 
-# The secret Forge and forge-controller share with runQueue poll.
+# The secret Forge and forge-controller share with runQueue poll: at least 32 characters, such as
+# `openssl rand -hex 32` prints. Forge does not start with a shorter one.
 controllerToken:
   # Secret, in the release's namespace. Its name is required with poll, and not read with kafka.
   secret:

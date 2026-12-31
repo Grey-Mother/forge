@@ -324,6 +324,7 @@ export const Oauth = {
 export const Secrets = {
   // NOTE: AI_CREDENTIALS_KEY: 32 bytes in hex
   KEY: /^[0-9a-f]{64}$/i,
+  CONTROLLER_TOKEN_MIN_LENGTH: 32,
   CIPHER: 'aes-256-gcm',
   DIGEST: 'sha256',
   KEY_BYTES: 32,

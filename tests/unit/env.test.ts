@@ -209,15 +209,16 @@ describe('When loading the environment', function () {
   });
 
   it('should load without KAFKA_HOST when the controller polls', async function () {
+    const token: string = 'c'.repeat(32);
     const overrides: Record<string, string | undefined> = {
       RUN_QUEUE: 'poll',
-      CONTROLLER_TOKEN: 'controller-secret',
+      CONTROLLER_TOKEN: token,
       KAFKA_HOST: undefined,
     };
 
     await expect(loadEnv(overrides, required)).resolves.toMatchObject({
       RUN_QUEUE: 'poll',
-      CONTROLLER_TOKEN: 'controller-secret',
+      CONTROLLER_TOKEN: token,
       KAFKA_HOST: '',
     });
   });
@@ -232,6 +233,22 @@ describe('When loading the environment', function () {
       const report: string = missingReport('CONTROLLER_TOKEN');
       const loading: Promise<Record<string, unknown>> = loadEnv(
         { RUN_QUEUE: 'poll', CONTROLLER_TOKEN: token },
+        required,
+      );
+
+      await expect(loading).rejects.toBe(exitError);
+
+      expect(console.error).toHaveBeenCalledWith(report);
+      expect(process.exit).toHaveBeenCalledWith(1);
+    },
+  );
+
+  it.each([{ queue: 'poll' }, { queue: 'kafka' }])(
+    'should exit without repeating a CONTROLLER_TOKEN of 31 characters with $queue',
+    async function ({ queue }) {
+      const report: string = invalidReport('CONTROLLER_TOKEN', 'Expected at least 32 characters');
+      const loading: Promise<Record<string, unknown>> = loadEnv(
+        { RUN_QUEUE: queue, CONTROLLER_TOKEN: 'c'.repeat(31) },
         required,
       );
 
