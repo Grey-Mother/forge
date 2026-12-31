@@ -13,6 +13,7 @@ import {
 import { RequiredValidatorSpec, makeValidator, cleanEnv, bool, str, num, url } from 'envalid';
 import { RUN_EVENTS_TTL_LIMIT, CHECKS_ROUNDS_LIMIT, Weekdays, Reports } from './constants';
 import { Weekday } from '../servers/reports/reports.types';
+import { LOCAL_RUN_SWEEP_INTERVAL } from './constants';
 import { isHttps, isEmpty, isSent } from './utils';
 import dotenv from 'dotenv';
 
@@ -27,12 +28,12 @@ function toInt(input: string): number {
 // NOTE: envalid's num() accepts floats; ports and timeouts must be whole numbers
 const int = makeValidator<number>(toInt);
 
-// NOTE: a whole number from the setting's bound in EnvBounds; unless told, up to the longest delay in ms a Node timer keeps
+// NOTE: a whole number; unless told, from the setting's bound in EnvBounds up to the longest delay in ms a Node timer keeps
 function bounded(
   name: keyof typeof EnvBounds,
   max: number = Common.MAX_TIMER_DELAY,
+  min: number = EnvBounds[name],
 ): RequiredValidatorSpec<number> {
-  const min: number = EnvBounds[name];
   const validator: RequiredValidatorSpec<number> = makeValidator<number>(
     (input: string): number => {
       const coerced: number = toInt(input);
@@ -97,6 +98,12 @@ function isLocal(): boolean {
   const isLocalCluster: boolean = process.env.CLUSTER === Common.CLUSTER.LOCAL;
 
   return isLocalCluster;
+}
+
+function minSweepInterval(): number {
+  const min: number = isLocal() ? LOCAL_RUN_SWEEP_INTERVAL : EnvBounds.RUN_SWEEP_INTERVAL;
+
+  return min;
 }
 
 // NOTE: forge sends secrets here, so only a local fake may be plain http
@@ -253,7 +260,7 @@ const env = cleanEnv(process.env, {
   KAFKA_STATION_REQUESTED_TOPIC: str({ default: EnvDefaults.KAFKA_STATION_REQUESTED_TOPIC }),
   TICKET_KEY_PREFIX: keyPrefix({ default: EnvDefaults.TICKET_KEY_PREFIX }),
   // NOTE: how often the timeout sweep looks for stuck runs (ms)
-  RUN_SWEEP_INTERVAL: bounded('RUN_SWEEP_INTERVAL'),
+  RUN_SWEEP_INTERVAL: bounded('RUN_SWEEP_INTERVAL', Common.MAX_TIMER_DELAY, minSweepInterval()),
   // NOTE: a run still requested this long after it was created is failed (ms)
   RUN_REQUESTED_TIMEOUT: bounded('RUN_REQUESTED_TIMEOUT'),
   // NOTE: at least the Job's 55-minute deadline, or the sweep would fail runs the pod still works on
