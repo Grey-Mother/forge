@@ -31,11 +31,11 @@ import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { artifactTicketColumns } from '../artifacts/artifacts.model';
+import { LocalUser, Database, Runs } from '../../helpers/constants';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { BuildAliasTable, alias } from 'drizzle-orm/pg-core';
-import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import { ModelsModel } from '../models/models.model';
@@ -293,7 +293,7 @@ export class TicketsModel {
 
   // NOTE: the encrypted token of the person who created the ticket, saved on it by email; none once they lost access
   async getCreatorToken(ticketId: string, provider: AiProvider): Promise<SealedToken | undefined> {
-    const isCreator: SQL = eq(users.email, tickets.user_id);
+    const isOwner: SQL = this.whereOwner();
     const isTheirs: SQL = eq(aiCredentials.user_id, users.id);
     const conditions: SQL[] = [
       eq(tickets.id, ticketId),
@@ -310,7 +310,7 @@ export class TicketsModel {
         secret: aiCredentials.secret,
       })
       .from(tickets)
-      .innerJoin(users, isCreator)
+      .innerJoin(users, isOwner)
       .innerJoin(aiCredentials, isTheirs)
       .where(where);
 
@@ -335,16 +335,16 @@ export class TicketsModel {
     ticketId: string,
     { provider, before, problem }: Types.PlanProblem,
   ): Promise<void> {
-    const isCreator: SQL = eq(tickets.user_id, users.email);
+    const isOwner: SQL = this.whereOwner();
     const isTicket: SQL = eq(tickets.id, ticketId);
-    const creator: SQLWrapper = this.db
+    const owner: SQLWrapper = this.db
       .select({ id: users.id })
       .from(users)
-      .innerJoin(tickets, isCreator)
+      .innerJoin(tickets, isOwner)
       .where(isTicket);
 
     const conditions: SQL[] = [
-      inArray(aiCredentials.user_id, creator),
+      inArray(aiCredentials.user_id, owner),
       eq(aiCredentials.provider, provider),
       lte(aiCredentials.created, before),
     ];
@@ -353,6 +353,15 @@ export class TicketsModel {
     const last_failed: number | null = problem ? Date.now() : null;
 
     await this.db.update(aiCredentials).set({ problem, last_failed }).where(where);
+  }
+
+  // NOTE: whose AI plan pays for a ticket: its creator's, or without sign-in the one local plan
+  private whereOwner(): SQL {
+    const isOwner: SQL = env.AUTH_DISABLED
+      ? eq(users.id, LocalUser.ID)
+      : eq(users.email, tickets.user_id);
+
+    return isOwner;
   }
 
   // NOTE: open and decided, oldest first

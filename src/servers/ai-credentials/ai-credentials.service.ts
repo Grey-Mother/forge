@@ -4,20 +4,22 @@ import { hasSecretsKey, createRunCode, isRunCode } from '../../helpers/secrets';
 import { SecretBinding, sealSecret, openSecret } from '../../helpers/secrets';
 import { BadRequestError, ForbiddenError } from '../../helpers/errors';
 import { ConflictError, NotFoundError } from '../../helpers/errors';
+import { AiCredentials, LocalUser } from '../../helpers/constants';
 import { AiCredentialsModel } from './ai-credentials.model';
 import { Pagination } from '../../middlewares/paginate';
-import { AiCredentials } from '../../helpers/constants';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
 import { env } from '../../helpers/env';
 import { Context } from 'koa';
+
+const LOCAL_USER: Actor = { id: LocalUser.ID, email: LocalUser.EMAIL, role: LocalUser.ROLE };
 
 export class AiCredentialsService {
   constructor(private readonly aiCredentialsModel: AiCredentialsModel) {}
 
   // NOTE: off, nobody can add a plan and LiteLLM pays for every run
   isOn(): boolean {
-    const isEnabled: boolean = hasSecretsKey() && !env.AUTH_DISABLED;
+    const isEnabled: boolean = hasSecretsKey();
 
     return isEnabled;
   }
@@ -138,8 +140,8 @@ export class AiCredentialsService {
 
   // NOTE: a personal token cannot manage plans, or a leaked one could make its owner's tickets use another plan
   private getPerson(ctx: Context): Actor {
-    if (env.AUTH_DISABLED)
-      throw new ConflictError('Sign-in is off: AUTH_DISABLED is true, so nobody has an AI plan');
+    // NOTE: without sign-in there is one plan, whoever X-User-Id names
+    if (env.AUTH_DISABLED) return LOCAL_USER;
 
     if (ctx.state.token) throw new ForbiddenError('Manage AI plans in the UI, not with a token');
 

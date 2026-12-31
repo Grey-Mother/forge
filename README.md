@@ -162,7 +162,8 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
   `<PUBLIC_URL>/api/v1/auth/callback`. Its ID and secret are `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 - **Locally:** `AUTH_DISABLED=true` (what `loadEnv.sh` writes) turns sign-in off: every request acts
-  as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`. It is refused unless
+  as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`.
+  One Claude plan then pays for every ticket (see [AI plans](#ai-plans)). It is refused unless
   `CLUSTER` is `local`.
 
 ## AI plans
@@ -171,6 +172,9 @@ A person can save the token of their own Claude plan (`claude setup-token` print
 Settings. The runs of the tickets they create then use that plan instead of LiteLLM. Without
 `AI_CREDENTIALS_KEY` the feature is off: saving answers `409`, and LiteLLM pays for every run.
 
+- **With sign-in off** (`AUTH_DISABLED=true`) there is one plan. Whoever saves it in Settings, it pays for the
+  runs of every ticket, also of one created under another `X-User-Id`. It belongs to a person forge adds, `Local user`,
+  whom nobody can sign in as. After sign-in is turned on that plan pays for nothing, and people save their own.
 - **The token** is stored encrypted (AES-256-GCM, bound to its person and provider) and is in no
   answer but the agent pod's, and in no log. Removing the person deletes it.
 - **Who pays** is chosen when a run is requested and shown as its `paid_by`. It is `plan` when the

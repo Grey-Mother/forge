@@ -1,9 +1,10 @@
 import { aiCredentialSchema, SealedToken, AiProvider } from './ai-credentials.types';
 import { aiCredentials } from '../../integrations/postgres/postgres.definitions';
+import { ensureLocalUser, lockActive } from '../users/users.model';
 import { AiCredential, ShownRow } from './ai-credentials.types';
 import { inArray, asc, and, SQL, eq } from 'drizzle-orm';
 import { Postgres } from '../../integrations/postgres';
-import { lockActive } from '../users/users.model';
+import { LocalUser } from '../../helpers/constants';
 import { QueryResult } from 'pg';
 
 // NOTE: every column but the token, which only the run that uses it reads
@@ -23,6 +24,8 @@ export class AiCredentialsModel {
     const created: number = Date.now();
 
     const row: ShownRow | undefined = await this.db.transaction(async (tx) => {
+      if (this.isLocalUser(user_id)) await ensureLocalUser(tx);
+
       const isActive: boolean = await lockActive(tx, user_id);
 
       if (!isActive) return undefined;
@@ -72,6 +75,12 @@ export class AiCredentialsModel {
     const isDeleted: boolean = Boolean(rowCount);
 
     return isDeleted;
+  }
+
+  private isLocalUser(userId: string): boolean {
+    const isLocal: boolean = userId === LocalUser.ID;
+
+    return isLocal;
   }
 
   private toAiCredential({ problem, last_failed, created, ...row }: ShownRow): AiCredential {

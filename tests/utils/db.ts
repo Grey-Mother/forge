@@ -308,6 +308,11 @@ class DB {
     await this.db.delete(users).where(like(users.email, `%@${domain}`));
   }
 
+  // NOTE: the owner of the plan without sign-in is in no test's domain; the plan goes with them
+  async deleteUser(userId: string): Promise<void> {
+    await this.db.delete(users).where(eq(users.id, userId));
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
   }

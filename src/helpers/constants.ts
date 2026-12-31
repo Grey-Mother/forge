@@ -544,6 +544,14 @@ export const Tickets = {
   CONFLICTS_WITH: ' conflicts with its base branch ',
 };
 
+// NOTE: who the one AI plan of a forge without sign-in belongs to; its email is no address, so nobody signs in as it
+export const LocalUser = {
+  ID: '00000000-0000-4000-8000-000000000001',
+  EMAIL: Tickets.NO_USER_ID,
+  NAME: 'Local user',
+  ROLE: 'viewer',
+} as const;
+
 // NOTE: how a ticket that another one waits for is doing, as it follows its key
 export const WAIT_TEXTS: Record<TicketStatus, string> = {
   ready: 'is not started yet',

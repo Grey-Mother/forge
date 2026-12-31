@@ -53,7 +53,8 @@ info:
     the logs.
 
     With `AUTH_DISABLED=true`, for local development only, there is no sign-in: every request acts
-    as an admin, named by `X-User-Id`, or `anonymous` without it.
+    as an admin, named by `X-User-Id`, or `anonymous` without it. There is then one AI plan, which
+    pays for the runs of every ticket.
 
     Forge works with one GitHub organization or several, each with its own GitHub App
     (`GET /v1/organizations`). A ticket belongs to exactly one, set when it is created and never
@@ -1927,8 +1928,9 @@ paths:
       summary: List your AI plans
       description: >-
         One per AI provider whose token you gave forge, never with the token itself. The runs of the
-        tickets you create use them. 403 when asked with a personal token, 409 when forge takes no
-        AI plans.
+        tickets you create use them. With `AUTH_DISABLED=true` there is one plan, whoever asks, and the
+        runs of every ticket use it. 403 when asked with a personal token, 409 when forge takes no AI
+        plans.
       tags:
         - AI credentials
       parameters:
@@ -1986,7 +1988,7 @@ paths:
       summary: Remove the token of one of your AI plans
       description: >-
         A run that already has the token keeps it until it ends. 403 when asked with a personal
-        token, 404 when you have none for this provider, 409 with `AUTH_DISABLED=true`.
+        token, 404 when you have none for this provider.
       tags:
         - AI credentials
       parameters:
@@ -2003,8 +2005,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/SignInOff'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -3022,7 +3022,7 @@ components:
             $ref: '#/components/schemas/AiCredentialList'
 
     RunAiCredential:
-      description: The token of the ticket creator's AI plan
+      description: The token of the ticket creator's AI plan, or of the one plan with `AUTH_DISABLED=true`
       content:
         application/json:
           schema:
@@ -3050,8 +3050,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     AiCredentialsOff:
-      description: >-
-        Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set, or `AUTH_DISABLED` is `true`
+      description: 'Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set'
       content:
         application/json:
           schema:
