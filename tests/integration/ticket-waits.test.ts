@@ -27,6 +27,9 @@ describe('Tickets that wait for others', function () {
     refOf: (ticket: Types.Ticket) => string;
   }
 
+  // NOTE: longer than RUN_SWEEP_INTERVAL, so the running forge swept
+  const SWEPT: number = 2_500;
+
   let headers: Record<string, string>;
   let first: Types.Ticket;
   let second: Types.Ticket;
@@ -347,8 +350,7 @@ describe('Tickets that wait for others', function () {
       const done: Types.Ticket = await Pipeline.doneTicket();
       const ticket: Types.Ticket = await Pipeline.createWaiting([done.key]);
 
-      // NOTE: longer than RUN_SWEEP_INTERVAL, so a sweep ran
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      await new Promise((resolve) => setTimeout(resolve, SWEPT));
 
       const stored: Types.Ticket = await Pipeline.getTicket(ticket.id);
 

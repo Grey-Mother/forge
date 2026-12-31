@@ -647,13 +647,17 @@ describe('Epics and their tasks', function () {
       });
 
       const second: Types.Ticket = await taskOf(2);
+      const { id, key, title, station, status }: Types.Ticket = second;
       const started: { status: number; body: unknown } = await change(second, {
         status: 'in_progress',
       });
 
-      expect(refused).toMatchObject({
+      expect(refused).toEqual({
         status: HttpStatusCodes.CONFLICT,
-        body: { unfinished: [{ id: second.id }] },
+        body: {
+          description: `The ticket was not started, as it waits for others: ${key} is not started yet`,
+          unfinished: [{ id, key, title, station, status }],
+        },
       });
 
       expect(started).toEqual({ status: HttpStatusCodes.OK, body: await taskOf(2) });

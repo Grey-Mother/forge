@@ -228,18 +228,30 @@ class API {
       headers,
     });
 
-    const isSplit: boolean = response.status === HttpStatusCodes.OK && body.split === true;
-
-    if (isSplit) await this.trackParts(response.data.ticket_id, headers);
+    if (this.isOk(response) && this.isSplit(body))
+      await this.trackParts(response.data.ticket_id, headers);
 
     return response;
+  }
+
+  private isOk({ status }: AxiosResponse<any>): boolean {
+    const isOk: boolean = status === HttpStatusCodes.OK;
+
+    return isOk;
+  }
+
+  private isSplit({ split }: any): boolean {
+    const isSplit: boolean = split === true;
+
+    return isSplit;
   }
 
   // NOTE: forge made these tickets, not a test, so they are deleted with those the file created
   private async trackParts(epicId: string, headers: any): Promise<void> {
     const { data: epic }: AxiosResponse<any> = await this.getTicketById(epicId, headers);
+    const { parts = [] }: any = epic;
 
-    for (const { id, key } of epic.parts ?? []) {
+    for (const { id, key } of parts) {
       this.created.push(id);
       this.createdKeys.push(key);
     }
