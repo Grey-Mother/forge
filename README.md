@@ -1803,15 +1803,15 @@ Registry (`ghcr.io`) using the built-in `GITHUB_TOKEN`.
 
 ### deploy:branch
 
-| Job                          | Branches       | Notes                                                                                             |
-| ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
-| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                                       |
-| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges                            |
-| `tests:unit`                 | all            | `pnpm unit-tests`                                                                                 |
-| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                       |
-| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                               |
-| `tests:integration`          | all            | Starts the devstack and one forge per test worker, from the image just built, then runs the tests |
-| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                   |
+| Job                          | Branches       | Notes                                                                                                      |
+| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `lint`                       | all but `main` | `pnpm lint`, `prettier:check`, `type-check`                                                                |
+| `outdated`                   | all but `main` | Advisory. Fails when an update exists inside the `package.json` ranges                                     |
+| `tests:unit`                 | all            | `pnpm unit-tests`                                                                                          |
+| `build:amd64`, `build:arm64` | all            | Builds the `Dockerfile` on a native runner per architecture                                                |
+| `build:merge`                | all            | Joins both builds under one multi-arch tag and prints its platforms                                        |
+| `tests:integration`          | all            | Starts the devstack and one forge per test worker, all from the image just built, then runs the test files |
+| `chart:lint`                 | all            | Lints and renders the Helm chart, and checks it sets every variable in `env.ts`                            |
 
 `lint`, `outdated` and `tests:unit` run on their own and block no other job. `tests:integration` waits
 only for the builds, so it still runs when one of those three fails; the run as a whole is red either
