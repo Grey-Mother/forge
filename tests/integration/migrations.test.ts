@@ -250,7 +250,7 @@ describe('The migration of the task numbers', function () {
     scratch = new ScratchDatabase();
 
     await scratch.create();
-    await scratch.migrateThrough('0012_wakeful_venus');
+    await scratch.migrateThrough('0013_sturdy_union_jack');
   });
 
   beforeEach(async function () {

@@ -191,6 +191,18 @@ slack:
     name: forge-slack
     key: bot-token
 
+# One message a day to the channel of slack.channel: what was released and merged since the last one,
+# what agents work on and what waits for a person. A day with nothing released or merged gets none.
+dailyReport:
+  # true needs slack.channel; without a channel Forge posts nothing.
+  enabled: false
+  # sun, mon, tue, wed, thu, fri or sat, each at most once.
+  days: [sun, mon, tue, wed, thu]
+  # HH:MM, 24 hours. Keep the quotes: YAML can read a bare 17:00 as a number.
+  time: '17:00'
+  # The time zone of days and time, as the IANA database names it. Daylight saving is followed.
+  timeZone: Asia/Jerusalem
+
 # How people sign in: an OpenID Connect client of your identity provider, e.g. Google Workspace.
 auth:
   # Required. The address people open forge-ui at, without a path: https, or http://localhost:<port>

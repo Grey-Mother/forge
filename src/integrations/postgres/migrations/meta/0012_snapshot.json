@@ -1,5 +1,5 @@
 {
-  "id": "9cc4957c-5c81-46d0-b90e-fa4447c38e4b",
+  "id": "3c6e2988-01a9-4ff1-a505-fc60370af84a",
   "prevId": "1602ed7c-cb16-45ef-829e-6df23edbdf1a",
   "version": "7",
   "dialect": "postgresql",
@@ -211,6 +211,67 @@
         "image": {
           "name": "image",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created": {
+          "name": "created",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "modified": {
+          "name": "modified",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.daily_reports": {
+      "name": "daily_reports",
+      "schema": "",
+      "columns": {
+        "day": {
+          "name": "day",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "covered_from": {
+          "name": "covered_from",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "covered_until": {
+          "name": "covered_until",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claimed": {
+          "name": "claimed",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -1815,23 +1876,17 @@
         }
       },
       "indexes": {
-        "tickets_parent_id_part_number_idx": {
-          "name": "tickets_parent_id_part_number_idx",
+        "tickets_parent_id_idx": {
+          "name": "tickets_parent_id_idx",
           "columns": [
             {
               "expression": "parent_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "part_number",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1871,10 +1926,6 @@
         "tickets_organization_lower_check": {
           "name": "tickets_organization_lower_check",
           "value": "\"tickets\".\"organization\" = lower(\"tickets\".\"organization\")"
-        },
-        "tickets_part_number_check": {
-          "name": "tickets_part_number_check",
-          "value": "\"tickets\".\"parent_id\" is null or (\"tickets\".\"part_number\" is not null and \"tickets\".\"part_number\" >= 1)"
         }
       },
       "isRLSEnabled": false

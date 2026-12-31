@@ -49,6 +49,10 @@ describe('When loading the environment', function () {
     SLACK_CHANNEL: undefined,
     SLACK_BOT_TOKEN: undefined,
     SLACK_API_URL: undefined,
+    DAILY_REPORT_ENABLED: undefined,
+    DAILY_REPORT_DAYS: undefined,
+    DAILY_REPORT_TIME: undefined,
+    DAILY_REPORT_TIME_ZONE: undefined,
     LLM_BASE_URL: undefined,
     LLM_API_KEY: undefined,
     LLM_TIMEOUT: undefined,
@@ -127,6 +131,10 @@ describe('When loading the environment', function () {
     SLACK_CHANNEL: undefined,
     SLACK_BOT_TOKEN: undefined,
     SLACK_API_URL: 'https://slack.com/api',
+    DAILY_REPORT_ENABLED: false,
+    DAILY_REPORT_DAYS: ['sun', 'mon', 'tue', 'wed', 'thu'],
+    DAILY_REPORT_TIME: '17:00',
+    DAILY_REPORT_TIME_ZONE: 'Asia/Jerusalem',
     LLM_BASE_URL: 'http://litellm.litellm.svc:4000/v1',
     LLM_API_KEY: undefined,
     LLM_TIMEOUT: 10_000,
@@ -273,6 +281,62 @@ describe('When loading the environment', function () {
     await expect(loadEnv({ REVIEW_MAX_ROUNDS })).resolves.toMatchObject({
       REVIEW_MAX_ROUNDS: rounds,
     });
+  });
+
+  it('should load the settings of the daily report', async function () {
+    const overrides: Record<string, string> = {
+      DAILY_REPORT_ENABLED: 'true',
+      DAILY_REPORT_DAYS: 'fri, sat',
+      DAILY_REPORT_TIME: '00:05',
+      DAILY_REPORT_TIME_ZONE: 'America/New_York',
+    };
+
+    await expect(loadEnv(overrides)).resolves.toMatchObject({
+      DAILY_REPORT_ENABLED: true,
+      DAILY_REPORT_DAYS: ['fri', 'sat'],
+      DAILY_REPORT_TIME: '00:05',
+      DAILY_REPORT_TIME_ZONE: 'America/New_York',
+    });
+  });
+
+  it.each([
+    {
+      name: 'DAILY_REPORT_DAYS',
+      value: ',',
+      message: 'Expected days from sun,mon,tue,wed,thu,fri,sat, each once, got ","',
+    },
+    {
+      name: 'DAILY_REPORT_DAYS',
+      value: 'sun,sun',
+      message: 'Expected days from sun,mon,tue,wed,thu,fri,sat, each once, got "sun,sun"',
+    },
+    {
+      name: 'DAILY_REPORT_DAYS',
+      value: 'sunday',
+      message: 'Expected days from sun,mon,tue,wed,thu,fri,sat, each once, got "sunday"',
+    },
+    {
+      name: 'DAILY_REPORT_TIME',
+      value: '24:00',
+      message: 'Expected a time from 00:00 to 23:59, as HH:MM, got "24:00"',
+    },
+    {
+      name: 'DAILY_REPORT_TIME',
+      value: '1020',
+      message: 'Expected a time from 00:00 to 23:59, as HH:MM, got "1020"',
+    },
+    {
+      name: 'DAILY_REPORT_TIME_ZONE',
+      value: 'Israel Time',
+      message: 'Invalid time zone specified: Israel Time',
+    },
+  ])('should exit on $name $value', async function ({ name, value, message }) {
+    const report: string = invalidReport(name, message);
+
+    await expect(loadEnv({ [name]: value })).rejects.toBe(exitError);
+
+    expect(console.error).toHaveBeenCalledWith(report);
+    expect(process.exit).toHaveBeenCalledWith(1);
   });
 
   it('should accept the run sweep values at their lower bounds', async function () {

@@ -1,7 +1,7 @@
 import { isSlackDown, SlackClient, toSlackError } from '../../src/integrations/slack/slack.client';
 import { toEpicDoneMessage, toMergedMessage } from '../../src/integrations/slack/slack.message';
 import { IncomingMessage, ServerResponse, createServer, Server } from 'http';
-import { SlackMessage } from '../../src/integrations/slack/slack.types';
+import { SlackBlock, SlackMessage } from '../../src/integrations/slack/slack.types';
 import { Ticket } from '../../src/servers/tickets/tickets.types';
 import { logger } from '../../src/helpers/logger';
 import { buildTicket } from '../utils/builders';
@@ -71,6 +71,16 @@ describe('SlackClient', function () {
     expect(message).toEqual({ channel, channel_id: posted.channel, ts: posted.ts, permalink });
     expect(bodies).toEqual([{ channel: sent, text: 'merged', unfurl_links: false }]);
     expect(authorizations).toEqual([`Bearer ${token}`, `Bearer ${token}`]);
+  });
+
+  it('should post blocks beside the text', async function () {
+    const blocks: SlackBlock[] = [
+      { type: 'section', text: { type: 'mrkdwn', text: '*Forge*', verbatim: true } },
+    ];
+
+    await new SlackClient(token, 'deploys').post('Forge', blocks);
+
+    expect(bodies).toEqual([{ channel: '#deploys', text: 'Forge', unfurl_links: false, blocks }]);
   });
 
   it('should throw with the reason when Slack refuses with a 200', async function () {

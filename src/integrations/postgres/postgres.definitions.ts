@@ -6,6 +6,7 @@ import { AiProblem, Payer } from '../../servers/ai-credentials/ai-credentials.ty
 import { ArtifactImage } from '../../servers/artifacts/artifacts.types';
 import { AuthType } from '../../servers/mcp-servers/mcp-servers.types';
 import { ChecksStatus, FailedCheck } from '../github/github.types';
+import { ReportStatus } from '../../servers/reports/reports.types';
 import { Pipeline } from '../../servers/pipeline/pipeline.types';
 import { TokenAccess } from '../../servers/tokens/tokens.types';
 import { Effort } from '../../servers/models/models.types';
@@ -480,3 +481,19 @@ export const mcpServers = pgTable(
     ),
   ],
 );
+
+// NOTE: one row per day a daily report was due, so restarts and several pods post it once
+export const dailyReports = pgTable('daily_reports', {
+  // NOTE: the date in DAILY_REPORT_TIME_ZONE, as YYYY-MM-DD
+  day: text('day').primaryKey(),
+  status: text('status').$type<ReportStatus>().notNull(),
+  // NOTE: the report has what happened after covered_from, up to and with covered_until
+  covered_from: bigint('covered_from', { mode: 'number' }).notNull(),
+  covered_until: bigint('covered_until', { mode: 'number' }).notNull(),
+  // NOTE: when a pod last started to post it; null on a day with nothing to report
+  claimed: bigint('claimed', { mode: 'number' }),
+  // NOTE: why Slack does not have it, or may not
+  reason: text('reason'),
+  created: bigint('created', { mode: 'number' }).notNull(),
+  modified: bigint('modified', { mode: 'number' }).notNull(),
+});

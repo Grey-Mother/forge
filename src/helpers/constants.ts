@@ -4,6 +4,7 @@ import type { AuthType } from '../servers/mcp-servers/mcp-servers.types';
 import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import type { ModelEfforts } from '../servers/models/models.types';
+import type { Weekday } from '../servers/reports/reports.types';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -107,6 +108,10 @@ export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 's
 // NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
 const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
 
+// NOTE: as Intl names them in English, in lower case
+export const Weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const DAILY_REPORT_DAYS: Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu'];
+
 // NOTE: the defaults of the optional settings of src/helpers/env.ts, the same as the Helm chart's
 export const EnvDefaults = {
   CLUSTER: Common.CLUSTER.PRODUCTION,
@@ -135,6 +140,10 @@ export const EnvDefaults = {
   GITHUB_API_URL: 'https://api.github.com',
   OIDC_ISSUER_URL: 'https://accounts.google.com',
   SLACK_API_URL: 'https://slack.com/api',
+  DAILY_REPORT_ENABLED: false,
+  DAILY_REPORT_DAYS,
+  DAILY_REPORT_TIME: '17:00',
+  DAILY_REPORT_TIME_ZONE: 'Asia/Jerusalem',
   LLM_BASE_URL: 'http://litellm.litellm.svc:4000/v1',
   LLM_TIMEOUT: 10_000,
   AUTH_DISABLED: false,
@@ -455,6 +464,7 @@ export const SERVER_ERROR_TEXT: string = getReasonPhrase(HttpStatusCodes.INTERNA
 // NOTE: 1 closes first
 export const ShutdownPriorities = {
   TICKETS: 1,
+  REPORTS: 1,
   POSTGRES: 2,
   KAFKA: 4,
 };
@@ -808,9 +818,59 @@ export const Llm = {
   NO_LIST: 'The LLM gateway answered no model list',
 };
 
+// NOTE: how the summary of a pull request is found in its body and turned into plain text
+export const PullSummary = {
+  COMMENT_START: '<!--',
+  COMMENT_END: '-->',
+  TITLE: /^##\s+summary$/i,
+  HEADING: /^#{1,6}\s/,
+  IMAGE: /!\[[^\]]*\]\([^)]*\)/g,
+  LINK: /\[([^\]]*)\]\([^)]*\)/g,
+  LINK_TEXT: '$1',
+  LIST_MARK: /^([-*+]|\d+\.)\s+/,
+  // NOTE: read before the Markdown is dropped, so a huge body never holds up forge
+  MAX_SOURCE: 3_000,
+  SENTENCES: 2,
+  LANGUAGE: 'en',
+} as const;
+
+// NOTE: the daily report in Slack
+export const Reports = {
+  TIME: /^([01]\d|2[0-3]):[0-5]\d$/,
+  // NOTE: a ticket's transaction commits a little after its timestamp; without this gap it could fall between two reports
+  SETTLE_MS: 120_000,
+  // NOTE: for all reads of GitHub together; no new one starts after it
+  READ_BUDGET_MS: 60_000,
+  // NOTE: the repository whose releases bundle forge's own components, and the chart that names their versions
+  REPOSITORY: 'Grey-Mother/grey-mother',
+  CHART_PATH: 'chart/grey-mother/Chart.yaml',
+  COMPONENTS_URL: 'https://github.com/Grey-Mother/',
+  RELEASE_PATH: '/releases/tag/v',
+  TAG_PREFIX: /^v(?=\d)/,
+  COMPONENT_NAME: /^[a-z0-9-]+$/,
+  VERSION: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/,
+  // NOTE: people read this name, never the repository's
+  PRODUCT: 'Forge',
+  BOARD_PATH: '/tickets',
+  LANGUAGE: 'en-GB',
+  // NOTE: writes the short days as DAILY_REPORT_DAYS has them
+  CLOCK_LANGUAGE: 'en-US',
+  BULLET: '• ',
+  INDENT: '    ',
+  ELLIPSIS: '…',
+  // NOTE: Slack refuses a section block with a longer text
+  MAX_BLOCK: 3_000,
+  MAX_TITLE: 150,
+  MAX_SUMMARY: 300,
+  MAX_ITEMS: 20,
+  MAX_PULLS: 10,
+} as const;
+
 export const GitHub = {
   API_VERSION: '2022-11-28',
   ACCEPT: 'application/vnd.github+json',
+  // NOTE: answers a file as it is, not as base64 in JSON
+  ACCEPT_RAW: 'application/vnd.github.raw+json',
   // NOTE: iat is backdated for clock drift; exp - iat stays within GitHub's 10-minute limit
   JWT_BACKDATE_S: 60,
   JWT_TTL_S: 540,
@@ -842,6 +902,10 @@ export const GitHub = {
   REPOS_PATH: '/repos/',
   PULLS_PATH: '/pulls/',
   MERGE_PATH: '/merge',
+  RELEASES_PATH: '/releases',
+  CONTENTS_PATH: '/contents/',
+  // NOTE: the most GitHub answers in one page
+  PAGE_SIZE: 100,
   INSTALLATIONS_PATH: '/installations/',
   ACCESS_TOKENS_PATH: '/access_tokens',
   ORGS_PATH: '/orgs/',

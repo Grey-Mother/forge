@@ -17,6 +17,7 @@ import {
   PullRequestReviews,
   GitHubStatusContext,
 } from '../../src/integrations/github/github.types';
+import { GitHubRelease } from '../../src/integrations/github/github.types';
 import { GitHub } from '../../src/helpers/constants';
 import HttpStatusCodes from 'http-status-codes';
 import { vi } from 'vitest';
@@ -115,6 +116,56 @@ describe('GitHubClient', function () {
     expect(Number(exp)).toBeLessThanOrEqual(now + 600);
     expect(claimsOf(github.requests[1])).toEqual(claimsOf(github.requests[0]));
     expect(github.requests[2].authorization).toBe('Bearer token-1');
+  });
+
+  it('should read the body of a pull request', async function () {
+    github.setPull(repo, 7, { body: '## Summary' });
+
+    const { body }: GitHubPullRequest = await new GitHubClient(app).getPullRequest(repo, 7);
+
+    expect(body).toBe('## Summary');
+  });
+
+  it('should list one page of the releases', async function () {
+    const release: GitHubRelease = {
+      tag_name: 'v1.2.0',
+      draft: false,
+      published_at: '2026-12-30T10:00:00Z',
+      html_url: 'https://github.com/grey-mother/forge/releases/tag/v1.2.0',
+    };
+
+    github.releases = [release];
+
+    const releases: GitHubRelease[] = await new GitHubClient(app).listReleases(repo);
+
+    expect(releases).toEqual([release]);
+    expect(github.requests.at(-1)).toMatchObject({
+      method: 'GET',
+      path: '/repos/grey-mother/forge/releases',
+      query: { per_page: '100' },
+      authorization: 'Bearer token-1',
+    });
+  });
+
+  it('should read a file at a ref as text, also when it looks like JSON', async function () {
+    github.files.set('v1.2.0', '{"name": "forge"}');
+
+    const text: string = await new GitHubClient(app).getFile(repo, 'chart/Chart.yaml', 'v1.2.0');
+
+    expect(text).toBe('{"name": "forge"}');
+    expect(github.requests.at(-1)).toMatchObject({
+      method: 'GET',
+      path: '/repos/grey-mother/forge/contents/chart/Chart.yaml',
+      query: { ref: 'v1.2.0' },
+      accept: 'application/vnd.github.raw+json',
+      authorization: 'Bearer token-1',
+    });
+  });
+
+  it('should throw for a file that is not there', async function () {
+    await expect(
+      new GitHubClient(app).getFile(repo, 'chart/Chart.yaml', 'v9.9.9'),
+    ).rejects.toMatchObject({ response: { status: HttpStatusCodes.NOT_FOUND } });
   });
 
   it('should find the installation of a personal account when the org lookup is 404', async function () {

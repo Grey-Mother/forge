@@ -943,6 +943,27 @@ rolling out and monitoring come later; forge does not deploy anything yet.
 - **Posted twice, rarely.** When forge is killed between Slack's answer and saving it, or cannot reach its
   database for about 10 seconds then, the run stays open too, so the sweep posts again.
 
+### Daily report
+
+With `DAILY_REPORT_ENABLED` on, forge posts one report a day to `SLACK_CHANNEL`, on the days and at the time
+of the `DAILY_REPORT_*` settings: Sunday to Thursday at 17:00 in Israel, unless set otherwise. No agent makes
+it and it needs no other Slack scope or GitHub permission.
+
+- **What it says.** The releases of Forge with the components whose version changed, the tickets that became
+  done with the first sentences of a pull request's `## Summary`, the tickets agents work on, and the gates
+  that wait for a person. An empty section is left out. A section shows 20 items at most; the rest is counted
+  and linked to the board.
+- **What it covers.** Everything since the last report that was posted; the first one covers 24 hours. It ends
+  2 minutes before it is made, so a ticket saved at that moment falls in one report and never between two.
+- **A quiet day.** With nothing released or merged nothing is posted, and the next report covers that time too.
+- **Once a day.** A row in `daily_reports` is claimed before the post, so of several pods one posts. A forge
+  that was down at that time posts later the same day, never the day after.
+- **When Slack is down** the sweep posts again until midnight. Any other failure, also no answer within 10
+  seconds, is final for the day: it is logged, and the next report covers its time.
+- **When GitHub cannot be read** the report goes out without that part, and the log says which. When the list
+  of releases is what cannot be read, those releases are in no later report either.
+- **Posted twice, rarely**, for the same reason as a ticket's message above.
+
 ## Budget
 
 `GET /v1/budget` answers the spend of the current UTC calendar month against the limits in
@@ -1439,6 +1460,9 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | `github.apiUrl`                                     | `https://api.github.com`             | `GITHUB_API_URL`: `https://<host>/api/v3` on GitHub Enterprise.             |
 | `slack.channel`                                     | `''`                                 | `SLACK_CHANNEL`: empty posts nothing.                                       |
 | `slack.tokenSecret.name`, `slack.tokenSecret.key`   | `forge-slack`, `bot-token`           | The Secret and key that hold `SLACK_BOT_TOKEN`; read only with a channel.   |
+| `dailyReport.enabled`                               | `false`                              | `DAILY_REPORT_ENABLED`: `true` posts the [daily report](#daily-report).     |
+| `dailyReport.days`                                  | `[sun, mon, tue, wed, thu]`          | `DAILY_REPORT_DAYS`, as a list.                                             |
+| `dailyReport.time`, `dailyReport.timeZone`          | `'17:00'`, `Asia/Jerusalem`          | `DAILY_REPORT_TIME` (keep the quotes) and `DAILY_REPORT_TIME_ZONE`.         |
 | `llm.baseUrl`                                       | `http://litellm.litellm.svc:4000/v1` | `LLM_BASE_URL`: the LLM gateway of the agents.                              |
 | `llm.keySecret.name`, `llm.keySecret.key`           | `litellm-agent-key`, `LLM_API_KEY`   | The Secret and key that hold `LLM_API_KEY`; the pods also start without it. |
 | `llm.timeoutMs`                                     | `10000`                              | `LLM_TIMEOUT`.                                                              |
@@ -1637,6 +1661,10 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `SLACK_CHANNEL`                 | optional | unset                                | a channel's name without the `#`, or its ID                    | Where forge posts merged tickets. Unset or empty: nowhere. See [Slack](#slack).                                                                                                                     |
 | `SLACK_BOT_TOKEN`               | optional | unset                                | any string                                                     | The bot token of the Slack app forge posts as. Required with `SLACK_CHANNEL`.                                                                                                                       |
 | `SLACK_API_URL`                 | optional | `https://slack.com/api`              | an https URL; http when `CLUSTER` is `local`                   | Slack's API; a fake one in tests.                                                                                                                                                                   |
+| `DAILY_REPORT_ENABLED`          | optional | `false`                              | `true` or `false`                                              | `true`: post the [daily report](#daily-report) to `SLACK_CHANNEL`. Without a channel nothing is posted.                                                                                             |
+| `DAILY_REPORT_DAYS`             | optional | `sun,mon,tue,wed,thu`                | `sun` to `sat`, comma-separated, each once                     | The days the report is posted on.                                                                                                                                                                   |
+| `DAILY_REPORT_TIME`             | optional | `17:00`                              | `HH:MM`, 24 hours                                              | When it is posted, by the clock of `DAILY_REPORT_TIME_ZONE`.                                                                                                                                        |
+| `DAILY_REPORT_TIME_ZONE`        | optional | `Asia/Jerusalem`                     | a time zone of the IANA database                               | The time zone of the days and the time. Daylight saving is followed.                                                                                                                                |
 | `LLM_BASE_URL`                  | optional | `http://litellm.litellm.svc:4000/v1` | a URL                                                          | The LLM gateway of the agents. Forge reads the list of models from it (see [Models and effort](#models-and-effort)).                                                                                |
 | `LLM_API_KEY`                   | optional | unset                                | any string                                                     | A key of that gateway. Unset or empty: no model can be saved for an agent, and `GET /v1/models` says why.                                                                                           |
 | `LLM_TIMEOUT`                   | optional | `10000`                              | whole number, `1000` to `2147483647`                           | How long forge waits for the gateway's list of models (ms).                                                                                                                                         |
@@ -1866,6 +1894,7 @@ Tables are defined in `postgres.definitions.ts`; row types come from them in `po
 | `artifacts`        | One row per artifact                                                                                                                                                                             |                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `ticket_waits`     | One row per link between a ticket and one it waits for, and who set it                                                                                                                           | Primary key (`ticket_id`, `waits_for_id`). Both reference `tickets.id`, `ON DELETE CASCADE`. Indexed on `waits_for_id`. A CHECK refuses a ticket that waits for itself.                                                                                                                                                                                                                                                           |
 | `ticket_artifacts` | One row per link between a ticket and an artifact                                                                                                                                                | Primary key (`ticket_id`, `artifact_id`). `ticket_id` is `ON DELETE CASCADE`; `artifact_id` has no cascade. Indexed on `artifact_id`.                                                                                                                                                                                                                                                                                             |
+| `daily_reports`    | One row per day a [daily report](#daily-report) was due: its `status` (`retry`, `posting`, `posted`, `empty` or `failed`) and the `reason` of a failure                                          | `day` is the primary key: the date in `DAILY_REPORT_TIME_ZONE`. The report covers the time after `covered_from`, up to `covered_until`. `claimed` is when a pod last started to post it.                                                                                                                                                                                                                                          |
 
 The `tickets_key_seq` sequence gives each ticket key its number.
 
@@ -1979,11 +2008,11 @@ src/
     graceful-shutdown.ts # Graceful shutdown handler
   integrations/
     postgres/            # Pg client, table definitions, migrate script, SQL migrations
-    github/              # The GitHub App of each organization (github.apps.ts) and the client that calls GitHub as one (github.client.ts)
+    github/              # The GitHub App of each organization (github.apps.ts) and the client that calls GitHub as one (github.client.ts), and the summary read from a pull request (github.summary.ts)
     kafka/               # Kafka producer
     oidc/                # OpenID Connect client for sign-in
     oauth/               # Forge as the sign-in server of AI clients (oidc-provider)
-    slack/               # Slack client and the messages of a merged ticket and a done epic
+    slack/               # Slack client, the messages of a merged ticket and a done epic, and the daily report
     llm/                 # Client of the LLM gateway, which lists its Claude models
   middlewares/           # Error handler, logging, context (assign ctx.context), swagger validator, identity (who is signed in), challenge (tells an AI client where to sign in), allow (role checks), ticket-by-id, paginate
   servers/
@@ -2001,6 +2030,7 @@ src/
     mcp-servers/         # /v1/mcp-servers (the MCP servers of the agents): routes, controller, service, model, types
     artifacts/           # /v1/artifacts (create, list, getById, deleteById): routes, controller, service, model, types
     budget/              # /v1/budget, the month's spend against its limits, and the sweep's hold rule: routes, controller, service, model, types
+    reports/             # The daily report to Slack: when it is due, what it holds, one post a day: service, model, types
     stats/               # /v1/stats, the last 14 days in numbers: routes, controller, service, model, types
   docs/swagger.yaml      # OpenAPI spec
 drizzle.config.ts         # drizzle-kit config (schema + migrations paths)

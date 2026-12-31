@@ -147,12 +147,12 @@ umbrella chart's global one. Each may be a list or an already comma-separated st
 
 {{/*
 Kubernetes must not kill the pod before Forge's own shutdown is over: the delay, then the wait
-for open requests, plus 40 seconds to finish an open post to Slack (up to 28) and close its
-Postgres and Kafka clients.
+for open requests, plus 70 seconds to finish two open posts to Slack one after the other, a
+ticket's and the daily report's (up to 28 each), and close its Postgres and Kafka clients.
 */}}
 {{- define "forge.terminationGracePeriodSeconds" -}}
 {{- $shutdownMs := add (int64 .Values.shutdown.delayMs) (int64 .Values.shutdown.timeoutMs) }}
-{{- add (div (add $shutdownMs 999) 1000) 40 }}
+{{- add (div (add $shutdownMs 999) 1000) 70 }}
 {{- end }}
 
 {{/*
@@ -236,6 +236,10 @@ not the code's defaults, are what runs.
 - { name: SLACK_BOT_TOKEN, value: "" }
 {{- end }}
 - { name: SLACK_API_URL, value: "https://slack.com/api" }
+- { name: DAILY_REPORT_ENABLED, value: {{ .Values.dailyReport.enabled | quote }} }
+- { name: DAILY_REPORT_DAYS, value: {{ required "dailyReport.days is required: one or more of sun, mon, tue, wed, thu, fri and sat" (join "," .Values.dailyReport.days) | quote }} }
+- { name: DAILY_REPORT_TIME, value: {{ required "dailyReport.time is required" .Values.dailyReport.time | quote }} }
+- { name: DAILY_REPORT_TIME_ZONE, value: {{ required "dailyReport.timeZone is required" .Values.dailyReport.timeZone | quote }} }
 - { name: LLM_BASE_URL, value: {{ required "llm.baseUrl is required" .Values.llm.baseUrl | quote }} }
 {{- /* Optional, so an upgrade without the Secret still starts; GET /v1/models then says the key is not set. */}}
 - name: LLM_API_KEY

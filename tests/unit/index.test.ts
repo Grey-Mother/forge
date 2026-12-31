@@ -1,4 +1,5 @@
 import { closeClients, register } from '../../src/helpers/graceful-shutdown';
+import { ReportsService } from '../../src/servers/reports/reports.service';
 import { logger } from '../../src/helpers/logger';
 import { createApplication } from '../../src/app';
 import { exit } from '../../src/helpers/utils';
@@ -8,9 +9,11 @@ const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };
 const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
 const server = { on: vi.fn(), listen: vi.fn() };
 const orchestrator = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
+const reportsService = { shutdownPriority: 1, startSweep: vi.fn(), close: vi.fn() };
 const pipelineService = { load: vi.fn() };
 const budgetService = { getBudget: vi.fn(), isHeld: vi.fn() };
 const modelsService = { listModels: vi.fn() };
+const slack = { post: vi.fn() };
 const github = { defaultOrganization: 'grey-mother' };
 const ticketsModel = { fillOrganization: vi.fn() };
 
@@ -36,10 +39,18 @@ vi.mock('../../src/servers/budget/budget.service', () => ({
 vi.mock('../../src/integrations/github/github.apps', () => ({
   GitHubApps: { load: vi.fn(() => github) },
 }));
-vi.mock('../../src/integrations/slack/slack.client', () => ({ SlackClient: { load: vi.fn() } }));
+vi.mock('../../src/integrations/slack/slack.client', () => ({
+  SlackClient: { load: vi.fn(() => slack) },
+}));
 vi.mock('../../src/servers/tickets/tickets.service', () => ({
   TicketsService: vi.fn(function () {
     return orchestrator;
+  }),
+}));
+vi.mock('../../src/servers/reports/reports.model', () => ({ ReportsModel: vi.fn() }));
+vi.mock('../../src/servers/reports/reports.service', () => ({
+  ReportsService: vi.fn(function () {
+    return reportsService;
   }),
 }));
 vi.mock('../../src/servers/pipeline/pipeline.service', () => ({
@@ -90,6 +101,8 @@ describe('When booting the server', function () {
     expect(pipelineService.load).toHaveBeenCalledExactlyOnceWith('/etc/forge/pipeline.yaml');
     expect(producer.connect).toHaveBeenCalledTimes(1);
     expect(orchestrator.startSweep).toHaveBeenCalledTimes(1);
+    expect(reportsService.startSweep).toHaveBeenCalledTimes(1);
+    expect(ReportsService).toHaveBeenCalledExactlyOnceWith(expect.anything(), github, slack);
     expect(createApplication).toHaveBeenCalledWith(
       expect.anything(),
       orchestrator,
@@ -106,7 +119,7 @@ describe('When booting the server', function () {
       undefined,
     );
     expect(register).toHaveBeenCalledWith(
-      expect.objectContaining({ clients: [Pg, producer, orchestrator] }),
+      expect.objectContaining({ clients: [Pg, producer, orchestrator, reportsService] }),
     );
     expect(exit).not.toHaveBeenCalled();
   });
@@ -135,6 +148,7 @@ describe('When booting the server', function () {
     expect(closeClients).toHaveBeenCalledWith([Pg, producer]);
     expect(server.listen).not.toHaveBeenCalled();
     expect(orchestrator.startSweep).not.toHaveBeenCalled();
+    expect(reportsService.startSweep).not.toHaveBeenCalled();
   });
 
   it('should log the problems and exit with code 1 when the pipeline file is invalid, before connecting', async function () {
