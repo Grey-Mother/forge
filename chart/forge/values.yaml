@@ -10,7 +10,7 @@
 #   - An OpenID Connect client, such as Google's: set auth, and put its secret in a Secret in the
 #     release's namespace (see auth.clientSecret).
 
-# Settings shared by every Grey-Mother component. The grey-mother umbrella chart sets them once
+# Settings shared by every Forge component. The grey-mother umbrella chart sets them once
 # for all its charts. A chart's own value wins when both are set.
 global:
   kafka:
