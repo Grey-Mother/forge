@@ -42,13 +42,14 @@ OpenAPI schema, Prometheus metrics, graceful shutdown, and environment managemen
 - `PATCH /v1/tickets/:id/runs/:run_id`: A run's report: started, or ended with its output and the ids of the artifacts it made (agent pod); `200` with the run
 - `GET /v1/pipeline`: The pipeline forge loaded at startup, resolved: the four stations in order with their agents, each with the model and effort its next run gets, and the gates
 - `PUT /v1/pipeline/agents/:name/settings`: Save or clear the `model` and `effort` of a worker, check or advisor (admin); `200` with what is now saved, `400` for a model that is not available or an effort it does not support, `404` for an unknown agent, `503` when forge never got a list of models; see [Models and effort](#models-and-effort)
-- `GET /v1/models`: The Claude models of the LLM gateway with the effort levels of each; `200` with `{ metadata, data }`, also when the gateway does not answer
+- `GET /v1/models`: The Claude models of the LLM gateway with the effort levels of each; `200` with `{ metadata, data }`, also when the gateway does not answer. Without a gateway, the list built into forge
 - `GET /v1/organizations`: The GitHub organizations forge has a GitHub App for, ordered by login, with the default one marked; see [GitHub organizations](#github-organizations)
 - `GET /v1/mcp-servers`: The MCP servers of the agents by name, never with their tokens (admin); `200` with `{ metadata, data }`, not paged. This route and the next three answer `409` without `AI_CREDENTIALS_KEY`; see [MCP servers of the agents](#mcp-servers-of-the-agents)
 - `POST /v1/mcp-servers`: Add one with its token (admin); `201`, or `409` when the name is taken
 - `PATCH /v1/mcp-servers/:id`: Change one (admin); without a `token` it keeps the saved one; `200`, or `409` when the name is taken
 - `DELETE /v1/mcp-servers/:id`: Remove one with its token (admin); `204`, or `404` when it does not exist
 - `GET /v1/budget`: The UTC month's spend against the budget limits that are set, and whether more runs are `allowed` (runner controller); see [Budget](#budget)
+- `GET /v1/controller/runs`: Only with `RUN_QUEUE=poll`: the runs that wait for their agent, and which of `?running=<run_id>,<run_id>` ended (runner controller, with `Authorization: Bearer <CONTROLLER_TOKEN>`); `200` with `{ requested, ended }`, not paged, `401` without the right token; see [The runs of a polling controller](#the-runs-of-a-polling-controller)
 - `GET /v1/gates/:id`: Retrieve a gate by ID; `404` when it does not exist
 - `PATCH /v1/gates/:id`: Decide an open gate (`approved`, `rejected`, `changes_requested`, with an optional `comment`, `pull_requests` to approve only some at `code_review`, and `split` to say how to build a plan with tasks) and move its ticket on; `409` when it was already decided, `400` for `changes_requested` on a `budget` gate, or without a comment on a `ui_check` gate, or a choice of pull requests that cannot be made, or a `split` that is missing or sent [where it does not belong](#epics). `changes_requested` at `plan_approval` also sends the unsent [plan comments](#plan-comments)
 - `GET /v1/stats`: The last 14 UTC days: what each day's runs cost, and how long shipped tickets took at each station, agents and people apart
@@ -155,12 +156,14 @@ repository (see [Reviewed on GitHub](#merging-and-the-github-hook)).
   forge-controller and the agents send; an artifact created so has `*` as its `user_id`. Also
   `GET /v1/budget`, which the runner controller reads, and the token of a run's AI plan and its MCP servers, which each also
   take a code of the run (see [AI plans](#ai-plans) and [MCP servers of the agents](#mcp-servers-of-the-agents)). Only the network limits who reaches these, so forge-ui's proxy does not pass them on. Turn the
-  [NetworkPolicy](#networkpolicy) on.
+  [NetworkPolicy](#networkpolicy) on. `GET /v1/controller/runs`, which is there only with `RUN_QUEUE=poll`, takes
+  no session either, but the `CONTROLLER_TOKEN` forge-controller shares with forge.
 - **Setting up Google:** in the Google Cloud console of your Workspace, set the OAuth consent screen
   to **Internal**, create an OAuth client of type **Web application** and give it the redirect URI
   `<PUBLIC_URL>/api/v1/auth/callback`. Its ID and secret are `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 - **Locally:** `AUTH_DISABLED=true` (what `loadEnv.sh` writes) turns sign-in off: every request acts
-  as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`. It is refused unless
+  as an admin, named by `X-User-Id` (`anonymous` without it), and the two sign-in routes answer `404`.
+  One Claude plan then pays for every ticket (see [AI plans](#ai-plans)). It is refused unless
   `CLUSTER` is `local`.
 
 ## AI plans
@@ -169,6 +172,9 @@ A person can save the token of their own Claude plan (`claude setup-token` print
 Settings. The runs of the tickets they create then use that plan instead of LiteLLM. Without
 `AI_CREDENTIALS_KEY` the feature is off: saving answers `409`, and LiteLLM pays for every run.
 
+- **With sign-in off** (`AUTH_DISABLED=true`) there is one plan. Whoever saves it in Settings, it pays for the
+  runs of every ticket, also of one created under another `X-User-Id`. It belongs to a person forge adds, `Local user`,
+  whom nobody can sign in as. After sign-in is turned on that plan pays for nothing, and people save their own.
 - **The token** is stored encrypted (AES-256-GCM, bound to its person and provider) and is in no
   answer but the agent pod's, and in no log. Removing the person deletes it.
 - **Who pays** is chosen when a run is requested and shown as its `paid_by`. It is `plan` when the
@@ -184,6 +190,11 @@ Settings. The runs of the tickets they create then use that plan instead of Lite
   `refused` or `limit`. Forge requests the station again on LiteLLM, which does not count as one of its
   `max_attempts`. After `refused` or `limit` the plan shows the `problem` and `last_failed` in Settings
   until a run on it succeeds or a new token is saved. A token saved after the run started is not blamed.
+- **Without a gateway** (`LLM_BASE_URL` set but empty) every run is a `plan` run, also one whose model no plan
+  covers or whose creator has no token. When the plan cannot pay, forge does not try again by itself, as the next
+  run would hit the same problem: a plan run fails the ticket, and at any other station the ticket waits for a
+  person. After a new token, or once the limit resets, Retry starts a new run on the plan. A run that fails for
+  another reason is retried as always.
 - **Cost.** A run on a plan stores its tokens but no cost, so no budget counts it. A run that reports a
   cost although its pod never took the token used LiteLLM: it becomes `gateway`, and its cost counts.
 - **Turning it on.** Deploy the forge-controller and agent versions that know `run_code` first, then
@@ -664,7 +675,8 @@ and `station.requested` events that never reached Kafka. It looks only at runs o
 waits for the next tick, and under that lock it skips a run that ended or started since it was
 listed, so several replicas can sweep at once. One sweep fails at most 100 runs; the next takes the
 rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
-between runs. The same sweep starts the ready tasks of [epics](#epics), and ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
+between runs. With `RUN_QUEUE=poll` forge publishes nothing: a run stays `requested` until
+forge-controller asks for it and its agent reports, under the same timeout. The same sweep starts the ready tasks of [epics](#epics), and ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
 their run ended. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
 cannot hold a request or the sweep for minutes. While the month's budget is used up the sweep does
 not fail LiteLLM runs still `requested`; those on an AI plan and running runs time out as before (see [Budget](#budget)). The
@@ -673,6 +685,21 @@ bounds below are checked at startup.
 Every TicketsService transaction sets `lock_timeout` (5s), so a stuck lock fails a request instead of
 hanging it; `DATABASE_STATEMENT_TIMEOUT` bounds every statement. Each ticket move is logged at
 `info`, or at `warn` when the ticket fails or waits for a person without a gate.
+
+### The runs of a polling controller
+
+With `RUN_QUEUE=poll` forge needs no Kafka: forge-controller asks `GET /v1/controller/runs` for its work,
+with `Authorization: Bearer <CONTROLLER_TOKEN>` and no session. With `RUN_QUEUE=kafka` there is no such route.
+
+- **`requested`** has every run that waits for its agent, the oldest first, each with the fields of its
+  `station.requested` message. Reading changes nothing, so a run is there on every call until its agent
+  reports, also after a restart of forge; the controller must not start it twice. A run on a plan that
+  waits while `AI_CREDENTIALS_KEY` is gone is logged and left out, and fails once it times out.
+- **`ended`** has the runs of `?running=<run_id>,<run_id>` that are over: finished, cancelled, timed out,
+  of a deleted ticket, or not known to forge. The controller stops what still runs for them.
+- **Headers:** `X-Request-Id` may be left out here. The token is checked before the query: `401` without
+  the right one, `400` for a `running` that is not a list of ids.
+- The answer has the codes that open a run's tokens, so forge never logs its body.
 
 ## Pipeline config
 
@@ -879,6 +906,9 @@ already.
   at the same time share one call. When the gateway does not answer, the last good list stays,
   `metadata.available` is false and `metadata.error` says why. Starting forge, `GET /v1/pipeline` and a
   run's instructions never call it.
+- **Without a gateway** (`LLM_BASE_URL` set but empty) the list is `Models.BUILT_IN` in
+  `src/helpers/constants.ts`, with `metadata.source` `builtin` and no `fetched`. A setting is checked against it.
+  Add a new model there by hand.
 - **Effort levels** come from `Models.EFFORTS` in `src/helpers/constants.ts`, a table by model family, so a
   new model of a family needs no change. Levels that the gateway declares for a model
   (`capabilities.effort`, as Anthropic's Models API does; LiteLLM does not) win over it. A name no row
@@ -1389,10 +1419,10 @@ The chart installs none of its prerequisites:
 - **Postgres.** A database for Forge, and a Secret in the release's namespace with its connection
   string. The user in it must be allowed to create schemas and tables, because the migrations run
   with it. URL-encode special characters in the password (`@` is `%40`, `/` is `%2F`).
-- **Kafka.** Give the chart the broker addresses; it refuses to install without them. Forge
-  connects to Kafka without TLS and without authentication.
-- **The Kafka topic** `forge.station.requested`. Forge does not create it and does not start
-  without it.
+- **Kafka**, unless `runQueue` is `poll`. Give the chart the broker addresses; it refuses to install
+  without them. Forge connects to Kafka without TLS and without authentication.
+- **The Kafka topic** `forge.station.requested`, also only with `runQueue` `kafka`. Forge does not
+  create it and does not start without it.
 - **The GitHub App's Secret** `github-app` (keys `app-id`, `org`, `private-key.pem`, and optionally
   `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write, and Checks,
   Commit statuses and Actions read. It
@@ -1441,7 +1471,9 @@ The settings you are most likely to change. All of them, with their defaults, ar
 | Value                                               | Default                              | What it sets                                                                |
 | --------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- |
 | `postgres.urlSecret.name`, `postgres.urlSecret.key` | `forge-postgres`, `DATABASE_URL`     | The Secret and key that hold `DATABASE_URL`.                                |
-| `kafka.brokers`                                     | none, required                       | Broker addresses (`host:port`): a list, or one comma-separated string.      |
+| `runQueue`                                          | `kafka`                              | `RUN_QUEUE`: `kafka` or `poll`.                                             |
+| `controllerToken.secret`                            | no `name`; required with `poll`      | The `name` and `key` of the Secret that holds `CONTROLLER_TOKEN`.           |
+| `kafka.brokers`                                     | none, required with `kafka`          | Broker addresses (`host:port`): a list, or one comma-separated string.      |
 | `global.kafka.brokers`                              | none                                 | The same, set once for every Forge chart by an umbrella chart.              |
 | `kafka.stationRequestedTopic`                       | `forge.station.requested`            | `KAFKA_STATION_REQUESTED_TOPIC`.                                            |
 | `kafka.acks`                                        | `1`                                  | `KAFKA_ACKS`: `1` or `-1`.                                                  |
@@ -1615,7 +1647,10 @@ Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid)
 setting's type and bounds. The defaults live in `EnvDefaults` in `src/helpers/constants.ts`. The typed `env` object is inferred directly from
 the validators, so there is no separate interface to keep in sync.
 
-Ten settings are required, four of them only with sign-in on. Every other one is optional, and its default is the Helm chart's value.
+Ten settings are required, four of them only with sign-in on and `KAFKA_HOST` only with
+`RUN_QUEUE=kafka`. Every other one is optional, and its default is the Helm chart's value.
+Two optional ones become required with another setting: `CONTROLLER_TOKEN` with `RUN_QUEUE=poll`, and
+`AI_CREDENTIALS_KEY` with an empty `LLM_BASE_URL`, as nothing else could then pay for a run.
 A missing required setting or an invalid value makes the process print a report naming it and exit
 at import time. Values come from the environment or from a `.env` file: `./loadEnv.sh local` writes
 the local one (see below); every other install starts from [.env.example](.env.example).
@@ -1623,7 +1658,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | Setting                         | Required | Default                              | Bounds                                                         | Purpose                                                                                                                                                                                             |
 | ------------------------------- | -------- | ------------------------------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`                  | required | none                                 | any string                                                     | Postgres connection string.                                                                                                                                                                         |
-| `KAFKA_HOST`                    | required | none                                 | any string                                                     | Kafka broker addresses, comma-separated `host:port`.                                                                                                                                                |
+| `KAFKA_HOST`                    | required | none                                 | any string                                                     | Kafka broker addresses, comma-separated `host:port`. Not read, and not required, with `RUN_QUEUE=poll`.                                                                                             |
 | `GITHUB_APP_ID`                 | required | none                                 | any string                                                     | The GitHub App forge merges and closes pull requests with: the one the agents use. Not read, and not required, with `GITHUB_APPS_DIR`.                                                              |
 | `GITHUB_ORG`                    | required | none                                 | a GitHub login: up to 39 letters, digits and dashes            | The organization (or user) the App is installed on. With `GITHUB_APPS_DIR`, the default one: that of a ticket that names none.                                                                      |
 | `GITHUB_APP_PRIVATE_KEY`        | required | none                                 | any string                                                     | The App's private key: a PEM (newlines or `\n`) or the PEM base64-encoded, as `.env` holds it so `source` and docker `--env-file` both read it. Not read, and not required, with `GITHUB_APPS_DIR`. |
@@ -1642,6 +1677,8 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `SERVER_SHUTDOWN_TIMEOUT`       | optional | `30000`                              | whole number                                                   | How long the shutdown waits for open requests (ms).                                                                                                                                                 |
 | `EXIT_ON_PROCESS_ERROR`         | optional | `false`                              | `true` or `false`                                              | Exit on `unhandledRejection` / `uncaughtException`. `false` logs only.                                                                                                                              |
 | `DATABASE_STATEMENT_TIMEOUT`    | optional | `10000`                              | whole number                                                   | Postgres cancels a statement of the API that runs longer (ms). Migrations have no such limit.                                                                                                       |
+| `RUN_QUEUE`                     | optional | `kafka`                              | `kafka` or `poll`                                              | How forge-controller learns which runs to start: `kafka`, from the topic; `poll`, it asks forge, which then uses no Kafka.                                                                          |
+| `CONTROLLER_TOKEN`              | optional | unset                                | at least 32 characters (`openssl rand -hex 32`)                | The secret forge-controller sends to forge with `RUN_QUEUE=poll`, which requires it. Not used with `kafka`.                                                                                         |
 | `KAFKA_ACKS`                    | optional | `1`                                  | `1` or `-1`                                                    | `1`: the partition's leader confirms a message. `-1`: all in-sync replicas confirm it. `0` is rejected: it confirms nothing.                                                                        |
 | `KAFKA_STATION_REQUESTED_TOPIC` | optional | `forge.station.requested`            | any string                                                     | Topic of the `station.requested` event. It must exist: forge does not start without it.                                                                                                             |
 | `TICKET_KEY_PREFIX`             | optional | `GM`                                 | 2 to 10 capital letters                                        | Prefix of ticket keys, as in `GM-123`.                                                                                                                                                              |
@@ -1660,7 +1697,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `GITHUB_APPS_DIR`               | optional | unset                                | a folder path                                                  | Several organizations: a folder per organization with its App's files. See [GitHub organizations](#github-organizations).                                                                           |
 | `BUDGET_MONTHLY_USD`            | optional | unset                                | a number, `0` or more                                          | The spend allowed per UTC calendar month (US dollars). Unset, there is no limit; `0` allows none. See [Budget](#budget).                                                                            |
 | `BUDGET_TICKET_CAP_USD`         | optional | unset                                | a number, `0` or more                                          | Per-ticket limit (USD); past it runs wait at a `budget` gate. Unset: none; `0` holds every run, a new ticket's first too. See [Budget](#budget)                                                     |
-| `AI_CREDENTIALS_KEY`            | optional | unset                                | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of AI plans and MCP servers. Unset: both are off, LiteLLM pays for every run. See [AI plans](#ai-plans) and [MCP servers](#mcp-servers-of-the-agents)                           |
+| `AI_CREDENTIALS_KEY`            | optional | unset                                | 64 hex characters (`openssl rand -hex 32`)                     | Encrypts the tokens of [AI plans](#ai-plans) and [MCP servers](#mcp-servers-of-the-agents). Unset: both are off, LiteLLM pays for every run. Required without a gateway.                            |
 | `SLACK_CHANNEL`                 | optional | unset                                | a channel's name without the `#`, or its ID                    | Where forge posts merged tickets. Unset or empty: nowhere. See [Slack](#slack).                                                                                                                     |
 | `SLACK_BOT_TOKEN`               | optional | unset                                | any string                                                     | The bot token of the Slack app forge posts as. Required with `SLACK_CHANNEL`.                                                                                                                       |
 | `SLACK_API_URL`                 | optional | `https://slack.com/api`              | an https URL; http when `CLUSTER` is `local`                   | Slack's API; a fake one in tests.                                                                                                                                                                   |
@@ -1668,7 +1705,7 @@ the local one (see below); every other install starts from [.env.example](.env.e
 | `DAILY_REPORT_DAYS`             | optional | `sun,mon,tue,wed,thu`                | `sun` to `sat`, comma-separated, each once                     | The days the report is posted on.                                                                                                                                                                   |
 | `DAILY_REPORT_TIME`             | optional | `17:00`                              | `HH:MM`, 24 hours                                              | When it is posted, by the clock of `DAILY_REPORT_TIME_ZONE`.                                                                                                                                        |
 | `DAILY_REPORT_TIME_ZONE`        | optional | `Asia/Jerusalem`                     | a time zone of the IANA database                               | The time zone of the days and the time. Daylight saving is followed.                                                                                                                                |
-| `LLM_BASE_URL`                  | optional | `http://litellm.litellm.svc:4000/v1` | a URL                                                          | The LLM gateway of the agents. Forge reads the list of models from it (see [Models and effort](#models-and-effort)).                                                                                |
+| `LLM_BASE_URL`                  | optional | `http://litellm.litellm.svc:4000/v1` | a URL, or empty                                                | The gateway of the agents, which lists the [models](#models-and-effort). Left out: the default. **Set but empty: there is none**, only AI plans pay for runs.                                       |
 | `LLM_API_KEY`                   | optional | unset                                | any string                                                     | A key of that gateway. Unset or empty: no model can be saved for an agent, and `GET /v1/models` says why.                                                                                           |
 | `LLM_TIMEOUT`                   | optional | `10000`                              | whole number, `1000` to `2147483647`                           | How long forge waits for the gateway's list of models (ms).                                                                                                                                         |
 | `OIDC_ISSUER_URL`               | optional | `https://accounts.google.com`        | an https URL; http when `CLUSTER` is `local`                   | The sign-in provider, any with OpenID Connect discovery.                                                                                                                                            |
@@ -1727,7 +1764,7 @@ curl http://localhost:4500/health
 
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
-- Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
+- Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing, unless `RUN_QUEUE=poll`.
 - Kafka UI on `http://localhost:8080`; not started with `--app-image`, as no test uses it
 - Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 

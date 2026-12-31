@@ -1,15 +1,17 @@
 import { AiCredential, AiProblem } from '../../src/servers/ai-credentials/ai-credentials.types';
+import { buildPipeline, buildAiToken, buildTicketInput, ORGANIZATION } from '../utils/builders';
 import { buildSignInServices, signInSettings, SignInServices } from '../utils/sign-in-app';
 import { AiCredentialList } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { StationRequested, RunSummary } from '../../src/servers/tickets/tickets.types';
+import { FallbackReason } from '../../src/servers/ai-credentials/ai-credentials.types';
 import { RunResource, Ticket } from '../../src/servers/tickets/tickets.types';
 import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
-import { buildPipeline, buildAiToken, ORGANIZATION } from '../utils/builders';
 import { Budget } from '../../src/servers/budget/budget.types';
 import type * as Constants from '../../src/helpers/constants';
 import { SignInForge, SignedIn } from '../utils/sign-in';
+import { LocalUser } from '../../src/helpers/constants';
 import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
 import { OidcFake } from '../utils/oidc';
@@ -25,7 +27,7 @@ const signIn: Record<string, unknown> = vi.hoisted(() => ({}));
 // NOTE: every line forge logs, written as its own logger writes it
 const logged: string[] = vi.hoisted(() => []);
 
-// NOTE: the running app has sign-in off (.env), so AI plans too; these tests serve their own with both on
+// NOTE: the running app has sign-in off and no key (.env); these tests serve their own with both
 vi.mock('../../src/helpers/env', async (importOriginal) => {
   const { env: loaded }: { env: object } = await importOriginal();
   const env: object = Object.assign(signIn, loaded, { AUTH_DISABLED: false });
@@ -186,6 +188,7 @@ describe('Runs on an AI plan', function () {
     signIn.BUDGET_TICKET_CAP_USD = cap;
     signIn.BUDGET_MONTHLY_USD = undefined;
     signIn.RUN_REQUESTED_TIMEOUT = 900_000;
+    signIn.LLM_BASE_URL = 'http://litellm.litellm.svc:4000/v1';
   });
 
   afterAll(async function () {
@@ -236,7 +239,7 @@ describe('Runs on an AI plan', function () {
       expect(message).not.toHaveProperty('run_code');
     });
 
-    it('should name no payer while sign-in is off', async function () {
+    it("should not use the creator's plan while sign-in is off", async function () {
       const person: SignedIn = await forge.signInWithPlan();
       const saved: Ticket = await forge.createTicketOf(person, { status: 'ready' });
 
@@ -245,8 +248,17 @@ describe('Runs on an AI plan', function () {
       const { runs }: Ticket = await updateTicket(saved, { status: 'in_progress' }, person);
       const [message]: StationRequested[] = messagesOf(saved.id);
 
-      expect(runs).toEqual([requestedRun()]);
+      expect(runs).toEqual([requestedRun({ paid_by: 'gateway', fallback_reason: 'no_token' })]);
       expect(message).not.toHaveProperty('run_code');
+    });
+
+    it("should not use someone else's plan", async function () {
+      await forge.signInWithPlan();
+
+      const person: SignedIn = await forge.signInWith('member');
+      const { runs }: Ticket = await forge.createTicketOf(person);
+
+      expect(runs).toEqual([requestedRun({ paid_by: 'gateway', fallback_reason: 'no_token' })]);
     });
 
     it.each<{ model?: string; run: Partial<RunSummary>; hasCode: boolean }>([
@@ -472,13 +484,20 @@ describe('Runs on an AI plan', function () {
     it.each([
       { name: 'the key was changed', change: { AI_CREDENTIALS_KEY: 'b2'.repeat(32) } },
       { name: 'the key was taken away', change: { AI_CREDENTIALS_KEY: undefined } },
-      { name: 'sign-in was turned off', change: { AUTH_DISABLED: true } },
     ])('should refuse an old code once $name', async function ({ change }) {
       Object.assign(signIn, change);
 
       const answer: Answer = await askToken(message);
 
       expect(answer).toEqual(refused);
+    });
+
+    it("should not give the creator's token once sign-in was turned off", async function () {
+      signIn.AUTH_DISABLED = true;
+
+      const answer: Answer = await askToken(message);
+
+      expect(answer).toEqual(noPlan);
     });
 
     it('should never log a token or a run code', async function () {
@@ -496,6 +515,139 @@ describe('Runs on an AI plan', function () {
       expect(log).toContain(message.run_id);
       expect(log).not.toContain(token);
       expect(log).not.toContain(message.run_code);
+    });
+  });
+
+  describe('When sign-in is off and the one plan is saved', function () {
+    let token: string;
+
+    async function createTicket(headers: Record<string, string> = {}): Promise<Ticket> {
+      const { status, data }: AxiosResponse<Ticket> = await forge.createTicket(
+        { ...buildTicketInput(), risk: { level: 'R1' } },
+        { ...pod, ...headers },
+      );
+
+      expect(status).toBe(HttpStatusCodes.CREATED);
+
+      return data;
+    }
+
+    async function readPlans(): Promise<AiCredential[]> {
+      const { data }: AxiosResponse<AiCredentialList> = await forge.client.get(
+        'v1/users/me/ai-credentials',
+        { headers: pod },
+      );
+
+      return data.data;
+    }
+
+    beforeEach(async function () {
+      token = buildAiToken();
+      signIn.AUTH_DISABLED = true;
+
+      const { status }: AxiosResponse = await forge.saveAiPlan(pod, token);
+
+      expect(status).toBe(HttpStatusCodes.OK);
+    });
+
+    afterEach(async function () {
+      await DB.deleteUser(LocalUser.ID);
+    });
+
+    it.each<{ name: string; headers: Record<string, string> }>([
+      { name: 'nobody', headers: {} },
+      { name: 'someone', headers: { 'x-user-id': `maya-${randomUUID()}` } },
+    ])('should pay with it for a ticket $name is named on', async function ({ headers }) {
+      const { id, runs }: Ticket = await createTicket(headers);
+      const [message]: StationRequested[] = messagesOf(id);
+      const answer: Answer = await askToken(message);
+
+      expect(runs).toEqual([requestedRun({ paid_by: 'plan' })]);
+      expect(message.run_code).toMatch(/^[0-9a-f]{64}$/);
+      expect(answer).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { provider: 'claude', token },
+      });
+    });
+
+    it('should show on it why it could not pay', async function () {
+      const { id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      await report(message, { status: 'failed', fallback_reason: 'limit' });
+
+      const plans: AiCredential[] = await readPlans();
+
+      expect(plans).toEqual([
+        {
+          user_id: LocalUser.ID,
+          provider: 'claude',
+          problem: 'limit',
+          last_failed: expect.any(String),
+          created: expect.any(String),
+        },
+      ]);
+    });
+
+    it('should pay for nothing once sign-in is on', async function () {
+      signIn.AUTH_DISABLED = false;
+
+      const person: SignedIn = await forge.signInWith('member');
+      const { runs }: Ticket = await forge.createTicketOf(person);
+
+      expect(runs).toEqual([requestedRun({ paid_by: 'gateway', fallback_reason: 'no_token' })]);
+    });
+
+    it('should not give its token for an anonymous ticket once sign-in is on', async function () {
+      const { id, user_id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      signIn.AUTH_DISABLED = false;
+
+      const answer: Answer = await askToken(message);
+
+      expect(user_id).toBe('anonymous');
+      expect(answer).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: "The ticket's creator has no claude plan to use" },
+      });
+    });
+
+    it('should not pay for the next run of an anonymous ticket once sign-in is on', async function () {
+      const { id, user_id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      signIn.AUTH_DISABLED = false;
+
+      const { headers }: SignedIn = await forge.signInWith('member');
+
+      await report(message, { status: 'failed', error: 'clone failed' });
+
+      const { data }: AxiosResponse<Ticket> = await forge.client.get(`v1/tickets/${id}`, {
+        headers,
+      });
+
+      expect(user_id).toBe('anonymous');
+      expect(data.runs[1]).toEqual(
+        requestedRun({ attempt: 2, paid_by: 'gateway', fallback_reason: 'no_token' }),
+      );
+    });
+
+    it('should not show a problem of an anonymous ticket on it once sign-in is on', async function () {
+      const { id }: Ticket = await createTicket();
+      const [message]: StationRequested[] = messagesOf(id);
+
+      signIn.AUTH_DISABLED = false;
+
+      await report(message, { status: 'failed', fallback_reason: 'limit' });
+
+      signIn.AUTH_DISABLED = true;
+
+      const plans: AiCredential[] = await readPlans();
+
+      expect(plans).toEqual([
+        { user_id: LocalUser.ID, provider: 'claude', created: expect.any(String) },
+      ]);
     });
   });
 
@@ -850,6 +1002,123 @@ describe('Runs on an AI plan', function () {
           cost_usd: 4,
         }),
       );
+    });
+  });
+
+  describe('When there is no gateway', function () {
+    let person: SignedIn;
+
+    function latestOf({ id }: Ticket): StationRequested {
+      const messages: StationRequested[] = messagesOf(id);
+      const latest: StationRequested = messages[messages.length - 1];
+
+      return latest;
+    }
+
+    async function readTicket({ id }: Ticket): Promise<Ticket> {
+      const { data }: AxiosResponse<Ticket> = await forge.client.get(`v1/tickets/${id}`, {
+        headers: person.headers,
+      });
+
+      return data;
+    }
+
+    beforeEach(async function () {
+      signIn.LLM_BASE_URL = '';
+      person = await forge.signInWithPlan();
+    });
+
+    it.each<{ reason: FallbackReason }>([
+      { reason: 'no_token' },
+      { reason: 'refused' },
+      { reason: 'limit' },
+    ])('should fail the ticket with $reason and request no other run', async function ({ reason }) {
+      const ticket: Ticket = await forge.createTicketOf(person);
+      const run: StationRequested = latestOf(ticket);
+      const reported: RunResource = await report(run, {
+        status: 'failed',
+        fallback_reason: reason,
+      });
+
+      const { status, runs }: Ticket = await readTicket(ticket);
+
+      expect(reported).toEqual(
+        endedRun(run, { status: 'failed', paid_by: 'plan', fallback_reason: reason }),
+      );
+
+      expect(status).toBe('failed');
+      expect(runs).toEqual([
+        requestedRun({
+          status: 'failed',
+          paid_by: 'plan',
+          fallback_reason: reason,
+          finished: expect.any(String),
+        }),
+      ]);
+    });
+
+    it('should wait for a person when the plan cannot pay for a build', async function () {
+      const ticket: Ticket = await forge.createTicketOf(person);
+
+      await report(latestOf(ticket), { status: 'succeeded' });
+      await report(latestOf(ticket), { status: 'failed', fallback_reason: 'limit' });
+
+      const { status, station, runs }: Ticket = await readTicket(ticket);
+
+      expect({ status, station }).toEqual({ status: 'waiting', station: 'build' });
+      expect(runs).toHaveLength(2);
+    });
+
+    it('should start a new run on the plan when a person saves a token and retries', async function () {
+      const other: SignedIn = await forge.signInWith('member');
+      const ticket: Ticket = await forge.createTicketOf(other);
+      const first: StationRequested = latestOf(ticket);
+      const refused: Answer = await askToken(first);
+
+      await report(first, { status: 'failed', fallback_reason: 'no_token' });
+      await forge.saveAiPlan(other.headers);
+
+      const { runs }: Ticket = await updateTicket(ticket, { status: 'in_progress' }, other);
+      const answer: Answer = await askToken(latestOf(ticket));
+
+      expect(answer).toEqual({
+        status: HttpStatusCodes.OK,
+        body: { provider: 'claude', token: expect.any(String) },
+      });
+
+      expect(refused).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: "The ticket's creator has no claude plan to use" },
+      });
+
+      expect(ticket.runs).toEqual([requestedRun({ paid_by: 'plan' })]);
+      expect(runs[1]).toEqual(requestedRun({ attempt: 2, paid_by: 'plan' }));
+    });
+
+    it('should use the plan for a model no plan covers', async function () {
+      pipeline.stations = pipelineOn('gpt-5').stations;
+
+      const { runs }: Ticket = await forge.createTicketOf(person);
+
+      expect(runs).toEqual([requestedRun({ paid_by: 'plan' })]);
+    });
+
+    it('should retry a run that failed for another reason', async function () {
+      const ticket: Ticket = await forge.createTicketOf(person);
+
+      await report(latestOf(ticket), { status: 'failed', error: 'clone failed' });
+
+      const { runs }: Ticket = await readTicket(ticket);
+
+      expect(runs[1]).toEqual(requestedRun({ attempt: 2, paid_by: 'plan' }));
+    });
+
+    it('should not name the gateway as payer for a cost without a token', async function () {
+      const run: StationRequested = latestOf(await forge.createTicketOf(person));
+      const reported: RunResource = await report(run, { status: 'succeeded', usage: { cost: 7 } });
+
+      expect(reported).toMatchObject({ paid_by: 'plan' });
+      expect(reported).not.toHaveProperty('cost_usd');
     });
   });
 

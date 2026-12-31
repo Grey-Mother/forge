@@ -1,3 +1,4 @@
+import { controllerToken } from '../../middlewares/controller-token';
 import { TicketsController } from './tickets.controller';
 import TicketById from '../../middlewares/ticket-by-id';
 import { paginate } from '../../middlewares/paginate';
@@ -50,6 +51,22 @@ export function agentRouter(
 
   router.post('/:id/runs/:run_id/events', context, validate, (ctx: Context): Promise<void> =>
     ticketsController.saveRunEvents(ctx),
+  );
+
+  // NOTE: @koa/router's composed middleware type does not match koa's Middleware context
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  const routes: Middleware = router.routes() as Middleware;
+
+  return routes;
+}
+
+// NOTE: forge-controller's, which takes its own token and no session
+export function controllerRouter(ticketsService: TicketsService): Middleware {
+  const router: Router = new Router({ prefix: '/v1/controller' });
+  const ticketsController: TicketsController = new TicketsController(ticketsService);
+
+  router.get('/runs', controllerToken(), validate, (ctx: Context): Promise<void> =>
+    ticketsController.listControllerRuns(ctx),
   );
 
   // NOTE: @koa/router's composed middleware type does not match koa's Middleware context

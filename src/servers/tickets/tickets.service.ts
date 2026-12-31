@@ -18,6 +18,7 @@ import { ArtifactSummary, Artifact } from '../artifacts/artifacts.types';
 import { PipelineAgent, PipelineTask } from '../pipeline/pipeline.types';
 import { isDecidedByForge, isRequestChanges } from '../../helpers/utils';
 import { KafkaProducer } from '../../integrations/kafka/kafka.producer';
+import { ownerOf, toLines, toLogin, isSent } from '../../helpers/utils';
 import { McpServersService } from '../mcp-servers/mcp-servers.service';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { BadRequestError, ConflictError } from '../../helpers/errors';
@@ -26,7 +27,6 @@ import { GitHubApps } from '../../integrations/github/github.apps';
 import { RunMcpServers } from '../mcp-servers/mcp-servers.types';
 import { NotFoundError, toLoggable } from '../../helpers/errors';
 import { ForbiddenError, AppError } from '../../helpers/errors';
-import { ownerOf, toLines, toLogin } from '../../helpers/utils';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { RequestContext } from '../../middlewares/context';
 import { TicketsModel, toTopRank } from './tickets.model';
@@ -37,6 +37,7 @@ import { AgentSettings } from '../models/models.types';
 import { setTimeout as sleep } from 'timers/promises';
 import * as Constants from '../../helpers/constants';
 import { ZodSafeParseResult, ZodError } from 'zod';
+import { hasGateway } from '../../helpers/setup';
 import { logger } from '../../helpers/logger';
 import { Actor } from '../users/users.types';
 import { can } from '../../helpers/utils';
@@ -70,7 +71,8 @@ export class TicketsService {
   constructor(
     private readonly ticketsModel: TicketsModel,
     private readonly artifactsModel: ArtifactsModel,
-    private readonly producer: KafkaProducer,
+    // NOTE: undefined with RUN_QUEUE=poll: the controller asks for the runs, and nothing is published
+    private readonly producer: KafkaProducer | undefined,
     // NOTE: the GitHub App of each organization; a call goes out as the App of the repository's owner
     private readonly github: GitHubApps,
     // NOTE: the loaded pipeline, stamped on every new ticket, and again on one that leaves the backlog
@@ -247,6 +249,22 @@ export class TicketsService {
     const { runs }: Types.Ticket = ctx.state.ticket;
     const data: Types.RunSummary[] = station ? runs.filter((run) => run.station === station) : runs;
     const list: Types.RunList = { data };
+
+    return list;
+  }
+
+  // NOTE: changes nothing: a run stays requested until its agent reports, so the controller sees it again
+  async listControllerRuns({
+    running = Constants.Common.EMPTY_STRING,
+  }: Types.ControllerRunFilters): Promise<Types.ControllerRuns> {
+    const waiting: Types.WaitingRun[] = await this.ticketsModel.listRequestedRuns();
+    const requested: Types.StationRequested[] = waiting.flatMap((item) =>
+      this.toWaitingMessages(item),
+    );
+
+    const ids: string[] = running.split(Constants.Common.LIST_SEPARATOR).filter(isSent);
+    const ended: string[] = await this.listEnded(ids);
+    const list: Types.ControllerRuns = { requested, ended };
 
     return list;
   }
@@ -749,12 +767,10 @@ export class TicketsService {
     if (missing) throw new BadRequestError(`Artifact '${missing}' does not exist`);
   }
 
-  // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
   async publishStationRequested(
     context: RequestContext,
     input: Types.StationRequested,
   ): Promise<Types.StationRequested> {
-    const requestId: string | undefined = context[Constants.Headers.X_REQUEST_ID];
     const { run_id, ticket_id, ticket_key, station, attempt }: Types.StationRequested = input;
     const log: Record<string, unknown> = {
       context,
@@ -768,17 +784,13 @@ export class TicketsService {
     try {
       const event: Types.StationRequested = Types.stationRequestedSchema.parse(input);
 
-      await this.producer.send({
-        topic: env.KAFKA_STATION_REQUESTED_TOPIC,
-        acks: env.KAFKA_ACKS,
-        messages: [
-          {
-            key: ticket_key,
-            value: JSON.stringify(event),
-            headers: requestId ? { [Constants.Headers.X_REQUEST_ID]: requestId } : {},
-          },
-        ],
-      });
+      if (!this.producer) {
+        logger.info(log, 'Run waits for the controller to ask for it');
+
+        return event;
+      }
+
+      await this.sendStationRequested(this.producer, context, event);
 
       logger.info(log, 'Published station.requested');
 
@@ -788,6 +800,27 @@ export class TicketsService {
 
       throw err;
     }
+  }
+
+  // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
+  private async sendStationRequested(
+    producer: KafkaProducer,
+    context: RequestContext,
+    event: Types.StationRequested,
+  ): Promise<void> {
+    const requestId: string | undefined = context[Constants.Headers.X_REQUEST_ID];
+
+    await producer.send({
+      topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+      acks: env.KAFKA_ACKS,
+      messages: [
+        {
+          key: event.ticket_key,
+          value: JSON.stringify(event),
+          headers: requestId ? { [Constants.Headers.X_REQUEST_ID]: requestId } : {},
+        },
+      ],
+    });
   }
 
   // NOTE: false when the ticket already has the artifact; only a new link counts against the limit
@@ -2238,6 +2271,9 @@ export class TicketsService {
     hasToken: boolean,
     settings: AgentSettings[],
   ): Types.StationPayer {
+    // NOTE: only the plan can pay then; a run it cannot pay for fails and says why
+    if (!hasGateway()) return { paid_by: 'plan' };
+
     if (!this.isCovered(ticket.copy, station, settings)) return { paid_by: 'gateway' };
 
     const problem: FallbackReason | undefined = this.findPlanProblem(ticket.runs, station);
@@ -3985,27 +4021,70 @@ export class TicketsService {
       if (!this.isAgentStation(station)) continue;
 
       try {
-        await this.publishStationRequested(context, {
-          run_id: run.id,
-          ticket_id: ticket.id,
-          ticket_key: ticket.key,
-          station,
-          agent_type: Types.STATION_AGENT_TYPES[station],
-          attempt: run.attempt,
-          repositories: ticket.repositories,
-          organization: ticket.organization,
-          // NOTE: both codes are made here and never stored
-          ...(this.isPaidByPlan(run) && {
-            run_code: this.aiCredentialsService.createRunCode(run.id),
-          }),
-          ...(this.mcpServersService.isOn() && {
-            mcp_code: this.mcpServersService.createCode(run.id),
-          }),
-        });
+        const message: Types.StationRequested = this.toStationRequested(run, station, ticket);
+
+        await this.publishStationRequested(context, message);
       } catch {
         // NOTE: logged by publishStationRequested; the sweep fails the requested run and it retries
       }
     }
+  }
+
+  // NOTE: the message that starts an agent, the same from Kafka and from GET /v1/controller/runs
+  private toStationRequested(
+    run: Types.Run,
+    station: Types.AgentStation,
+    ticket: Types.StartedTicket,
+  ): Types.StationRequested {
+    const message: Types.StationRequested = {
+      run_id: run.id,
+      ticket_id: ticket.id,
+      ticket_key: ticket.key,
+      station,
+      agent_type: Types.STATION_AGENT_TYPES[station],
+      attempt: run.attempt,
+      repositories: ticket.repositories,
+      organization: ticket.organization,
+      // NOTE: both codes are made here and never stored
+      ...(this.isPaidByPlan(run) && {
+        run_code: this.aiCredentialsService.createRunCode(run.id),
+      }),
+      ...(this.mcpServersService.isOn() && {
+        mcp_code: this.mcpServersService.createCode(run.id),
+      }),
+    };
+
+    return message;
+  }
+
+  // NOTE: none when it cannot be made, so one run never holds up the others; the sweep fails that run
+  private toWaitingMessages({ run, ticket }: Types.WaitingRun): Types.StationRequested[] {
+    const { id: run_id, station }: Types.Run = run;
+
+    if (!this.isAgentStation(station)) return [];
+
+    try {
+      const message: Types.StationRequested = this.toStationRequested(run, station, ticket);
+
+      return [message];
+    } catch (err) {
+      logger.error(
+        { err: toLoggable(err), run_id, ticket_id: ticket.id, ticket_key: ticket.key },
+        'Failed to list a waiting run for the controller',
+      );
+
+      return [];
+    }
+  }
+
+  // NOTE: one forge does not know counts as ended too: its ticket is gone
+  private async listEnded(ids: string[]): Promise<string[]> {
+    if (isEmpty(ids)) return [];
+
+    const open: string[] = await this.ticketsModel.listOpenRunIds(ids);
+    const ended: string[] = ids.filter((id) => !open.includes(id));
+
+    return ended;
   }
 
   // NOTE: a merge that throws leaves the ticket merge-pending, so the sweep merges it again
@@ -6130,7 +6209,8 @@ export class TicketsService {
     if (!this.isPaidByPlan(run)) return paid;
 
     // NOTE: an older controller or agent ignores the run code and spends on LiteLLM
-    if (reported.cost_usd && !run.token_given) return { ...paid, paid_by: 'gateway' };
+    if (hasGateway() && reported.cost_usd && !run.token_given)
+      return { ...paid, paid_by: 'gateway' };
 
     const { cost_usd: _cost, ...free }: Types.RunReport = reported;
 
@@ -6676,10 +6756,11 @@ export class TicketsService {
     return times;
   }
 
-  // NOTE: the station's unsuccessful runs in a row, counting back from the run that just ended. None after
-  // one the plan could not pay for: LiteLLM always gets its turn, also on a ticket retried after it stopped
+  // NOTE: the station's unsuccessful runs in a row; after one the plan could not pay for LiteLLM always gets its turn, or without a gateway the ticket stops
   private countFailures(runs: Types.Run[], ended: Types.Run): number {
-    if (this.isUnpaid(ended)) return 0;
+    const unpaid: number = hasGateway() ? 0 : Constants.Runs.NO_RETRY;
+
+    if (this.isUnpaid(ended)) return unpaid;
 
     const history: Types.Run[] = runs
       .filter((run) => run.station === ended.station && !this.isUnpaid(run))

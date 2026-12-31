@@ -14,31 +14,34 @@ import { Context } from 'koa';
 
 // NOTE: the models there are, and which one, with which effort, each agent of the pipeline runs on
 export class ModelsService {
-  private list?: Types.FetchedModels;
+  private list?: Types.KnownModels;
   // NOTE: why the latest fetch failed; undefined after one that worked
   private error?: string;
   private fetching?: Promise<void>;
 
   constructor(
     private readonly modelsModel: ModelsModel,
-    private readonly llmClient: LlmClient,
+    // NOTE: undefined without a gateway
+    private readonly llmClient: LlmClient | undefined,
     // NOTE: the loaded pipeline
     private readonly pipeline: Pipeline,
-  ) {}
+  ) {
+    if (!llmClient) this.list = this.toBuiltIn();
+  }
 
   async listModels(): Promise<Types.ModelList> {
     await this.refresh();
 
-    const list: Types.FetchedModels | undefined = this.list;
+    const { models: data = [], fetched }: Partial<Types.KnownModels> = this.list ?? {};
     const error: string | undefined = this.error;
     const models: Types.ModelList = {
       metadata: {
-        source: 'gateway',
+        source: this.llmClient ? 'gateway' : 'builtin',
         available: !error,
-        ...(list && { fetched: new Date(list.fetched).toISOString() }),
+        ...(fetched && { fetched: new Date(fetched).toISOString() }),
         ...(error && { error }),
       },
-      data: list?.models ?? [],
+      data,
     };
 
     return models;
@@ -267,24 +270,24 @@ export class ModelsService {
 
   // NOTE: only on demand; callers at the same time wait for one fetch
   private async refresh(): Promise<void> {
-    if (this.isFresh()) return;
+    if (!this.llmClient || this.isFresh()) return;
 
-    this.fetching ??= this.fetch();
+    this.fetching ??= this.fetch(this.llmClient);
 
     await this.fetching;
   }
 
   private isFresh(): boolean {
-    const isFresh: boolean =
-      this.list !== undefined && Date.now() - this.list.fetched < Models.CACHE_MS;
+    const { fetched }: Partial<Types.KnownModels> = this.list ?? {};
+    const isFresh: boolean = fetched !== undefined && Date.now() - fetched < Models.CACHE_MS;
 
     return isFresh;
   }
 
   // NOTE: never throws: a failure keeps the last good list, and the next caller tries again
-  private async fetch(): Promise<void> {
+  private async fetch(llmClient: LlmClient): Promise<void> {
     try {
-      const listed: LlmModel[] = await this.llmClient.listModels();
+      const listed: LlmModel[] = await llmClient.listModels();
       const models: Types.Model[] = listed.map((model) => this.toModel(model));
 
       this.list = { models, fetched: Date.now() };
@@ -296,6 +299,13 @@ export class ModelsService {
     } finally {
       this.fetching = undefined;
     }
+  }
+
+  private toBuiltIn(): Types.KnownModels {
+    const models: Types.Model[] = Models.BUILT_IN.map((id) => this.toModel({ id }));
+    const list: Types.KnownModels = { models };
+
+    return list;
   }
 
   private toModel({ id, efforts }: LlmModel): Types.Model {

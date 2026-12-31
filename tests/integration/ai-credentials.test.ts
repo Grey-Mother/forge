@@ -5,6 +5,7 @@ import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { SignInForge, SignedIn, bearer } from '../utils/sign-in';
 import { buildPipeline, buildAiToken } from '../utils/builders';
 import { User } from '../../src/servers/users/users.types';
+import { LocalUser } from '../../src/helpers/constants';
 import Koa, { Middleware, Context, Next } from 'koa';
 import HttpStatusCodes from 'http-status-codes';
 import { OidcFake } from '../utils/oidc';
@@ -16,7 +17,7 @@ import { Pool } from 'pg';
 
 const signIn: Record<string, unknown> = vi.hoisted(() => ({}));
 
-// NOTE: the running app has sign-in off (.env), so AI plans too; these tests serve their own with both on
+// NOTE: the running app has sign-in off and no key (.env); these tests serve their own with both
 vi.mock('../../src/helpers/env', async (importOriginal) => {
   const { env: loaded }: { env: object } = await importOriginal();
   const env: object = Object.assign(signIn, loaded, { AUTH_DISABLED: false, LOG_LEVEL: 'silent' });
@@ -269,20 +270,99 @@ describe('AI plans', function () {
     expect(answerOf(removed)).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });
   });
 
-  it('should answer that sign-in is off with AUTH_DISABLED', async function () {
-    const headers: Record<string, string> = { 'x-request-id': randomUUID() };
-    const off: Answer = {
-      status: HttpStatusCodes.CONFLICT,
-      body: { description: 'Sign-in is off: AUTH_DISABLED is true, so nobody has an AI plan' },
+  describe('When sign-in is off', function () {
+    let headers: Record<string, string>;
+    const plan: AiCredential = {
+      user_id: LocalUser.ID,
+      provider: 'claude',
+      created: expect.any(String),
     };
 
-    signIn.AUTH_DISABLED = true;
+    beforeEach(function () {
+      headers = { 'x-request-id': randomUUID() };
+      signIn.AUTH_DISABLED = true;
+    });
 
-    const listed: Answer = await list(headers);
-    const saved: AxiosResponse = await forge.saveAiPlan(headers);
-    const removed: AxiosResponse = await forge.client.delete(`${mine}/claude`, { headers });
+    afterEach(async function () {
+      await DB.deleteUser(LocalUser.ID);
+    });
 
-    expect([listed, answerOf(saved), answerOf(removed)]).toEqual([off, off, off]);
+    it('should save, list and remove one plan without a session', async function () {
+      const saved: AxiosResponse = await forge.saveAiPlan(headers);
+      const listed: Answer = await list(headers);
+      const removed: AxiosResponse = await forge.client.delete(`${mine}/claude`, { headers });
+      const again: AxiosResponse = await forge.client.delete(`${mine}/claude`, { headers });
+      const after: Answer = await list(headers);
+
+      expect(answerOf(saved)).toEqual({ status: HttpStatusCodes.OK, body: plan });
+      expect(listed).toEqual(listOf([saved.data]));
+      expect(answerOf(removed)).toEqual({ status: HttpStatusCodes.NO_CONTENT, body: '' });
+      expect(answerOf(again)).toEqual({
+        status: HttpStatusCodes.NOT_FOUND,
+        body: { description: 'You have no claude plan' },
+      });
+
+      expect(after).toEqual(listOf([]));
+    });
+
+    it('should show the same plan whoever X-User-Id names', async function () {
+      const { data: saved }: AxiosResponse<AiCredential> = await forge.saveAiPlan({
+        ...headers,
+        'x-user-id': `maya-${randomUUID()}`,
+      });
+
+      const listed: Answer = await list({ ...headers, 'x-user-id': `dan-${randomUUID()}` });
+
+      expect(listed).toEqual(listOf([saved]));
+    });
+
+    it('should keep one plan when two are saved at once', async function () {
+      const saved: AxiosResponse[] = await Promise.all([
+        forge.saveAiPlan(headers),
+        forge.saveAiPlan(headers),
+      ]);
+
+      const listed: Answer = await list(headers);
+
+      expect(saved.map(answerOf)).toEqual([
+        { status: HttpStatusCodes.OK, body: plan },
+        { status: HttpStatusCodes.OK, body: plan },
+      ]);
+
+      expect(listed).toEqual(listOf([plan]));
+    });
+
+    it('should still take no plan without a key', async function () {
+      const off: Answer = {
+        status: HttpStatusCodes.CONFLICT,
+        body: { description: 'Forge takes no AI plans: AI_CREDENTIALS_KEY is not set' },
+      };
+
+      signIn.AI_CREDENTIALS_KEY = undefined;
+
+      const listed: Answer = await list(headers);
+      const saved: AxiosResponse = await forge.saveAiPlan(headers);
+
+      expect([listed, answerOf(saved)]).toEqual([off, off]);
+    });
+
+    it.each([{ change: 'disabled' }, { change: 'disabled, then restored' }])(
+      'should take a plan again after an admin set the local user $change',
+      async function ({ change }) {
+        await forge.saveAiPlan(headers);
+        await forge.updateUser(LocalUser.ID, { status: 'disabled' });
+
+        if (change.includes('restored')) await forge.updateUser(LocalUser.ID, { status: 'active' });
+
+        const between: Answer = await list(headers);
+        const saved: AxiosResponse = await forge.saveAiPlan(headers);
+        const listed: Answer = await list(headers);
+
+        expect(between).toEqual(listOf([]));
+        expect(answerOf(saved)).toEqual({ status: HttpStatusCodes.OK, body: plan });
+        expect(listed).toEqual(listOf([plan]));
+      },
+    );
   });
 
   it.each([{ name: 'with a key', used: key }, { name: 'without a key' }])(

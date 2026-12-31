@@ -6,6 +6,7 @@ import { UserRow } from '../../integrations/postgres/postgres.types';
 import { isNull, and, asc, SQL, sql, eq, ne, or } from 'drizzle-orm';
 import { Pagination } from '../../middlewares/paginate';
 import { Postgres } from '../../integrations/postgres';
+import { LocalUser } from '../../helpers/constants';
 import { randomUUID } from 'crypto';
 
 // NOTE: holds the row until the transaction ends, so nobody is removed between this check and what it allows
@@ -20,6 +21,28 @@ export async function lockActive(tx: Postgres, userId: string): Promise<boolean>
   const isActive: boolean = locked.length > 0;
 
   return isActive;
+}
+
+// NOTE: makes the row an AI plan needs without sign-in, active again when an admin removed it
+export async function ensureLocalUser(tx: Postgres): Promise<void> {
+  const created: number = Date.now();
+  const where: SQL = eq(users.id, LocalUser.ID);
+
+  // NOTE: no target, as two first saves at once can also collide on the email
+  await tx
+    .insert(users)
+    .values({
+      id: LocalUser.ID,
+      email: LocalUser.EMAIL,
+      name: LocalUser.NAME,
+      role: LocalUser.ROLE,
+      status: 'active',
+      created,
+      modified: created,
+    })
+    .onConflictDoNothing();
+
+  await tx.update(users).set({ status: 'active' }).where(where);
 }
 
 export class UsersModel {

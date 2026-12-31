@@ -15,7 +15,6 @@ import { Context } from 'koa';
 export class McpServersService {
   constructor(private readonly mcpServersModel: McpServersModel) {}
 
-  // NOTE: also with AUTH_DISABLED, unlike AI plans, as a server belongs to no person
   isOn(): boolean {
     const isEnabled: boolean = hasSecretsKey();
 

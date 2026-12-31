@@ -1,8 +1,12 @@
 Forge runs as Deployment "{{ include "forge.fullname" . }}" in namespace {{ .Release.Namespace }}.
 Image:         {{ include "forge.image" . }}
 Postgres:      Secret "{{ .Values.postgres.urlSecret.name }}", key "{{ .Values.postgres.urlSecret.key }}"
+{{- if eq .Values.runQueue "poll" }}
+Run queue:     poll, forge-controller asks Forge for the runs; no Kafka
+{{- else }}
 Kafka brokers: {{ include "forge.kafkaBrokers" . }}
 Kafka topic:   {{ .Values.kafka.stationRequestedTopic }}
+{{- end }}
 {{- if .Values.migrations.enabled }}
 
 The database migrations of this version were applied before this install or upgrade.
@@ -12,8 +16,14 @@ migrations.enabled is false: apply the database migrations yourself before each 
 the same image:  node dist/integrations/postgres/migrate.js
 {{- end }}
 
+{{- if eq .Values.runQueue "poll" }}
+
+Check that it started. Forge does not start when it cannot reach Postgres:
+{{- else }}
+
 Check that it started. Forge does not start when it cannot reach Postgres or Kafka, or when
 the Kafka topic does not exist:
+{{- end }}
   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "forge.fullname" . }}
   kubectl -n {{ .Release.Namespace }} logs deployment/{{ include "forge.fullname" . }}
 

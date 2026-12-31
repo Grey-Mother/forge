@@ -44,13 +44,17 @@ info:
     `GET /v1/artifacts/{id}` take `X-User-Id: *` instead, and an artifact created so has `*` as its
     `user_id`. The runner controller's `GET /v1/budget` takes no `X-User-Id` either. Only the
     network policy limits who reaches these, so a proxy for browsers must not pass them on.
+    With `RUN_QUEUE=poll` the runner controller also reads `GET /v1/controller/runs`, which takes
+    the secret both have, as `Authorization: Bearer <CONTROLLER_TOKEN>`.
     The GitHub hook uses `X-GitHub-Delivery` as its request id and is checked by its signature.
 
-    Every request except the health check, the sign-in redirects and the hook needs an `X-Request-Id`
-    header, which is used to follow the request in the logs.
+    Every request except the health check, the sign-in redirects, the hook and
+    `GET /v1/controller/runs` needs an `X-Request-Id` header, which is used to follow the request in
+    the logs.
 
     With `AUTH_DISABLED=true`, for local development only, there is no sign-in: every request acts
-    as an admin, named by `X-User-Id`, or `anonymous` without it.
+    as an admin, named by `X-User-Id`, or `anonymous` without it. There is then one AI plan, which
+    pays for the runs of every ticket.
 
     Forge works with one GitHub organization or several, each with its own GitHub App
     (`GET /v1/organizations`). A ticket belongs to exactly one, set when it is created and never
@@ -1037,6 +1041,7 @@ paths:
         The Claude models of the LLM gateway, by name, each with the effort levels it supports. Forge
         asks the gateway when this is read, at most about once a minute. 200 also when the gateway does
         not answer: `available` is then false, `error` says why, and `data` is the last list Forge got.
+        Without a gateway (`LLM_BASE_URL` set but empty) it is the list built into Forge.
       tags:
         - Models
       parameters:
@@ -1218,6 +1223,42 @@ paths:
           $ref: '#/components/responses/Budget'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /v1/controller/runs:
+    get:
+      operationId: listControllerRuns
+      summary: List the runs to start, and those that ended
+      description: >-
+        For the runner controller with `RUN_QUEUE=poll`, which asks for its work instead of reading it
+        from Kafka; with `RUN_QUEUE=kafka` there is no such route. `requested` has every run that
+        waits for its agent, the oldest first; one whose codes cannot be made, as without
+        `AI_CREDENTIALS_KEY`, is logged and left out. Reading changes nothing: a run stays there until
+        its agent reports, so the caller sees it again and must not start it twice. `ended` has the runs
+        of `running` that are over, also those Forge does not know. Needs no session: the caller sends
+        the secret it shares with Forge, as `Authorization: Bearer <CONTROLLER_TOKEN>`, which is
+        checked before the query. Not paged.
+      tags:
+        - Tickets
+      parameters:
+        - $ref: '#/components/parameters/OptionalRequestId'
+        - in: query
+          name: running
+          description: The ids of the runs the caller has, separated by commas; may be empty
+          schema:
+            type: string
+            pattern: '^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(,[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})*)?$'
+          example: 5d0c7c1e-2f5b-4a39-8f0e-6a0b8c1d9e42,0b6f0a56-1d0e-4c86-9a51-3f3f0c9e7a11
+      responses:
+        '200':
+          $ref: '#/components/responses/ControllerRuns'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/ControllerTokenRefused'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -1889,8 +1930,9 @@ paths:
       summary: List your AI plans
       description: >-
         One per AI provider whose token you gave forge, never with the token itself. The runs of the
-        tickets you create use them. 403 when asked with a personal token, 409 when forge takes no
-        AI plans.
+        tickets you create use them. With `AUTH_DISABLED=true` there is one plan, whoever asks, and the
+        runs of every ticket use it. 403 when asked with a personal token, 409 when forge takes no AI
+        plans.
       tags:
         - AI credentials
       parameters:
@@ -1948,7 +1990,7 @@ paths:
       summary: Remove the token of one of your AI plans
       description: >-
         A run that already has the token keeps it until it ends. 403 when asked with a personal
-        token, 404 when you have none for this provider, 409 with `AUTH_DISABLED=true`.
+        token, 404 when you have none for this provider.
       tags:
         - AI credentials
       parameters:
@@ -1965,8 +2007,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/SignInOff'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -2127,6 +2167,14 @@ components:
         type: string
         minLength: 1
       description: Correlation ID for request tracing
+
+    OptionalRequestId:
+      in: header
+      name: X-Request-Id
+      schema:
+        type: string
+        minLength: 1
+      description: Correlation ID for request tracing; Forge makes one when it is left out
 
     InteractionUid:
       in: path
@@ -2904,7 +2952,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     ModelList:
-      description: The Claude models of the LLM gateway, and whether the latest read of them worked
+      description: The Claude models agents can run on, and whether the latest read of them worked
       content:
         application/json:
           schema:
@@ -2976,11 +3024,25 @@ components:
             $ref: '#/components/schemas/AiCredentialList'
 
     RunAiCredential:
-      description: The token of the ticket creator's AI plan
+      description: The token of the ticket creator's AI plan, or of the one plan with `AUTH_DISABLED=true`
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/RunAiCredential'
+
+    ControllerRuns:
+      description: The runs to start, the oldest first, and which of `running` ended
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ControllerRuns'
+
+    ControllerTokenRefused:
+      description: The controller token is missing or does not match
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
 
     RunCodeRefused:
       description: The code is not this run's, or the run is no longer requested
@@ -2990,8 +3052,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
     AiCredentialsOff:
-      description: >-
-        Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set, or `AUTH_DISABLED` is `true`
+      description: 'Forge takes no AI plans: `AI_CREDENTIALS_KEY` is not set'
       content:
         application/json:
           schema:
@@ -5190,8 +5251,8 @@ components:
         fallback_reason:
           description: >-
             Why the plan could not pay for a run on it, a FallbackReason, read only from a report that ends
-            the run. The next run of the station uses the gateway, and an AiProblem shows as the `problem` of the
-            plan. Any other value is skipped, so a run's work is never refused over it.
+            the run. The next run of the station uses the gateway; without one there is no next run until a
+            person retries. An AiProblem shows as the `problem` of the plan. Any other value is skipped, so a run's work is never refused over it.
           example: limit
       # NOTE: open on purpose; the output document belongs to the agent and grows without forge.
       additionalProperties: true
@@ -6096,8 +6157,8 @@ components:
           properties:
             source:
               type: string
-              enum: [gateway]
-              description: Where the list comes from, the LLM gateway
+              enum: [gateway, builtin]
+              description: Where the list comes from, the LLM gateway or, without one, Forge itself
             available:
               type: boolean
               description: Whether the latest read of the list worked
@@ -6105,7 +6166,9 @@ components:
             fetched:
               type: string
               format: date-time
-              description: When `data` was read; left out when Forge never got a list, and `data` is then empty
+              description: >-
+                When `data` was read. Left out of the built-in list, and when Forge never got a list from
+                the gateway, and `data` is then empty
               example: '2026-12-28T10:00:00.000Z'
             error:
               type: string
@@ -6237,6 +6300,70 @@ components:
         token:
           type: string
           example: sk-ant-oat01-...
+      additionalProperties: false
+
+    ControllerRuns:
+      type: object
+      required:
+        - requested
+        - ended
+      properties:
+        requested:
+          type: array
+          items:
+            $ref: '#/components/schemas/StationRequested'
+        ended:
+          type: array
+          description: The ids of `running` whose run is over, or that Forge does not know
+          items:
+            type: string
+            format: uuid
+      additionalProperties: false
+
+    StationRequested:
+      type: object
+      description: The message that starts an agent, the same as on the Kafka topic
+      required:
+        - run_id
+        - ticket_id
+        - ticket_key
+        - station
+        - agent_type
+        - attempt
+        - repositories
+        - organization
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        ticket_id:
+          type: string
+          format: uuid
+        ticket_key:
+          type: string
+          example: GM-42
+        station:
+          type: string
+          enum: [plan, build, review]
+        agent_type:
+          type: string
+          enum: [plan, code, review]
+        attempt:
+          type: integer
+          minimum: 1
+        repositories:
+          type: array
+          items:
+            type: string
+          example: [acme/api]
+        organization:
+          $ref: '#/components/schemas/OrganizationLogin'
+        run_code:
+          type: string
+          description: Only of a run on an AI plan; what its pod gets the token with (`X-Run-Code`)
+        mcp_code:
+          type: string
+          description: Only while `AI_CREDENTIALS_KEY` is set; what its pod gets its MCP servers with (`X-Mcp-Code`)
       additionalProperties: false
 
     McpServerName:
@@ -6528,7 +6655,8 @@ components:
       description: >-
         What pays for the run: `plan`, the AI plan of the person who created the ticket, or `gateway`,
         LiteLLM. Set when the run is requested. A run on a plan has no cost: one that reports a cost although
-        its pod never took the token becomes `gateway`. Left out of a run requested while AI plans were off.
+        its pod never took the token becomes `gateway`. Without a gateway it is always `plan`. Left out of a
+        run requested while AI plans were off.
       example: plan
 
     FallbackReason:

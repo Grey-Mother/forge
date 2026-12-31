@@ -29,6 +29,7 @@ import { OauthModel } from './servers/oauth/oauth.model';
 import { StatsModel } from './servers/stats/stats.model';
 import { UsersModel } from './servers/users/users.model';
 import { Postgres, Pg } from './integrations/postgres';
+import { hasGateway, isPolled } from './helpers/setup';
 import { AuthModel } from './servers/auth/auth.model';
 import { Callback, exit } from './helpers/utils';
 import { Common } from './helpers/constants';
@@ -57,15 +58,15 @@ interface Wired {
   github: GitHubApps;
 }
 
-async function startServer(clients: Client[], producer: KafkaProducer): Promise<void> {
+async function startServer(clients: Client[], producer?: KafkaProducer): Promise<void> {
   // NOTE: first, so a missing or invalid pipeline file stops forge before it connects to anything
   const pipelineService: PipelineService = new PipelineService(env.SLACK_CHANNEL);
   const pipeline: Pipeline = await pipelineService.load(env.PIPELINE_CONFIG_PATH);
   const pg: Postgres = await Pg.init();
 
-  await producer.connect();
+  if (producer) await producer.connect();
 
-  const wired: Wired = wire(pg, producer, pipeline);
+  const wired: Wired = wire(pg, pipeline, producer);
   const { ticketsModel, artifactsModel, ticketsService, budgetService, statsService }: Wired =
     wired;
   const { usersModel, authService, tokensService, aiCredentialsService, github }: Wired = wired;
@@ -121,7 +122,7 @@ function wireOauth(
   return oauthService;
 }
 
-function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired {
+function wire(pg: Postgres, pipeline: Pipeline, producer?: KafkaProducer): Wired {
   const ticketsModel: TicketsModel = new TicketsModel(pg);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(pg);
   // NOTE: read here, so an organization's missing or unreadable App stops forge at its start
@@ -177,7 +178,7 @@ function wire(pg: Postgres, producer: KafkaProducer, pipeline: Pipeline): Wired 
 
 function wireModels(pg: Postgres, pipeline: Pipeline): ModelsService {
   const modelsModel: ModelsModel = new ModelsModel(pg);
-  const llmClient: LlmClient = new LlmClient();
+  const llmClient: LlmClient | undefined = hasGateway() ? new LlmClient() : undefined;
   const modelsService: ModelsService = new ModelsService(modelsModel, llmClient, pipeline);
 
   return modelsService;
@@ -227,10 +228,19 @@ function serve(callback: Callback): Server {
   return server;
 }
 
-void (async function run(): Promise<void> {
-  // NOTE: every client implements close(), which graceful-shutdown calls
+// NOTE: none with RUN_QUEUE=poll, as the controller then asks forge for the runs
+function createProducer(): KafkaProducer | undefined {
+  if (isPolled()) return undefined;
+
   const producer: KafkaProducer = new KafkaProducer();
-  const clients: Client[] = [Pg, producer];
+
+  return producer;
+}
+
+void (async function run(): Promise<void> {
+  const producer: KafkaProducer | undefined = createProducer();
+  // NOTE: every client implements close(), which graceful-shutdown calls
+  const clients: Client[] = [Pg, ...(producer ? [producer] : [])];
 
   try {
     logger.info('Starting server...');

@@ -5,6 +5,7 @@ import type { StationKey } from '../servers/pipeline/pipeline.types';
 import HttpStatusCodes, { getReasonPhrase } from 'http-status-codes';
 import type { ModelEfforts } from '../servers/models/models.types';
 import type { Weekday } from '../servers/reports/reports.types';
+import type { Actor } from '../servers/users/users.types';
 
 export const Headers = {
   X_REQUEST_ID: 'x-request-id',
@@ -67,6 +68,8 @@ export const Common = {
     // NOTE: the token of a person's AI plan
     '/v1/users/me/ai-credentials/:provider',
     '/v1/tickets/:id/runs/:run_id/ai-credentials/:provider',
+    // NOTE: the run codes and MCP codes of the runs that wait
+    '/v1/controller/runs',
     // NOTE: the tokens of MCP servers
     '/v1/mcp-servers',
     '/v1/mcp-servers/:id',
@@ -108,6 +111,11 @@ export const LogLevels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 's
 // NOTE: typed, so a default not in LogLevels fails type-check and LOG_LEVEL keeps their union
 const LOG_LEVEL: (typeof LogLevels)[number] = 'info';
 
+// NOTE: how the controller gets the runs to start: from the Kafka topic, or by asking forge
+export const RunQueues = ['kafka', 'poll'] as const;
+export const POLL_QUEUE: (typeof RunQueues)[number] = 'poll';
+const RUN_QUEUE: (typeof RunQueues)[number] = 'kafka';
+
 // NOTE: as Intl names them in English, in lower case
 export const Weekdays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 const DAILY_REPORT_DAYS: Weekday[] = ['sun', 'mon', 'tue', 'wed', 'thu'];
@@ -124,6 +132,7 @@ export const EnvDefaults = {
   SERVER_SHUTDOWN_DELAY: 5_000,
   EXIT_ON_PROCESS_ERROR: false,
   DATABASE_STATEMENT_TIMEOUT: 10_000,
+  RUN_QUEUE,
   KAFKA_ACKS: 1,
   KAFKA_STATION_REQUESTED_TOPIC: 'forge.station.requested',
   TICKET_KEY_PREFIX: 'GM',
@@ -315,6 +324,7 @@ export const Oauth = {
 export const Secrets = {
   // NOTE: AI_CREDENTIALS_KEY: 32 bytes in hex
   KEY: /^[0-9a-f]{64}$/i,
+  CONTROLLER_TOKEN_MIN_LENGTH: 32,
   CIPHER: 'aes-256-gcm',
   DIGEST: 'sha256',
   KEY_BYTES: 32,
@@ -536,6 +546,20 @@ export const Tickets = {
   CONFLICTS_WITH: ' conflicts with its base branch ',
 };
 
+// NOTE: who the one AI plan of a forge without sign-in belongs to; its email is no address, so nobody signs in as it
+export const LocalUser = {
+  ID: '00000000-0000-4000-8000-000000000001',
+  EMAIL: Tickets.NO_USER_ID,
+  NAME: 'Local user',
+  ROLE: 'viewer',
+} as const;
+
+export const LOCAL_ACTOR: Actor = {
+  id: LocalUser.ID,
+  email: LocalUser.EMAIL,
+  role: LocalUser.ROLE,
+};
+
 // NOTE: how a ticket that another one waits for is doing, as it follows its key
 export const WAIT_TEXTS: Record<TicketStatus, string> = {
   ready: 'is not started yet',
@@ -609,6 +633,8 @@ export const Runs = {
   // NOTE: the agent's error is stored up to MAX_REASON_LENGTH, and logged up to LOGGED_REASON_LENGTH
   MAX_REASON_LENGTH: 2_000,
   LOGGED_REASON_LENGTH: 200,
+  // NOTE: more failures than any max_attempts, for a run whose next one would hit the same problem
+  NO_RETRY: Number.MAX_SAFE_INTEGER,
   // NOTE: the most overdue runs one sweep fails; the next sweep takes the rest
   SWEEP_LIMIT: 100,
   REPORT_BODY_LIMIT: '10mb',
@@ -806,6 +832,15 @@ export const Models = {
   SEPARATOR: ', ',
   // NOTE: from Anthropic's documentation (README, Models and effort): the first row that matches wins, so the exceptions come before every later model of a family
   EFFORTS: MODEL_EFFORTS,
+  // NOTE: the list of a forge without a gateway, by name; add new models by hand
+  BUILT_IN: [
+    'claude-fable-5-2',
+    'claude-haiku-5-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
+  ],
 };
 
 // NOTE: the LLM gateway forge reads the list of models from

@@ -31,11 +31,11 @@ import { PgUpdateSetSource, LockConfig, PgColumn } from 'drizzle-orm/pg-core';
 import { toArtifactSummary, toLogin, isEmpty } from '../../helpers/utils';
 import { ChecksStatus } from '../../integrations/github/github.types';
 import { artifactTicketColumns } from '../artifacts/artifacts.model';
+import { LocalUser, Database, Runs } from '../../helpers/constants';
 import { Pagination, SortOrder } from '../../middlewares/paginate';
 import { ArtifactSummary } from '../artifacts/artifacts.types';
 import { ArtifactsModel } from '../artifacts/artifacts.model';
 import { BuildAliasTable, alias } from 'drizzle-orm/pg-core';
-import { Database, Runs } from '../../helpers/constants';
 import { Postgres } from '../../integrations/postgres';
 import { Pipeline } from '../pipeline/pipeline.types';
 import { ModelsModel } from '../models/models.model';
@@ -293,7 +293,7 @@ export class TicketsModel {
 
   // NOTE: the encrypted token of the person who created the ticket, saved on it by email; none once they lost access
   async getCreatorToken(ticketId: string, provider: AiProvider): Promise<SealedToken | undefined> {
-    const isCreator: SQL = eq(users.email, tickets.user_id);
+    const isOwner: SQL | undefined = this.whereOwner();
     const isTheirs: SQL = eq(aiCredentials.user_id, users.id);
     const conditions: SQL[] = [
       eq(tickets.id, ticketId),
@@ -310,7 +310,7 @@ export class TicketsModel {
         secret: aiCredentials.secret,
       })
       .from(tickets)
-      .innerJoin(users, isCreator)
+      .innerJoin(users, isOwner)
       .innerJoin(aiCredentials, isTheirs)
       .where(where);
 
@@ -335,16 +335,16 @@ export class TicketsModel {
     ticketId: string,
     { provider, before, problem }: Types.PlanProblem,
   ): Promise<void> {
-    const isCreator: SQL = eq(tickets.user_id, users.email);
+    const isOwner: SQL | undefined = this.whereOwner();
     const isTicket: SQL = eq(tickets.id, ticketId);
-    const creator: SQLWrapper = this.db
+    const owner: SQLWrapper = this.db
       .select({ id: users.id })
       .from(users)
-      .innerJoin(tickets, isCreator)
+      .innerJoin(tickets, isOwner)
       .where(isTicket);
 
     const conditions: SQL[] = [
-      inArray(aiCredentials.user_id, creator),
+      inArray(aiCredentials.user_id, owner),
       eq(aiCredentials.provider, provider),
       lte(aiCredentials.created, before),
     ];
@@ -353,6 +353,19 @@ export class TicketsModel {
     const last_failed: number | null = problem ? Date.now() : null;
 
     await this.db.update(aiCredentials).set({ problem, last_failed }).where(where);
+  }
+
+  // NOTE: whose AI plan pays for a ticket: its creator's, or without sign-in the one local plan, whose email old tickets still name
+  private whereOwner(): SQL | undefined {
+    const isLocalUser: SQL = eq(users.id, LocalUser.ID);
+    const isCreator: SQL | undefined = and(
+      eq(users.email, tickets.user_id),
+      ne(users.id, LocalUser.ID),
+    );
+
+    const isOwner: SQL | undefined = env.AUTH_DISABLED ? isLocalUser : isCreator;
+
+    return isOwner;
   }
 
   // NOTE: open and decided, oldest first
@@ -1584,6 +1597,42 @@ export class TicketsModel {
     return overdue;
   }
 
+  // NOTE: every requested run of a ticket, the oldest first, also one of deploy, which no agent runs
+  async listRequestedRuns(): Promise<Types.WaitingRun[]> {
+    const rows: Types.WaitingRow[] = await this.db
+      .select({
+        run: runColumns,
+        ticket: {
+          id: tickets.id,
+          key: tickets.key,
+          repositories: tickets.repositories,
+          organization: tickets.organization,
+        },
+      })
+      .from(runs)
+      .innerJoin(tickets, eq(tickets.id, runs.ticket_id))
+      .where(eq(runs.status, 'requested'))
+      .orderBy(asc(runs.created), asc(runs.id));
+
+    const waiting: Types.WaitingRun[] = rows.map((row) => this.toWaitingRun(row));
+
+    return waiting;
+  }
+
+  // NOTE: those of `ids` that did not end; one forge does not know is not among them
+  async listOpenRunIds(ids: string[]): Promise<string[]> {
+    const isOpen: SQL = inArray(runs.status, [...Types.OPEN_RUN_STATUSES]);
+    const where: SQL | undefined = and(inArray(runs.id, ids), isOpen);
+    const rows: Pick<RunRow, 'id'>[] = await this.db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(where);
+
+    const open: string[] = rows.map(({ id }) => id);
+
+    return open;
+  }
+
   // NOTE: TicketsService.isMergePending defines merge-pending too; change both together
   async listMergePending(modifiedBefore: number): Promise<string[]> {
     const ids: string[] = await this.listIdle('review', modifiedBefore);
@@ -1714,6 +1763,17 @@ export class TicketsModel {
     };
 
     return run;
+  }
+
+  private toWaitingRun({ run, ticket }: Types.WaitingRow): Types.WaitingRun {
+    const { organization }: Types.WaitingRow['ticket'] = ticket;
+    const waiting: Types.WaitingRun = {
+      run: this.toRun(run),
+      // NOTE: a row an older pod wrote has none until forge's next start fills it
+      ticket: { ...ticket, organization: organization ?? toLogin(env.GITHUB_ORG) },
+    };
+
+    return waiting;
   }
 
   private toRunEvent({ seq, created, type, text }: RunEventRow): Types.RunEvent {

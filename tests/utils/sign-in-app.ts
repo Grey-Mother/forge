@@ -5,6 +5,7 @@ import { StationRequested, Ticket } from '../../src/servers/tickets/tickets.type
 import { createOauthProvider } from '../../src/integrations/oauth/oauth.provider';
 import { McpServersModel } from '../../src/servers/mcp-servers/mcp-servers.model';
 import { AuthService } from '../../src/servers/auth/auth.service';
+import { hasGateway, isPolled } from '../../src/helpers/setup';
 import { AuthModel } from '../../src/servers/auth/auth.model';
 import { BudgetService } from '../../src/servers/budget/budget.service';
 import { BudgetModel } from '../../src/servers/budget/budget.model';
@@ -79,6 +80,11 @@ export async function buildSignInServices(
   const ticketsModel: TicketsModel = new TicketsModel(db);
   const artifactsModel: ArtifactsModel = new ArtifactsModel(db);
   const producer: SignInServices['producer'] = { send: vi.fn() };
+  // NOTE: as index.ts does, forge has no producer while the controller asks for its runs
+  const sender: KafkaProducer | undefined = isPolled()
+    ? undefined
+    : (producer as unknown as KafkaProducer);
+
   const budgetService: BudgetService = new BudgetService(new BudgetModel(db));
   const aiCredentialsService: AiCredentialsService = new AiCredentialsService(
     new AiCredentialsModel(db),
@@ -89,14 +95,14 @@ export async function buildSignInServices(
 
   const modelsService: ModelsService = new ModelsService(
     new ModelsModel(db),
-    new LlmClient(),
+    hasGateway() ? new LlmClient() : undefined,
     pipeline,
   );
 
   const ticketsService: TicketsService = new TicketsService(
     ticketsModel,
     artifactsModel,
-    producer as unknown as KafkaProducer,
+    sender,
     github,
     pipeline,
     budgetService,

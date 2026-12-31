@@ -1,5 +1,5 @@
 import { SecretBinding, createRunCode, sealSecret } from '../../src/helpers/secrets';
-import { openSecret, isRunCode } from '../../src/helpers/secrets';
+import { isSameSecret, openSecret, isRunCode } from '../../src/helpers/secrets';
 import { AiCredentials } from '../../src/helpers/constants';
 import { randomUUID } from 'crypto';
 import { vi } from 'vitest';
@@ -117,6 +117,19 @@ describe('The secrets forge stores and the codes it makes', function () {
 
     expect(isRunCode('forge run codes', runId, code)).toBe(true);
     expect([otherRun, otherPurpose, cut]).toEqual([false, false, false]);
+  });
+
+  it.each([
+    { name: 'the same value', sent: 'secret-1', isSame: true },
+    { name: 'another value as long', sent: 'secret-2', isSame: false },
+    { name: 'a shorter value', sent: 'secret', isSame: false },
+    { name: 'a longer value', sent: 'secret-11', isSame: false },
+    { name: 'a value as long with more bytes', sent: 'secret-é', isSame: false },
+    { name: 'an empty value', sent: '', isSame: false },
+  ])('should answer $isSame for $name', function ({ sent, isSame }) {
+    const answer: boolean = isSameSecret(sent, 'secret-1');
+
+    expect(answer).toBe(isSame);
   });
 
   it('should neither seal nor open without a key', function () {

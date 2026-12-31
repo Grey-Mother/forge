@@ -19,7 +19,7 @@ export interface ModelEfforts {
 
 export interface ModelList {
   metadata: {
-    source: 'gateway';
+    source: 'gateway' | 'builtin';
     // NOTE: whether the latest fetch worked; error says why it did not
     available: boolean;
     fetched?: string;
@@ -28,10 +28,10 @@ export interface ModelList {
   data: Model[];
 }
 
-// NOTE: the last good answer of the gateway, and when it came
-export interface FetchedModels {
+// NOTE: the last good answer of the gateway, and when it came; the built-in list was never fetched
+export interface KnownModels {
   models: Model[];
-  fetched: number;
+  fetched?: number;
 }
 
 export const agentSettingsSchema = z

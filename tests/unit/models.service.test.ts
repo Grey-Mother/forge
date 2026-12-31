@@ -5,9 +5,11 @@ import { ModelsService } from '../../src/servers/models/models.service';
 import { Pipeline } from '../../src/servers/pipeline/pipeline.types';
 import { ModelsModel } from '../../src/servers/models/models.model';
 import { LlmClient } from '../../src/integrations/llm/llm.client';
+import { BadRequestError } from '../../src/helpers/errors';
 import { logger } from '../../src/helpers/logger';
 import { LlmGatewayFake } from '../utils/models';
 import { Mock, vi } from 'vitest';
+import { Context } from 'koa';
 
 const env: Record<string, string | number | undefined> = vi.hoisted(() => ({}));
 
@@ -16,7 +18,13 @@ vi.mock('../../src/helpers/logger', () => ({ logger: { info: vi.fn(), warn: vi.f
 
 describe('ModelsService', function () {
   const gateway: LlmGatewayFake = new LlmGatewayFake();
-  const model: { list: Mock } = { list: vi.fn() };
+  const model: Record<'transaction' | 'list' | 'save' | 'get', Mock> = {
+    transaction: vi.fn(),
+    list: vi.fn(),
+    save: vi.fn(),
+    get: vi.fn(),
+  };
+
   const all: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
   const now: number = Date.parse('2026-12-28T10:00:00.000Z');
 
@@ -200,6 +208,72 @@ describe('ModelsService', function () {
         metadata: { source: 'gateway', available: true, fetched: '2026-12-28T10:01:00.000Z' },
         data: good.data,
       });
+    });
+  });
+
+  describe('When there is no gateway', function () {
+    const builtIn: string[] = [
+      'claude-fable-5-2',
+      'claude-haiku-5-5',
+      'claude-opus-5-5',
+      'claude-opus-5-6',
+      'claude-sonnet-5-5',
+      'claude-sonnet-5-6',
+    ];
+
+    const ctx: Context = { state: { user: { email: 'maya@example.com' } } } as unknown as Context;
+    const pipeline: Pipeline = buildPipeline({
+      stations: [{ key: 'plan', max_rounds: 1, work: buildPipelineAgent('planner') }],
+    });
+
+    let service: ModelsService;
+
+    beforeEach(function () {
+      model.transaction.mockImplementation((work) => work(model));
+      model.save.mockImplementation(async ({ agent, ...values }) => ({ name: agent, ...values }));
+      service = new ModelsService(model as unknown as ModelsModel, undefined, pipeline);
+    });
+
+    it('should answer the built-in list, however long ago forge started', async function () {
+      vi.setSystemTime(now + 86_400_000);
+
+      const list: ModelList = await service.listModels();
+
+      expect(list).toEqual({
+        metadata: { source: 'builtin', available: true },
+        data: builtIn.map((id) => ({ id, efforts: all })),
+      });
+
+      expect(gateway.requests).toEqual([]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('should save a listed model with an effort', async function () {
+      const saved: AgentSettings = await service.saveSettings(ctx, 'planner', {
+        model: 'claude-fable-5-2',
+        effort: 'max',
+      });
+
+      expect(saved).toEqual({
+        name: 'planner',
+        model: 'claude-fable-5-2',
+        effort: 'max',
+        modified: now,
+        modified_by: 'maya@example.com',
+      });
+    });
+
+    it('should refuse a model that is not listed', async function () {
+      const error: BadRequestError = new BadRequestError(
+        `Model 'claude-opus-4-5' is not available. Use one of: ${builtIn.join(', ')}`,
+      );
+
+      const saving: Promise<AgentSettings> = service.saveSettings(ctx, 'planner', {
+        model: 'claude-opus-4-5',
+      });
+
+      await expect(saving).rejects.toThrow(error);
+      expect(model.save).not.toHaveBeenCalled();
     });
   });
 
