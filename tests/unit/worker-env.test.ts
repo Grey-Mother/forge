@@ -1,28 +1,29 @@
 import { DotenvConfigOutput } from 'dotenv';
 import { Mock, vi } from 'vitest';
 
-const { config }: { config: Mock } = vi.hoisted(() => ({ config: vi.fn() }));
-
-vi.mock('dotenv', (): object => ({ default: { config } }));
-
 describe('The setup file of an integration test worker', function () {
+  const config: Mock = vi.fn();
   const loaded: DotenvConfigOutput = { parsed: {} };
 
-  let missing: DotenvConfigOutput;
+  let failure: NonNullable<DotenvConfigOutput['error']>;
 
   async function loadWorkerEnv(id: string): Promise<void> {
     vi.resetModules();
+    vi.doMock('dotenv', (): object => ({ default: { config } }));
     vi.stubEnv('VITEST_POOL_ID', id);
 
     await vi.importActual('../utils/worker-env');
   }
 
   beforeEach(function () {
-    missing = { error: Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) };
+    const missing: Error = new Error('ENOENT');
+
+    failure = Object.assign(missing, { code: 'ENOENT' as const });
   });
 
   afterEach(function () {
     config.mockReset();
+    vi.doUnmock('dotenv');
     vi.unstubAllEnvs();
   });
 
@@ -38,18 +39,20 @@ describe('The setup file of an integration test worker', function () {
   });
 
   it('should leave the first worker on .env when it has no file', async function () {
-    config.mockReturnValueOnce(loaded).mockReturnValueOnce(missing);
+    config.mockReturnValueOnce(loaded).mockReturnValueOnce({ error: failure });
 
-    await expect(loadWorkerEnv('1')).resolves.toBeUndefined();
+    const loading: Promise<void> = loadWorkerEnv('1');
+
+    await expect(loading).resolves.toBeUndefined();
   });
 
   it('should refuse a second worker without a file', async function () {
-    config.mockReturnValueOnce(loaded).mockReturnValueOnce(missing);
+    config.mockReturnValueOnce(loaded).mockReturnValueOnce({ error: failure });
 
-    await expect(loadWorkerEnv('2')).rejects.toThrow(
-      new Error('Worker 2 has no forge: .env.worker-2 is missing; rerun pnpm devstack', {
-        cause: missing.error,
-      }),
-    );
+    const message: string = 'Worker 2 has no forge: .env.worker-2 is missing; rerun pnpm devstack';
+    const refusal: Error = new Error(message, { cause: failure });
+    const loading: Promise<void> = loadWorkerEnv('2');
+
+    await expect(loading).rejects.toThrow(refusal);
   });
 });
