@@ -4,6 +4,10 @@ set -euo pipefail
 BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
 COMPOSE_FILE="$BASE_DIR/dependencies/docker-compose.yaml"
 ENV_FILE="$BASE_DIR/../.env"
+# How many forges --app-image starts, one per integration test worker (vitest.config.ts counts their
+# env files). At most 10: their ports count up from 4500, and those of their fake GitHubs from 4510.
+FORGES=4
+HEALTH_TIMEOUT=60 # Seconds until every forge must answer
 RUN_APP=false
 DOCKER_IMAGE=""
 
@@ -75,11 +79,17 @@ load_env_file() {
 
 spin_devstack() {
   local compose_file="$1"
+  local services=(kafka postgres)
+
+  # No test uses Kafka UI
+  if [ "$RUN_APP" = false ]; then
+    services+=(kafka-ui)
+  fi
 
   echo "🔧 Spinning up devstack..."
   echo
 
-  docker compose -f "$compose_file" up -d --wait
+  docker compose -f "$compose_file" up -d --wait "${services[@]}"
 
   echo ""
   echo "🚀 Services are starting... here’s what’s available:"
@@ -88,7 +98,9 @@ spin_devstack() {
   echo "| Service            | Endpoint                             | Description                      |"
   echo "+--------------------+--------------------------------------+----------------------------------+"
   echo "| Kafka              | localhost:9092                       | Main Kafka broker endpoint       |"
-  echo "| Kafka UI           | localhost:8080                       | Web UI for managing Kafka topics |"
+  if [ "$RUN_APP" = false ]; then
+    echo "| Kafka UI           | localhost:8080                       | Web UI for managing Kafka topics |"
+  fi
   echo "| Postgres           | localhost:5432                       | Postgres (db: forge)             |"
   echo "+--------------------+--------------------------------------+----------------------------------+"
   echo ""
@@ -109,51 +121,158 @@ migrate_db() {
   pnpm migrate
 }
 
-# Used by integration-tests stage in the Backend-CI workflow
-run_app_if_needed() {
-  if [ "$RUN_APP" != true ]; then
-    echo
-    echo "ℹ️  RUN_APP=false → skipping app container..."
-    return
+worker_env_file() {
+  echo "$ENV_FILE.worker-$1"
+}
+
+remove_worker_env_files() {
+  rm -f "$ENV_FILE".worker-*
+}
+
+remove_old_forges() {
+  local containers
+  local name
+
+  containers="$(docker ps -a --format '{{.Names}}')"
+
+  for name in $(grep -E "^${APP_NAME}(-[0-9]+)?$" <<< "$containers" || true); do
+    echo "🧹  Removing existing container '$name'..."
+    docker rm -f "$name" >/dev/null
+  done
+}
+
+# What a worker's forge has of its own; its container and its tests read this file on top of .env.
+# The first worker keeps the values of .env.
+write_worker_env() {
+  local id="$1"
+  local port=$((PORT + id - 1))
+  local github_port=$((${GITHUB_API_URL##*:} + id - 1))
+  local name="$APP_NAME"
+  local database_url="$DATABASE_URL"
+  local topic="$KAFKA_STATION_REQUESTED_TOPIC"
+
+  if [ "$id" -gt 1 ]; then
+    name="$APP_NAME-$id"
+    database_url="${DATABASE_URL}_$id"
+    topic="$KAFKA_STATION_REQUESTED_TOPIC.$id"
   fi
 
-  echo
-  echo "🏃  Starting app container using image '$DOCKER_IMAGE'..."
+  cat > "$(worker_env_file "$id")" <<EOF
+APP_NAME=$name
+PORT=$port
+APP_URL=http://$HOST_IP:$port
+DATABASE_URL=$database_url
+KAFKA_STATION_REQUESTED_TOPIC=$topic
+GITHUB_API_URL=http://$HOST_IP:$github_port
+EOF
+}
 
-  sleep 10
+create_database() {
+  local name="$1"
+  local found
 
-  if docker ps -a --format '{{.Names}}' | grep -q "^${APP_NAME}$"; then
-    echo "🧹  Removing existing container '$APP_NAME'..."
+  found="$(docker exec postgres psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$name'")"
 
-    docker rm -f "$APP_NAME" >/dev/null 2>&1 || true
+  if [ -z "$found" ]; then
+    docker exec postgres psql -U postgres -c "CREATE DATABASE \"$name\""
   fi
+}
 
-  echo "ℹ️  Running container with .env file..."
+# A function with a ( ) body runs in a subshell, so one worker's settings never leak into the next
+
+prepare_worker() (
+  write_worker_env "$1"
+  load_env_file "$(worker_env_file "$1")"
+  create_kafka_topic "$KAFKA_STATION_REQUESTED_TOPIC"
+  create_database "${DATABASE_URL##*/}"
+  migrate_db
+)
+
+start_forge() (
+  load_env_file "$(worker_env_file "$1")"
 
   # The image holds no pipeline file: the repo's one is mounted at a fixed path, which overrides
   # .env's PIPELINE_CONFIG_PATH (a path on the host, or missing from an older .env).
   local pipeline_path="/etc/forge/pipeline.yaml"
 
+  # Docker takes a setting from the last env file that has it
   docker run -d \
     --name "$APP_NAME" \
     --env-file "$ENV_FILE" \
+    --env-file "$(worker_env_file "$1")" \
     --env PIPELINE_CONFIG_PATH="$pipeline_path" \
     --network host \
     --volume "$BASE_DIR/../chart/forge/pipeline.yaml:$pipeline_path:ro" \
     "$DOCKER_IMAGE"
 
-  if [ $? -eq 0 ]; then
-    echo "🐳  App started successfully as '$APP_NAME'..."
-    echo
-  else
-    echo "❌ Failed to start app container..."
-    echo
-  fi
+  echo "🐳  Started '$APP_NAME' on $APP_URL"
+)
+
+fail_forge() {
+  echo "❌ Forge '$APP_NAME' $1. Its logs:"
+  docker logs "$APP_NAME" 2>&1
+  exit 1
+}
+
+# Forge listens only once it has its pipeline, Postgres and Kafka
+wait_for_forge() (
+  local deadline="$2"
+
+  load_env_file "$(worker_env_file "$1")"
+
+  until curl -fs --max-time 2 -o /dev/null "$APP_URL/health"; do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$APP_NAME")" != true ]; then
+      fail_forge "stopped"
+    fi
+
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      fail_forge "did not answer $APP_URL/health within $HEALTH_TIMEOUT seconds"
+    fi
+
+    sleep 1
+  done
+
+  echo "💚  '$APP_NAME' is healthy"
+)
+
+# Used by the tests:integration job of CI
+run_with_forges() {
+  local id
+  local deadline
+
+  remove_old_forges
+  spin_devstack "$COMPOSE_FILE"
+
+  for ((id = 1; id <= FORGES; id++)); do
+    prepare_worker "$id"
+  done
+
+  echo
+  echo "🏃  Starting $FORGES app containers using image '$DOCKER_IMAGE'..."
+
+  for ((id = 1; id <= FORGES; id++)); do
+    start_forge "$id"
+  done
+
+  deadline=$((SECONDS + HEALTH_TIMEOUT))
+
+  for ((id = 1; id <= FORGES; id++)); do
+    wait_for_forge "$id" "$deadline"
+  done
+}
+
+run_infra_only() {
+  spin_devstack "$COMPOSE_FILE"
+  create_kafka_topic "$KAFKA_STATION_REQUESTED_TOPIC"
+  migrate_db
 }
 
 parse_args "$@"
 load_env_file "$ENV_FILE"
-spin_devstack "$COMPOSE_FILE"
-create_kafka_topic "$KAFKA_STATION_REQUESTED_TOPIC"
-migrate_db
-run_app_if_needed
+remove_worker_env_files
+
+if [ "$RUN_APP" = true ]; then
+  run_with_forges
+else
+  run_infra_only
+fi
