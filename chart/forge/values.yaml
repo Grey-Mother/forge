@@ -73,7 +73,7 @@ kafka:
 
 # The pipeline: the agents with their prompts and skills, what runs at each station, and the gates
 # each risk level opens. Forge reads it once at startup, and does not start when it is missing or
-# invalid. A ticket keeps the pipeline it was created under.
+# invalid. A ticket keeps the pipeline it was started under.
 pipeline:
   # Default: the chart's own pipeline.yaml, rendered into a ConfigMap; a change of it restarts
   # the pods. To run your own, set the name of a ConfigMap in the release's namespace that holds

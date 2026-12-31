@@ -41,7 +41,7 @@ export const tickets = pgTable(
     user_id: text('user_id').notNull(),
     station: text('station').notNull(),
     auto_approve: boolean('auto_approve').notNull(),
-    // NOTE: the resolved pipeline the ticket was created under
+    // NOTE: the resolved pipeline the ticket was created under, or started under when it left the backlog later
     pipeline: jsonb('pipeline').$type<Pipeline>().notNull(),
     // NOTE: its place in its board column, lowest first; an insert without one, from an older pod, lands on top
     rank: doublePrecision('rank')

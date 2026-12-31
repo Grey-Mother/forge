@@ -72,7 +72,7 @@ export class TicketsService {
     private readonly producer: KafkaProducer,
     // NOTE: the GitHub App of each organization; a call goes out as the App of the repository's owner
     private readonly github: GitHubApps,
-    // NOTE: the loaded pipeline, stamped on every new ticket
+    // NOTE: the loaded pipeline, stamped on every new ticket, and again on one that leaves the backlog
     private readonly pipeline: Pipeline,
     private readonly budgetService: BudgetService,
     private readonly aiCredentialsService: AiCredentialsService,
@@ -514,7 +514,7 @@ export class TicketsService {
     return resource;
   }
 
-  // NOTE: the copy stamped on the ticket at submit; the ticket may be deleted since ticketById read it
+  // NOTE: the copy stamped on the ticket; the ticket may be deleted since ticketById read it
   private async getTicketPipeline(ticketId: string): Promise<Pipeline> {
     const copy: Pipeline | undefined = await this.ticketsModel.getPipeline(ticketId);
 
@@ -5018,7 +5018,10 @@ export class TicketsService {
     const ticketId: string = ctx.params.id;
     const userId: string = ctx.get(Constants.Headers.X_USER_ID);
     const { status, waits_for, start_anyway, ...edit }: Types.UpdateTicketInput = input;
-    const ticket: Types.PipelineTicket = await this.lockTicket(model, ticketId);
+    const locked: Types.PipelineTicket = await this.lockTicket(model, ticketId);
+    const ticket: Types.PipelineTicket = this.isStart(locked, status)
+      ? await this.restamp(ctx, model, locked)
+      : locked;
 
     await this.checkUpdate(ctx, model, ticket, edit);
 
@@ -5042,6 +5045,35 @@ export class TicketsService {
     const result: Types.UpdatedTicket = { ticket: saved, applied, previous: ticket };
 
     return result;
+  }
+
+  private isStart(ticket: Types.PipelineTicket, status?: Types.SettableStatus): boolean {
+    const starts: boolean = !!status && this.isInProgress(status) && this.isBacklog(ticket);
+
+    return starts;
+  }
+
+  // NOTE: a ticket may wait in the backlog across releases, so it starts on the loaded pipeline, not on the one it
+  // was saved under. A task of an epic keeps its copy: its plan was approved under it
+  private async restamp(
+    ctx: Context,
+    model: TicketsModel,
+    ticket: Types.PipelineTicket,
+  ): Promise<Types.PipelineTicket> {
+    if (ticket.parent_id || ticket.copy.config === this.pipeline.config) return ticket;
+
+    const level: Types.RiskLevel = ticket.risk?.level ?? Constants.UNSET_RISK;
+
+    // NOTE: else work that was saved when a person had to approve it could merge without one
+    if (!this.isUngated(ticket.copy, level)) {
+      this.requireApprover(ctx, this.pipeline, 'start a ticket with risk', ticket.risk);
+    }
+
+    await model.setPipeline(ticket.id, this.pipeline);
+
+    const restamped: Types.PipelineTicket = { ...ticket, copy: this.pipeline };
+
+    return restamped;
   }
 
   // NOTE: checkEdit first, as it refuses a done or cancelled ticket
@@ -5092,9 +5124,7 @@ export class TicketsService {
     ticket: Types.PipelineTicket,
     status?: Types.SettableStatus,
   ): Promise<void> {
-    const starts: boolean = !!status && this.isInProgress(status) && this.isBacklog(ticket);
-
-    if (!starts) return;
+    if (!this.isStart(ticket, status)) return;
 
     const waitsFor: Types.LinkedTicket[] = await model.listWaitsFor(ticket.id);
 

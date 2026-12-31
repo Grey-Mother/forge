@@ -13,7 +13,7 @@ info:
     The pipeline is what runs at each station and where a person decides: the agents with their
     prompts and skills, the checks and advisors of every station, and the gates each risk level
     opens. Forge loads it from one file at startup and never changes it. A ticket keeps the pipeline
-    it was created under. Only the model and effort of each agent can be saved here, over the file's
+    it was started under. Only the model and effort of each agent can be saved here, over the file's
     (`PUT /v1/pipeline/agents/{name}/settings`): they count from the next run, also of a ticket that
     exists already.
 
@@ -312,7 +312,9 @@ paths:
         - `parts_paused` pauses an epic or takes the pause away. On a ticket without tasks it is 409:
           `Ticket '<id>' has no parts; only an epic can be paused`.
         - `status` in_progress starts a backlog ticket (ready at intake): it is in_progress at plan
-          with one requested run, as after `POST /v1/tickets`. While a ticket it waits for is not
+          with one requested run, as after `POST /v1/tickets`, on the pipeline Forge has loaded now; a
+          task of an epic keeps the one it was saved with. It is 403 without `risks:ungate` when only
+          the older pipeline had approval gates for the ticket's risk. While a ticket it waits for is not
           done the start is 409, with those in `unfinished`, unless `start_anyway` is true; trying
           again never is. On a stopped ticket (failed, or
           waiting with no open `gate`) it tries again: one new run of the station it stopped at.
@@ -5489,7 +5491,7 @@ components:
       type: object
       description: >-
         The ticket's pipeline. `config` and `version` are those of the pipeline file the ticket was
-        created under, read from the copy stamped on it.
+        created under, or started under when it left the backlog later, read from the copy stamped on it.
       required:
         - id
         - config
