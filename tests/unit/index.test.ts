@@ -3,8 +3,15 @@ import { ReportsService } from '../../src/servers/reports/reports.service';
 import { logger } from '../../src/helpers/logger';
 import { createApplication } from '../../src/app';
 import { exit } from '../../src/helpers/utils';
+import { KafkaProducer } from '../../src/integrations/kafka/kafka.producer';
+import { TicketsService } from '../../src/servers/tickets/tickets.service';
 import { vi } from 'vitest';
 
+const env: Record<string, unknown> = vi.hoisted(() => ({
+  PORT: 4500,
+  PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml',
+  AUTH_DISABLED: true,
+}));
 const producer = { shutdownPriority: 4, connect: vi.fn(), close: vi.fn() };
 const Pg = { shutdownPriority: 2, init: vi.fn(), close: vi.fn() };
 const server = { on: vi.fn(), listen: vi.fn() };
@@ -71,9 +78,7 @@ vi.mock('../../src/helpers/graceful-shutdown', () => ({
   closeClients: vi.fn(),
 }));
 vi.mock('../../src/helpers/utils', () => ({ exit: vi.fn() }));
-vi.mock('../../src/helpers/env', () => ({
-  env: { PORT: 4500, PIPELINE_CONFIG_PATH: '/etc/forge/pipeline.yaml', AUTH_DISABLED: true },
-}));
+vi.mock('../../src/helpers/env', () => ({ env }));
 vi.mock('../../src/helpers/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -122,6 +127,42 @@ describe('When booting the server', function () {
       expect.objectContaining({ clients: [Pg, producer, orchestrator, reportsService] }),
     );
     expect(exit).not.toHaveBeenCalled();
+  });
+
+  describe('With RUN_QUEUE=poll', function () {
+    beforeEach(function () {
+      env.RUN_QUEUE = 'poll';
+    });
+
+    afterEach(function () {
+      delete env.RUN_QUEUE;
+    });
+
+    it('should listen without ever making a Kafka producer', async function () {
+      await boot();
+
+      await vi.waitFor(() => expect(server.listen).toHaveBeenCalledWith(4500));
+
+      const [, , given]: unknown[] = vi.mocked(TicketsService).mock.calls[0];
+
+      expect(given).toBeUndefined();
+      expect(KafkaProducer).not.toHaveBeenCalled();
+      expect(register).toHaveBeenCalledWith(
+        expect.objectContaining({ clients: [Pg, orchestrator, reportsService] }),
+      );
+      expect(exit).not.toHaveBeenCalled();
+    });
+
+    it('should close only the database when the start fails', async function () {
+      pipelineService.load.mockRejectedValueOnce(new Error('Invalid pipeline config'));
+
+      await boot();
+
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+
+      expect(closeClients).toHaveBeenCalledWith([Pg]);
+      expect(KafkaProducer).not.toHaveBeenCalled();
+    });
   });
 
   it('should give the tickets without an organization the default one, before it serves', async function () {

@@ -664,7 +664,8 @@ and `station.requested` events that never reached Kafka. It looks only at runs o
 waits for the next tick, and under that lock it skips a run that ended or started since it was
 listed, so several replicas can sweep at once. One sweep fails at most 100 runs; the next takes the
 rest. A tick is skipped while the last sweep still runs, and shutdown waits for it, stopping it
-between runs. The same sweep starts the ready tasks of [epics](#epics), and ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
+between runs. With `RUN_QUEUE=poll` forge publishes nothing: a run stays `requested` until
+forge-controller asks for it and its agent reports, under the same timeout. The same sweep starts the ready tasks of [epics](#epics), and ends by deleting the run events older than `RUN_EVENTS_TTL_DAYS` days, however
 their run ended. A `station.requested` publish retries 3 times within about a second, so a Kafka outage
 cannot hold a request or the sweep for minutes. While the month's budget is used up the sweep does
 not fail LiteLLM runs still `requested`; those on an AI plan and running runs time out as before (see [Budget](#budget)). The
@@ -1391,8 +1392,8 @@ The chart installs none of its prerequisites:
   with it. URL-encode special characters in the password (`@` is `%40`, `/` is `%2F`).
 - **Kafka**, unless `runQueue` is `poll`. Give the chart the broker addresses; it refuses to install
   without them. Forge connects to Kafka without TLS and without authentication.
-- **The Kafka topic** `forge.station.requested`, also only with `runQueue` `kafka`. Forge does not create it and does not start
-  without it.
+- **The Kafka topic** `forge.station.requested`, also only with `runQueue` `kafka`. Forge does not
+  create it and does not start without it.
 - **The GitHub App's Secret** `github-app` (keys `app-id`, `org`, `private-key.pem`, and optionally
   `webhook-secret`): the one the agent chart already uses, with Contents and Pull requests write, and Checks,
   Commit statuses and Actions read. It
@@ -1617,7 +1618,8 @@ Validated in `src/helpers/env.ts` using [envalid](https://github.com/af/envalid)
 setting's type and bounds. The defaults live in `EnvDefaults` in `src/helpers/constants.ts`. The typed `env` object is inferred directly from
 the validators, so there is no separate interface to keep in sync.
 
-Ten settings are required, four of them only with sign-in on and `KAFKA_HOST` only with `RUN_QUEUE=kafka`. Every other one is optional, and its default is the Helm chart's value.
+Ten settings are required, four of them only with sign-in on and `KAFKA_HOST` only with
+`RUN_QUEUE=kafka`. Every other one is optional, and its default is the Helm chart's value.
 Two optional ones become required with another setting: `CONTROLLER_TOKEN` with `RUN_QUEUE=poll`, and
 `AI_CREDENTIALS_KEY` with an empty `LLM_BASE_URL`, as nothing else could then pay for a run.
 A missing required setting or an invalid value makes the process print a report naming it and exit
@@ -1733,7 +1735,7 @@ curl http://localhost:4500/health
 
 This repo includes a small devstack that spins up common dependencies via Docker Compose. Current services:
 
-- Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing.
+- Kafka (broker) on `localhost:9092`, with the `forge.station.requested` topic created. The app connects to it on boot and fails to start if the topic is missing, unless `RUN_QUEUE=poll`.
 - Kafka UI on `http://localhost:8080`; not started with `--app-image`, as no test uses it
 - Postgres on `localhost:5432` (db `forge`, user/password `postgres`)
 

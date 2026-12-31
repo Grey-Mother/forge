@@ -153,6 +153,28 @@ describe('When publishing station.requested', function () {
     );
   });
 
+  it('should send nothing without a producer, and log that the run waits', async function () {
+    const polled: TicketsService = new TicketsService(
+      {} as TicketsModel,
+      {} as ArtifactsModel,
+      undefined,
+      buildGitHubApps(),
+      buildPipeline(),
+      {} as BudgetService,
+      new AiCredentialsService({} as AiCredentialsModel),
+      new McpServersService({} as McpServersModel),
+      buildModelsService(buildPipeline()),
+    );
+
+    await expect(polled.publishStationRequested(context, input)).resolves.toEqual(input);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ run_id: input.run_id, ticket_key: input.ticket_key }),
+      'Run waits for the controller to ask for it',
+    );
+  });
+
   it('should let a send error reach the caller', async function () {
     const err: Error = new Error('broker unavailable');
     send.mockRejectedValue(err);

@@ -70,7 +70,8 @@ export class TicketsService {
   constructor(
     private readonly ticketsModel: TicketsModel,
     private readonly artifactsModel: ArtifactsModel,
-    private readonly producer: KafkaProducer,
+    // NOTE: undefined with RUN_QUEUE=poll: the controller asks for the runs, and nothing is published
+    private readonly producer: KafkaProducer | undefined,
     // NOTE: the GitHub App of each organization; a call goes out as the App of the repository's owner
     private readonly github: GitHubApps,
     // NOTE: the loaded pipeline, stamped on every new ticket, and again on one that leaves the backlog
@@ -749,12 +750,10 @@ export class TicketsService {
     if (missing) throw new BadRequestError(`Artifact '${missing}' does not exist`);
   }
 
-  // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
   async publishStationRequested(
     context: RequestContext,
     input: Types.StationRequested,
   ): Promise<Types.StationRequested> {
-    const requestId: string | undefined = context[Constants.Headers.X_REQUEST_ID];
     const { run_id, ticket_id, ticket_key, station, attempt }: Types.StationRequested = input;
     const log: Record<string, unknown> = {
       context,
@@ -768,17 +767,13 @@ export class TicketsService {
     try {
       const event: Types.StationRequested = Types.stationRequestedSchema.parse(input);
 
-      await this.producer.send({
-        topic: env.KAFKA_STATION_REQUESTED_TOPIC,
-        acks: env.KAFKA_ACKS,
-        messages: [
-          {
-            key: ticket_key,
-            value: JSON.stringify(event),
-            headers: requestId ? { [Constants.Headers.X_REQUEST_ID]: requestId } : {},
-          },
-        ],
-      });
+      if (!this.producer) {
+        logger.info(log, 'Run waits for the controller to ask for it');
+
+        return event;
+      }
+
+      await this.sendStationRequested(this.producer, context, event);
 
       logger.info(log, 'Published station.requested');
 
@@ -788,6 +783,27 @@ export class TicketsService {
 
       throw err;
     }
+  }
+
+  // NOTE: keyed by ticket_key, so the events of one ticket go to the same partition
+  private async sendStationRequested(
+    producer: KafkaProducer,
+    context: RequestContext,
+    event: Types.StationRequested,
+  ): Promise<void> {
+    const requestId: string | undefined = context[Constants.Headers.X_REQUEST_ID];
+
+    await producer.send({
+      topic: env.KAFKA_STATION_REQUESTED_TOPIC,
+      acks: env.KAFKA_ACKS,
+      messages: [
+        {
+          key: event.ticket_key,
+          value: JSON.stringify(event),
+          headers: requestId ? { [Constants.Headers.X_REQUEST_ID]: requestId } : {},
+        },
+      ],
+    });
   }
 
   // NOTE: false when the ticket already has the artifact; only a new link counts against the limit
